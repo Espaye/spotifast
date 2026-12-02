@@ -729,6 +729,18 @@ pub(crate) fn run() -> eframe::Result<()> {
             }
             app.attach(&cc.egui_ctx);
             #[cfg(windows)]
+            {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                if let Ok(handle) = cc.window_handle()
+                    && let RawWindowHandle::Win32(window) = handle.as_raw()
+                {
+                    spotifast::window::keep_frame_with_compositor(window.hwnd.get());
+                    // Before the taskbar toolbar puts its own procedure on
+                    // the window, so the two come off in the reverse order.
+                    spotifast::window::keep_fullscreen_with_compositor(window.hwnd.get());
+                }
+            }
+            #[cfg(windows)]
             let thumbbar = {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let mut toolbar = spotifast::thumbbar::ThumbBar::new();

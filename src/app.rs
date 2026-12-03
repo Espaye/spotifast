@@ -39663,7 +39663,7 @@ mod tests {
             uri: "spotify:track:yellow".into(),
             name: "Vogue".into(),
             duration_ms: 316_813,
-            artists: vec![Artist {
+            artists: vec![ArtistRef {
                 id: Some("madonna".into()),
                 name: "Madonna".into(),
                 ..Default::default()
@@ -39776,7 +39776,7 @@ mod tests {
             uri: original.into(),
             name: "Cityyyyyy Lifeee".into(),
             duration_ms: 183_370,
-            artists: vec![Artist {
+            artists: vec![ArtistRef {
                 name: "Dwin".into(),
                 ..Default::default()
             }],

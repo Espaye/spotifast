@@ -680,7 +680,11 @@ async fn transfer_once(
     from_session: bool,
 ) -> Result<(), librespot_core::Error> {
     // `to` as the source too means "from whichever device is active".
-    let from = if from_session { session.device_id() } else { to };
+    let from = if from_session {
+        session.device_id()
+    } else {
+        to
+    };
     session.spclient().transfer(from, to, None).await.map(drop)
 }
 
@@ -1086,7 +1090,11 @@ mod tests {
                 || {
                     let mut sent = sent.borrow_mut();
                     sent.push(body.clone());
-                    std::future::ready(if sent.len() == 1 { Err(not_found()) } else { Ok(()) })
+                    std::future::ready(if sent.len() == 1 {
+                        Err(not_found())
+                    } else {
+                        Ok(())
+                    })
                 },
                 || {
                     sent.borrow_mut().push(json!("wake"));

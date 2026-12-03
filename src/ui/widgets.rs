@@ -2689,7 +2689,8 @@ fn track_row_contents(
     // sit in the queue while it plays (a repeat wrapping around, a song
     // queued twice), and only the Now playing row is the playing one.
     let is_current = app.row_is_current(row.context, row.index, row.item.uri());
-    let highlighted = is_current || app.row_matches_playing_release(row.context, row.index, row.item);
+    let highlighted =
+        is_current || app.row_matches_playing_release(row.context, row.index, row.item);
     let pending = app.play_pending(row.item.uri())
         && app.row_is_played_copy(row.context, row.index, row.item.uri());
     let playing = highlighted && app.believed_playing();
@@ -5951,24 +5952,42 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(!incomplete_playlist_track(&context, &PlayableItem::Track(track.clone())));
+        assert!(!incomplete_playlist_track(
+            &context,
+            &PlayableItem::Track(track.clone())
+        ));
         for missing in [
-            Track { duration_ms: 0, ..track.clone() },
-            Track { name: " ".into(), ..track.clone() },
-            Track { artists: Vec::new(), ..track.clone() },
+            Track {
+                duration_ms: 0,
+                ..track.clone()
+            },
+            Track {
+                name: " ".into(),
+                ..track.clone()
+            },
+            Track {
+                artists: Vec::new(),
+                ..track.clone()
+            },
         ] {
             let item = PlayableItem::Track(missing.clone());
             assert!(incomplete_playlist_track(&context, &item));
             assert!(row_playable(&item));
             assert!(!incomplete_playlist_track(&RowContext::Queue, &item));
-            assert!(!incomplete_playlist_track(&context, &PlayableItem::Track(Track {
-                is_playable: Some(true),
-                ..missing.clone()
-            })));
-            assert!(!incomplete_playlist_track(&context, &PlayableItem::Track(Track {
-                is_local: true,
-                ..missing
-            })));
+            assert!(!incomplete_playlist_track(
+                &context,
+                &PlayableItem::Track(Track {
+                    is_playable: Some(true),
+                    ..missing.clone()
+                })
+            ));
+            assert!(!incomplete_playlist_track(
+                &context,
+                &PlayableItem::Track(Track {
+                    is_local: true,
+                    ..missing
+                })
+            ));
         }
     }
 

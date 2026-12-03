@@ -6764,7 +6764,9 @@ async fn over_connect(
                 Some(body) => {
                     let move_context =
                         play.is_none() && playing.as_deref().is_some_and(|id| id != to.as_str());
-                    connect.playback_command(session, &to, &body, move_context).await
+                    connect
+                        .playback_command(session, &to, &body, move_context)
+                        .await
                 }
                 None => crate::sonos::set_volume(session, &to, *percent).await,
             };
@@ -6799,7 +6801,9 @@ async fn over_connect(
             for (sent, body) in bodies.iter().enumerate() {
                 result = if sent == 0 {
                     let move_context = playing.as_deref().is_some_and(|id| id != to.as_str());
-                    connect.playback_command(session, &to, body, move_context).await
+                    connect
+                        .playback_command(session, &to, body, move_context)
+                        .await
                 } else {
                     crate::sonos::command(session, &to, body).await
                 };
@@ -6853,12 +6857,14 @@ async fn over_connect(
                         }
                     }
                 }
-                connect.transfer(
-                    session,
-                    device_id,
-                    carried.as_ref(),
-                    playing.is_some() || carried.is_some(),
-                ).await
+                connect
+                    .transfer(
+                        session,
+                        device_id,
+                        carried.as_ref(),
+                        playing.is_some() || carried.is_some(),
+                    )
+                    .await
             };
             let result = if known_sonos {
                 tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, move_playback)
@@ -11431,7 +11437,8 @@ mod tests {
 
     #[test]
     fn the_first_skip_waits_for_a_sonos_transfer() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("connect-then-skip");
+        let (runtime, mut worker, _events) =
+            super::authorization_tests::worker("connect-then-skip");
         worker.connect.remember(&[crate::zeroconf::Receiver {
             name: "Sonos".into(),
             device_id: Some("speaker".into()),
@@ -11440,7 +11447,10 @@ mod tests {
             path: "/spotifyzc".into(),
             cast: false,
         }]);
-        let transfer = ApiRequest::Transfer { device_id: "speaker".into(), play: true };
+        let transfer = ApiRequest::Transfer {
+            device_id: "speaker".into(),
+            play: true,
+        };
         let (_, answered) = worker.play_order(&transfer);
         let mut next = speaker_play();
         if let ApiRequest::Remote { action, play, .. } = &mut next {

@@ -2571,7 +2571,9 @@ impl App {
 
     fn playback_release_matches(&self, uri: &str, track: &Track) -> bool {
         self.same_recording(uri, &track.uri)
-            || self.playback_track(uri).is_some_and(|other| other.similar_release(track))
+            || self
+                .playback_track(uri)
+                .is_some_and(|other| other.similar_release(track))
     }
 
     /// Whether the loaded playlist or Liked Songs row at `position` holds
@@ -2747,7 +2749,10 @@ impl App {
             }
         }
         if settled {
-            if arrived && alternate && let Some(release) = &mut self.played_playlist_release {
+            if arrived
+                && alternate
+                && let Some(release) = &mut self.played_playlist_release
+            {
                 release.reported_uri = reported.map(str::to_owned);
             }
             self.intent_track = None;
@@ -2885,25 +2890,36 @@ impl App {
         };
         // A replay can resolve to the release already playing. Its position
         // must jump back before that same URI can confirm the new request.
-        let previous_unchanged = intent.previous_remote.as_ref().is_some_and(|(previous, position)| {
-            previous == uri
-                && self.remote.as_ref()
-                    .and_then(|remote| remote.state.progress_ms)
-                    .zip(*position)
-                    .is_none_or(|(reported, previous)| reported.saturating_add(1_000) >= previous)
-        });
+        let previous_unchanged =
+            intent
+                .previous_remote
+                .as_ref()
+                .is_some_and(|(previous, position)| {
+                    previous == uri
+                        && self
+                            .remote
+                            .as_ref()
+                            .and_then(|remote| remote.state.progress_ms)
+                            .zip(*position)
+                            .is_none_or(|(reported, previous)| {
+                                reported.saturating_add(1_000) >= previous
+                            })
+                });
         intent.playlist_play
             && intent.uri == release.uri
             && played.uri == release.uri
             && uri != release.uri
             && intent.at.elapsed() < PLAYBACK_HOLD
             && !previous_unchanged
-            && self.remote.as_ref()
+            && self
+                .remote
+                .as_ref()
                 .and_then(|remote| remote.state.context.as_ref())
                 .is_none_or(|context| {
                     !context.uri.starts_with("spotify:playlist:") || context.uri == played.context
                 })
-            && self.playback_track(uri)
+            && self
+                .playback_track(uri)
                 .is_some_and(|track| self.playback_release_matches(&release.uri, track))
     }
 
@@ -2939,12 +2955,13 @@ impl App {
                             return None;
                         };
                         let album = track.album.as_ref()?;
-                        (track.uri == uri && !album.id.is_empty() && !album.images.is_empty())
-                            .then(|| PlayedPlaylistRelease {
+                        (track.uri == uri && !album.id.is_empty() && !album.images.is_empty()).then(
+                            || PlayedPlaylistRelease {
                                 uri: uri.to_owned(),
                                 album: album.clone(),
                                 reported_uri: None,
-                            })
+                            },
+                        )
                     })
             });
         if let Some(intent) = &mut self.intent_track {
@@ -5578,9 +5595,12 @@ impl App {
             self.current_track_uri().is_none_or(|current| {
                 !self.same_recording(&current, &played.uri)
                     && !self.checking_played_recording(played, &current)
-                    && !self.played_playlist_release.as_ref().is_some_and(|release| {
-                        release.reported_uri.as_deref() == Some(current.as_str())
-                    })
+                    && !self
+                        .played_playlist_release
+                        .as_ref()
+                        .is_some_and(|release| {
+                            release.reported_uri.as_deref() == Some(current.as_str())
+                        })
             })
         }) {
             self.played_row = None;
@@ -14066,7 +14086,9 @@ impl App {
                 }
             }
             Target::Remote(device_id) => {
-                if device_id.as_deref().is_some_and(|id| self.is_discovered_sonos(id))
+                if device_id
+                    .as_deref()
+                    .is_some_and(|id| self.is_discovered_sonos(id))
                     && self.resume_only()
                     && self.resume_last()
                 {
@@ -16215,7 +16237,11 @@ impl App {
                     Target::Remote(device_id) => {
                         if let Some(uri) = &before {
                             self.pending_remote_position = None;
-                            self.expect_track_on(&Target::Remote(device_id.clone()), uri.clone(), 0);
+                            self.expect_track_on(
+                                &Target::Remote(device_id.clone()),
+                                uri.clone(),
+                                0,
+                            );
                         } else {
                             self.wait_for_remote_previous(device_id.as_deref());
                         }
@@ -25255,7 +25281,13 @@ mod tests {
             &egui::Context::default(),
         );
 
-        for reported in [Some(previous), None, Some(previous), Some(previous), Some(selected)] {
+        for reported in [
+            Some(previous),
+            None,
+            Some(previous),
+            Some(previous),
+            Some(selected),
+        ] {
             app.remote_poll_seq += 1;
             app.handle_api(ApiResponse::PlaybackState {
                 seq: app.remote_poll_seq,
@@ -39688,7 +39720,9 @@ mod tests {
         );
         assert!(app.row_is_current(&pl1_row(), 0, &yellow.uri));
         assert!(app.row_matches_playing_release(
-            &other_playlist, 0, &PlayableItem::Track(blue.clone()),
+            &other_playlist,
+            0,
+            &PlayableItem::Track(blue.clone()),
         ));
 
         let mut state = sonos_playing(&blue.uri);
@@ -39707,13 +39741,19 @@ mod tests {
         assert_eq!(shown.art_url.as_deref(), Some("yellow"));
         assert!(app.intent_track.is_none());
         assert!(app.row_matches_playing_release(
-            &pl1_row(), 0, &PlayableItem::Track(yellow.clone()),
+            &pl1_row(),
+            0,
+            &PlayableItem::Track(yellow.clone()),
         ));
         assert!(app.row_matches_playing_release(
-            &other_playlist, 0, &PlayableItem::Track(blue.clone()),
+            &other_playlist,
+            0,
+            &PlayableItem::Track(blue.clone()),
         ));
         assert!(!app.row_matches_playing_release(
-            &pl1_row(), 1, &PlayableItem::Track(yellow.clone()),
+            &pl1_row(),
+            1,
+            &PlayableItem::Track(yellow.clone()),
         ));
         assert!(!app.row_is_current(&other_playlist, 0, &blue.uri));
 
@@ -39721,7 +39761,9 @@ mod tests {
         very_different.uri = "spotify:track:extended".into();
         very_different.duration_ms += 30_000;
         assert!(!app.row_matches_playing_release(
-            &pl1_row(), 0, &PlayableItem::Track(very_different),
+            &pl1_row(),
+            0,
+            &PlayableItem::Track(very_different),
         ));
     }
 

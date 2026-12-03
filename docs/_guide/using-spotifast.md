@@ -187,6 +187,13 @@ in its playlist with its whole row greyed out and does not play. A removed
 song often keeps only its cover and album, without a title or length. On an
 album page such a song is greyed out the same way, from the answer that brings
 the [play counts](#play-counts), so it needs playback on this computer.
+When Spotify leaves playability unknown, a playlist song with a blank title,
+no artist name or zero duration is also dimmed. You can still try to play it.
+
+Two releases that match the playlist duplicate check show green while either
+one plays, including when you view the other release in another playlist.
+When a speaker starts a matching release in response to your click, the
+player bar keeps the cover and album link of the row you selected.
 
 Sorted and filtered views omit unavailable songs and local files from playback.
 The rows stay visible, and selecting a repeated song starts that occurrence. Filtering a playlist or Liked Songs plays only the matching songs,

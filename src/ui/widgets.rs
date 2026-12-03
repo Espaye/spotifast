@@ -2573,6 +2573,18 @@ fn track_row_with_menu(
     .inner
 }
 
+/// A catalogue row can be missing details even when its playability is unknown.
+fn incomplete_playlist_track(context: &RowContext, item: &PlayableItem) -> bool {
+    context.is_playlist()
+        && matches!(item, PlayableItem::Track(track)
+            if !track.is_local
+                && track.uri.starts_with("spotify:track:")
+                && track.is_playable.is_none()
+                && (track.name.trim().is_empty()
+                    || track.duration_ms == 0
+                    || track.artists.iter().all(|artist| artist.name.trim().is_empty())))
+}
+
 fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
@@ -2676,12 +2688,11 @@ fn track_row_contents(
     // A queue row is a position, not the song itself: the same song can
     // sit in the queue while it plays (a repeat wrapping around, a song
     // queued twice), and only the Now playing row is the playing one.
-    // A song started from one of its copies in this list marks that copy
-    // alone: the others are other places in the list.
     let is_current = app.row_is_current(row.context, row.index, row.item.uri());
+    let highlighted = is_current || app.row_matches_playing_release(row.context, row.index, row.item);
     let pending = app.play_pending(row.item.uri())
         && app.row_is_played_copy(row.context, row.index, row.item.uri());
-    let playing = is_current && app.believed_playing();
+    let playing = highlighted && app.believed_playing();
     let hovered = ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus());
     if row.picked {
         // Keep the existing translucent selection, using a neutral palette
@@ -2709,7 +2720,7 @@ fn track_row_contents(
     // cover, album and dates but loses its title, so dimming the title alone
     // left the row looking playable.
     let opacity = ui.opacity();
-    if unavailable {
+    if unavailable || incomplete_playlist_track(row.context, row.item) {
         ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
     }
     let cols = columns(width, &row);
@@ -2727,7 +2738,7 @@ fn track_row_contents(
             );
             theme::spinner(&mut child, 16.0, palette.accent);
         } else if hovered && !unavailable {
-            let icon = if playing {
+            let icon = if is_current && playing {
                 Icon::PauseFilled
             } else {
                 Icon::PlayFilled
@@ -2736,7 +2747,7 @@ fn track_row_contents(
         } else if playing {
             playing_bars(ui, cell, 16.0, palette.accent, app.budget);
         } else {
-            let color = if is_current {
+            let color = if highlighted {
                 palette.accent
             } else {
                 palette.secondary
@@ -2792,7 +2803,7 @@ fn track_row_contents(
                 theme::spinner(&mut child, 16.0, Color32::WHITE);
             } else if hovered && !unavailable {
                 scrim(140);
-                let icon = if playing {
+                let icon = if is_current && playing {
                     Icon::PauseFilled
                 } else {
                     Icon::PlayFilled
@@ -2819,7 +2830,7 @@ fn track_row_contents(
     );
 
     // Title and artists. An unplayable row is already faded whole.
-    let title_color = if is_current {
+    let title_color = if highlighted {
         palette.accent
     } else {
         palette.text
@@ -5920,6 +5931,44 @@ mod tests {
                 assert_eq!(rect.height(), theme::ROW_HEIGHT);
                 assert!(app.actions.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn missing_playlist_metadata_only_fades_unknown_catalogue_tracks() {
+        let context = RowContext::View {
+            uris: Arc::from([]),
+            context_uri: "spotify:playlist:other".into(),
+            editable_playlist: None,
+        };
+        let track = Track {
+            uri: "spotify:track:metadata".into(),
+            name: "Song".into(),
+            duration_ms: 180_000,
+            artists: vec![ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(!incomplete_playlist_track(&context, &PlayableItem::Track(track.clone())));
+        for missing in [
+            Track { duration_ms: 0, ..track.clone() },
+            Track { name: " ".into(), ..track.clone() },
+            Track { artists: Vec::new(), ..track.clone() },
+        ] {
+            let item = PlayableItem::Track(missing.clone());
+            assert!(incomplete_playlist_track(&context, &item));
+            assert!(row_playable(&item));
+            assert!(!incomplete_playlist_track(&RowContext::Queue, &item));
+            assert!(!incomplete_playlist_track(&context, &PlayableItem::Track(Track {
+                is_playable: Some(true),
+                ..missing.clone()
+            })));
+            assert!(!incomplete_playlist_track(&context, &PlayableItem::Track(Track {
+                is_local: true,
+                ..missing
+            })));
         }
     }
 

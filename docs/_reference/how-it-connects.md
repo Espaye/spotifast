@@ -609,6 +609,11 @@ without its device id. Commands for it, starting a song or playlist included,
 then name no device and go to the device the session's Connect cluster names
 as playing, which the session knows from the moment it connects.
 
+After choosing a song, Spotifast keeps it on screen during the existing
+six-second confirmation window while playback reads still report the song
+from before the click. A reply that confirms a matching release can keep
+the clicked album and cover while the controls follow the reported playback.
+
 Volume writes over this route spend no Web API requests, so dragging the
 volume slider changes a restricted device's volume as the slider moves, while
 the Web API reports that device as restricted or without an id. One write is

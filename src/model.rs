@@ -1096,6 +1096,13 @@ pub enum RowContext {
     },
 }
 
+impl RowContext {
+    pub(crate) fn is_playlist(&self) -> bool {
+        matches!(self, Self::Context { uri, .. } | Self::View { context_uri: uri, .. }
+            if uri.starts_with("spotify:playlist:"))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueOrigin {
     pub device: Option<String>,

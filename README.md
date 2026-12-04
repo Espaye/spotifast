@@ -63,23 +63,26 @@ While Soloist starts and its account is verified, the Spotify loading screen sho
 steps, and ends with choosing the named device in Spotify, with the built-in
 player available as a quiet alternative below the card. If Soloist stops later,
 a banner over the app says so while Spotifast restarts it, and offers **Try
-again** if that does not work. **Settings → Spotify Soloist → Spotify access**
-connects the separate Spotify session for Made for you, listening activity and
-Spotify lyrics without changing players.
+again** if that does not work. Positional queue edits on Soloist use the same
+Spotify Connect controls as other compatible devices.
+**Settings → Spotify Soloist → Spotify access**
+connects the separate Spotify session for queue editing, Made for you,
+listening activity and Spotify lyrics without changing players.
 
 ## Your music, on your desktop
 
 | Feature | What you can do |
 |---|---|
-| **Library and search** | Browse playlists, Liked Songs, albums, artists, and podcasts. Discover upcoming albums on artist pages and open their countdown to pre-save. Search the catalogue and edit playlists you own. Copy a song's link, title, or artists from its menu. |
+| **Library and search** | Browse playlists, Liked Songs, albums, artists, and podcasts. Discover upcoming albums on artist pages and open their countdown to pre-save. Search the catalogue and edit playlists you own. Spotifast can recognize the same recording across releases for playlist hearts, including Artist Popular, and duplicate warnings. Similar versions can also be found in playlist hearts and add warnings when their track details are known. Sort track titles by language with natural number order. Copy a song's link, title, or artists from its menu. |
+| **Profiles** | Open your profile from the account menu or another listener's from a playlist or Listening activity. Browse public playlists, followers and following. Your profile also shows your monthly top artists and tracks. |
 | **Local files** | Play the local files your playlists list from a folder you choose in Settings, at any sample rate. Names show spaces and accents correctly, including in cached playlists. |
-| **Lyrics** | Spotify lyrics when the playback session is signed in, with LRCLIB as fallback. Temporary LRCLIB overloads retry and try search; older cached lyrics remain available during outages. |
+| **Lyrics** | Spotify lyrics when the playback session is signed in, with LRCLIB as fallback. Temporary LRCLIB overloads retry and try search; older cached lyrics remain available during outages. With lyrics open, Spotifast prepares the next queued song on unmetered connections. |
 | **Spotify Connect** | Play on this computer or control playback on your other devices, including Google Cast speakers and groups. Cast devices appear as they are discovered; frequently and recently chosen outputs rise to the top. Remote volume keeps your chosen level while Spotify updates. |
-| **Queue** | Add songs to the queue, or choose **Play next** to put a song or selection first when playing on this computer. |
+| **Queue** | Drag songs between editable playlists and the queue. Drops into sorted or filtered playlists add songs at the end. With the built-in player and compatible Spotify Connect devices, reorder or move songs between **Next in queue** and **Next up** without waiting between drops. Long queues fill in song details as they arrive. Right-click an upcoming song to remove it from the play order. Choose **Play next** to put a song or selection first when using the built-in player. |
 | **Themes** | Choose light, dark, system appearance, or custom colours, with one theme for light mode and one for dark mode that switch with the system. On Omarchy, follow your desktop theme, in the panel, selection and muted shades each theme defines ([details](https://spotifast.rocks/settings-and-files/#follow-an-omarchy-theme)). |
 | **Desktop controls** | Use keyboard shortcuts and media keys. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
 | **Winamp mini player** | Use classic skins with an equalizer, playlist, and animated sound displays. |
-| **MilkDrop** | Watch music-reactive visuals in a separate window or full screen. See platform availability below. |
+| **MilkDrop** | Watch music-reactive visuals in a separate window, full screen, or behind full-screen lyrics. See platform availability below. |
 
 ## Install
 
@@ -195,6 +198,11 @@ remains the fallback.
 
 Sonos speakers use the Spotify Connect session for playback control. Enable
 local playback first, then select the speaker in the device picker.
+If Spotify cannot find an idle Sonos when you connect or use a playback
+control, Spotifast tries to wake it and finish the same request.
+If activation is refused, start the speaker in Spotify once, then select it
+again in Spotifast. A song you pick stays highlighted while Spotify still
+reports the previous song during startup.
 
 ## Acknowledgements
 

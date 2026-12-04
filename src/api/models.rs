@@ -344,6 +344,14 @@ pub struct Track {
 }
 
 impl Track {
+    /// A queue row with only the URI and an optional label from the player.
+    pub(crate) fn needs_queue_details(&self) -> bool {
+        self.id.is_none()
+            && self.duration_ms == 0
+            && self.album.is_none()
+            && (self.uri.starts_with("spotify:track:") || self.uri.starts_with("spotify:episode:"))
+    }
+
     pub fn artist_names(&self) -> String {
         join_names(self.artists.iter().map(|artist| artist.name.as_str()))
     }
@@ -352,6 +360,49 @@ impl Track {
         self.album
             .as_ref()
             .and_then(|album| pick_image(&album.images, target))
+    }
+
+    /// Narrows a metadata lookup to plausible copies. Only recording
+    /// identifiers or Spotify's track links confirm a match.
+    pub(crate) fn could_be_same_recording(&self, other: &Self) -> bool {
+        self.uri != other.uri
+            && !self.name.is_empty()
+            && self.name.eq_ignore_ascii_case(&other.name)
+            && self.duration_ms > 0
+            && other.duration_ms > 0
+            && self.duration_ms.abs_diff(other.duration_ms) <= 2_000
+            && self.artists.iter().any(|artist| {
+                other
+                    .artists
+                    .iter()
+                    .any(|other| match (&artist.id, &other.id) {
+                        (Some(left), Some(right)) => left == right,
+                        _ => {
+                            !artist.name.is_empty() && artist.name.eq_ignore_ascii_case(&other.name)
+                        }
+                    })
+            })
+    }
+
+    /// A separately released track that could be what the listener already saved.
+    pub(crate) fn similar_release(&self, other: &Self) -> bool {
+        self.uri != other.uri
+            && !self.name.is_empty()
+            && self.name.eq_ignore_ascii_case(&other.name)
+            && self.duration_ms > 0
+            && other.duration_ms > 0
+            && self.duration_ms.abs_diff(other.duration_ms) <= 2_000
+            && self
+                .primary_artist_id()
+                .is_some_and(|id| other.primary_artist_id() == Some(id))
+    }
+
+    pub(crate) fn primary_artist_id(&self) -> Option<&str> {
+        self.artists
+            .first()?
+            .id
+            .as_deref()
+            .filter(|id| !id.is_empty())
     }
 
     /// Stable identity shared by market-specific releases of one recording.
@@ -589,6 +640,60 @@ impl Playlist {
     pub fn owned_by(&self, user_id: &str) -> bool {
         self.owner.id.as_deref() == Some(user_id)
     }
+
+    /// Whether Spotify itself owns the playlist: its editorial lists and
+    /// the mixes it makes for each listener.
+    pub fn owned_by_spotify(&self) -> bool {
+        self.owner.id.as_deref() == Some("spotify")
+    }
+
+    /// Whether Spotify generates the playlist for each listener: Daily
+    /// Mix, Discover Weekly, Release Radar, On Repeat and the like. Their
+    /// ids carry Spotify's personalised prefixes (`37i9dQZF1E` for the
+    /// mixes, `37i9dQZEVX` for the weekly ones); editorial lists use
+    /// other prefixes. Spotify keeps no saves count for these.
+    pub fn made_for_listener(&self) -> bool {
+        let id = if self.id.is_empty() {
+            self.uri
+                .strip_prefix("spotify:playlist:")
+                .unwrap_or_default()
+        } else {
+            self.id.as_str()
+        };
+        self.owned_by_spotify() && (id.starts_with("37i9dQZF1E") || id.starts_with("37i9dQZEVX"))
+    }
+
+    /// The saves count Spotify itself shows: none for a mix it makes per
+    /// listener, and none where it owns the list and reports no saves.
+    pub fn shown_saves(&self) -> Option<u64> {
+        let total = self.followers.as_ref()?.total;
+        if self.made_for_listener() || (total == 0 && self.owned_by_spotify()) {
+            return None;
+        }
+        Some(total)
+    }
+}
+
+/// Tracks that warrant a duplicate warning for a playlist add.
+#[derive(Debug, Default)]
+pub struct PlaylistDuplicates {
+    pub confirmed: Vec<String>,
+    pub similar: Vec<String>,
+}
+
+impl PlaylistDuplicates {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.confirmed.is_empty() && self.similar.is_empty()
+    }
+}
+
+impl From<Vec<String>> for PlaylistDuplicates {
+    fn from(confirmed: Vec<String>) -> Self {
+        Self {
+            confirmed,
+            similar: Vec::new(),
+        }
+    }
 }
 
 /// A track or an episode, as returned wherever Spotify mixes both.
@@ -600,6 +705,28 @@ pub enum PlayableItem {
 }
 
 impl PlayableItem {
+    /// Keys that can identify the item in a playlist duplicate check.
+    pub(crate) fn recording_match_keys(&self) -> impl Iterator<Item = String> {
+        let (recording, original) = match self {
+            Self::Track(track) => (
+                track.recording_key(),
+                track
+                    .linked_from
+                    .as_ref()
+                    .filter(|link| !link.uri.is_empty())
+                    .map(|link| link.uri.clone()),
+            ),
+            Self::Episode(_) => (None, None),
+        };
+        [Some(self.uri().to_owned()), recording, original]
+            .into_iter()
+            .flatten()
+    }
+
+    pub(crate) fn needs_queue_details(&self) -> bool {
+        matches!(self, Self::Track(track) if track.needs_queue_details())
+    }
+
     pub fn uri(&self) -> &str {
         match self {
             Self::Track(track) => &track.uri,
@@ -902,6 +1029,51 @@ pub struct ApiErrorDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spotify shows no saves count for the mixes it makes for each
+    /// listener, nor for a list of its own that reports none.
+    #[test]
+    fn a_playlists_saves_show_as_spotify_shows_them() {
+        let playlist = |id: &str, owner: &str, saves: u64| Playlist {
+            id: id.into(),
+            uri: format!("spotify:playlist:{id}"),
+            owner: Owner {
+                id: Some(owner.into()),
+                ..Default::default()
+            },
+            followers: Some(Followers { total: saves }),
+            ..Default::default()
+        };
+        // A Daily Mix and Discover Weekly.
+        assert_eq!(
+            playlist("37i9dQZF1E39vTG3GurFPW", "spotify", 3).shown_saves(),
+            None
+        );
+        assert_eq!(
+            playlist("37i9dQZEVXcJZyENOWUFo7", "spotify", 0).shown_saves(),
+            None
+        );
+        // An editorial list keeps its count, unless it reports none.
+        assert_eq!(
+            playlist("37i9dQZF1DXcBWIGoYBM5M", "spotify", 35_000_000).shown_saves(),
+            Some(35_000_000)
+        );
+        assert_eq!(
+            playlist("37i9dQZF1DX0XUsuxWHRQd", "spotify", 0).shown_saves(),
+            None
+        );
+        // A listener's own playlist shows its count, none included.
+        assert_eq!(playlist("abc", "alice", 0).shown_saves(), Some(0));
+        assert_eq!(
+            playlist("37i9dQZF1E39vTG3GurFPW", "alice", 3).shown_saves(),
+            Some(3)
+        );
+        // An id the Web API left out is read from the uri.
+        let mut mix = playlist("37i9dQZF1E39vTG3GurFPW", "spotify", 3);
+        mix.id.clear();
+        assert!(mix.made_for_listener());
+        assert_eq!(mix.shown_saves(), None);
+    }
 
     #[test]
     fn an_albums_year_reads_a_date_the_way_format_date_does() {

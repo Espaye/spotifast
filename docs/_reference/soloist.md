@@ -328,8 +328,8 @@ refers to endpoint volume, which affects other apps as well. Spotifast leaves
 that system control alone.
 
 Spotify lists capabilities such as Smart Shuffle, Jam and crossfade for its
-player. Spotifast only offers controls exposed by the documented Soloist API;
-those names alone do not establish an integration.
+player. Spotifast uses the documented Soloist API and the existing Spotify Connect route.
+The listed features need support in one of those connections.
 
 ## Credentials, privacy and terms
 

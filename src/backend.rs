@@ -11169,7 +11169,16 @@ mod tests {
             &edit,
             &[],
             0,
-            || Some((if sent.get() == 0 { old.clone() } else { removed.clone() }, Instant::now())),
+            || {
+                Some((
+                    if sent.get() == 0 {
+                        old.clone()
+                    } else {
+                        removed.clone()
+                    },
+                    Instant::now(),
+                ))
+            },
             send,
         )
         .await

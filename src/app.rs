@@ -3928,7 +3928,11 @@ impl App {
         if self.selected_device.as_deref() == Some(id.as_str()) {
             self.selected_device = None;
         }
-        if self.remote_queue.as_ref().is_some_and(|view| view.device == id) {
+        if self
+            .remote_queue
+            .as_ref()
+            .is_some_and(|view| view.device == id)
+        {
             self.remote_queue = None;
         }
         if self
@@ -30327,7 +30331,10 @@ mod tests {
 
         app.local_ready = true;
         app.note_remote_queue(view("another-device", &[a, b, a]));
-        assert!(!app.can_remove_from_queue(2), "the queue belongs to another device");
+        assert!(
+            !app.can_remove_from_queue(2),
+            "the queue belongs to another device"
+        );
         app.note_remote_queue(view("own", &[a, b, a]));
         assert!(app.can_remove_from_queue(2));
         assert!(app.can_edit_play_order());
@@ -30349,11 +30356,18 @@ mod tests {
         assert_eq!(queue_uris(&app).1, [b, a, context]);
         app.handle_api(ApiResponse::QueueEdited {
             request: app.queue_edits[0].request,
-            result: Err(crate::api::ApiError::Network("The player refused the edit".into())),
+            result: Err(crate::api::ApiError::Network(
+                "The player refused the edit".into(),
+            )),
         });
         assert_eq!(queue_uris(&app).1, [a, b, context]);
 
-        app.apply(Action::PlayNext { items: vec![queued_song(b), queued_song(b)] }, &ctx);
+        app.apply(
+            Action::PlayNext {
+                items: vec![queued_song(b), queued_song(b)],
+            },
+            &ctx,
+        );
         assert_eq!(queue_uris(&app).1, [b, b, a, b, context]);
         assert!(matches!(
             &app.queue_edits[0].edit.operation,
@@ -30371,7 +30385,10 @@ mod tests {
             request: app.queue_edits[0].request,
             result: Ok(view("own", &[])),
         });
-        assert_eq!(queue_uris(&app), (Some(now.to_string()), vec![context.to_string()]));
+        assert_eq!(
+            queue_uris(&app),
+            (Some(now.to_string()), vec![context.to_string()])
+        );
         assert!(app.queue_edits.is_empty());
         app.backend.shutdown();
     }

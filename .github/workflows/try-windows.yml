@@ -1,0 +1,200 @@
+name: Round 50 playlist and queue drops (Windows x64)
+
+# Fork-only Windows test build for the owner. Never part of an upstream pull
+# request. Every round force-pushes ci/try as: upstream main, the product
+# change, then this file. A fork ruleset protects ci/try, so a successful run
+# saves its compiled target and the next run recompiles only what changed.
+on:
+  push:
+    branches: ["ci/try"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: try
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      # The owner's PC has no Rust: rustfmt's changes come back as a patch.
+      - name: Format
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          New-Item -ItemType Directory -Force fmt | Out-Null
+          git diff --output=fmt/fmt.patch
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fmt-patch
+          path: fmt/
+          if-no-files-found: ignore
+      - run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Identify the MSVC toolset for the native build cache
+        id: toolset
+        shell: pwsh
+        run: |
+          if (-not $env:VCToolsVersion) { throw "MSVC toolset version is missing" }
+          "version=$($env:VCToolsVersion.Trim())" >> $env:GITHUB_OUTPUT
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: try-fullscreen-focus-v1-msvc-${{ steps.toolset.outputs.version }}
+          save-on-protected-branch: true
+      - name: Apply the focus repaint guard to the pinned winit checkout
+        shell: pwsh
+        run: |
+          $target = 'x86_64-pc-windows-msvc'
+          cargo fetch --locked --target $target
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo fetch failed' }
+          $metadataJson = cargo metadata --format-version 1 --locked --offline --filter-platform $target
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed' }
+          $metadata = $metadataJson | ConvertFrom-Json
+          $winit = @($metadata.packages | Where-Object {
+            $_.name -eq 'winit' -and $_.source -eq 'git+https://github.com/crmne/winit?rev=e85070917e34c420b6273785820a9e29ca10dae1#e85070917e34c420b6273785820a9e29ca10dae1'
+          })
+          if ($winit.Count -ne 1) { throw 'Could not identify the Round 46 winit pin' }
+          $winitRoot = Split-Path -Parent $winit[0].manifest_path
+          $actual = git -C $winitRoot rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne 'e85070917e34c420b6273785820a9e29ca10dae1') { throw 'Wrong winit revision' }
+          $patchFile = Join-Path $env:RUNNER_TEMP 'fullscreen-focus-flash.patch'
+          $patchBody = @'
+          diff --git a/src/platform_impl/windows/event_loop.rs b/src/platform_impl/windows/event_loop.rs
+          index a44c0dcd..c6c77e8a 100644
+          --- a/src/platform_impl/windows/event_loop.rs
+          +++ b/src/platform_impl/windows/event_loop.rs
+          @@ -1022,6 +1022,11 @@ fn update_modifiers(window: HWND, userdata: &WindowData) {
+               }
+           }
+          ~
+          +fn skips_fullscreen_frame_repaint(flags: WindowFlags) -> bool {
+          +    flags.contains(WindowFlags::MARKER_BORDERLESS_FULLSCREEN)
+          +        && !flags.contains(WindowFlags::MARKER_DECORATIONS)
+          +}
+          +
+           unsafe fn gain_active_focus(window: HWND, userdata: &WindowData) {
+               use crate::event::WindowEvent::Focused;
+          ~
+          @@ -2135,7 +2140,11 @@ unsafe fn public_window_callback_inner(
+          ~
+                   WM_NCACTIVATE => {
+                       let is_active = wparam != false.into();
+          -            let active_focus_changed = userdata.window_state_lock().set_active(is_active);
+          +            let (active_focus_changed, skip_frame_repaint) = {
+          +                let mut state = userdata.window_state_lock();
+          +                let skip_frame_repaint = skips_fullscreen_frame_repaint(state.window_flags);
+          +                (state.set_active(is_active), skip_frame_repaint)
+          +            };
+                       if active_focus_changed {
+                           if is_active {
+                               unsafe { gain_active_focus(window, userdata) };
+          @@ -2143,7 +2152,12 @@ unsafe fn public_window_callback_inner(
+                               unsafe { lose_active_focus(window, userdata) };
+                           }
+                       }
+          -            result = ProcResult::DefWindowProc(wparam);
+          +            result = if skip_frame_repaint {
+          +                // -1 lets Windows handle activation without painting the native frame.
+          +                ProcResult::Value(unsafe { DefWindowProcW(window, msg, wparam, -1) })
+          +            } else {
+          +                ProcResult::DefWindowProc(wparam)
+          +            };
+                   },
+          ~
+                   WM_SETFOCUS => {
+          @@ -2660,3 +2674,19 @@ fn get_pointer_move_kind(
+                   PointerMoveKind::None
+               }
+           }
+          +
+          +#[cfg(test)]
+          +mod tests {
+          +    use super::{skips_fullscreen_frame_repaint, WindowFlags};
+          +
+          +    #[test]
+          +    fn only_undecorated_borderless_fullscreen_skips_frame_repaint() {
+          +        let borderless = WindowFlags::MARKER_BORDERLESS_FULLSCREEN;
+          +        let decorations = WindowFlags::MARKER_DECORATIONS;
+          +        assert!(skips_fullscreen_frame_repaint(borderless));
+          +        assert!(!skips_fullscreen_frame_repaint(borderless | decorations));
+          +        assert!(!skips_fullscreen_frame_repaint(WindowFlags::empty()));
+          +        assert!(!skips_fullscreen_frame_repaint(decorations));
+          +        assert!(!skips_fullscreen_frame_repaint(WindowFlags::MARKER_EXCLUSIVE_FULLSCREEN));
+          +    }
+          +}
+          '@
+          [IO.File]::WriteAllText($patchFile, ($patchBody -replace '\r?\n', "`n" -replace '(?m)^~$', ' ') + "`n", [Text.UTF8Encoding]::new($false))
+          $eventLoop = 'src/platform_impl/windows/event_loop.rs'
+          $originalBlob = 'a44c0dcddb6d4afbeaa8b8b5312d47cffc5c7dde'
+          $patchedBlob = 'c6c77e8a947caa2d9b88c8a50ef5eb8e45037484'
+          $before = git -C $winitRoot hash-object -- $eventLoop
+          if ($LASTEXITCODE -ne 0) { throw 'Could not hash the pinned winit source' }
+          if ($before -eq $originalBlob) {
+            git -C $winitRoot apply --check --whitespace=nowarn $patchFile
+            if ($LASTEXITCODE -ne 0) { throw 'winit patch did not apply to the pinned source' }
+            git -C $winitRoot apply --whitespace=nowarn $patchFile
+            if ($LASTEXITCODE -ne 0) { throw 'Applying the winit patch failed' }
+          } elseif ($before -eq $patchedBlob) {
+            Write-Host 'The build cache already contains the verified focus repaint guard.'
+          } else {
+            throw "Unexpected winit event loop source $before"
+          }
+          $after = git -C $winitRoot hash-object -- $eventLoop
+          if ($LASTEXITCODE -ne 0 -or $after -ne $patchedBlob) { throw 'Wrong winit patch result' }
+          $changed = @(git -C $winitRoot diff HEAD --name-only)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or $changed[0] -ne $eventLoop) {
+            throw 'Unexpected changes in the pinned winit checkout'
+          }
+          git -C $winitRoot diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid winit diff' }
+          git -C $winitRoot diff --stat
+      - name: Portable test build
+        run: mbx build --locked --release --features demo
+      - name: Portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/spotifast.exe, packaging/spotifast-portable.txt dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spotifast-try-windows-x64
+          path: dist/
+          if-no-files-found: error
+
+  linux-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev             libwayland-dev libgl1-mesa-dev cmake libclang-dev
+      - run: cargo fmt --all
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: try-linux-v1
+          save-on-protected-branch: true
+      - name: Queue regression tests
+        run: mbx test --locked --all-features --lib -- queue
+      - name: Playlist drop targets
+        if: ${{ !cancelled() }}
+        run: mbx test --locked --all-features --lib -- playlist_drop_targets

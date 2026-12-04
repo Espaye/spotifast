@@ -12356,8 +12356,7 @@ mod tests {
     #[test]
     fn dragging_from_a_playlist_onto_append_only_upcoming_rows_adds_to_the_manual_queue() {
         for has_manual_rows in [false, true] {
-            let (ctx, mut app) =
-                accessible_app(&format!("playlist-drag-append-{has_manual_rows}"));
+            let (ctx, mut app) = accessible_app(&format!("playlist-drag-append-{has_manual_rows}"));
             app.show_queue_panel = true;
             app.open(Page::Playlist("pl1".into()));
             let mut manual = if has_manual_rows {
@@ -12397,7 +12396,10 @@ mod tests {
                     .unwrap_or_else(|| panic!("missing row {name}"))
             };
             let source = row("Drag source", false);
-            let start = egui::pos2(source.x0 as f32 + 80.0, ((source.y0 + source.y1) / 2.0) as f32);
+            let start = egui::pos2(
+                source.x0 as f32 + 80.0,
+                ((source.y0 + source.y1) / 2.0) as f32,
+            );
             let target = row("Otomo", true);
             let end = egui::pos2(target.x0 as f32 + 100.0, target.y0 as f32 + 3.0);
             let button = |pos, pressed| egui::Event::PointerButton {

@@ -1284,7 +1284,7 @@ fn list_shortcuts(
                 .collect(),
         });
     }
-    if play_next && queueable && app.queue_locally_reorderable() {
+    if play_next && queueable && app.can_play_next() {
         app.actions.push(Action::PlayNext {
             items: picked_songs.clone(),
         });

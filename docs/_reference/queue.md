@@ -109,9 +109,9 @@ drawn again.
    at the front of **Next in queue**, before the songs already queued. It
    leaves the current song playing and keeps repeated songs as separate
    entries. Right-click a song or selection to find it beside **Add to queue**.
-   It is enabled only while this computer is the active player, including
-   when paused. Spotify does not let Spotifast insert at the front of another
-   device's queue.
+   It is enabled while this computer's built-in player is active, including
+   when paused, and on the managed Soloist with Spotify access when its
+   current Connect queue allows insertion.
 
    A local file from a playlist queues like any other song, but only while
    this computer is the active player and the local files folder holds it:
@@ -222,4 +222,5 @@ counts once, and the notification reports only the rows actually added.
     **…** menu, and choose **Remove from queue**. Only the selected occurrence
     leaves the current play order. Saved playlists and albums stay intact.
     The option is available on this computer's built-in player and on
-    compatible Connect devices that allow removal.
+    compatible Connect devices that allow removal, including the managed
+    Soloist when its separate Spotify access is connected.

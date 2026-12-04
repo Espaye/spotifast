@@ -861,15 +861,10 @@ impl QueueEdit {
                 QueueConfirmation::No
             };
         }
+        let shown = self.shown_rows(&wanted);
         if rows_match(&wanted, before, current, false, None) {
             QueueConfirmation::Exact
-        } else if rows_match(
-            &wanted,
-            before,
-            current,
-            false,
-            Some(self.shown_rows(&wanted)),
-        ) {
+        } else if shown > 0 && rows_match(&wanted, before, current, false, Some(shown)) {
             QueueConfirmation::ShownRows
         } else {
             QueueConfirmation::No
@@ -999,10 +994,10 @@ fn rows_match(
         .filter(|row| !row.uid.is_empty())
         .map(|row| row.uid.as_str())
         .collect();
-    // Manual rows past the wanted ones were queued since. One that was
-    // already queued is a row the edit should have moved or removed.
+    // A row that the edit removed must be gone even if the device
+    // republished it beyond the part of its next tracks on show.
     let kept: std::collections::HashSet<_> = wanted.iter().map(|row| row.uid.as_str()).collect();
-    if actual[manual..actual_manual].iter().any(|row| {
+    if actual.iter().any(|row| {
         !row.uid.is_empty()
             && original_uids.contains(row.uid.as_str())
             && !kept.contains(row.uid.as_str())

@@ -1043,9 +1043,11 @@ Spotifast asks for that list once a second, then every twelve seconds. Basic
 commands and state use the local API; collection starts keep their offset
 through the existing playback request.
 Library and metadata connections remain available through the existing Web
-API and librespot session. Signing out stops the child and deletes its saved
-key and pairing data. Soloist's own streaming traffic is not routed by
-Spotifast's proxy settings.
+API and librespot session. Positional queue edits use the same-account
+librespot session's Spotify Connect queue commands when the active Soloist
+device publishes a queue that accepts the edit. Signing out stops the child
+and deletes its saved key and pairing data. Soloist's own streaming traffic
+is not routed by Spotifast's proxy settings.
 
 On Linux with PipeWire as the audio server, the managed child is given a
 private input through `--pipewire-device`. A PipeWire with no sink or sound

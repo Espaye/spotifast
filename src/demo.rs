@@ -12353,6 +12353,86 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[test]
+    fn dragging_from_a_playlist_onto_append_only_upcoming_rows_adds_to_the_manual_queue() {
+        for has_manual_rows in [false, true] {
+            let (ctx, mut app) =
+                accessible_app(&format!("playlist-drag-append-{has_manual_rows}"));
+            app.show_queue_panel = true;
+            app.open(Page::Playlist("pl1".into()));
+            let mut manual = if has_manual_rows {
+                seed_queued_songs(&mut app)
+            } else {
+                Vec::new()
+            };
+            app.local_ready = false;
+            assert!(!app.can_insert_in_play_order());
+            assert!(!app.queue_locally_reorderable());
+
+            let page = app.playlist_pages.get_mut("pl1").unwrap();
+            let PlayableItem::Track(track) = page.items.items[0].item.as_mut().unwrap() else {
+                panic!("expected a playlist track");
+            };
+            track.name = "Drag source".into();
+            track.uri = "spotify:track:dragsource".into();
+            track.id = Some("dragsource".into());
+            let uri = track.uri.clone();
+            page.items.revision += 1;
+            let stored_playlist = page.items.items.clone();
+            let playing = app.current_track_uri();
+
+            accessible_frame(&ctx, &mut app, vec![]);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let row = |name: &str, in_queue| {
+                let prefix = format!("Play {name},");
+                tree.nodes
+                    .iter()
+                    .find_map(|(_, node)| {
+                        (node.role() == egui::accesskit::Role::Button
+                            && node.label().is_some_and(|text| text.starts_with(&prefix)))
+                        .then(|| node.bounds())
+                        .flatten()
+                        .filter(|bounds| (bounds.x0 >= 900.0) == in_queue)
+                    })
+                    .unwrap_or_else(|| panic!("missing row {name}"))
+            };
+            let source = row("Drag source", false);
+            let start = egui::pos2(source.x0 as f32 + 80.0, ((source.y0 + source.y1) / 2.0) as f32);
+            let target = row("Otomo", true);
+            let end = egui::pos2(target.x0 as f32 + 100.0, target.y0 as f32 + 3.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(start), button(start, true)],
+            );
+            frame_events(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(start + egui::vec2(20.0, -10.0))],
+            );
+            let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("playlist drag");
+            assert_eq!(payload.source_playlist.as_deref(), Some("pl1"));
+            assert_eq!(payload.items[0].uri(), uri);
+            frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+            frame_events(&ctx, &mut app, vec![button(end, false)]);
+
+            manual.push(uri.clone());
+            assert_eq!(app.manual_queue, manual);
+            let queue = &app.queue.get().unwrap().queue;
+            assert_eq!(queue[manual.len() - 1].uri(), uri);
+            assert_eq!(queue[manual.len()].name(), "Otomo");
+            assert_eq!(app.current_track_uri(), playing);
+            assert_eq!(app.playlist_pages["pl1"].items.items, stored_playlist);
+            app.backend.shutdown();
+        }
+    }
+
     /// Drags `name`'s row of the open queue and drops it on the top edge of
     /// `onto`'s row, or on the player bar's Queue button without one,
     /// returning the payload the drag carried.
@@ -13064,13 +13144,15 @@ mod tests {
             "readonly",
             "sorted",
             "filtered",
+            "own-sorted",
+            "own-filtered",
         ] {
             let (ctx, mut app) = accessible_app(&format!("playlist-drop-target-{mode}"));
             let mut target = track(0);
             target.name = "Drop target".into();
             target.uri = "spotify:track:destination".into();
             let rows = vec![(PlayableItem::Track(target), None, None)];
-            if mode == "sorted" {
+            if matches!(mode, "sorted" | "own-sorted") {
                 app.table_sorts.insert(
                     Page::Playlist("pl1".into()),
                     crate::model::TableSort {
@@ -13111,7 +13193,7 @@ mod tests {
                                 loading: false,
                                 error: None,
                                 can_load_more: false,
-                                filter: if mode == "filtered" {
+                                filter: if matches!(mode, "filtered" | "own-filtered") {
                                     "Drop target"
                                 } else {
                                     ""
@@ -13164,7 +13246,7 @@ mod tests {
                     queue_origin: None,
                     source_playlist: match mode {
                         "foreign" => Some("pl2".into()),
-                        "own-multiple" => Some("pl1".into()),
+                        "own-multiple" | "own-sorted" | "own-filtered" => Some("pl1".into()),
                         _ => None,
                     },
                 },
@@ -13193,9 +13275,15 @@ mod tests {
                 }],
                 mode == "empty",
             );
-            if matches!(mode, "foreign" | "empty" | "multiple") {
+            let position = match mode {
+                "foreign" | "multiple" => Some(Some(100)),
+                "empty" => Some(Some(0)),
+                "sorted" | "filtered" => Some(None),
+                _ => None,
+            };
+            if let Some(position) = position {
                 assert!(
-                    matches!(app.actions.as_slice(), [Action::InsertInPlaylist { playlist_id, position, items }] if playlist_id == "pl1" && *position == if mode == "empty" { 0 } else { 100 } && items.iter().map(PlayableItem::uri).collect::<Vec<_>>() == expected),
+                    matches!(app.actions.as_slice(), [Action::DropInPlaylist { playlist_id, position: at, items }] if playlist_id == "pl1" && *at == position && items.iter().map(PlayableItem::uri).collect::<Vec<_>>() == expected),
                     "{mode}: {:?}",
                     app.actions
                 );
@@ -13203,7 +13291,7 @@ mod tests {
                 assert!(
                     !app.actions.iter().any(|action| matches!(
                         action,
-                        Action::InsertInPlaylist { .. } | Action::MoveInPlaylist { .. }
+                        Action::DropInPlaylist { .. } | Action::MoveInPlaylist { .. }
                     )),
                     "{mode}"
                 );

@@ -459,8 +459,10 @@ missing recording details, the background check reads those details before
 deciding. Playlist rows retain their own release and artwork. Once confirmed, the new rows appear locally at once.
 Since 0.8.0,
 a drop into an open editable playlist sends its chosen insertion position
-through the same Web API grant. Duplicate checks and confirmation retain that
-position; partial loaded pages keep the correct continuation offset. A
+through the same Web API grant. Sorted or filtered playlists append instead,
+since the displayed positions do not match the stored order. Duplicate checks
+and confirmation retain the chosen position; partial loaded pages keep the
+correct continuation offset. A
 successful write advances the cached playlist to Spotify's returned snapshot
 instead of downloading the playlist again. If Spotify cannot answer the scan,
 Spotifast preserves the requested edit and lets the write report its result.

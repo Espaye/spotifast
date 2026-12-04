@@ -1379,10 +1379,10 @@ pub enum Action {
         playlist_name: String,
         items: Vec<PlayableItem>,
     },
-    /// Copy dragged songs into an open playlist at an absolute position.
-    InsertInPlaylist {
+    /// Copy dragged songs into an open playlist at a position or at the end.
+    DropInPlaylist {
         playlist_id: String,
-        position: u32,
+        position: Option<u32>,
         items: Vec<PlayableItem>,
     },
     ConfirmAddToPlaylist {

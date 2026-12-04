@@ -392,8 +392,7 @@ enum Landing {
     Refused(QueueRefusal),
 }
 
-/// How to handle a drop in the manual section. A drop in Next up always
-/// edits the playback order on the device.
+/// How the active player can handle the dragged song.
 fn landing_of(app: &App, track: &DragTrack) -> Landing {
     let insert = !matches!(
         track.from.as_ref().map(|(origin, _)| origin.as_str()),
@@ -457,9 +456,9 @@ struct QueueSlot {
 /// Dispatches only the action advertised at the pointer.
 fn drop_on_queue(app: &mut App, ui: &egui::Ui, landing: Landing, slot: Option<QueueSlot>) {
     let context = slot.is_some_and(|slot| !slot.manual);
-    let landing = if context && !matches!(landing, Landing::Edit | Landing::Refused(_)) {
+    let landing = if context && matches!(landing, Landing::Move | Landing::Insert) {
         Landing::Refused(QueueRefusal::Locked {
-            insert: matches!(landing, Landing::Insert | Landing::Append),
+            insert: matches!(landing, Landing::Insert),
         })
     } else {
         landing
@@ -675,7 +674,7 @@ fn rows(
                     (((pos.y - list_top) / (row_height + gap)).round() as usize).min(queued_len)
                 }),
             // A receiver with append-only support takes the end of the manual section.
-            Some(Landing::Append) if ui.rect_contains_pointer(section_rect) => Some(queued_len),
+            Some(Landing::Append) => Some(queued_len),
             _ => None,
         };
         warm_queue_covers(ui, app, 0, queued_len, row_height + gap, compact);
@@ -706,7 +705,8 @@ fn rows(
     // The gap above Next up accepts the first manually queued song.
     if queued_len == 0
         && landing.is_some_and(|land| !matches!(land, Landing::Refused(_)))
-        && (queue_len == 0
+        && (landing == Some(Landing::Append)
+            || queue_len == 0
             || ui
                 .ctx()
                 .pointer_latest_pos()

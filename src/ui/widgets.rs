@@ -2646,6 +2646,10 @@ fn track_row_contents(
             RowContext::Context {
                 editable_playlist: Some((id, _)),
                 ..
+            }
+            | RowContext::View {
+                editable_playlist: Some((id, _)),
+                ..
             } => Some(id.clone()),
             _ => None,
         };

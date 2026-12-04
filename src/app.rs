@@ -16488,7 +16488,7 @@ impl App {
             } => {
                 self.request_playlist_add(playlist_id, playlist_name, items, None);
             }
-            Action::InsertInPlaylist {
+            Action::DropInPlaylist {
                 playlist_id,
                 position,
                 items,
@@ -16500,7 +16500,7 @@ impl App {
                     .filter(|playlist| self.can_edit_playlist(playlist))
                     .map(|playlist| playlist.name.clone());
                 if let Some(name) = name {
-                    self.request_playlist_add(playlist_id, name, items, Some(position));
+                    self.request_playlist_add(playlist_id, name, items, position);
                 }
             }
             Action::ConfirmAddToPlaylist {

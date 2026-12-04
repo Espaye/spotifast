@@ -212,10 +212,11 @@ counts once, and the notification reports only the rows actually added.
 
     Drag from a playlist into the queue to add songs to the listening
     session. Drop a song from either queue section onto an editable
-    playlist to save it there. Changes to the play order affect the
-    listening session only. Positional drops require queue editing support
-    from the active player. On append-only devices, a playlist drag can
-    still add songs to the end of Next in queue.
+    playlist to save it there. A sorted or filtered playlist appends the
+    songs. Changes to the play order affect the listening session only.
+    Positional drops require queue editing support from the active player.
+    On append-only devices, a playlist drop anywhere in the queue adds
+    songs to the end of Next in queue.
 
 12. **Remove an upcoming song from the play order.** Right-click anywhere
     on a row under *Next in queue*, *Next from* or *Next up*, or open its

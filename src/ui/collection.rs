@@ -890,47 +890,52 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let context = view_context(&table.context, entry.view_uris.as_ref());
     let sorted = sort.is_some();
     // Positional playlist edits require the displayed rows to match server order.
-    let move_playlist = (sort.is_none() && needle.is_empty())
-        .then(|| match &table.context {
-            RowContext::Context {
-                editable_playlist: Some((id, _)),
-                ..
-            } => Some(id.clone()),
-            _ => None,
-        })
-        .flatten();
-    if move_playlist.is_some() && egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx()) {
-        widgets::scroll_during_drag(ui);
-    }
-    // Calculate the nearest drop slot from fixed row height because virtualized
-    // rows are not all available during drawing.
+    let positional = !sorted && needle.is_empty();
+    let drop_playlist = match &table.context {
+        RowContext::Context {
+            editable_playlist: Some((id, _)),
+            ..
+        } if ui.is_enabled() => Some(id),
+        _ => None,
+    };
     let list_top = ui.cursor().top();
-    let move_slot = move_playlist.as_ref().and_then(|playlist_id| {
+    let drop_rect = ui.clip_rect().intersect(egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), list_top),
+        ui.max_rect().right_bottom(),
+    ));
+    let drop_target = drop_playlist.and_then(|playlist_id| {
         let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx())?;
-        // Several rows from this playlist have no single source index to
-        // move, and inserting them would add copies, so refuse the drop.
-        if held.from.is_none() && held.source_playlist.as_ref() == Some(playlist_id) {
+        let from = held
+            .from
+            .as_ref()
+            .filter(|(origin, _)| origin == playlist_id)
+            .map(|(_, from)| *from);
+        // A selection or a sorted/filtered row cannot be moved in its own
+        // playlist, and dropping it there must not add copies.
+        if held.source_playlist.as_ref() == Some(playlist_id) && (!positional || from.is_none()) {
             return None;
         }
-        if !ui.rect_contains_pointer(ui.clip_rect()) {
+        widgets::scroll_during_drag(ui);
+        if !ui.rect_contains_pointer(drop_rect) {
             return None;
         }
-        let pos = ui
-            .ctx()
-            .pointer_latest_pos()
-            .filter(|pos| ui.clip_rect().contains(*pos))?;
-        let row = (pos.y - list_top) / row_height;
-        // The blank space after the final row accepts an append, including
-        // the empty-playlist state, where there is no existing row to hit.
-        (row >= 0.0)
-            .then(|| (row.round() as usize).min(rows))
-            .filter(|slot| {
-                finite.is_none_or(|page| {
-                    (table.row_offset as usize..=table.row_offset as usize + page.loaded_count)
-                        .contains(slot)
-                })
+        if !positional {
+            return Some((playlist_id, None));
+        }
+
+        // Calculate the nearest slot from fixed row height because virtualized
+        // rows are not all available during drawing. The blank space after
+        // the last row also accepts a drop, including in an empty playlist.
+        let pos = ui.ctx().pointer_latest_pos()?;
+        let slot = (((pos.y - list_top) / row_height).round() as usize).min(rows);
+        finite
+            .is_none_or(|page| {
+                (table.row_offset as usize..=table.row_offset as usize + page.loaded_count)
+                    .contains(&slot)
             })
+            .then_some((playlist_id, Some(slot)))
     });
+    let move_slot = drop_target.and_then(|(_, slot)| slot);
     // Selection uses display indices. Clear it when the view or items change,
     // including a refresh that replaces songs without changing the row count.
     // Arriving play counts reorder a plays sort, so they count too.
@@ -1135,35 +1140,46 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             y,
             egui::Stroke::new(2.0, palette.accent),
         );
-        if ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
-            && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
-            && let Some(playlist_id) = move_playlist
-        {
-            let to = if finite.is_some() {
+    } else if drop_target.is_some() {
+        // Sorting or filtering can hide the actual end of the playlist.
+        ui.painter().rect_stroke(
+            drop_rect.shrink(2.0),
+            4.0,
+            egui::Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if let Some((playlist_id, slot)) = drop_target
+        && ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
+        && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
+    {
+        let to = slot.map(|slot| {
+            if finite.is_some() {
                 slot as u32
             } else {
                 table.row_offset.saturating_add(slot as u32)
-            };
-            // The slot is Spotify's insert_before, exactly what the
-            // action's handler sends; a row dropped back on its own
-            // edges moves nothing.
-            if let Some((origin, from)) = &track.from
-                && *origin == playlist_id
+            }
+        });
+        if let Some((origin, from)) = &track.from
+            && origin == playlist_id
+        {
+            // A row dropped back on its own edges moves nothing.
+            if let Some(to) = to
+                && to != *from
+                && to != from.saturating_add(1)
             {
-                if to != *from && to != from.saturating_add(1) {
-                    app.actions.push(Action::MoveInPlaylist {
-                        playlist_id,
-                        from: *from,
-                        to,
-                    });
-                }
-            } else {
-                app.actions.push(Action::InsertInPlaylist {
-                    playlist_id,
-                    position: to,
-                    items: track.items.clone(),
+                app.actions.push(Action::MoveInPlaylist {
+                    playlist_id: playlist_id.clone(),
+                    from: *from,
+                    to,
                 });
             }
+        } else {
+            app.actions.push(Action::DropInPlaylist {
+                playlist_id: playlist_id.clone(),
+                position: to,
+                items: track.items.clone(),
+            });
         }
     }
     if finite.is_none() && table.loading {

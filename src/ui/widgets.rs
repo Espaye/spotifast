@@ -5938,7 +5938,7 @@ mod tests {
     #[test]
     fn missing_playlist_metadata_only_fades_unknown_catalogue_tracks() {
         let context = RowContext::View {
-            uris: Arc::from([]),
+            uris: std::sync::Arc::from([]),
             context_uri: "spotify:playlist:other".into(),
             editable_playlist: None,
         };

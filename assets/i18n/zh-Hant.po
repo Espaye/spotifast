@@ -234,6 +234,10 @@ msgstr "未在播放"
 msgid "Pick a song, album, or playlist"
 msgstr "選擇歌曲、專輯或播放清單"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "加入播放清單末尾"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "加入播放清單"

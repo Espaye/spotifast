@@ -238,6 +238,10 @@ msgstr "Nessun brano in riproduzione"
 msgid "Pick a song, album, or playlist"
 msgstr "Scegli un brano, un album o una playlist"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Aggiungi alla fine della playlist"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "Aggiungi a una playlist"

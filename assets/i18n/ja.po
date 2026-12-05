@@ -234,6 +234,10 @@ msgstr "再生していません"
 msgid "Pick a song, album, or playlist"
 msgstr "曲、アルバム、プレイリストを選んでください"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "プレイリストの末尾に追加"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "プレイリストに追加"

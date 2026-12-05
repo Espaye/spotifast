@@ -243,6 +243,10 @@ msgstr "Nic nie jest odtwarzane"
 msgid "Pick a song, album, or playlist"
 msgstr "Wybierz utwór, album lub playlistę"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Dodaj na końcu playlisty"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "Dodaj do playlisty"

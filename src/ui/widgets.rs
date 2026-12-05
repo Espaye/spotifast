@@ -3395,8 +3395,18 @@ fn drag_label(locale: Locale, track: &DragTrack) -> String {
     }
 }
 
+const PLAYLIST_APPEND_HINT: &str = "playlist-append-hint";
+
+/// Mark a valid append target for the drag preview drawn at the end of this pass.
+pub fn show_playlist_append_hint(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(PLAYLIST_APPEND_HINT), true));
+}
+
 /// The chip that rides the pointer while a song is being dragged.
 pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
+    let append = ctx
+        .data_mut(|data| data.remove_temp::<bool>(egui::Id::new(PLAYLIST_APPEND_HINT)))
+        .unwrap_or(false);
     // A song and a sidebar row ride the pointer the same way.
     let chip = egui::DragAndDrop::payload::<DragTrack>(ctx)
         .map(|track| (drag_label(locale, &track), track.image.clone()))
@@ -3432,8 +3442,8 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
                     color: palette.shadow,
                 })
                 .show(ui, |ui| {
+                    ui.set_max_width(280.0);
                     ui.horizontal(|ui| {
-                        ui.set_max_width(280.0);
                         ui.spacing_mut().item_spacing.x = 8.0;
                         cover(ui, palette, image.as_deref(), 24.0, 4.0, Icon::Music);
                         ui.add(
@@ -3446,6 +3456,17 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
                             .selectable(false),
                         );
                     });
+                    if append {
+                        ui.horizontal(|ui| {
+                            theme::icon(ui, Icon::Plus, 14.0, palette.text);
+                            theme::text(
+                                ui,
+                                gettext(locale, "Add to end of playlist"),
+                                theme::medium(12.0),
+                                palette.text,
+                            );
+                        });
+                    }
                 });
         });
 }
@@ -4366,8 +4387,8 @@ pub fn thin_slider(
             // Paint under the current fill so the two parts meet without a seam.
             let preview =
                 Rect::from_min_max(bar.min, pos2(pointer.x.min(bar.right()), bar.bottom()));
-            ui.painter()
-                .rect_filled(preview, 2.0, palette.accent.gamma_multiply(0.35));
+            let preview_color = Color32::from_gray(if palette.dark { 138 } else { 180 });
+            ui.painter().rect_filled(preview, 2.0, preview_color);
         }
         let fill = if active { palette.accent } else { palette.text };
         ui.painter().rect_filled(filled, 2.0, fill);
@@ -5489,7 +5510,7 @@ mod tests {
                     } else {
                         Palette::light()
                     };
-                    let tint = palette.accent.gamma_multiply(0.35);
+                    let tint = Color32::from_gray(if dark { 138 } else { 180 });
                     let frame = |pointer: Option<egui::Pos2>| {
                         let mut output = ctx.run_ui(
                             egui::RawInput {

@@ -238,6 +238,10 @@ msgstr "Inget spelas"
 msgid "Pick a song, album, or playlist"
 msgstr "Välj en låt, ett album eller en spellista"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Lägg till sist i spellistan"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "Lägg till i spellista"

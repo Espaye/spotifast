@@ -238,6 +238,10 @@ msgstr "Aucune lecture en cours"
 msgid "Pick a song, album, or playlist"
 msgstr "Choisissez un titre, un album ou une playlist"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Ajouter à la fin de la playlist"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "Ajouter à une playlist"

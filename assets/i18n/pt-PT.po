@@ -238,6 +238,10 @@ msgstr "Nada em reprodução"
 msgid "Pick a song, album, or playlist"
 msgstr "Escolhe uma música, um álbum ou uma playlist"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Adicionar ao fim da playlist"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "Adicionar à playlist"

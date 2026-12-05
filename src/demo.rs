@@ -13151,6 +13151,7 @@ mod tests {
             "own-filtered",
         ] {
             let (ctx, mut app) = accessible_app(&format!("playlist-drop-target-{mode}"));
+            app.locale = crate::i18n::Locale::English;
             let mut target = track(0);
             target.name = "Drop target".into();
             target.uri = "spotify:track:destination".into();
@@ -13205,13 +13206,17 @@ mod tests {
                                 plays_shown_rows: false,
                             },
                         );
+                        crate::ui::widgets::drag_ghost(&ctx, &app.palette, app.locale);
                     },
                 );
                 output.textures_delta.clear();
-                output.platform_output.accesskit_update.unwrap()
+                let has_hint = output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Add to end of playlist")
+                });
+                (output.platform_output.accesskit_update.unwrap(), has_hint)
             };
             draw(&mut app, vec![], false);
-            let tree = draw(&mut app, vec![], false);
+            let (tree, _) = draw(&mut app, vec![], false);
             let bounds = tree
                 .nodes
                 .iter()
@@ -13267,8 +13272,25 @@ mod tests {
                 ],
                 mode == "empty",
             );
+            let (_, has_hint) = draw(
+                &mut app,
+                vec![egui::Event::PointerMoved(end)],
+                mode == "empty",
+            );
+            assert_eq!(has_hint, matches!(mode, "sorted" | "filtered"), "{mode}");
+            if has_hint {
+                let (_, outside_hint) = draw(
+                    &mut app,
+                    vec![egui::Event::PointerMoved(egui::pos2(-1.0, -1.0))],
+                    false,
+                );
+                assert!(!outside_hint, "{mode}");
+                let (_, inside_hint) =
+                    draw(&mut app, vec![egui::Event::PointerMoved(end)], false);
+                assert!(inside_hint, "{mode}");
+            }
             app.actions.clear();
-            draw(
+            let (_, released_hint) = draw(
                 &mut app,
                 vec![egui::Event::PointerButton {
                     pos: end,
@@ -13278,6 +13300,7 @@ mod tests {
                 }],
                 mode == "empty",
             );
+            assert!(!released_hint, "{mode}");
             let position = match mode {
                 "foreign" | "multiple" => Some(Some(100)),
                 "empty" => Some(Some(0)),

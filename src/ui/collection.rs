@@ -1161,13 +1161,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             egui::Stroke::new(2.0, palette.accent),
         );
     } else if drop_target.is_some() {
-        // Sorting or filtering can hide the actual end of the playlist.
-        ui.painter().rect_stroke(
-            drop_rect.shrink(2.0),
-            4.0,
-            egui::Stroke::new(2.0, palette.accent),
-            egui::StrokeKind::Inside,
-        );
+        widgets::show_playlist_append_hint(ui.ctx());
     }
     if let Some((playlist_id, slot)) = drop_target
         && ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))

@@ -244,6 +244,10 @@ msgstr "Ничего не играет"
 msgid "Pick a song, album, or playlist"
 msgstr "Выбери трек, альбом или плейлист"
 
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Добавить в конец плейлиста"
+
 #: src/ui/player_bar.rs:608 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "Добавить в плейлист"

@@ -708,6 +708,7 @@ pub fn populate(app: &mut App) {
 
     // Playback: a remote speaker is playing the second playlist.
     app.queue = Loadable::Loaded(Queue {
+        manual_count: None,
         currently_playing: Some(PlayableItem::Track(tracks[0].clone())),
         queue: tracks
             .iter()

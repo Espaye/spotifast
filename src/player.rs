@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use librespot_connect::{
-    ConnectConfig, LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlayingTrack,
-    Spirc,
+    ClusterUpdateEvent, ClusterUpdateReason, ConnectConfig, LoadContextOptions, LoadRequest,
+    LoadRequestOptions, Options, PlayingTrack, Spirc,
 };
 use librespot_core::{
     FileId, SpotifyUri,
@@ -593,7 +593,12 @@ impl Carried {
         let (queued, listed): (Vec<_>, Vec<_>) = next
             .into_iter()
             .partition(|row| row.provider == QUEUE_PROVIDER);
-        let mut play = if playing.provider == CONTEXT_PROVIDER && found_anywhere(&state.context_uri)
+        let has_insertions = std::iter::once(playing)
+            .chain(&listed)
+            .any(|row| row.metadata.contains_key(INSERTED_CONTEXT_ROW));
+        let mut play = if playing.provider == CONTEXT_PROVIDER
+            && !has_insertions
+            && found_anywhere(&state.context_uri)
         {
             PlayRequest::context(&state.context_uri).starting_at_uri(&playing.uri)
         } else {
@@ -665,6 +670,7 @@ fn position_elsewhere(state: &PlayerState, now_ms: i64) -> u32 {
 }
 
 const DELIMITER: &str = "spotify:delimiter";
+const INSERTED_CONTEXT_ROW: &str = "spotifast_inserted_context_row";
 
 /// Whether any device can load `context` by its URI. A plain list, a lone
 /// song and a radio that followed something are not such collections.
@@ -732,12 +738,12 @@ pub enum QueueEditOperation {
 }
 
 impl QueueEdit {
-    pub(crate) fn command(&self, state: &PlayerState) -> Option<serde_json::Value> {
-        self.tracks(state)
+    pub(crate) fn command(&self, state: &PlayerState, built_in: bool) -> Option<serde_json::Value> {
+        self.tracks(state, built_in)
             .map(|next| queue_command(state, next.iter().map(track_json).collect()))
     }
 
-    fn tracks(&self, state: &PlayerState) -> Option<Vec<ProvidedTrack>> {
+    fn tracks(&self, state: &PlayerState, built_in: bool) -> Option<Vec<ProvidedTrack>> {
         let restrictions = &state.restrictions;
         let blocked = match &self.operation {
             QueueEditOperation::Move { .. } => {
@@ -816,6 +822,18 @@ impl QueueEdit {
                 })
                 .collect()
         };
+        // On the built-in player a song from outside the collection holds
+        // the preceding context position until a real context row plays.
+        let context_index = built_in.then(|| {
+            next[..at]
+                .iter()
+                .rev()
+                .chain(state.track.as_ref())
+                .chain(state.prev_tracks.iter().rev())
+                .filter(|row| row.provider == CONTEXT_PROVIDER)
+                .find_map(|row| row.metadata.get("context_index").cloned())
+                .unwrap_or_else(|| state.index.track.to_string())
+        });
         for row in &mut insert {
             if into_manual {
                 row.provider = QUEUE_PROVIDER.into();
@@ -823,6 +841,13 @@ impl QueueEdit {
             } else if row.provider.is_empty() || row.provider == QUEUE_PROVIDER {
                 row.provider = "context".into();
                 row.metadata.remove("is_queued");
+                if let Some(index) = &context_index
+                    && !row.metadata.contains_key("context_index")
+                {
+                    row.metadata.insert("context_index".into(), index.clone());
+                    row.metadata
+                        .insert(INSERTED_CONTEXT_ROW.into(), "true".into());
+                }
             }
         }
         next.splice(at..at, insert);
@@ -832,7 +857,7 @@ impl QueueEdit {
     /// Whether `current` confirms the rewrite of `before` at all.
     #[cfg(test)]
     pub(crate) fn confirmed_state(&self, before: &PlayerState, current: &PlayerState) -> bool {
-        self.confirmation(before, current) != QueueConfirmation::No
+        self.confirmation(before, current, false) != QueueConfirmation::No
     }
 
     /// How `current` confirms the rewrite of `before`: every row, duplicate
@@ -842,19 +867,24 @@ impl QueueEdit {
         &self,
         before: &PlayerState,
         current: &PlayerState,
+        built_in: bool,
     ) -> QueueConfirmation {
         if current.queue_revision.is_empty() {
             return QueueConfirmation::No;
         }
-        let Some(wanted) = self.tracks(before) else {
+        let Some(wanted) = self.tracks(before, built_in) else {
             return QueueConfirmation::No;
         };
         if current.queue_revision == before.queue_revision {
-            // librespot hashes the URIs alone, so a move between sections
-            // keeps its revision. Rows carrying the UIDs sent, which the
-            // old rows do not, still prove the rewrite.
-            return if !rows_match(&wanted, before, before, true, None)
-                && rows_match(&wanted, before, current, true, None)
+            // librespot hashes only URIs and assigns fresh UIDs to manual
+            // rows. The new section still has to differ from the old one.
+            let ids = if built_in {
+                QueueRowIds::LocalManualMayChange
+            } else {
+                QueueRowIds::Exact
+            };
+            return if !rows_match(&wanted, before, before, ids, None)
+                && rows_match(&wanted, before, current, ids, None)
             {
                 QueueConfirmation::Exact
             } else {
@@ -862,9 +892,17 @@ impl QueueEdit {
             };
         }
         let shown = self.shown_rows(&wanted);
-        if rows_match(&wanted, before, current, false, None) {
+        if rows_match(&wanted, before, current, QueueRowIds::MayChange, None) {
             QueueConfirmation::Exact
-        } else if shown > 0 && rows_match(&wanted, before, current, false, Some(shown)) {
+        } else if shown > 0
+            && rows_match(
+                &wanted,
+                before,
+                current,
+                QueueRowIds::MayChange,
+                Some(shown),
+            )
+        {
             QueueConfirmation::ShownRows
         } else {
             QueueConfirmation::No
@@ -891,7 +929,7 @@ impl QueueEdit {
     /// Why `current` does not confirm the rewrite of `before`, for the log:
     /// revisions and row counts, no song names.
     pub(crate) fn mismatch(&self, before: &PlayerState, current: &PlayerState) -> String {
-        let Some(wanted) = self.tracks(before) else {
+        let Some(wanted) = self.tracks(before, false) else {
             return "the edit no longer fits the queue it was made on".into();
         };
         let queued = |rows: &[ProvidedTrack]| {
@@ -958,29 +996,30 @@ pub(crate) enum QueueConfirmation {
     ShownRows,
 }
 
-/// Whether `current`'s rows are `wanted`. A row keeping one of `before`'s
-/// UIDs must keep the one sent; `exact_uids` asks that of every row. With
-/// `shown`, only that many of `wanted`'s rows must be there, and the rows
-/// after them may number more or fewer than were sent; those there still
-/// match.
+#[derive(Clone, Copy)]
+enum QueueRowIds {
+    Exact,
+    LocalManualMayChange,
+    MayChange,
+}
+
+/// Compares the affected prefix and all manual rows, allowing unrelated
+/// context changes after the prefix. A reused UID still identifies its row.
 fn rows_match(
     wanted: &[ProvidedTrack],
     before: &PlayerState,
     current: &PlayerState,
-    exact_uids: bool,
+    ids: QueueRowIds,
     shown: Option<usize>,
 ) -> bool {
-    let mut actual = current.next_tracks.clone();
-    actual.sort_by_key(|row| row.provider != QUEUE_PROVIDER);
+    let actual = &current.next_tracks;
+    let queued = actual.iter().filter(|row| row.provider == QUEUE_PROVIDER);
+    let actual_manual = queued.clone().count();
+    let tail = actual.len() - actual_manual;
     let manual = wanted
         .iter()
         .take_while(|row| row.provider == QUEUE_PROVIDER)
         .count();
-    let actual_manual = actual
-        .iter()
-        .take_while(|row| row.provider == QUEUE_PROVIDER)
-        .count();
-    let tail = actual.len() - actual_manual;
     let fits = match shown {
         None => tail == wanted.len() - manual,
         Some(shown) => tail >= shown.max(manual) - manual,
@@ -1004,15 +1043,22 @@ fn rows_match(
     }) {
         return false;
     }
+    let context = actual.iter().filter(|row| row.provider != QUEUE_PROVIDER);
     wanted
         .iter()
-        .zip(actual[..manual].iter().chain(&actual[actual_manual..]))
+        .zip(queued.take(manual).chain(context))
+        .take(shown.unwrap_or(wanted.len()).max(manual))
         .all(|(wanted, actual)| {
             wanted.uri == actual.uri
                 && wanted.provider == actual.provider
                 && wanted.metadata.get("hidden") == actual.metadata.get("hidden")
                 && (wanted.uid == actual.uid
-                    || (!exact_uids && !original_uids.contains(actual.uid.as_str())))
+                    || (!original_uids.contains(actual.uid.as_str())
+                        && match ids {
+                            QueueRowIds::Exact => false,
+                            QueueRowIds::LocalManualMayChange => wanted.provider == QUEUE_PROVIDER,
+                            QueueRowIds::MayChange => true,
+                        }))
         })
 }
 
@@ -1359,17 +1405,26 @@ fn retire_landed(target: &mut Option<SkipTarget>, playing: Option<&str>) {
     }
 }
 
+struct LocalQueueWatch {
+    device: String,
+    snapshot: Arc<Mutex<Option<QueueSnapshot>>>,
+    target: Arc<Mutex<Option<SkipTarget>>>,
+}
+
 /// Publishes local queue changes and retires a skip once its row lands.
 async fn watch_local_queue(
     mut states: tokio::sync::watch::Receiver<Option<PlayerState>>,
     mut events: tokio::sync::mpsc::UnboundedReceiver<PlayerEvent>,
-    player: Arc<Player>,
-    target: Arc<Mutex<Option<SkipTarget>>>,
-    device: String,
-    snapshot: Arc<Mutex<Option<QueueSnapshot>>>,
+    mut cluster: tokio::sync::broadcast::Receiver<ClusterUpdateEvent>,
+    republish: impl Fn(),
+    LocalQueueWatch {
+        device,
+        snapshot,
+        target,
+    }: LocalQueueWatch,
     notify: Notify,
 ) {
-    let mut shown = RemoteQueueView::default();
+    let mut shown = None;
     states.mark_changed();
     loop {
         tokio::select! {
@@ -1393,20 +1448,37 @@ async fn watch_local_queue(
                     playing.as_deref(),
                 );
                 if let Some(mut queue) = queue
-                    && queue != shown
+                    && shown.as_ref() != Some(&queue)
                 {
-                    shown = queue.clone();
+                    shown = Some(queue.clone());
                     queue.published_at = snapshot.lock().unwrap_or_else(|p| p.into_inner())
                         .as_ref().map(|(_, at)| *at);
                     notify(EngineEvent::LocalQueue(queue));
                 }
             }
+            update = cluster.recv() => {
+                match update {
+                    Ok(update) if matches!(update.reason, ClusterUpdateReason::ActiveDeviceChanged) => {
+                        // Reactivation can keep the song, rows and restrictions.
+                        shown = None;
+                        if update.device_id.as_deref() == Some(device.as_str()) {
+                            republish();
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        shown = None;
+                        republish();
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    Ok(_) => {}
+                }
+            }
             event = events.recv() => match event {
-                Some(PlayerEvent::Playing { .. }) => {
+                Some(PlayerEvent::Playing { .. } | PlayerEvent::Paused { .. }) => {
                     // Spirc can skip publishing Playing when the position agrees.
                     // SetQueue is a notification: Spirc republishes its own state
                     // and doesn't read the payload or change the queue.
-                    player.emit_set_queue_event(String::new(), None, Vec::new(), Vec::new());
+                    republish();
                 }
                 Some(_) => {}
                 None => return,
@@ -1502,13 +1574,24 @@ impl Engine {
 
         let skip_target: Arc<Mutex<Option<SkipTarget>>> = Arc::default();
         let local_queue_state = Arc::default();
+        let queue_notifications = Arc::clone(&player);
         tokio::spawn(watch_local_queue(
             spirc.watch_player_state(),
             player.get_player_event_channel(),
-            Arc::clone(&player),
-            Arc::clone(&skip_target),
-            config.device_id(),
-            Arc::clone(&local_queue_state),
+            spirc.get_cluster_update_channel(),
+            move || {
+                queue_notifications.emit_set_queue_event(
+                    String::new(),
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            },
+            LocalQueueWatch {
+                device: config.device_id(),
+                snapshot: Arc::clone(&local_queue_state),
+                target: Arc::clone(&skip_target),
+            },
             Arc::clone(&notify),
         ));
         // The back-off of this session's audio keys is a wait, not a stall.
@@ -1842,7 +1925,12 @@ impl Engine {
             .row(device, uri, occurrence)
     }
 
-    pub(crate) fn queue_state(&self, device: &str) -> Option<QueueSnapshot> {
+    pub(crate) fn queue_state(
+        &self,
+        device: &str,
+        newer_than: Option<Instant>,
+    ) -> Option<QueueSnapshot> {
+        let is_new = |at: Instant| newer_than.is_none_or(|last| at > last);
         if device == self.device_id() {
             if !self
                 .state
@@ -1856,13 +1944,16 @@ impl Engine {
                 .local_queue_state
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .clone();
+                .as_ref()
+                .filter(|(_, at)| is_new(*at))
+                .cloned();
         }
         let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
-        if queue.device != device {
+        let published_at = queue.published_at?;
+        if queue.device != device || !is_new(published_at) {
             return None;
         }
-        Some((queue.state.clone()?, queue.published_at?))
+        Some((queue.state.clone()?, published_at))
     }
 
     /// What this computer plays now, for a move of playback that names it.
@@ -1880,7 +1971,7 @@ impl Engine {
                 !matches!(state.playback, Playback::Playing | Playback::Loading),
             )
         };
-        let (published, _) = self.queue_state(self.device_id())?;
+        let (published, _) = self.queue_state(self.device_id(), None)?;
         if published.track.uri != uri {
             return None;
         }
@@ -2139,7 +2230,7 @@ impl Engine {
 
     /// What `device`, playing elsewhere, plays by its latest Connect push.
     fn carried_from(&self, device: &str) -> Option<Carried> {
-        let (state, _) = self.queue_state(device)?;
+        let (state, _) = self.queue_state(device, None)?;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as i64)
@@ -3845,7 +3936,7 @@ mod tests {
                 into_manual: true,
             },
         };
-        let body = edit.command(&state).unwrap();
+        let body = edit.command(&state, false).unwrap();
         let next = body["command"]["next_tracks"].as_array().unwrap();
         assert_eq!(
             next.iter()
@@ -3856,10 +3947,10 @@ mod tests {
         assert_eq!(next[0]["metadata"]["is_queued"], "true");
         assert_eq!(next[0]["provider"], "queue");
         edit.playing = "advanced".into();
-        assert!(edit.command(&state).is_none());
+        assert!(edit.command(&state, false).is_none());
         edit.playing = "now".into();
         edit.before[1] = "changed".into();
-        assert!(edit.command(&state).is_none());
+        assert!(edit.command(&state, false).is_none());
     }
 
     #[test]
@@ -3885,7 +3976,7 @@ mod tests {
                 into_manual: false,
             },
         };
-        let body = edit.command(&state).unwrap();
+        let body = edit.command(&state, false).unwrap();
         assert_eq!(body["command"]["queue_revision"], "revision-from-receiver");
         let rows = body["command"]["next_tracks"].as_array().unwrap();
         assert_eq!(rows[2]["uid"], "manual");
@@ -3943,10 +4034,12 @@ mod tests {
             "some receivers replace all UIDs"
         );
         confirmed.next_tracks[2].uri = "unrelated".into();
-        assert!(
-            !edit.confirmed_state(&state, &confirmed),
-            "the untouched tail still matters"
+        assert_eq!(
+            edit.confirmation(&state, &confirmed, false),
+            super::QueueConfirmation::ShownRows
         );
+        confirmed.next_tracks[0].uri = "unrelated".into();
+        assert!(!edit.confirmed_state(&state, &confirmed));
     }
 
     #[test]
@@ -3978,12 +4071,103 @@ mod tests {
         applied.next_tracks[1].provider = "queue".into();
         assert!(edit.confirmed_state(&state, &applied));
         // #when the rows lack the UIDs sent #then only a new revision can
-        for row in &mut applied.next_tracks {
-            row.uid = format!("fresh-{}", row.uid);
+        for (index, row) in applied.next_tracks[..2].iter_mut().enumerate() {
+            row.uid = format!("q{}", index + 10);
         }
         assert!(!edit.confirmed_state(&state, &applied));
+        assert_eq!(
+            edit.confirmation(&state, &applied, true),
+            super::QueueConfirmation::Exact
+        );
+        assert_eq!(
+            edit.confirmation(&state, &state, true),
+            super::QueueConfirmation::No
+        );
         applied.queue_revision = "r1".into();
         assert!(edit.confirmed_state(&state, &applied));
+    }
+
+    #[test]
+    fn built_in_context_insertion_keeps_the_preceding_position() {
+        let mut preceding = provided("preceding", "p", "context");
+        preceding
+            .metadata
+            .insert("context_index".into(), "7".into());
+        let mut following = provided("following", "f", "context");
+        following
+            .metadata
+            .insert("context_index".into(), "8".into());
+        let state = player_state(provided("now", "n", "context"), vec![preceding, following]);
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["preceding".into(), "following".into()],
+            manual: 0,
+            operation: super::QueueEditOperation::Insert {
+                to: 1,
+                into_manual: false,
+                added: vec!["outside".into()],
+            },
+        };
+        let tracks = edit.tracks(&state, true).unwrap();
+        assert_eq!(tracks[1].metadata["context_index"], "7");
+        assert_eq!(tracks[2].metadata["context_index"], "8");
+        assert!(tracks[1].metadata.contains_key(super::INSERTED_CONTEXT_ROW));
+    }
+
+    #[tokio::test]
+    async fn local_queue_is_republished_on_return_to_the_same_paused_song() {
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![provided("next", "x", "context")],
+        );
+        state.is_paused = true;
+        let (published, states) = tokio::sync::watch::channel(Some(state.clone()));
+        let (_player, events) = tokio::sync::mpsc::unbounded_channel();
+        let (activation, cluster) = tokio::sync::broadcast::channel(4);
+        let (notify, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let _task = tokio::spawn(super::watch_local_queue(
+            states,
+            events,
+            cluster,
+            move || {
+                published.send_replace(Some(state.clone()));
+            },
+            super::LocalQueueWatch {
+                device: "here".into(),
+                snapshot: Default::default(),
+                target: Default::default(),
+            },
+            std::sync::Arc::new(move |event| {
+                let _ = notify.send(event);
+            }),
+        ));
+        let first = tokio::time::timeout(std::time::Duration::from_secs(1), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        activation
+            .send(super::ClusterUpdateEvent {
+                reason: super::ClusterUpdateReason::ActiveDeviceChanged,
+                device_id: Some("away".into()),
+            })
+            .unwrap();
+        activation
+            .send(super::ClusterUpdateEvent {
+                reason: super::ClusterUpdateReason::ActiveDeviceChanged,
+                device_id: Some("here".into()),
+            })
+            .unwrap();
+        let second = tokio::time::timeout(std::time::Duration::from_secs(1), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match (first, second) {
+            (super::EngineEvent::LocalQueue(first), super::EngineEvent::LocalQueue(second)) => {
+                assert_eq!(first.rows, second.rows);
+                assert_eq!(first.track, second.track);
+            }
+            _ => panic!("expected both local queue publications"),
+        }
     }
 
     #[test]
@@ -4036,33 +4220,33 @@ mod tests {
         grown.queue_revision = "r1".into();
         grown.next_tracks.swap(0, 1);
         assert_eq!(
-            edit.confirmation(&state, &grown),
+            edit.confirmation(&state, &grown, false),
             super::QueueConfirmation::Exact
         );
         grown.next_tracks.push(provided("d", "d", "context"));
         grown.next_tracks.push(provided("e", "e", "context"));
         assert_eq!(
-            edit.confirmation(&state, &grown),
+            edit.confirmation(&state, &grown, false),
             super::QueueConfirmation::ShownRows,
             "more songs loaded after the rows on show"
         );
         let mut shrunk = grown.clone();
         shrunk.next_tracks.truncate(2);
         assert_eq!(
-            edit.confirmation(&state, &shrunk),
+            edit.confirmation(&state, &shrunk, false),
             super::QueueConfirmation::ShownRows,
             "the songs after the rows on show dropped"
         );
         grown.next_tracks.swap(0, 1);
         assert_eq!(
-            edit.confirmation(&state, &grown),
+            edit.confirmation(&state, &grown, false),
             super::QueueConfirmation::No,
             "the rows on show must hold the new order"
         );
         let mut same_revision = shrunk;
         same_revision.queue_revision = "r0".into();
         assert_eq!(
-            edit.confirmation(&state, &same_revision),
+            edit.confirmation(&state, &same_revision, false),
             super::QueueConfirmation::No,
             "an unchanged revision still needs every row"
         );
@@ -4144,7 +4328,7 @@ mod tests {
             manual: 1,
             operation: super::QueueEditOperation::Remove { indexes: vec![2] },
         };
-        let body = edit.command(&state).unwrap();
+        let body = edit.command(&state, false).unwrap();
         let next = body["command"]["next_tracks"].as_array().unwrap();
         assert_eq!(
             next.iter()
@@ -4157,7 +4341,7 @@ mod tests {
             .mut_or_insert_default()
             .disallow_removing_from_next_tracks_reasons
             .push("restricted".into());
-        assert!(edit.command(&state).is_none());
+        assert!(edit.command(&state, false).is_none());
     }
 
     #[test]

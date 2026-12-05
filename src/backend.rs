@@ -196,6 +196,7 @@ pub enum ApiRequest {
     },
     Queue {
         seq: u64,
+        transfer_device: Option<String>,
     },
     QueueDetails {
         uris: Vec<String>,
@@ -5343,6 +5344,16 @@ impl Worker {
                 ..
             } | ApiRequest::ShufflePlay { .. }
         );
+        let starts = starts
+            || matches!(
+                request,
+                ApiRequest::SkipTo { .. }
+                    | ApiRequest::EditQueue { .. }
+                    | ApiRequest::Remote {
+                        action: RemoteAction::Next | RemoteAction::Previous,
+                        ..
+                    }
+            );
         if !starts && after.is_none() {
             return (None, None);
         }
@@ -6214,10 +6225,32 @@ async fn handle(
             seq,
             result: routed!(playback_state()),
         },
-        ApiRequest::Queue { seq } => ApiResponse::Queue {
+        ApiRequest::Queue {
             seq,
-            result: routed!(queue()),
-        },
+            transfer_device,
+        } => {
+            let result = if let Some(device) = transfer_device.as_deref() {
+                match &selected {
+                    Ok(client) => {
+                        queue_after_transfer(
+                            client,
+                            engine.filter(|engine| {
+                                same_account(&engine.session().username(), api.account().as_ref())
+                            }),
+                            device,
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error.clone()),
+                }
+            } else {
+                routed!(queue())
+            };
+            if let Err(ApiError::SignInExpired { api_source }) = &result {
+                expired.set(Some(*api_source));
+            }
+            ApiResponse::Queue { seq, result }
+        }
         ApiRequest::RecentlyPlayed {
             who,
             generation,
@@ -6699,6 +6732,40 @@ async fn handle(
     (response, expired.get().into_iter().collect())
 }
 
+/// Spotify's queue endpoint reads the active device and does not identify it
+/// in the reply. During a handoff, check the device and track on both sides
+/// of the read. The Connect session can identify a restricted receiver.
+async fn queue_after_transfer(
+    client: &ApiClient,
+    engine: Option<&Engine>,
+    expected: &str,
+) -> ApiResult<Queue> {
+    let matches_device = |playback: &PlaybackState| {
+        let device = playback
+            .device
+            .as_ref()
+            .and_then(|device| device.id.as_deref());
+        device.map_or_else(
+            || engine.and_then(Engine::active_device).as_deref() == Some(expected),
+            |id| id == expected,
+        )
+    };
+    let before = client.playback_state().await?.filter(&matches_device);
+    let Some(before) = before else {
+        return Err(queue_changed());
+    };
+    let queue = client.queue().await?;
+    let after = client.playback_state().await?.filter(matches_device);
+    let playing = queue.currently_playing.as_ref().map(PlayableItem::uri);
+    if before.item.as_ref().map(PlayableItem::uri) == playing
+        && after.is_some_and(|state| state.item.as_ref().map(PlayableItem::uri) == playing)
+    {
+        Ok(queue)
+    } else {
+        Err(queue_changed())
+    }
+}
+
 /// The device a player command names, for those [`over_connect`] can send:
 /// `Some(None)` for one meant for whichever device plays.
 fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
@@ -6950,7 +7017,8 @@ async fn edit_connect_queue(
         edit,
         expected,
         manual,
-        || engine.queue_state(device),
+        device == engine.device_id(),
+        |newer_than| engine.queue_state(device, newer_than),
         |body| async move { crate::sonos::command(engine.session(), device, &body).await },
     )
     .await
@@ -6965,21 +7033,22 @@ async fn edit_published_queue<R, S, F>(
     edit: &crate::player::QueueEdit,
     expected: &[String],
     manual: usize,
+    built_in: bool,
     mut read: R,
     mut send: S,
 ) -> ApiResult<crate::player::RemoteQueueView>
 where
-    R: FnMut() -> Option<crate::player::QueueSnapshot>,
+    R: FnMut(Option<Instant>) -> Option<crate::player::QueueSnapshot>,
     S: FnMut(serde_json::Value) -> F,
     F: std::future::Future<Output = ApiResult<()>>,
 {
-    let Some((state, _)) = read() else {
+    let Some((state, published_at)) = read(None) else {
         return Err(ApiError::Status {
             status: 409,
             message: "The device's queue is unavailable".into(),
         });
     };
-    let Some(body) = edit.command(&state) else {
+    let Some(body) = edit.command(&state, built_in) else {
         return Err(ApiError::Status {
             status: 409,
             message: "The device's queue changed or does not allow this edit".into(),
@@ -6992,7 +7061,7 @@ where
     let confirm = |before: &librespot_protocol::player::PlayerState,
                    current: &librespot_protocol::player::PlayerState,
                    view: &crate::player::RemoteQueueView| {
-        let confirmation = edit.confirmation(before, current);
+        let confirmation = edit.confirmation(before, current, built_in);
         (confirmation != crate::player::QueueConfirmation::No
             && edit.confirmed(view, expected, manual))
         .then_some(confirmation)
@@ -7006,7 +7075,13 @@ where
     };
     let mut last = None;
     if let Some(result) = wait_for_queue_edit(
-        device, &state, body, &confirm, &mut read, &mut send, &mut last,
+        device,
+        (&state, published_at),
+        body,
+        &confirm,
+        &mut read,
+        &mut send,
+        &mut last,
     )
     .await
     {
@@ -7021,7 +7096,7 @@ where
     // edit while it rewrote its later rows shows it by now, and one that
     // dropped it, such as a rewrite naming a revision it had just
     // replaced, takes it once more from a fresh snapshot.
-    let Some((fresh, published_at)) = read() else {
+    let Some((fresh, published_at)) = read(None) else {
         return Err(timeout());
     };
     if fresh.track.uri != state.track.uri || fresh.track.uid != state.track.uid {
@@ -7033,7 +7108,7 @@ where
         view.published_at = Some(published_at);
         return Ok(view);
     }
-    let Some(body) = edit.command(&fresh) else {
+    let Some(body) = edit.command(&fresh, built_in) else {
         log::warn!(
             "Queue edit on {device} not sent again: its queue no longer holds the order the edit was made on"
         );
@@ -7045,7 +7120,13 @@ where
     );
     let mut last = None;
     match wait_for_queue_edit(
-        device, &fresh, body, &confirm, &mut read, &mut send, &mut last,
+        device,
+        (&fresh, published_at),
+        body,
+        &confirm,
+        &mut read,
+        &mut send,
+        &mut last,
     )
     .await
     {
@@ -7072,12 +7153,11 @@ fn queue_changed() -> ApiError {
     }
 }
 
-/// Sends a queue rewrite made on `state` and waits for the device to
-/// publish it. `None` once the wait runs out, with the last queue read in
-/// `last`.
+/// Sends a rewrite from the baseline and checks newer publications.
+/// A timeout returns `None` and leaves the last checked queue in `last`.
 async fn wait_for_queue_edit<R, S, F, C>(
     device: &str,
-    state: &librespot_protocol::player::PlayerState,
+    baseline: (&librespot_protocol::player::PlayerState, Instant),
     body: serde_json::Value,
     confirm: &C,
     read: &mut R,
@@ -7085,7 +7165,7 @@ async fn wait_for_queue_edit<R, S, F, C>(
     last: &mut Option<crate::player::QueueSnapshot>,
 ) -> Option<ApiResult<crate::player::RemoteQueueView>>
 where
-    R: FnMut() -> Option<crate::player::QueueSnapshot>,
+    R: FnMut(Option<Instant>) -> Option<crate::player::QueueSnapshot>,
     S: FnMut(serde_json::Value) -> F,
     F: std::future::Future<Output = ApiResult<()>>,
     C: Fn(
@@ -7096,10 +7176,12 @@ where
 {
     // A successful command response does not yet supply the receiver's next
     // revision. Read its published queue before sending another rewrite.
+    let (state, mut last_seen) = baseline;
     tokio::time::timeout(QUEUE_EDIT_WAIT, async {
         send(body).await?;
         loop {
-            if let Some((current, published_at)) = read() {
+            if let Some((current, published_at)) = read(Some(last_seen)) {
+                last_seen = published_at;
                 if current.track.uri != state.track.uri || current.track.uid != state.track.uid {
                     return Err(queue_changed());
                 }
@@ -11023,7 +11105,7 @@ mod tests {
         );
         let pending = RefCell::new(VecDeque::from([r0.clone(), r0, r1.clone()]));
         let bodies = RefCell::new(Vec::new());
-        let mut read = || {
+        let mut read = |_| {
             let mut pending = pending.borrow_mut();
             let state = if pending.len() > 1 {
                 pending.pop_front()
@@ -11051,6 +11133,7 @@ mod tests {
             &first,
             &["a".into(), "b".into(), "c".into()],
             2,
+            false,
             &mut read,
             &mut send,
         )
@@ -11068,6 +11151,7 @@ mod tests {
             &second,
             &["a".into(), "d".into(), "c".into()],
             2,
+            false,
             &mut read,
             &mut send,
         )
@@ -11091,6 +11175,7 @@ mod tests {
             &third,
             &["c".into(), "a".into(), "d".into()],
             3,
+            false,
             &mut read,
             &mut send,
         )
@@ -11108,7 +11193,8 @@ mod tests {
         c.provider = "queue".into();
         late.next_tracks.insert(0, c);
         *pending.borrow_mut() = VecDeque::from([late]);
-        let result = edit_published_queue("device", &third, &[], 0, &mut read, &mut send).await;
+        let result =
+            edit_published_queue("device", &third, &[], 0, false, &mut read, &mut send).await;
         assert!(matches!(result, Err(ApiError::Status { status: 409, .. })));
         assert_eq!(
             bodies.borrow().len(),
@@ -11148,17 +11234,29 @@ mod tests {
             sent.set(sent.get() + 1);
             std::future::ready(Ok(()))
         };
+        let published_at = Instant::now();
+        let polls = Cell::new(0);
         let result = edit_published_queue(
             "soloist",
             &edit,
             &[],
             0,
-            || Some((old.clone(), Instant::now())),
+            false,
+            |newer_than| {
+                if let Some(after) = newer_than {
+                    assert_eq!(after, published_at);
+                    polls.set(polls.get() + 1);
+                    None
+                } else {
+                    Some((old.clone(), published_at))
+                }
+            },
             &mut send,
         )
         .await;
         assert!(matches!(result, Err(ApiError::Status { status: 504, .. })));
         assert_eq!(sent.get(), 2);
+        assert!(polls.get() > 2);
 
         sent.set(0);
         let mut removed = old.clone();
@@ -11169,7 +11267,8 @@ mod tests {
             &edit,
             &[],
             0,
-            || {
+            false,
+            |_| {
                 Some((
                     if sent.get() == 0 {
                         old.clone()
@@ -11219,7 +11318,7 @@ mod tests {
         // and drops it; the rewrite naming r1 lands.
         let shown = RefCell::new(r0);
         let bodies = RefCell::new(Vec::new());
-        let mut read = || Some((shown.borrow().clone(), Instant::now()));
+        let mut read = |_| Some((shown.borrow().clone(), Instant::now()));
         let mut send = |body: serde_json::Value| {
             let revision = body["command"]["queue_revision"].clone();
             bodies.borrow_mut().push(body);
@@ -11245,6 +11344,7 @@ mod tests {
             &edit,
             &["b".into(), "a".into()],
             2,
+            false,
             &mut read,
             &mut send,
         )

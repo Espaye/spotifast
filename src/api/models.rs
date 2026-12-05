@@ -915,6 +915,9 @@ pub struct PlaybackState {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Queue {
+    /// Soloist marks the leading manually queued occurrences explicitly.
+    #[serde(skip)]
+    pub(crate) manual_count: Option<usize>,
     #[serde(default)]
     pub currently_playing: Option<PlayableItem>,
     #[serde(default, deserialize_with = "skip_nulls")]

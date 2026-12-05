@@ -404,12 +404,15 @@ fn landing_of(app: &App, track: &DragTrack) -> Landing {
         _ if app.queue_edit_in_flight() && !app.can_insert_in_play_order() => {
             Landing::Refused(QueueRefusal::Locked { insert })
         }
-        Some(QUEUED_ROW) if app.queue_reorderable() => Landing::Move,
+        Some(QUEUED_ROW) if app.can_use_demo_queue_fallback() && app.queue_reorderable() => {
+            Landing::Move
+        }
         Some(QUEUED_ROW) => Landing::Refused(QueueRefusal::Locked { insert }),
         Some(UPCOMING_ROW) => Landing::Refused(QueueRefusal::Locked { insert }),
         _ if app.can_insert_in_play_order() => Landing::Edit,
-        _ if app.queue_locally_reorderable() => Landing::Insert,
-        _ => Landing::Append,
+        _ if app.can_use_demo_queue_fallback() => Landing::Insert,
+        _ if app.can_append_dropped_tracks() => Landing::Append,
+        _ => Landing::Refused(QueueRefusal::Locked { insert }),
     }
 }
 

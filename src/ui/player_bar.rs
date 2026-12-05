@@ -1084,6 +1084,15 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
                 slot: app.queued_rows_len(),
                 manual: true,
             });
+        } else if track
+            .from
+            .as_ref()
+            .is_some_and(|(kind, _)| kind == crate::model::UPCOMING_ROW)
+            && !app.can_append_dropped_tracks()
+        {
+            app.actions.push(Action::RefuseQueueDrop(
+                crate::model::QueueRefusal::Locked { insert: false },
+            ));
         } else {
             app.actions.push(Action::QueueMany {
                 songs: track

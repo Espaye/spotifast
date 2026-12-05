@@ -693,16 +693,22 @@ Positional queue drags and removal of an individual upcoming song use the
 rows published by the built-in player or the active Connect device. The Web
 API supplies track details. A failed metadata refresh keeps the loaded rows;
 a matching player snapshot can also supply the list without that response.
+During a handoff, the Web API queue read is checked against the destination
+and its current track both before and after the read. The Connect session
+can identify a receiver that hides its ID from the Web API.
 If its queue response covers fewer songs than
 the player's list, Spotifast looks up the missing details in batches over
 the same-account playback session. It reuses known details, limits the
 lookup to one batch at a time, and waits before retrying a failed lookup.
 Each edit appears immediately. Spotifast sends a
 `set_queue` command and waits for the player to publish the new queue before
-sending the next edit with its revision. A new revision with the rows on show
-as sent confirms the edit, even when the device changed the later rows of its
-context meanwhile, as a Sonos does early in a listening session. Without a
-confirmation in 6 seconds, Spotifast logs what the device published instead,
+sending the next edit with its revision. A new revision with the edited
+occurrences and manual rows in place confirms the edit. The player can
+change later rows independently, as Sonos does early in a listening session.
+A built-in move that only changes which section owns a row can confirm at
+the same revision, since librespot calculates it from the upcoming URIs.
+Spotifast compares each published queue once while it waits for confirmation.
+After 6 seconds it logs what the device published instead,
 reads it again, and sends the edit once more from that fresh snapshot; only a
 second miss reports an error. Receivers that restrict these edits,
 including Soloist through its documented API, omit those controls.
@@ -1042,8 +1048,12 @@ system credential store, and starts one child with a loopback-only WebSocket.
 The device must appear in the signed-in account's Spotify device list before
 local control is enabled. For the first twenty seconds after Soloist signs in,
 Spotifast asks for that list once a second, then every twelve seconds. Basic
-commands and state use the local API; collection starts keep their offset
-through the existing playback request.
+commands and state use the local API. Queue reads check the playback state
+on either side of the queue response on one loopback connection. They
+keep Soloist's manual queue boundary and repeated context rows. A fresh
+Connect confirmation can hold the app's own edit while Soloist catches up.
+Collection starts keep their
+offset through the existing playback request.
 Library and metadata connections remain available through the existing Web
 API and librespot session. Positional queue edits use the same-account
 librespot session's Spotify Connect queue commands when the active Soloist

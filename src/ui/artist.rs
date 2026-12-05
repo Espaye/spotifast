@@ -467,7 +467,7 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
             kind: gettext(locale, "Artist"),
             title: &artist.name,
             description: None,
-            byline,
+            byline: byline.into_iter().map(Into::into).collect(),
             byline_tooltip: None,
             avatar: None,
             round: true,

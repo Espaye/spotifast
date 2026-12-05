@@ -105,7 +105,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                     kind: gettext(locale, "Profile"),
                     title: &name,
                     description: None,
-                    byline,
+                    byline: byline.into_iter().map(Into::into).collect(),
                     byline_tooltip: None,
                     avatar: None,
                     round: true,

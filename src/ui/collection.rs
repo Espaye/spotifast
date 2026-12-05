@@ -29,6 +29,17 @@ pub(super) enum Avatar {
     Url(String),
 }
 
+pub(super) enum BylineEntry {
+    Single((String, Option<Page>)),
+    Joined(Vec<(String, Option<Page>)>),
+}
+
+impl From<(String, Option<Page>)> for BylineEntry {
+    fn from(part: (String, Option<Page>)) -> Self {
+        Self::Single(part)
+    }
+}
+
 pub(super) struct Hero<'a> {
     pub images: HeroImages<'a>,
     pub liked: bool,
@@ -36,7 +47,7 @@ pub(super) struct Hero<'a> {
     pub title: &'a str,
     /// Spotify's description, HTML whose links stay clickable.
     pub description: Option<String>,
-    pub byline: Vec<(String, Option<Page>)>,
+    pub byline: Vec<BylineEntry>,
     /// A tooltip for the byline entry at an index
     pub byline_tooltip: Option<(usize, String)>,
     /// The owner's picture, drawn before the byline's first entry. A hero
@@ -206,25 +217,34 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                         Some(&art),
                     );
                 }
-                for (index, (text, page)) in hero.byline.iter().enumerate() {
+                for (index, entry) in hero.byline.iter().enumerate() {
                     if index > 0 {
                         theme::text(ui, "•", theme::regular(13.5), palette.secondary);
                     }
-                    let response = match page {
-                        Some(page) => {
-                            let response =
-                                theme::link(ui, text, theme::semibold(13.5), palette.text);
-                            if response.clicked() {
-                                app.actions.push(Action::Open(page.clone()));
-                            }
-                            response
-                        }
-                        None => theme::text(ui, text, theme::regular(13.5), palette.secondary),
+                    let parts = match entry {
+                        BylineEntry::Single(part) => std::slice::from_ref(part),
+                        BylineEntry::Joined(parts) => parts.as_slice(),
                     };
-                    if let Some((at, tooltip)) = &hero.byline_tooltip
-                        && *at == index
-                    {
-                        response.on_hover_text(tooltip);
+                    let gap = ui.spacing().item_spacing.x;
+                    for (part, (text, page)) in parts.iter().enumerate() {
+                        ui.spacing_mut().item_spacing.x =
+                            if part + 1 == parts.len() { gap } else { 0.0 };
+                        let response = match page {
+                            Some(page) => {
+                                let response =
+                                    theme::link(ui, text, theme::semibold(13.5), palette.text);
+                                if response.clicked() {
+                                    app.actions.push(Action::Open(page.clone()));
+                                }
+                                response
+                            }
+                            None => theme::text(ui, text, theme::regular(13.5), palette.secondary),
+                        };
+                        if let Some((at, tooltip)) = &hero.byline_tooltip
+                            && *at == index
+                        {
+                            response.on_hover_text(tooltip);
+                        }
                     }
                 }
             });
@@ -2021,26 +2041,25 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let owner_id = playlist.owner.id.as_deref();
             let others = other_adders(owner_id, &page.contributors, &user_id);
             let made_together = playlist.collaborative || !others.is_empty();
-            let mut byline = vec![(
-                owner_name(app, playlist).to_string(),
-                playlist.owner.id.clone().map(Page::User),
-            )];
+            let mut byline = vec![
+                (
+                    owner_name(app, playlist).to_string(),
+                    playlist.owner.id.clone().map(Page::User),
+                )
+                    .into(),
+            ];
             if let Some(saves) = playlist.shown_saves() {
-                byline.push((saves_text(app.locale, saves), None));
+                byline.push((saves_text(app.locale, saves), None).into());
             }
             if !others.is_empty() {
-                let named: Vec<String> = others
-                    .iter()
-                    .filter_map(|id| app.user_names.get(*id)?.clone())
-                    .collect();
-                byline.push((contributors_text(app.locale, &named, others.len()), None));
+                byline.push(contributor_byline(app, &others));
             }
             let count_text = if page.items.is_complete() {
                 songs_and_duration(app.locale, count, duration_ms)
             } else {
                 song_count(app.locale, count)
             };
-            byline.push((count_text, None));
+            byline.push((count_text, None).into());
             let images = hero_images(
                 &playlist.images,
                 preview
@@ -2391,13 +2410,16 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
 
 fn playlist_loading_hero(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
     let images = hero_images(&playlist.images, None, false, HeroArt::of(app));
-    let mut byline = vec![(
-        owner_name(app, playlist).to_string(),
-        playlist.owner.id.clone().map(Page::User),
-    )];
+    let mut byline = vec![
+        (
+            owner_name(app, playlist).to_string(),
+            playlist.owner.id.clone().map(Page::User),
+        )
+            .into(),
+    ];
     let count = playlist.track_total();
     if count > 0 {
-        byline.push((song_count(app.locale, count), None));
+        byline.push((song_count(app.locale, count), None).into());
     }
     playlist_hero(app, ui, playlist, images, byline, playlist.collaborative);
 }
@@ -2423,7 +2445,7 @@ fn playlist_hero<'a>(
     ui: &mut egui::Ui,
     playlist: &'a Playlist,
     images: HeroImages<'a>,
-    byline: Vec<(String, Option<Page>)>,
+    byline: Vec<BylineEntry>,
     collaborative: bool,
 ) {
     // The slot always shows: the official app draws the placeholder circle
@@ -2544,10 +2566,10 @@ fn album_hero(
     tracks: &PagedList<crate::api::models::Track>,
     preview: Option<&Album>,
 ) {
-    let mut byline: Vec<(String, Option<Page>)> = album
+    let mut byline: Vec<BylineEntry> = album
         .artists
         .iter()
-        .map(|artist| (artist.name.clone(), artist.id.clone().map(Page::Artist)))
+        .map(|artist| (artist.name.clone(), artist.id.clone().map(Page::Artist)).into())
         .collect();
     let mut byline_tooltip = None;
     if let Some(year) = album.year() {
@@ -2560,7 +2582,7 @@ fn album_hero(
             .filter(|date| date.len() >= 10)
             .unwrap_or(year);
         byline_tooltip = Some((byline.len(), util::format_date(app.locale, date)));
-        byline.push((year.to_string(), None));
+        byline.push((year.to_string(), None).into());
     }
     let count = album.total_tracks.unwrap_or(tracks.items.len() as u32);
     let duration: u64 = tracks
@@ -2573,7 +2595,7 @@ fn album_hero(
     } else {
         song_count(app.locale, count)
     };
-    byline.push((count_text, None));
+    byline.push((count_text, None).into());
     let images = hero_images(
         &album.images,
         preview.map(|album| album.images.as_slice()),
@@ -2677,7 +2699,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             kind: gettext(locale, "Playlist"),
             title: &liked_title,
             description: None,
-            byline: vec![(user, None), (count_text, None)],
+            byline: vec![(user, None).into(), (count_text, None).into()],
             byline_tooltip: None,
             avatar: None,
             round: false,
@@ -2860,27 +2882,61 @@ fn other_adders<'a>(
 
 /// Who else made a playlist together with its owner: by name when there
 /// are one or two known names, by count otherwise.
-fn contributors_text(locale: Locale, named: &[String], others: usize) -> String {
-    match named {
-        [name] if others == 1 => {
+fn contributor_byline(app: &App, ids: &[&str]) -> BylineEntry {
+    let (template, keys) = match ids.len() {
+        1 => {
             // Translators: {name} is the name of someone who added songs to the playlist.
-            gettext(locale, "with {name}").replace("{name}", name)
+            (gettext(app.locale, "with {name}"), &["{name}"][..])
         }
-        [first, second] if others == 2 => {
+        2 => {
             // Translators: {first} and {second} are names of people who added songs.
-            gettext(locale, "with {first} and {second}")
-                .replace("{first}", first)
-                .replace("{second}", second)
+            (
+                gettext(app.locale, "with {first} and {second}"),
+                &["{first}", "{second}"][..],
+            )
         }
-        _ => ngettext(
-            locale,
+        _ => (Cow::Borrowed(""), &[][..]),
+    };
+    let names = ids.iter().zip(keys).map(|(&id, &key)| {
+        let start = template.find(key)?;
+        let name = app
+            .user_names
+            .get(id)?
+            .as_deref()
+            .filter(|name| !name.is_empty())?;
+        Some((start, start + key.len(), name, id))
+    });
+    if !keys.is_empty()
+        && let Some(mut links) = names.collect::<Option<Vec<_>>>()
+    {
+        links.sort_unstable_by_key(|&(start, ..)| start);
+        let mut parts = Vec::new();
+        let mut at = 0;
+        for (start, end, name, id) in links {
+            if at < start {
+                parts.push((template[at..start].to_string(), None));
+            }
+            parts.push((name.to_string(), Some(Page::User(id.to_string()))));
+            at = end;
+        }
+        if at < template.len() {
+            parts.push((template[at..].to_string(), None));
+        }
+        return BylineEntry::Joined(parts);
+    }
+    let count = ids.len();
+    (
+        ngettext(
+            app.locale,
             // Translators: {count} is how many other people added songs to the playlist.
             "and {count} other",
             "and {count} others",
-            u32::try_from(others).unwrap_or(u32::MAX),
+            u32::try_from(count).unwrap_or(u32::MAX),
         )
-        .replace("{count}", &others.to_string()),
-    }
+        .replace("{count}", &count.to_string()),
+        None,
+    )
+        .into()
 }
 
 #[allow(dead_code)]
@@ -2979,6 +3035,30 @@ mod tests {
         assert_eq!(owner_name(&app, &playlist), "Alice");
         playlist.owner.display_name = Some("Alice Smith".into());
         assert_eq!(owner_name(&app, &playlist), "Alice Smith");
+    }
+
+    #[test]
+    fn playlist_contributor_names_link_to_their_own_profiles() {
+        let mut app = test_app();
+        app.locale = Locale::English;
+        app.set_user_name("one".into(), Some("Alex".into()));
+        app.set_user_name("two".into(), Some("Alex".into()));
+        let BylineEntry::Joined(parts) = contributor_byline(&app, &["one", "two"]) else {
+            panic!("expected two contributor links");
+        };
+        assert_eq!(
+            parts,
+            [
+                ("with ".into(), None),
+                ("Alex".into(), Some(Page::User("one".into()))),
+                (" and ".into(), None),
+                ("Alex".into(), Some(Page::User("two".into()))),
+            ]
+        );
+        assert!(matches!(
+            contributor_byline(&app, &["one", "unknown"]),
+            BylineEntry::Single((_, None))
+        ));
     }
 
     /// Hovering an album's year, shows the whole date it

@@ -189,7 +189,7 @@ fn show_hero(app: &mut App, ui: &mut egui::Ui, show: &Show, preview: Option<&Sho
             kind: gettext(locale, "Podcast"),
             title: &show.name,
             description: None,
-            byline,
+            byline: byline.into_iter().map(Into::into).collect(),
             byline_tooltip: None,
             avatar: None,
             round: false,

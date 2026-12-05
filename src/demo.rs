@@ -5491,6 +5491,7 @@ mod tests {
     #[test]
     fn fullscreen_lyrics_leave_room_for_the_scrollbar() {
         let (ctx, mut app) = accessible_app("lyrics-scrollbar-clearance");
+        app.backend.set_offline(true);
         let mut lyrics = sample_lyrics();
         for line in &mut lyrics.lines {
             line.text = "W".repeat(100);
@@ -5500,7 +5501,6 @@ mod tests {
         app.lyrics_following = false;
         app.lyrics_fullscreen = Some(false);
         app.settings.queue_width = 380.0;
-        crate::theme::apply(&ctx, &crate::theme::Palette::dark());
 
         let viewport_width = 944.0;
         for (queue, scrollbar_edge) in [
@@ -5508,16 +5508,22 @@ mod tests {
             (true, viewport_width - 48.0 - 380.0 - 64.0),
         ] {
             app.show_queue_panel = queue;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(viewport_width, 700.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| crate::ui::lyrics::fullscreen(&mut app, ui, 1.0),
-            );
+            let draw = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(viewport_width, 700.0),
+                )),
+                events: vec![egui::Event::PointerMoved(egui::pos2(
+                    scrollbar_edge - 4.0,
+                    300.0,
+                ))],
+                ..Default::default()
+            };
+            for _ in 0..12 {
+                let mut output = ctx.run_ui(draw(), |ui| app.frame_ui(ui));
+                output.textures_delta.clear();
+            }
+            let mut output = ctx.run_ui(draw(), |ui| app.frame_ui(ui));
             output.textures_delta.clear();
             let scrollbar = output
                 .shapes
@@ -5540,7 +5546,9 @@ mod tests {
                 if let egui::Shape::Text(text) = &shape.shape
                     && text.galley.job.text.starts_with("WWWW")
                 {
-                    let visible = shape.clip_rect.intersect(shape.shape.visual_bounding_rect());
+                    let visible = shape
+                        .clip_rect
+                        .intersect(shape.shape.visual_bounding_rect());
                     if visible.is_positive() {
                         assert!(visible.right() + 4.0 <= scrollbar.left(), "{visible:?}");
                         visible_lines += 1;

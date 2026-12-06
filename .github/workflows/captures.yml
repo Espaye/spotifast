@@ -11,12 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: 1349-after
-            ref: 17740823c648bae6773197875a75199ba086f699
-            live: live-1349.txt
-            toggle: true
           - name: 1338-after
-            ref: eee2c0ee55503fd5f5f1d4212e9abbb2e06a1078
+            ref: 9221dc82fb9a259c5e67d9f8e421e3801bc0a6af
             live: live-1338.txt
             toggle: false
     steps:

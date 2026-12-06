@@ -11,14 +11,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: 1349-before
-            ref: 7ed8a1654280dd791b8fa51e79d34a275cd2e348
-            live: live-1349.txt
-            toggle: true
           - name: 1349-after
-            ref: fdf43464e83bf142a5c306bf20eef330ad4e6a94
+            ref: 17740823c648bae6773197875a75199ba086f699
             live: live-1349.txt
             toggle: true
+          - name: 1338-after
+            ref: eee2c0ee55503fd5f5f1d4212e9abbb2e06a1078
+            live: live-1338.txt
+            toggle: false
     steps:
       - uses: actions/checkout@v4
         with:

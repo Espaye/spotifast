@@ -11,8 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: 1338-after
-            ref: 9221dc82fb9a259c5e67d9f8e421e3801bc0a6af
+          - name: 1338-main
+            ref: b6f90f7cfd954104543907dc672d4fe27c3f9340
             live: live-1338.txt
             toggle: false
     steps:

@@ -13348,6 +13348,22 @@ mod tests {
                 }]
                     .to_vec();
             let expected: Vec<_> = dragged.iter().map(|item| item.uri().to_string()).collect();
+            // Press in blank space so moving around the target cannot start
+            // a second drag from the playlist's own row.
+            let start = egui::pos2(745.0, 615.0);
+            draw(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(start),
+                    egui::Event::PointerButton {
+                        pos: start,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                mode == "empty",
+            );
             egui::DragAndDrop::set_payload(
                 &ctx,
                 DragTrack {
@@ -13362,19 +13378,6 @@ mod tests {
                         _ => None,
                     },
                 },
-            );
-            draw(
-                &mut app,
-                vec![
-                    egui::Event::PointerMoved(end),
-                    egui::Event::PointerButton {
-                        pos: end,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                mode == "empty",
             );
             let (_, has_hint) = draw(
                 &mut app,

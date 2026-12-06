@@ -15,16 +15,8 @@ jobs:
             ref: a0c287d455d807cefad06c4253ed7a0bace3c534
             live: live-1338.txt
           - name: 1338-after
-            ref: 712e439b54d23dc77d73847a895673b2d29e72cc
+            ref: 21b2571f66575170b13183c46cdfe5f7d8f009c3
             live: live-1338.txt
-          - name: 1349-before
-            ref: 7ed8a1654280dd791b8fa51e79d34a275cd2e348
-            live: live-1349.txt
-            toggle: true
-          - name: 1349-after
-            ref: fdf43464e83bf142a5c306bf20eef330ad4e6a94
-            live: live-1349.txt
-            toggle: true
     steps:
       - uses: actions/checkout@v4
         with:

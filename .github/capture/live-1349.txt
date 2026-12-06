@@ -1,0 +1,7 @@
+# NAME PAGE WIDTHxHEIGHT SHOW XDOTOOL_STEPS (see shoot-live.sh). Full screen
+# lyrics with the queue column opened by Q, then the pointer over the words
+# so the scroll bar shows beside them, and with the queue closed again.
+queue-open home 1280x800 lyrics-fullscreen-view mousemove 640 400 sleep 0.5 key q sleep 2 mousemove 600 420 sleep 0.3 mousemove 610 430 sleep 1
+queue-closed home 1280x800 lyrics-fullscreen-view mousemove 640 400 sleep 0.5 key q sleep 2 key q sleep 2 mousemove 600 420 sleep 0.3 mousemove 610 430 sleep 1
+queue-open home 800x600 lyrics-fullscreen-view mousemove 400 300 sleep 0.5 key q sleep 2 mousemove 300 320 sleep 0.3 mousemove 310 330 sleep 1
+queue-closed home 800x600 lyrics-fullscreen-view mousemove 400 300 sleep 0.5 key q sleep 2 key q sleep 2 mousemove 300 320 sleep 0.3 mousemove 310 330 sleep 1

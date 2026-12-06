@@ -11,10 +11,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: before
-            ref: eaaf3c6c12be1f97bc0043a3686d9b407df216f8
-          - name: after
-            ref: 8fa95f90dd0115935a0c401ca9b411bb21bd6e5e
+          - name: 1338-before
+            ref: a0c287d455d807cefad06c4253ed7a0bace3c534
+            live: live-1338.txt
+          - name: 1338-after
+            ref: 712e439b54d23dc77d73847a895673b2d29e72cc
+            live: live-1338.txt
+          - name: 1349-before
+            ref: 7ed8a1654280dd791b8fa51e79d34a275cd2e348
+            live: live-1349.txt
+            toggle: true
+          - name: 1349-after
+            ref: fdf43464e83bf142a5c306bf20eef330ad4e6a94
+            live: live-1349.txt
+            toggle: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +45,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
-          key: captures-${{ matrix.name == 'before' && 'before' || 'after' }}
+          key: captures-${{ matrix.name }}
       - name: Bright covers
         run: python3 tools/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
       - name: Build
@@ -44,13 +54,13 @@ jobs:
       - name: Shoot
         if: false
         run: bash tools/.github/capture/shoot-round30.sh "$PWD/app/target/debug/spotifast" shots
-      - name: Live clicks
-        run: bash tools/.github/capture/shoot-live.sh "$PWD/app/target/debug/spotifast" shots/clicks tools/.github/capture/live-milkdrop-clicks.txt
       - name: Live hover
-        if: always()
         env:
           DRAW_MOUSE: 0
-        run: bash tools/.github/capture/shoot-live.sh "$PWD/app/target/debug/spotifast" shots/hover tools/.github/capture/live-milkdrop-hover.txt
+        run: bash tools/.github/capture/shoot-live.sh "$PWD/app/target/debug/spotifast" shots/live tools/.github/capture/${{ matrix.live }}
+      - name: Queue toggles
+        if: always() && matrix.toggle
+        run: bash tools/.github/capture/shoot-queue-toggle.sh "$PWD/app/target/debug/spotifast" shots/toggle
       - if: always()
         uses: actions/upload-artifact@v4
         with:

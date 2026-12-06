@@ -1,0 +1,23 @@
+# NAME PAGE WIDTHxHEIGHT SHOW XDOTOOL_STEPS (see shoot-live.sh). The player
+# bar is 88 high: at 1280x800 the seek row is at y 779, up to 620 wide around
+# x 640, and the volume slider (92 wide) is on the right-hand row at y 756
+# near x 1182; at 800x600 the seek row is at y 579 around x 400 and the
+# right-hand row at y 556. The preview shows only ahead of the fill, and the
+# demo's position and volume are not known here, so each slider is hovered
+# at several points.
+idle playlist:pl0 1280x800 - mousemove 640 300 sleep 1
+seek-a playlist:pl0 1280x800 - mousemove 360 779 sleep 1
+seek-b playlist:pl0 1280x800 - mousemove 640 779 sleep 1
+seek-c playlist:pl0 1280x800 - mousemove 900 779 sleep 1
+volume-a playlist:pl0 1280x800 - mousemove 1150 756 sleep 1
+volume-b playlist:pl0 1280x800 - mousemove 1176 756 sleep 1
+volume-c playlist:pl0 1280x800 - mousemove 1200 756 sleep 1
+volume-d playlist:pl0 1280x800 - mousemove 1222 756 sleep 1
+idle playlist:pl0 800x600 - mousemove 400 200 sleep 1
+seek-a playlist:pl0 800x600 - mousemove 300 579 sleep 1
+seek-b playlist:pl0 800x600 - mousemove 420 579 sleep 1
+seek-c playlist:pl0 800x600 - mousemove 520 579 sleep 1
+volume-a playlist:pl0 800x600 - mousemove 676 556 sleep 1
+volume-b playlist:pl0 800x600 - mousemove 700 556 sleep 1
+volume-c playlist:pl0 800x600 - mousemove 724 556 sleep 1
+volume-d playlist:pl0 800x600 - mousemove 748 556 sleep 1

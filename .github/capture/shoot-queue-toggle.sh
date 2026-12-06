@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # shoot-queue-toggle.sh BINARY OUTDIR
-# Records the live demo in full screen lyrics under Xvfb :77 while Q opens
-# and closes the queue column four times, 3 s apart, per size and theme.
-# Each recording starts 1 s before the first press, so the presses fall at
-# 1, 4, 7 and 10 s. The pointer stays still in a corner, so the player bar
-# and header stay hidden.
+# Records the live demo in full screen lyrics under Xvfb :77 while the
+# player bar's queue button opens and closes the queue column four times,
+# 3 s apart, per size and theme. Keys sent by xdotool never reach the window
+# under Xvfb, so the button is clicked. Each recording starts 1 s before the
+# first click, so the clicks fall at 1, 4, 7 and 10 s. Between clicks the
+# pointer rests in a corner.
 set -u
 bin=$1 out=$2
 mkdir -p "$out"
@@ -30,10 +31,14 @@ for size in 1280x800 800x600; do
     ffmpeg -loglevel error -y -f x11grab -draw_mouse 0 -framerate 30 -video_size "$size" -i :77 \
       -t 13 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p "$out/toggle-$size-$theme.mp4" &
     rec=$!
-    sleep 1
+    # The queue button on the player bar's right-hand row.
+    if [ "$size" = 1280x800 ]; then bx=1038 by=756; else bx=559 by=556; fi
+    sleep 0.2
     for _ in 1 2 3 4; do
-      DISPLAY=:77 xdotool key q || { echo "FAILED key $size $theme"; failed=1; }
-      sleep 3
+      DISPLAY=:77 xdotool mousemove $((bx + 3)) "$by" sleep 0.4 mousemove "$bx" "$by" sleep 0.4 click 1         || { echo "FAILED click $size $theme"; failed=1; }
+      sleep 0.4
+      DISPLAY=:77 xdotool mousemove 5 5
+      sleep 1.8
     done
     wait $rec || { echo "FAILED record $size $theme"; failed=1; }
     kill $app 2>/dev/null

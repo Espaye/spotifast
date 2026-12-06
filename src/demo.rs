@@ -13379,11 +13379,14 @@ mod tests {
                     },
                 },
             );
-            let (_, has_hint) = draw(
+            // Let egui size the drag preview area before checking its paint.
+            draw(&mut app, vec![], mode == "empty");
+            draw(
                 &mut app,
                 vec![egui::Event::PointerMoved(end)],
                 mode == "empty",
             );
+            let (_, has_hint) = draw(&mut app, vec![], mode == "empty");
             assert_eq!(has_hint, matches!(mode, "sorted" | "filtered"), "{mode}");
             if has_hint {
                 let (_, outside_hint) = draw(

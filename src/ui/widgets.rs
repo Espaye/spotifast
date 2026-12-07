@@ -4108,12 +4108,8 @@ pub fn thin_slider(
     width: f32,
     kind: ThinSliderKind,
 ) -> SliderEvent {
-    let wheel_step = match kind {
-        ThinSliderKind::Seek => None,
-        ThinSliderKind::Volume => Some(0.05),
-    };
     let (_, rect) = ui.allocate_space(vec2(width, 16.0));
-    thin_slider_at(ui, palette, id, label, value, rect, wheel_step)
+    thin_slider_at(ui, palette, id, label, value, rect, kind)
 }
 
 /// A [`thin_slider`] over `rect`, without a place in `ui`'s layout.
@@ -4124,8 +4120,12 @@ pub fn thin_slider_at(
     label: &str,
     value: f32,
     rect: Rect,
-    wheel_step: Option<f32>,
+    kind: ThinSliderKind,
 ) -> SliderEvent {
+    let wheel_step = match kind {
+        ThinSliderKind::Seek => None,
+        ThinSliderKind::Volume => Some(0.05),
+    };
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let dragging_value = ui.data(|data| data.get_temp::<f32>(id));
     let pointer_value = response
@@ -4244,7 +4244,7 @@ pub fn thin_slider_at(
         ui.painter().rect_filled(filled, 2.0, fill);
         if active {
             let (radius, color) = match kind {
-                ThinSliderKind::Seek => ((width / 24.0).clamp(3.5, 6.0), palette.text),
+                ThinSliderKind::Seek => ((rect.width() / 24.0).clamp(3.5, 6.0), palette.text),
                 ThinSliderKind::Volume => (6.0, Color32::WHITE),
             };
             ui.painter()

@@ -5,12 +5,12 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, Vec2, 
 
 use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
-use crate::model::{Action, DragTrack, Page};
+use crate::model::{Action, DragTrack, Page, RowContext};
 use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::widgets::{PlaylistChecks, SliderEvent, thin_slider, thin_slider_at};
+use super::widgets::{SliderEvent, ThinSliderKind, thin_slider, thin_slider_at};
 
 /// How much of the playing art's tint the bar's fill carries.
 const TINT_STRENGTH: f32 = 0.12;
@@ -106,9 +106,22 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         );
         // An open tooltip stays while the pointer is inside its widget's
         // rect, and this one spans the bar: offer it only while the empty
-        // space itself is hovered, not the controls over it.
-        let empty = if empty.hovered() {
-            empty.on_hover_text_at_pointer(gettext(app.locale, "Click to change the visualizer"))
+        // space itself is hovered, not the controls over it, and only
+        // while a visualiser is showing. A click still turns it on.
+        // Music on a speaker or another device never reaches it, so it
+        // says so rather than offering a change that shows nothing.
+        let showing = app.settings.player_bar_vis != crate::settings::PlayerBarVis::Off;
+        let elsewhere = now.as_ref().is_some_and(|now| !now.local)
+            && !(app.soloist_audio && app.targets_own_soloist());
+        let empty = if showing && empty.hovered() {
+            empty.on_hover_text_at_pointer(if elsewhere {
+                gettext(
+                    app.locale,
+                    "The visualiser shows only music playing on this computer",
+                )
+            } else {
+                gettext(app.locale, "Click to change the visualiser")
+            })
         } else {
             empty
         };
@@ -612,6 +625,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 image: app.item_image(item, 64),
                 items: vec![item.clone()],
                 from: None,
+                queue_origin: None,
                 source_playlist: None,
             },
         );
@@ -629,22 +643,17 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
 
     if !now.is_episode {
-        let saved = app.is_saved(&now.uri).unwrap_or(false);
-        // A liked heart stays green under the pointer, like shuffle.
-        let (icon, color, hover, tooltip) = if saved {
-            (
-                Icon::HeartFilled,
-                palette.accent,
-                palette.accent_hover,
-                gettext(app.locale, "Add to playlist"),
-            )
+        // Green when the song is in Liked Songs or any of the account's
+        // playlists; a click opens the checklist of them, never likes the
+        // song at once.
+        let saved = song.as_ref().map_or_else(
+            || app.saved_anywhere(&now.uri),
+            |item| app.saved_playlist_item(item),
+        );
+        let (icon, color) = if saved {
+            (Icon::HeartFilled, palette.accent)
         } else {
-            (
-                Icon::Heart,
-                palette.secondary,
-                palette.text,
-                gettext(app.locale, "Save to Liked Songs"),
-            )
+            (Icon::Heart, palette.secondary)
         };
         // Sit the heart just past the actual text, not at the region's far
         // edge, so it stays visually attached to the title.
@@ -655,79 +664,37 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 .max_rect(heart_rect)
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
-        let response = theme::icon_button(&mut heart_ui, icon, 17.0, color, hover, &tooltip);
+        let response = theme::toggle_icon_button(
+            &mut heart_ui,
+            icon,
+            17.0,
+            color,
+            &gettext(app.locale, "Add to playlist"),
+        );
         let popup_id = egui::Id::unique(LIKED_POPUP_ID);
-        let query_id = popup_id.with("query");
-        let checks_id = popup_id.with("checks");
-        // What the menu holds while open, dropped once it closes.
-        let forget = |ui: &mut egui::Ui| {
-            ui.data_mut(|data| {
-                data.remove::<String>(query_id);
-                data.remove::<PlaylistChecks>(checks_id);
-            });
-        };
-        // A liked song's heart opens a checklist of Liked Songs and the
-        // playlists, as Spotify's phone app does: checks change nothing
-        // until Done, and a click outside drops them. The first click on a
-        // song not yet liked still likes it at once (#792).
-        match song.as_ref().filter(|_| saved) {
+        match song.as_ref() {
+            Some(item) => {
+                // A song played from one of the account's playlists is in
+                // it, unless the index knows better: a song queued by hand
+                // plays inside the playlist's context too.
+                let containing = match app.editable_context_playlist() {
+                    Some(RowContext::Context {
+                        editable_playlist: Some((id, _)),
+                        ..
+                    }) if app.playlist_holds(&id, item.uri()) != Some(false) => Some(id),
+                    _ => None,
+                };
+                super::widgets::heart_menu(
+                    ui,
+                    app,
+                    &response,
+                    popup_id,
+                    item,
+                    containing.as_deref(),
+                );
+            }
             None => {
                 egui::Popup::close_id(ui.ctx(), popup_id);
-                forget(ui);
-                if response.clicked() {
-                    app.actions.push(Action::ToggleSaved(now.uri.clone()));
-                }
-            }
-            Some(item) => {
-                let shown = fastframe_ui::Menu::new()
-                    .id(popup_id)
-                    .close_on_click_outside(true)
-                    .show(&response, |menu| {
-                        let ui = menu.ui();
-                        let stored = ui.data(|data| data.get_temp::<String>(query_id));
-                        let fresh = stored.is_none();
-                        let mut query = stored.unwrap_or_default();
-                        let mut checks = ui
-                            .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
-                            .filter(|checks| checks.uri == item.uri())
-                            .unwrap_or_else(|| PlaylistChecks::new(app, item));
-                        let before = app.actions.len();
-                        let field = super::widgets::playlist_picker(
-                            ui,
-                            app,
-                            std::slice::from_ref(item),
-                            &mut query,
-                            Some(&mut checks),
-                        );
-                        if fresh {
-                            field.request_focus();
-                        }
-                        super::widgets::picker_separator(ui, &palette);
-                        let done = ui
-                            .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                theme::pill_button(ui, &palette, &gettext(app.locale, "Done"), true)
-                            })
-                            .inner
-                            .clicked();
-                        if done {
-                            if !checks.liked {
-                                app.actions.push(Action::ToggleSaved(now.uri.clone()));
-                            }
-                            let changes = checks.changes(app, item);
-                            app.actions.extend(changes);
-                        }
-                        ui.data_mut(|data| {
-                            data.insert_temp(query_id, query);
-                            data.insert_temp(checks_id, checks);
-                        });
-                        // Done or New playlist closes it.
-                        if done || app.actions.len() > before {
-                            menu.close();
-                        }
-                    });
-                if shown.is_none() {
-                    forget(ui);
-                }
             }
         }
     }
@@ -767,7 +734,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     let playing = now.is_some_and(|now| now.playing);
     let loading = now.is_some_and(|now| now.loading);
     let shuffle = now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
-    let repeat = now.map(|now| now.repeat).unwrap_or_default();
+    let repeat = app.playback_repeat(now);
     let dim = if enabled {
         palette.secondary
     } else {
@@ -799,11 +766,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         Icon::Shuffle,
         17.0,
         shuffle_color,
-        if shuffle {
-            palette.accent_hover
-        } else {
-            palette.text
-        },
+        shuffle_color,
         hidden,
         &gettext(app.locale, "Shuffle"),
     );
@@ -892,37 +855,43 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         app.actions.push(Action::Next);
     }
 
-    let (repeat_icon, repeat_color, tooltip) = match repeat {
-        RepeatMode::Off => (Icon::Repeat, dim, gettext(app.locale, "Repeat")),
+    let (repeat_icon, repeat_color, name, tooltip) = match repeat {
+        RepeatMode::Off => (
+            Icon::Repeat,
+            dim,
+            gettext(app.locale, "Repeat"),
+            gettext(app.locale, "Repeat is off. Click to repeat all."),
+        ),
         RepeatMode::Context => (
             Icon::Repeat,
             palette.accent,
             gettext(app.locale, "Repeat one"),
+            gettext(app.locale, "Repeating all. Click to repeat this song."),
         ),
         RepeatMode::Track => (
             Icon::Repeat1,
             palette.accent,
             gettext(app.locale, "Repeat off"),
+            gettext(app.locale, "Repeating this song. Click to turn repeat off."),
         ),
     };
     let id = transport_id(ui, "repeat");
-    if theme::icon_button_in_cell(
+    let repeat_button = theme::icon_button_in_cell(
         ui,
         id,
         slot(widths[4]),
         repeat_icon,
         17.0,
         repeat_color,
-        if repeat == RepeatMode::Off {
-            palette.text
-        } else {
-            palette.accent_hover
-        },
+        repeat_color,
         hidden,
         &tooltip,
-    )
-    .clicked()
-    {
+    );
+    // A screen reader names the button by what a click does; the tooltip
+    // also says what repeats now.
+    repeat_button
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &*name));
+    if repeat_button.clicked() {
         app.actions.push(Action::CycleRepeat);
     }
 
@@ -967,7 +936,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         &gettext(app.locale, "Playback position (%)"),
         fraction,
         slider_rect.round_ui(),
-        None,
+        ThinSliderKind::Seek,
     ) {
         SliderEvent::Dragging(value) => app.seek_preview = Some(value),
         SliderEvent::Committed(value) => {
@@ -1034,7 +1003,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             &gettext(app.locale, "Volume (%)"),
             shown as f32 / 100.0,
             92.0,
-            Some(0.05),
+            ThinSliderKind::Volume,
         ) {
             SliderEvent::Dragging(value) => {
                 app.volume_preview = Some(value);
@@ -1089,7 +1058,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         .filter(|_| remote)
         .and_then(|now| now.device_kind.as_deref())
         .map_or(Icon::Speaker, super::devices::device_icon);
-    let devices = theme::icon_button(
+    let devices = theme::toggle_icon_button(
         ui,
         icon,
         18.0,
@@ -1098,7 +1067,6 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         } else {
             palette.secondary
         },
-        palette.text,
         &gettext(app.locale, "Connect to a device"),
     );
     ui.ctx().data_mut(|data| {
@@ -1109,9 +1077,11 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     });
     if devices.clicked() {
         app.actions.push(Action::ToggleDevicesPopup);
+    } else if super::widgets::rested_on(ui, &devices) {
+        app.actions.push(Action::WarmDevices);
     }
     let queue_open = app.show_queue_panel || matches!(app.page(), Page::Queue);
-    let queue_button = theme::icon_button(
+    let queue_button = theme::toggle_icon_button(
         ui,
         Icon::ListVideo,
         18.0,
@@ -1120,33 +1090,59 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         } else {
             palette.secondary
         },
-        palette.text,
         &gettext(app.locale, "Queue"),
     );
     if queue_button.clicked() {
         app.actions.push(Action::ToggleQueuePanel);
     }
     // A dragged song dropped on the queue button queues it, same as the
-    // "Add to queue" menu item.
-    if let Some(track) = queue_button.dnd_release_payload::<DragTrack>() {
-        app.actions.push(Action::QueueMany {
-            songs: track
-                .items
-                .iter()
-                .map(|item| (item.uri().to_string(), item.name().to_string()))
-                .collect(),
-        });
+    // "Add to queue" menu item. A row of Next in queue or Now playing is not
+    // queued again.
+    if let Some(track) = queue_button.dnd_release_payload::<DragTrack>()
+        && !track.is_queued_or_playing()
+    {
+        // A device that cannot move rows still adds the song, as before
+        // Next up rows could move. One busy with another edit refuses the
+        // move until it lands.
+        if app.queue_moves_rows()
+            && track
+                .from
+                .as_ref()
+                .is_some_and(|(kind, _)| kind == crate::model::UPCOMING_ROW)
+        {
+            app.actions.push(Action::DropInPlaybackQueue {
+                track: Box::new((*track).clone()),
+                slot: app.queued_rows_len(),
+                manual: true,
+            });
+        } else if track
+            .from
+            .as_ref()
+            .is_some_and(|(kind, _)| kind == crate::model::UPCOMING_ROW)
+            && !app.can_append_dropped_tracks()
+        {
+            app.actions.push(Action::RefuseQueueDrop(
+                crate::model::QueueRefusal::Locked { insert: false },
+            ));
+        } else {
+            app.actions.push(Action::QueueMany {
+                songs: track
+                    .items
+                    .iter()
+                    .map(|item| (item.uri().to_string(), item.name().to_string()))
+                    .collect(),
+            });
+        }
     }
-    if theme::icon_button(
+    if theme::toggle_icon_button(
         ui,
-        Icon::Mic,
+        Icon::MicVocal,
         18.0,
         if lyrics_lit(app) {
             palette.accent
         } else {
             palette.secondary
         },
-        palette.text,
         &gettext(app.locale, "Lyrics"),
     )
     .clicked()

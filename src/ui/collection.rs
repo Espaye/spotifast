@@ -1641,6 +1641,11 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         .translate(vec2(0.0, drawn.shift));
         let trimmed = full.with_max_x((full.right() - 12.0).max(full.left()));
         let app = &mut *self.app;
+        // A song that cannot play fades in every cell, as in the song lists.
+        let opacity = ui.opacity();
+        if widgets::row_faded(&track_row, &look) {
+            ui.multiply_opacity(widgets::UNAVAILABLE_ROW_OPACITY);
+        }
         match cell.key {
             column::NUMBER => {
                 let control = full.with_min_x(full.left() + 8.0);
@@ -1676,6 +1681,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             }
             _ => {}
         }
+        ui.set_opacity(opacity);
     }
 }
 

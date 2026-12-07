@@ -640,9 +640,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app.actions.push(Action::ToggleWinampMilkdrop);
                     }
                     #[cfg(feature = "milkdrop")]
-                    egui::Popup::context_menu(&milkdrop)
-                        .frame(super::widgets::menu_frame(&palette))
-                        .show(|ui| {
+                    fastframe_ui::Menu::new().show_context(&milkdrop, |ui| {
                             if super::widgets::menu_item(
                                 ui,
                                 &palette,

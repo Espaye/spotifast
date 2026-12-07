@@ -122,9 +122,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                         palette.text,
                         &gettext(locale, "More"),
                     );
-                    egui::Popup::menu(&more)
-                        .frame(widgets::menu_frame(&palette))
-                        .show(|ui| {
+                    fastframe_ui::Menu::new().show(&more, |ui| {
                             if widgets::menu_item(
                                 ui,
                                 &palette,
@@ -181,9 +179,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                         palette.text,
                         &gettext(locale, "More"),
                     );
-                    egui::Popup::menu(&more)
-                        .frame(widgets::menu_frame(&palette))
-                        .show(|ui| {
+                    fastframe_ui::Menu::new().show(&more, |ui| {
                             if widgets::menu_item(
                                 ui,
                                 &palette,

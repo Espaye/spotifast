@@ -1214,7 +1214,7 @@ pub(crate) fn heart_menu(
             if fresh {
                 field.request_focus();
             }
-            menu_separator(ui, &palette);
+            picker_separator(ui, &palette);
             let changed = checks.changed();
             let label = if changed {
                 gettext(app.locale, "Done")
@@ -1581,7 +1581,7 @@ pub(crate) fn menu_check_item(ui: &mut Ui, palette: &Palette, label: &str, check
         );
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), checked, label)
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), checked, label)
     });
     theme::focus_ring(ui, &response);
     response.clicked()
@@ -2024,7 +2024,7 @@ pub fn context_menu_items(
 /// [`context_menu_items`] with a submenu choosing the song list's
 /// `columns`, for the More menu on a playlist's own page.
 pub fn context_menu_items_with_columns(
-    ui: &mut Ui,
+    ui: &mut MenuUi<'_>,
     app: &mut App,
     uri: &str,
     name: &str,
@@ -2097,12 +2097,13 @@ pub fn context_menu_items_with_columns(
         }));
     }
     if let Some(columns) = columns {
-        submenu(
+        // The checks sit in the submenu's own Ui, so a click turns one on or
+        // off and leaves the menu open for the next.
+        menu_submenu_with_field(
             ui,
             &palette,
             Some(Icon::LayoutList),
             &gettext(locale, "Columns"),
-            Some(egui::PopupCloseBehavior::CloseOnClickOutside),
             |ui| track_column_checks(ui, app, columns),
         );
     }

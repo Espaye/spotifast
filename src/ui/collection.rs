@@ -1662,9 +1662,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 widgets::title_cell(ui, cell.id, app, &track_row, &look, trimmed, !added_shown);
             }
             column::ALBUM => widgets::album_cell(ui, cell.id, app, &track_row, &look, trimmed),
-            column::ADDED_BY => {
-                widgets::added_by_link_cell(ui, cell.id, app, &track_row, trimmed)
-            }
+            column::ADDED_BY => widgets::added_by_link_cell(ui, cell.id, app, &track_row, trimmed),
             column::ADDED => widgets::added_cell(ui, app, &track_row, full),
             column::RELEASED => widgets::released_cell(ui, app, &track_row, full),
             column::PLAYS => widgets::plays_cell(ui, app, &track_row, full),
@@ -2725,13 +2723,7 @@ fn view_indices(
 /// The menu a secondary click on a playlist's headings opens (`id`, opened
 /// with `Menu::open_at`): a checklist of the columns its song list can
 /// show. It stays open for more changes until a click outside it.
-fn column_menu(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    id: egui::Id,
-    table: Rect,
-    columns: TrackColumns,
-) {
+fn column_menu(app: &mut App, ui: &mut egui::Ui, id: egui::Id, table: Rect, columns: TrackColumns) {
     // Only `Menu::open_at` opens it: its trigger, a point at the table's
     // corner, takes no clicks of its own.
     let trigger = ui.interact(

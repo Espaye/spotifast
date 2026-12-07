@@ -1444,46 +1444,54 @@ pub(crate) fn playlist_picker(
     if opened {
         list = list.vertical_scroll_offset(0.0);
     }
-    crate::autoscroll::show(ui, "filtered-playlists", list, egui::Vec2b::new(false, true), |ui| {
-        for (index, row) in rows.into_iter().enumerate() {
-            let chosen = highlighted == Some(index);
-            let Some((id, name)) = row else {
-                if let Some(checks) = checks.as_deref_mut() {
-                    let row = liked_picker_row(ui, &palette, &liked_name, chosen, checks);
+    crate::autoscroll::show(
+        ui,
+        "filtered-playlists",
+        list,
+        egui::Vec2b::new(false, true),
+        |ui| {
+            for (index, row) in rows.into_iter().enumerate() {
+                let chosen = highlighted == Some(index);
+                let Some((id, name)) = row else {
+                    if let Some(checks) = checks.as_deref_mut() {
+                        let row = liked_picker_row(ui, &palette, &liked_name, chosen, checks);
+                        if chosen && moved {
+                            row.scroll_to_me(None);
+                        }
+                    }
+                    continue;
+                };
+                ui.push_id(id, |ui| {
+                    let image = covers.get(id).map(String::as_str);
+                    let (row, clicked) = picker_row(
+                        ui,
+                        &palette,
+                        |ui, rect| {
+                            paint_cover(ui, &palette, image, rect, 4.0, Icon::Music, Some(&art))
+                        },
+                        name,
+                        false,
+                        chosen,
+                        checks.as_deref().map(|checks| checks.mark(id)),
+                    );
                     if chosen && moved {
                         row.scroll_to_me(None);
                     }
-                }
-                continue;
-            };
-            ui.push_id(id, |ui| {
-                let image = covers.get(id).map(String::as_str);
-                let (row, clicked) = picker_row(
-                    ui,
-                    &palette,
-                    |ui, rect| paint_cover(ui, &palette, image, rect, 4.0, Icon::Music, Some(&art)),
-                    name,
-                    false,
-                    chosen,
-                    checks.as_deref().map(|checks| checks.mark(id)),
-                );
-                if chosen && moved {
-                    row.scroll_to_me(None);
-                }
-                if clicked {
-                    if let Some(checks) = checks.as_deref_mut() {
-                        checks.toggle(id);
-                    } else {
-                        app.actions.push(Action::AddToPlaylist {
-                            playlist_id: id.clone(),
-                            playlist_name: name.clone(),
-                            items: items.to_vec(),
-                        });
+                    if clicked {
+                        if let Some(checks) = checks.as_deref_mut() {
+                            checks.toggle(id);
+                        } else {
+                            app.actions.push(Action::AddToPlaylist {
+                                playlist_id: id.clone(),
+                                playlist_name: name.clone(),
+                                items: items.to_vec(),
+                            });
+                        }
                     }
-                }
-            });
-        }
-    });
+                });
+            }
+        },
+    );
     field
 }
 
@@ -3419,7 +3427,12 @@ fn heart_look(app: &App, saved: bool) -> (Icon, Color32, Color32, std::rc::Rc<st
     let name = row_button_name(app.locale, "Add to playlist");
     // A green heart stays green under the pointer.
     if saved {
-        (Icon::HeartFilled, palette.accent, palette.accent_hover, name)
+        (
+            Icon::HeartFilled,
+            palette.accent,
+            palette.accent_hover,
+            name,
+        )
     } else {
         (Icon::Heart, palette.secondary, palette.text, name)
     }
@@ -3615,37 +3628,39 @@ fn row_clicks_in(
             fastframe_ui::Menu::open_at(ui.ctx(), menu, at);
         }
     }
-    fastframe_ui::Menu::new().id(menu).show_context(response, |ui| {
-        // Right-clicking one of several picked rows acts on all of
-        // them; on anything else it is the ordinary single-song menu,
-        // including a picked row that is the only one picked.
-        if row.picked && row.picked_songs.len() > 1 {
-            // Every picked row shares this table's context, so one
-            // editable playlist covers the whole selection, including
-            // a sorted or filtered view where removal stays URI-based.
-            let editable = match row.context {
-                RowContext::Context {
-                    editable_playlist: Some(playlist),
-                    ..
-                }
-                | RowContext::View {
-                    editable_playlist: Some(playlist),
-                    ..
-                } => Some(playlist),
-                _ => None,
-            };
-            picked_menu(ui, app, row.picked_songs, row.picked_positions, editable);
-        } else {
-            item_menu_at(
-                ui,
-                app,
-                row.item,
-                Some(row.context),
-                Some(row.index),
-                row.position,
-            );
-        }
-    });
+    fastframe_ui::Menu::new()
+        .id(menu)
+        .show_context(response, |ui| {
+            // Right-clicking one of several picked rows acts on all of
+            // them; on anything else it is the ordinary single-song menu,
+            // including a picked row that is the only one picked.
+            if row.picked && row.picked_songs.len() > 1 {
+                // Every picked row shares this table's context, so one
+                // editable playlist covers the whole selection, including
+                // a sorted or filtered view where removal stays URI-based.
+                let editable = match row.context {
+                    RowContext::Context {
+                        editable_playlist: Some(playlist),
+                        ..
+                    }
+                    | RowContext::View {
+                        editable_playlist: Some(playlist),
+                        ..
+                    } => Some(playlist),
+                    _ => None,
+                };
+                picked_menu(ui, app, row.picked_songs, row.picked_positions, editable);
+            } else {
+                item_menu_at(
+                    ui,
+                    app,
+                    row.item,
+                    Some(row.context),
+                    Some(row.index),
+                    row.position,
+                );
+            }
+        });
     pick
 }
 

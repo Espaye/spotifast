@@ -641,15 +641,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                     #[cfg(feature = "milkdrop")]
                     fastframe_ui::Menu::new().show_context(&milkdrop, |ui| {
-                            if super::widgets::menu_item(
-                                ui,
-                                &palette,
-                                None,
-                                &gettext(locale, "Show MilkDrop only"),
-                            ) {
-                                app.actions.push(Action::EnterImmersive);
-                            }
-                        });
+                        if super::widgets::menu_item(
+                            ui,
+                            &palette,
+                            None,
+                            &gettext(locale, "Show MilkDrop only"),
+                        ) {
+                            app.actions.push(Action::EnterImmersive);
+                        }
+                    });
                 }
                 if theme::icon_button(
                     ui,

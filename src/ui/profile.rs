@@ -123,21 +123,21 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                         &gettext(locale, "More"),
                     );
                     fastframe_ui::Menu::new().show(&more, |ui| {
-                            if widgets::menu_item(
-                                ui,
-                                &palette,
-                                None,
-                                &gettext(locale, "Edit profile in Spotify"),
-                            ) {
-                                let id = percent_encoding::utf8_percent_encode(
-                                    id,
-                                    percent_encoding::NON_ALPHANUMERIC,
-                                );
-                                app.actions.push(Action::OpenUrl(format!(
-                                    "https://open.spotify.com/user/{id}"
-                                )));
-                            }
-                        });
+                        if widgets::menu_item(
+                            ui,
+                            &palette,
+                            None,
+                            &gettext(locale, "Edit profile in Spotify"),
+                        ) {
+                            let id = percent_encoding::utf8_percent_encode(
+                                id,
+                                percent_encoding::NON_ALPHANUMERIC,
+                            );
+                            app.actions.push(Action::OpenUrl(format!(
+                                "https://open.spotify.com/user/{id}"
+                            )));
+                        }
+                    });
                 });
                 ui.add_space(12.0);
                 if page.id == id {
@@ -180,15 +180,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                         &gettext(locale, "More"),
                     );
                     fastframe_ui::Menu::new().show(&more, |ui| {
-                            if widgets::menu_item(
-                                ui,
-                                &palette,
-                                Some(Icon::ExternalLink),
-                                &gettext(locale, "Open in Spotify"),
-                            ) {
-                                app.actions.push(Action::OpenInSpotify(uri.clone()));
-                            }
-                        });
+                        if widgets::menu_item(
+                            ui,
+                            &palette,
+                            Some(Icon::ExternalLink),
+                            &gettext(locale, "Open in Spotify"),
+                        ) {
+                            app.actions.push(Action::OpenInSpotify(uri.clone()));
+                        }
+                    });
                 });
                 ui.add_space(12.0);
             }

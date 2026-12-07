@@ -88,8 +88,7 @@ fn home_shelf(
     let shelf = crate::autoscroll::show(
         ui,
         id,
-        egui::ScrollArea::horizontal()
-            .scroll_source(egui::scroll_area::ScrollSource::ALL),
+        egui::ScrollArea::horizontal().scroll_source(egui::scroll_area::ScrollSource::ALL),
         egui::Vec2b::new(true, false),
         |ui| {
             // A chevron's page glides like a wheel turn, within this shelf.

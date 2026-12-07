@@ -2437,8 +2437,15 @@ impl App {
     }
 
     /// Windows process capture can observe audio without processing its output.
+    /// It reports its route only at Soloist's first audible sound, so on
+    /// Windows the visualizers are offered once Soloist is ready: the music
+    /// may be on a speaker elsewhere until then, and MilkDrop's button must
+    /// not wait for Soloist to have played on this computer.
     pub fn visualizers_available(&self) -> bool {
-        !self.settings.soloist_enabled || self.soloist_audio
+        !self.settings.soloist_enabled
+            || self.soloist_audio
+            || (cfg!(all(target_os = "windows", feature = "soloist-native-audio"))
+                && matches!(self.soloist_status, crate::soloist::Status::Ready { .. }))
     }
 
     pub fn visualizer_sounding(&self, now: Option<&NowPlaying>) -> bool {
@@ -32487,6 +32494,31 @@ mod tests {
             app.audio_processing_available(),
             "built-in player remains available"
         );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn windows_offers_visualizers_once_soloist_is_ready_before_its_first_sound() {
+        use crate::soloist::{Status, Update};
+        let mut app = test_app("soloist-visualizers-before-sound");
+        app.backend.set_offline(true);
+        app.settings.soloist_enabled = true;
+        assert!(!app.visualizers_available(), "a starting Soloist has no sound");
+        // Ready while the music plays on another speaker: the capture has
+        // heard nothing from Soloist yet.
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        assert!(!app.soloist_audio);
+        assert_eq!(
+            app.visualizers_available(),
+            cfg!(all(target_os = "windows", feature = "soloist-native-audio"))
+        );
+        assert!(!app.audio_processing_available());
+        app.on_soloist(Update::Status(Status::Starting));
+        assert!(!app.visualizers_available(), "a restarting Soloist hides them");
         app.backend.shutdown();
     }
 

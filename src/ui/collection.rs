@@ -1729,25 +1729,32 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     // positions that no longer match the screen.
     let context = view_context(&table.context, entry.view_uris.as_ref());
     // Positional playlist edits require the displayed rows to match server order.
-    let move_playlist = (sort.is_none() && needle.is_empty())
-        .then(|| match &table.context {
-            RowContext::Context {
-                editable_playlist: Some((id, _)),
-                ..
-            } => Some(id.clone()),
-            _ => None,
-        })
-        .flatten();
-    // Calculate the nearest drop slot from fixed row height because virtualized
-    // rows are not all available during drawing. The rows start under the
-    // table's header.
+    let positional = sort.is_none() && needle.is_empty();
+    // An editable playlist takes drops in any view: a song from elsewhere,
+    // the queue included, lands at the slot under the pointer, or at the
+    // end where the view is sorted or filtered.
+    let drop_playlist = match &table.context {
+        RowContext::Context {
+            editable_playlist: Some((id, _)),
+            ..
+        } if ui.is_enabled() => Some(id),
+        _ => None,
+    };
+    // The rows start under the table's header.
     let list_top = ui.cursor().top()
         + if rows > 0 {
             HEADER_HEIGHT + HEADER_GAP
         } else {
             0.0
         };
-    let move_slot = move_playlist.as_ref().and_then(|playlist_id| {
+    let drop_rect = ui.clip_rect().intersect(egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), list_top),
+        ui.max_rect().right_bottom(),
+    ));
+    // Whether a drag the playlist could take scrolls the page, which
+    // happens after the table, whose own scroll area would take it.
+    let mut drag_scrolls = false;
+    let drop_target = drop_playlist.and_then(|playlist_id| {
         let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx())?;
         let from = held
             .from
@@ -1759,7 +1766,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         if held.source_playlist.as_ref() == Some(playlist_id) && (!positional || from.is_none()) {
             return None;
         }
-        widgets::scroll_during_drag(ui);
+        drag_scrolls = true;
         if !ui.rect_contains_pointer(drop_rect) {
             return None;
         }
@@ -2022,7 +2029,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         }
     }
     // After the table, whose own scroll area would take the scrolling.
-    if move_playlist.is_some() && egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx()) {
+    if drag_scrolls {
         widgets::scroll_during_drag(ui);
     }
     if app.dialog.is_none()

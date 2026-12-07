@@ -3253,6 +3253,25 @@ pub(crate) fn added_by_link_cell(
     ui.set_clip_rect(clip);
 }
 
+/// The release-date cell: the date of the song's album. Spotify leaves it
+/// out of some answers, and then the cell stays empty.
+pub(crate) fn released_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
+    if let PlayableItem::Track(track) = row.item
+        && let Some(released) = track
+            .album
+            .as_ref()
+            .and_then(|album| album.release_date.as_deref())
+    {
+        ui.painter().text(
+            pos2(cell.left(), cell.center().y),
+            egui::Align2::LEFT_CENTER,
+            util::format_date(app.locale, released),
+            theme::regular(13.0),
+            app.palette.secondary,
+        );
+    }
+}
+
 /// The date-added cell.
 pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
     // Spotify stamps the epoch on dates it never recorded; an empty

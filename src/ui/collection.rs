@@ -515,12 +515,16 @@ pub fn actions_row(
                         app.actions.push(Action::SaveRadio(seed.clone()));
                     }
                 } else {
-                    widgets::context_menu_items(
+                    // A playlist's own page also chooses its columns.
+                    let columns = (util::uri_kind(uri) == Some("playlist"))
+                        .then_some(app.settings.track_columns);
+                    widgets::context_menu_items_with_columns(
                         ui,
                         app,
                         uri,
                         actions.name,
                         actions.owned_playlist.as_ref(),
+                        columns,
                     );
                 }
                 if let Some((page, loading)) = &actions.reload {
@@ -832,6 +836,7 @@ mod column {
     pub const ALBUM: &str = "album";
     pub const ADDED_BY: &str = "added_by";
     pub const ADDED: &str = "added";
+    pub const RELEASED: &str = "released";
     pub const PLAYS: &str = "plays";
     pub const HEART: &str = "heart";
     pub const DURATION: &str = "duration";
@@ -855,6 +860,7 @@ fn column_title(locale: Locale, key: &str) -> Option<Cow<'static, str>> {
         column::ALBUM => Some(heading("ALBUM")),
         column::ADDED_BY => Some(heading("ADDED BY")),
         column::ADDED => Some(heading("DATE ADDED")),
+        column::RELEASED => Some(heading("RELEASE DATE")),
         column::PLAYS => Some(heading("PLAYS")),
         _ => None,
     }
@@ -867,6 +873,33 @@ const ALBUM_FROM: f32 = 560.0;
 const ADDED_FROM: f32 = 760.0;
 const ADDED_BY_FROM: f32 = 920.0;
 const PLAYS_FROM: f32 = 560.0;
+
+/// The table widths the release date needs, by how many of the album, date
+/// added and added by columns come before it: it waits for the next width
+/// the song lists step through.
+const RELEASED_FROM: [f32; 4] = [560.0, 760.0, 920.0, 1080.0];
+
+/// The optional columns a song table shows: the list's own, narrowed on
+/// playlists and Liked Songs to those the listener chose from the menu on
+/// their headings.
+#[derive(Clone, Copy)]
+struct ShownColumns {
+    album: bool,
+    added: bool,
+    released: bool,
+    duration: bool,
+}
+
+impl ShownColumns {
+    fn new(table: &Table<'_>, chosen: Option<TrackColumns>) -> Self {
+        Self {
+            album: table.show_album && chosen.is_none_or(|columns| columns.album),
+            added: table.show_added && chosen.is_none_or(|columns| columns.added),
+            released: chosen.is_some_and(|columns| columns.released),
+            duration: chosen.is_none_or(|columns| columns.duration),
+        }
+    }
+}
 
 /// The narrowest table that shows a column needing more than `width`:
 /// fastframe-ui's Table shows a column from its width on, the song lists
@@ -883,6 +916,7 @@ fn sort_key(column: SortColumn) -> &'static str {
         SortColumn::Album => column::ALBUM,
         SortColumn::AddedBy => column::ADDED_BY,
         SortColumn::Added => column::ADDED,
+        SortColumn::Released => column::RELEASED,
         SortColumn::Plays => column::PLAYS,
         SortColumn::Duration => column::DURATION,
     }
@@ -896,6 +930,7 @@ fn sort_column(key: &str) -> Option<SortColumn> {
         column::ALBUM => SortColumn::Album,
         column::ADDED_BY => SortColumn::AddedBy,
         column::ADDED => SortColumn::Added,
+        column::RELEASED => SortColumn::Released,
         column::PLAYS => SortColumn::Plays,
         column::DURATION => SortColumn::Duration,
         _ => return None,
@@ -914,6 +949,7 @@ fn song_columns(
     width: f32,
     table: &Table<'_>,
     show_cover: bool,
+    shown: ShownColumns,
 ) -> Vec<fastframe_ui::Column<'static>> {
     use fastframe_ui::Column;
     // The number keeps the 8 points the rows always started in.
@@ -945,7 +981,7 @@ fn song_columns(
         .sortable()
         .painted(),
     );
-    if table.show_album {
+    if shown.album {
         columns.push(
             Column::new(
                 column::ALBUM,
@@ -975,7 +1011,7 @@ fn song_columns(
             .painted(),
         );
     }
-    if table.show_added {
+    if shown.added {
         columns.push(
             Column::new(
                 column::ADDED,
@@ -986,6 +1022,25 @@ fn song_columns(
             .width(120.0)
             .min_width(60.0)
             .hide_below(wider_than(ADDED_FROM))
+            .sortable()
+            .painted(),
+        );
+    }
+    if shown.released {
+        let before = [shown.album, shown.added, table.show_added_by]
+            .into_iter()
+            .filter(|shown| *shown)
+            .count();
+        columns.push(
+            Column::new(
+                column::RELEASED,
+                column_title(locale, column::RELEASED)
+                    .unwrap_or_default()
+                    .into_owned(),
+            )
+            .width(120.0)
+            .min_width(60.0)
+            .hide_below(wider_than(RELEASED_FROM[before]))
             .sortable()
             .painted(),
         );
@@ -1011,16 +1066,18 @@ fn song_columns(
             .resizable(false)
             .painted(),
     );
-    columns.push(
-        Column::new(
-            column::DURATION,
-            gettext(locale, "Sort by duration").into_owned(),
-        )
-        .width(56.0)
-        .resizable(false)
-        .sortable()
-        .painted(),
-    );
+    if shown.duration {
+        columns.push(
+            Column::new(
+                column::DURATION,
+                gettext(locale, "Sort by duration").into_owned(),
+            )
+            .width(56.0)
+            .resizable(false)
+            .sortable()
+            .painted(),
+        );
+    }
     // The More button, and the 8 points the rows always ended in.
     columns.push(
         Column::new(column::MORE, "")
@@ -1137,6 +1194,7 @@ struct SongRowsView<'t, 'a> {
     picked_positions: &'t [u32],
     sort: Option<TableSort>,
     show_cover: bool,
+    shown: ShownColumns,
     /// The date added's column, among the columns given to the table: a
     /// row whose table shows it keeps the date there, rather than after
     /// the artists.
@@ -1198,11 +1256,14 @@ impl<'t> SongRowsView<'t, '_> {
             item,
             context: self.context,
             show_cover: self.show_cover,
-            show_album: self.table.show_album,
-            added_at: added_at.as_deref().filter(|_| self.table.show_added),
-            added_by: added_by.as_deref(),
+            show_album: self.shown.album,
+            // Rows reserve the column only where the header does.
+            added_at: added_at.as_deref().filter(|_| self.shown.added),
+            added_by: added_by.as_ref(),
             show_added_by: self.table.show_added_by,
             show_plays: self.table.show_plays,
+            show_released: self.shown.released,
+            show_duration: self.shown.duration,
             compact: false,
             thin: self.thin,
             shift: drawn.shift,
@@ -1210,6 +1271,7 @@ impl<'t> SongRowsView<'t, '_> {
             picked_songs: self.picked_songs,
             picked_positions: self.picked_positions,
             position: playlist_position(self.table, drawn.index),
+            show_saved_heart: false,
         }
     }
 }
@@ -1597,6 +1659,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             column::ALBUM => widgets::album_cell(ui, cell.id, app, &track_row, &look, trimmed),
             column::ADDED_BY => widgets::added_by_cell(ui, &palette, &track_row, trimmed),
             column::ADDED => widgets::added_cell(ui, app, &track_row, full),
+            column::RELEASED => widgets::released_cell(ui, app, &track_row, full),
             column::PLAYS => widgets::plays_cell(ui, app, &track_row, full),
             // Centred in the cell, drawn without a Ui (`Button::show_at`):
             // a row moving aside for a drop only moves the rect.
@@ -1638,6 +1701,11 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     );
     let thin = app.settings.tracklist_compact;
     let show_cover = !thin && table.show_cover;
+    // Playlists and Liked Songs show the columns the listener chose, from
+    // the menu on their headings. Other lists keep their own.
+    let chosen = matches!(table.page, Page::Playlist(_) | Page::LikedSongs)
+        .then_some(app.settings.track_columns);
+    let shown_columns = ShownColumns::new(&table, chosen);
     let size = if thin {
         fastframe_ui::Size::XSmall
     } else {
@@ -1781,7 +1849,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let focused_row_id = rows_id.with("focused-row");
     if rows > 0 {
         let width = ui.available_width();
-        let columns = song_columns(locale, width, &table, show_cover);
+        let columns = song_columns(locale, width, &table, show_cover, shown_columns);
         let row_view = SongRowsView {
             table: &table,
             finite,
@@ -1793,6 +1861,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             picked_positions: &picked_positions,
             sort,
             show_cover,
+            shown: shown_columns,
             added_column: columns
                 .iter()
                 .position(|column| column.key() == column::ADDED),
@@ -1909,6 +1978,17 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                     }
                 }
             }
+        }
+        // A secondary click on the headings of a playlist or Liked Songs
+        // opens the menu choosing their columns, at the pointer.
+        if let Some(columns) = chosen {
+            let menu_id = egui::Id::new("track-columns-menu");
+            if shown.header_secondary_clicked.is_some()
+                && let Some(at) = ui.input(|input| input.pointer.interact_pos())
+            {
+                fastframe_ui::Menu::open_at(ui.ctx(), menu_id, at);
+            }
+            column_menu(app, ui, menu_id, shown.response.rect, columns);
         }
         table_shown = Some(shown);
         ui.data_mut(|data| data.insert_temp(song_table_state_id(), state));
@@ -2627,16 +2707,29 @@ fn view_indices(
     visible
 }
 
-/// The menu a secondary click on a playlist's headings opens: a checklist
-/// of the columns its song list can show. It stays open for more changes
-/// until a click outside it.
-fn column_menu(app: &mut App, heading: &egui::Response, columns: TrackColumns) {
-    let palette = app.palette;
-    egui::Popup::context_menu(heading)
-        .id(egui::Id::new("track-columns-menu"))
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(widgets::menu_frame(&palette))
-        .show(|ui| widgets::track_column_checks(ui, app, columns));
+/// The menu a secondary click on a playlist's headings opens (`id`, opened
+/// with `Menu::open_at`): a checklist of the columns its song list can
+/// show. It stays open for more changes until a click outside it.
+fn column_menu(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    table: Rect,
+    columns: TrackColumns,
+) {
+    // Only `Menu::open_at` opens it: its trigger, a point at the table's
+    // corner, takes no clicks of its own.
+    let trigger = ui.interact(
+        Rect::from_min_size(table.left_top(), Vec2::ZERO),
+        id.with("trigger"),
+        Sense::hover(),
+    );
+    fastframe_ui::Menu::new()
+        .id(id)
+        .close_on_click_outside(true)
+        .show_context(&trigger, |menu| {
+            widgets::track_column_checks(menu.ui(), app, columns);
+        });
 }
 
 /// The release date of a song's album, as Spotify sent it with the song.

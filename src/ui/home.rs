@@ -87,8 +87,8 @@ fn home_shelf(
     let paged = ui.ctx().data_mut(|data| data.remove_temp::<f32>(page_key));
     let shelf = crate::autoscroll::show(
         ui,
+        id,
         egui::ScrollArea::horizontal()
-            .id_salt(id)
             .scroll_source(egui::scroll_area::ScrollSource::ALL),
         egui::Vec2b::new(true, false),
         |ui| {
@@ -115,7 +115,7 @@ fn home_shelf(
                 .max_rect(arrows)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        let offset = shelf.state.offset.x;
+        let offset = shelf.state.clamped_offset().x;
         let buttons = [
             (
                 Icon::ChevronRight,
@@ -386,10 +386,9 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::Open(page.clone()));
                 }
                 if !liked && let Some(uri) = uri {
-                    egui::Popup::context_menu(&response)
+                    fastframe_ui::Menu::new()
                         .id(ui.make_persistent_id(("quick-access-menu", uri)))
-                        .frame(widgets::menu_frame(&palette))
-                        .show(|ui| match song {
+                        .show_context(&response, |ui| match song {
                             Some(track) => widgets::item_menu(
                                 ui,
                                 app,
@@ -502,7 +501,6 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn release_card(app: &mut App, ui: &mut egui::Ui, album: &Album) {
-    let palette = app.palette;
     let artists =
         crate::api::models::join_names(album.artists.iter().map(|artist| artist.name.as_str()));
     let subtitle = if artists.is_empty() {
@@ -536,16 +534,14 @@ fn release_card(app: &mut App, ui: &mut egui::Ui, album: &Album) {
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
     }
-    egui::Popup::context_menu(&card.response)
+    fastframe_ui::Menu::new()
         .id(ui.make_persistent_id(("home-new-releases-menu", &album.uri)))
-        .frame(widgets::menu_frame(&palette))
-        .show(|ui| {
+        .show_context(&card.response, |ui| {
             widgets::context_menu_items(ui, app, &album.uri, &album.name, None);
         });
 }
 
 fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Playlist]) {
-    let palette = app.palette;
     for playlist in playlists {
         let subtitle = playlist
             .description
@@ -582,10 +578,9 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
             app.actions
                 .push(Action::Open(Page::Playlist(playlist.id.clone())));
         }
-        egui::Popup::context_menu(&card.response)
+        fastframe_ui::Menu::new()
             .id(ui.make_persistent_id((menu, &playlist.uri)))
-            .frame(widgets::menu_frame(&palette))
-            .show(|ui| {
+            .show_context(&card.response, |ui| {
                 let owned = app.user_id().is_some_and(|id| playlist.owned_by(id));
                 widgets::context_menu_items(
                     ui,
@@ -676,10 +671,9 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
                     app.actions
                         .push(Action::Open(Page::Album(album.id.clone())));
                 }
-                egui::Popup::context_menu(&card.response)
+                fastframe_ui::Menu::new()
                     .id(ui.make_persistent_id(("home-recently_played-menu", &track.uri)))
-                    .frame(widgets::menu_frame(&palette))
-                    .show(|ui| {
+                    .show_context(&card.response, |ui| {
                         widgets::item_menu(
                             ui,
                             app,
@@ -826,10 +820,9 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui) {
                 if card.clicked && !show.id.is_empty() {
                     app.actions.push(Action::Open(Page::Show(show.id.clone())));
                 }
-                egui::Popup::context_menu(&card.response)
+                fastframe_ui::Menu::new()
                     .id(ui.make_persistent_id(("home-podcasts-menu", &episode.uri)))
-                    .frame(widgets::menu_frame(&palette))
-                    .show(|ui| {
+                    .show_context(&card.response, |ui| {
                         widgets::item_menu(
                             ui,
                             app,
@@ -913,10 +906,9 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
                     app.actions
                         .push(Action::Open(Page::Artist(artist.id.clone())));
                 }
-                egui::Popup::context_menu(&card.response)
+                fastframe_ui::Menu::new()
                     .id(ui.make_persistent_id(("home-top_artists-menu", &artist.uri)))
-                    .frame(widgets::menu_frame(&palette))
-                    .show(|ui| {
+                    .show_context(&card.response, |ui| {
                         widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None);
                     });
             }

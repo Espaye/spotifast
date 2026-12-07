@@ -2148,7 +2148,7 @@ pub fn context_menu_items_with_columns(
 }
 
 /// The opacity of every cell in a row whose song cannot play.
-const UNAVAILABLE_ROW_OPACITY: f32 = 0.4;
+pub(crate) const UNAVAILABLE_ROW_OPACITY: f32 = 0.4;
 
 /// Whether a row can start playback through Spotify. Unknown availability
 /// remains playable, while local files and missing entries cannot be requested.
@@ -2485,7 +2485,7 @@ fn track_row_with_menu(
             .map(|number| number.saturating_sub(1))
             .unwrap_or(row.index),
     ));
-    track_row_contents(ui, app, row, &mut ScopeIds::new(id))
+    track_row_contents(ui, app, row, &mut ScopeIds::new(id), queue_menu)
 }
 
 /// The ids a scope with the id `scope` would hand out, for widgets drawn
@@ -2561,6 +2561,7 @@ fn track_row_contents(
     app: &mut App,
     row: TrackRow<'_>,
     ids: &mut ScopeIds,
+    queue_menu: bool,
 ) -> (egui::Response, Option<RowPick>) {
     let palette = app.palette;
     let row_height = if row.thin {
@@ -2605,6 +2606,13 @@ fn track_row_contents(
     // Without a spinner its id stays taken all the same (`slots`), as do
     // the Like and More cells'.
     ui.skip_ahead_auto_ids(slots - usize::from(spinner_slot && look.pending));
+    // A song that cannot play fades in every cell. A removed song keeps its
+    // cover, album and dates but loses its title, so dimming the title alone
+    // left the row looking playable.
+    let opacity = ui.opacity();
+    if row_faded(&row, &look) {
+        ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
+    }
     let mut x = rect.left() + 8.0;
 
     // Number / play.
@@ -2649,7 +2657,7 @@ fn track_row_contents(
             pos2(x, rect.top()),
             pos2(x + cols.added_by - 12.0, rect.bottom()),
         );
-        added_by_cell(ui, &palette, &row, cell);
+        added_by_link_cell(ui, ids.scope.with("added-by"), app, &row, cell);
         x += cols.added_by;
     }
     // Date added.
@@ -2687,6 +2695,7 @@ fn track_row_contents(
         let id = ids.button_in_child();
         more_cell(ui, app, &row, &look, cell, menu_id, id);
     }
+    ui.set_opacity(opacity);
 
     // Row interactions. The cell that holds the play control: the number
     // column when there is one, the cover when there is not.
@@ -2698,7 +2707,7 @@ fn track_row_contents(
         None
     }
     .map(|width| Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), vec2(width, row_height)));
-    let pick = row_clicks(ui, app, &row, &look, &response, control);
+    let pick = row_clicks_in(ui, app, &row, &look, &response, control, queue_menu);
     crate::autoscroll::row(ui, &response);
     (response, pick)
 }
@@ -2708,10 +2717,20 @@ fn track_row_contents(
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RowLook {
     pub unavailable: bool,
+    /// Whether the row shows the playing highlight: it is the playing
+    /// song's row, or, in a playlist, another release of the playing
+    /// recording. The play button still uses the row's own playback
+    /// state (`App::row_is_current`).
     pub is_current: bool,
     pub pending: bool,
     pub playing: bool,
     pub hovered: bool,
+}
+
+/// Whether a song row fades in every cell: its song cannot play, or a
+/// playlist left out the details that would say whether it can.
+pub(crate) fn row_faded(row: &TrackRow<'_>, look: &RowLook) -> bool {
+    look.unavailable || incomplete_playlist_track(row.context, row.item)
 }
 
 /// What a song row at `rect`, sensing with `response`, shows about playback.
@@ -2726,18 +2745,17 @@ pub(crate) fn row_look(
     // sit in the queue while it plays (a repeat wrapping around, a song
     // queued twice), and only the Now playing row is the playing one.
     // A song started from one of its copies in this list marks that copy
-    // alone: the others are other places in the list.
+    // alone: the others are other places in the list. Duplicate releases
+    // of the playing recording share the highlight, so a playlist and the
+    // release it plays from stay in sync.
     let played_copy = app.row_is_played_copy(row.context, row.index, row.item.uri());
-    let is_current = !matches!(row.context, RowContext::Queue)
-        && played_copy
-        && app
-            .current_track_uri()
-            .is_some_and(|uri| uri == row.item.uri());
+    let highlighted = app.row_is_current(row.context, row.index, row.item.uri())
+        || app.row_matches_playing_release(row.context, row.index, row.item);
     RowLook {
         unavailable: !app.row_playable(row.item),
-        is_current,
+        is_current: highlighted,
         pending: played_copy && app.play_pending(row.item.uri()),
-        playing: is_current && app.believed_playing(),
+        playing: highlighted && app.believed_playing(),
         hovered: ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus()),
     }
 }
@@ -2762,8 +2780,19 @@ pub(crate) fn row_label(locale: Locale, item: &PlayableItem) -> String {
         // Translators: {title} is a song or episode name, {subtitle} its artists or podcast.
         "Play {title}, {subtitle}",
     )
-    .replace("{title}", item.name())
+    .replace("{title}", &row_title(locale, item))
     .replace("{subtitle}", &item.subtitle())
+}
+
+/// The title a song row shows. A queue row whose details are still on the
+/// way says so, while the song keeps its empty name, so the menu has no
+/// title to copy yet.
+pub(crate) fn row_title(locale: Locale, item: &PlayableItem) -> std::borrow::Cow<'_, str> {
+    if item.needs_queue_details() && (item.name().is_empty() || item.name() == item.uri()) {
+        gettext(locale, "Loading…")
+    } else {
+        std::borrow::Cow::Borrowed(item.name())
+    }
 }
 
 /// Paints a picked row's fill, and a hovered one's when `hover` asks for
@@ -2824,21 +2853,30 @@ pub(crate) fn set_row_drag(
         RowContext::Context {
             editable_playlist: Some((id, _)),
             ..
+        }
+        | RowContext::View {
+            editable_playlist: Some((id, _)),
+            ..
         } => Some(id.clone()),
         _ => None,
     };
-    // Keep the source index for moves within an editable playlist, or
-    // within the manually queued section while it can be rewritten.
+    // Keep the source index for moves within an editable playlist. A
+    // queue row always names the section it left, whether or not the
+    // queue can be rewritten now, so a row of Next in queue dropped
+    // back on the queue never queues another copy of it.
     let from = (items.len() == 1)
         .then(|| match row.context {
             RowContext::Context {
                 editable_playlist: Some((id, _)),
                 ..
             } => Some((id.clone(), row.index as u32)),
-            RowContext::Queue
-                if row.index < app.queued_rows_len() && app.queue_locally_reorderable() =>
-            {
-                Some(("queue".to_string(), row.index as u32))
+            RowContext::Queue => {
+                let origin = if row.index < app.queued_rows_len() {
+                    crate::model::QUEUED_ROW
+                } else {
+                    crate::model::UPCOMING_ROW
+                };
+                Some((origin.to_string(), row.index as u32))
             }
             _ => None,
         })
@@ -2852,8 +2890,18 @@ pub(crate) fn set_row_drag(
             items,
             from,
             source_playlist,
+            queue_origin: matches!(row.context, RowContext::Queue)
+                .then(|| app.queue_origin())
+                .flatten(),
         },
     );
+}
+
+/// Whether the row's own song plays, so its play control pauses: a row
+/// that only shares the playing highlight (`RowLook::is_current`) starts
+/// its own copy instead.
+fn row_plays(app: &App, row: &TrackRow<'_>, look: &RowLook) -> bool {
+    look.playing && app.row_is_current(row.context, row.index, row.item.uri())
 }
 
 /// The number cell: the row's number, or the play control under the
@@ -2872,14 +2920,14 @@ pub(crate) fn number_cell(
         let mut child = cell_child(ui, cell, spinner);
         theme::spinner(&mut child, 16.0, palette.accent);
     } else if look.hovered && !look.unavailable {
-        let icon = if look.playing {
+        let icon = if row_plays(app, row, look) {
             Icon::PauseFilled
         } else {
             Icon::PlayFilled
         };
         theme::paint_icon(ui, icon, cell, 14.0, palette.text);
     } else if look.playing {
-        theme::paint_icon(ui, Icon::AudioLines, cell, 16.0, palette.accent);
+        playing_bars(ui, cell, 16.0, palette.accent, app.budget);
     } else {
         let color = if look.is_current {
             palette.accent
@@ -2913,7 +2961,7 @@ pub(crate) fn cover_cell(
     spinner: Option<egui::Id>,
 ) {
     let palette = app.palette;
-    let size = if row.compact { 36.0 } else { COVER_SIZE };
+    let size = row_cover_size(row.compact);
     let cover_rect = Rect::from_center_size(
         pos2(cell.left() + size / 2.0 + 2.0, cell.center().y),
         Vec2::splat(size),
@@ -2946,7 +2994,7 @@ pub(crate) fn cover_cell(
             theme::spinner(&mut child, 16.0, Color32::WHITE);
         } else if look.hovered && !look.unavailable {
             scrim(140);
-            let icon = if look.playing {
+            let icon = if row_plays(app, row, look) {
                 Icon::PauseFilled
             } else {
                 Icon::PlayFilled
@@ -2954,7 +3002,7 @@ pub(crate) fn cover_cell(
             theme::paint_icon(ui, icon, cover_rect, 16.0, Color32::WHITE);
         } else if look.playing {
             scrim(110);
-            theme::paint_icon(ui, Icon::AudioLines, cover_rect, 16.0, palette.accent);
+            playing_bars(ui, cover_rect, 16.0, palette.accent, app.budget);
         }
     }
 }
@@ -2994,9 +3042,8 @@ pub(crate) fn title_cell(
     let palette = app.palette;
     let locale = app.locale;
     let row_height = title_rect.height();
-    let title_color = if look.unavailable {
-        palette.dim
-    } else if look.is_current {
+    // An unplayable row is already faded whole.
+    let title_color = if look.is_current {
         palette.accent
     } else {
         palette.text
@@ -3009,11 +3056,12 @@ pub(crate) fn title_cell(
     let added = row
         .added_at
         .filter(|a| added && !a.starts_with("1970-01-01"));
+    let title = row_title(locale, row.item);
     let clip = ui.clip_rect();
     ui.set_clip_rect(title_rect.intersect(clip));
     if row.thin {
         let mut line = Line::new(ui, id, title_rect, 6.0);
-        line.text(row.item.name(), theme::medium(14.0), title_color);
+        line.text(&title, theme::medium(14.0), title_color);
         match row.item {
             PlayableItem::Track(track) => {
                 if track.explicit {
@@ -3081,7 +3129,7 @@ pub(crate) fn title_cell(
         let top = title_rect.top() + vertical_pad.round_ui();
         let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
         line.set_max_width(width);
-        line.text(row.item.name(), theme::medium(14.5), title_color);
+        line.text(&title, theme::medium(14.5), title_color);
         let top = line.bottom() + 1.0;
         let mut line = Line::new(ui, id.with(1), line_rect(top), 6.0);
         line.set_max_width(width);
@@ -3161,9 +3209,10 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     }
 }
 
-/// The cell naming who added the song.
+/// The cell naming who added the song, painted; [`added_by_link_cell`]
+/// links it to their profile.
 pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
-    if let Some(adder) = row.added_by {
+    if let Some((_, adder)) = row.added_by {
         let clipped = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
         crate::bidi::paint_line(
             &clipped,
@@ -3175,6 +3224,32 @@ pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell
             palette.secondary,
         );
     }
+}
+
+/// The cell naming who added the song, as a link to their profile, drawn
+/// into `ui` itself where a left-to-right child over `cell` would put it
+/// (`Line`).
+pub(crate) fn added_by_link_cell(
+    ui: &mut Ui,
+    id: egui::Id,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    cell: Rect,
+) {
+    let Some((user, name)) = row.added_by else {
+        return;
+    };
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(cell.intersect(clip));
+    let spacing = ui.spacing().item_spacing.x;
+    let mut line = Line::new(ui, id, cell, spacing);
+    if line
+        .link(name, theme::regular(13.0), app.palette.secondary)
+        .clicked()
+    {
+        app.actions.push(Action::Open(Page::User(user.clone())));
+    }
+    ui.set_clip_rect(clip);
 }
 
 /// The date-added cell.
@@ -3216,11 +3291,12 @@ pub(crate) fn plays_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
     }
 }
 
-/// The Like button, shown on a hovered or liked row, in its cell,
-/// `heart_rect`: sensed as `id` over the whole cell and drawn in its
-/// middle, as a centred child Ui over the cell once held it.
+/// The heart, in its cell, `heart_rect`: sensed as `id` over the whole
+/// cell and drawn in its middle, as a centred child Ui over the cell once
+/// held it. Green when the song is in Liked Songs or any of the account's
+/// playlists, and a click opens the checklist of them.
 pub(crate) fn heart_cell(
-    ui: &Ui,
+    ui: &mut Ui,
     app: &mut App,
     row: &TrackRow<'_>,
     look: &RowLook,
@@ -3230,24 +3306,21 @@ pub(crate) fn heart_cell(
     if !row.item.is_track() {
         return;
     }
-    let saved = app.is_saved(row.item.uri());
-    let hidden = heart_hidden(ui, look, saved, id);
+    let saved = app.saved_playlist_item(row.item);
+    let popup_id = id.with("row-heart");
+    let hidden = heart_hidden(ui, row, look, saved, id, popup_id);
     let (icon, color, hover, tooltip) = heart_look(app, saved);
-    if theme::icon_button_in_cell(
+    let response = theme::icon_button_in_cell(
         ui, id, heart_rect, icon, 16.0, color, hover, hidden, &tooltip,
-    )
-    .clicked()
-    {
-        app.actions
-            .push(Action::ToggleSaved(row.item.uri().to_string()));
-    }
+    );
+    heart_menu(ui, app, &response, popup_id, row.item, row_playlist(row));
 }
 
-/// The Like button centred in `rect`, sensed as `id`, for a painted table
+/// The heart centred in `rect`, sensed as `id`, for a painted table
 /// cell: no Ui of its own, so a row moved aside for a drop only moves
-/// `rect`.
+/// `rect`. A click opens the playlist checklist, as [`heart_cell`].
 pub(crate) fn heart_button_at(
-    ui: &Ui,
+    ui: &mut Ui,
     id: egui::Id,
     rect: Rect,
     app: &mut App,
@@ -3257,12 +3330,27 @@ pub(crate) fn heart_button_at(
     if !row.item.is_track() {
         return;
     }
-    let saved = app.is_saved(row.item.uri());
-    let hidden = heart_hidden(ui, look, saved, id);
+    let saved = app.saved_playlist_item(row.item);
+    let popup_id = id.with("row-heart");
+    let hidden = heart_hidden(ui, row, look, saved, id, popup_id);
     let (icon, color, hover, tooltip) = heart_look(app, saved);
-    if theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip).clicked() {
-        app.actions
-            .push(Action::ToggleSaved(row.item.uri().to_string()));
+    let response = theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip);
+    heart_menu(ui, app, &response, popup_id, row.item, row_playlist(row));
+}
+
+/// The editable playlist a song row sits in, which its heart's checklist
+/// names as the one holding it.
+fn row_playlist<'a>(row: &TrackRow<'a>) -> Option<&'a str> {
+    match row.context {
+        RowContext::Context {
+            editable_playlist: Some((id, _)),
+            ..
+        }
+        | RowContext::View {
+            editable_playlist: Some((id, _)),
+            ..
+        } => Some(id.as_str()),
+        _ => None,
     }
 }
 
@@ -3288,35 +3376,41 @@ fn row_button_name(locale: Locale, msgid: &'static str) -> std::rc::Rc<str> {
     })
 }
 
-/// Whether the Like button `id` hides: off hover, unliked and without
-/// the focus.
-fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> bool {
-    !look.hovered && saved != Some(true) && !ui.memory(|memory| memory.has_focus(id))
+/// Whether the heart `id` hides: off hover, its checklist `popup_id`
+/// shut and without the focus, unless the list shows a saved song's
+/// green heart without the pointer (`TrackRow::show_saved_heart`).
+fn heart_hidden(
+    ui: &Ui,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    saved: bool,
+    id: egui::Id,
+    popup_id: egui::Id,
+) -> bool {
+    !look.hovered
+        && !(saved && row.show_saved_heart)
+        && !egui::Popup::is_id_open(ui.ctx(), popup_id)
+        && !ui.memory(|memory| memory.has_focus(id))
 }
 
-/// The Like button's icon, colour, hover colour and name.
-fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
+/// The heart's icon, colour, hover colour and name.
+fn heart_look(app: &App, saved: bool) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
     let palette = app.palette;
-    // A liked heart stays green under the pointer.
-    if saved == Some(true) {
-        (
-            Icon::HeartFilled,
-            palette.accent,
-            palette.accent_hover,
-            row_button_name(app.locale, "Remove from Liked Songs"),
-        )
+    let name = row_button_name(app.locale, "Add to playlist");
+    // A green heart stays green under the pointer.
+    if saved {
+        (Icon::HeartFilled, palette.accent, palette.accent_hover, name)
     } else {
-        (
-            Icon::Heart,
-            palette.secondary,
-            palette.text,
-            row_button_name(app.locale, "Save to Liked Songs"),
-        )
+        (Icon::Heart, palette.secondary, palette.text, name)
     }
 }
 
 /// The duration cell, right-aligned.
 pub(crate) fn duration_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
+    // A queue row whose details are still on the way has no length yet.
+    if row.item.needs_queue_details() {
+        return;
+    }
     ui.painter().text(
         pos2(cell.right() - 6.0, cell.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -3417,6 +3511,21 @@ pub(crate) fn row_clicks(
     response: &egui::Response,
     control: Option<Rect>,
 ) -> Option<RowPick> {
+    row_clicks_in(ui, app, row, look, response, control, false)
+}
+
+/// [`row_clicks`], for a row of the queue panel when `queue_menu` says so:
+/// a secondary click over its artist and album links still opens the
+/// song's menu there.
+fn row_clicks_in(
+    ui: &Ui,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    response: &egui::Response,
+    control: Option<Rect>,
+    queue_menu: bool,
+) -> Option<RowPick> {
     let mut pick = None;
     let unavailable = look.unavailable;
     let accessible_click = response.clicked() && response.interact_pointer_pos().is_none();
@@ -3433,7 +3542,9 @@ pub(crate) fn row_clicks(
                 .is_some_and(|pos| control_rect.contains(pos))
         });
         if on_control && !unavailable {
-            if look.is_current {
+            // The row's own playback state: a row sharing the highlight
+            // with another release of the playing song starts its own.
+            if app.row_is_current(row.context, row.index, row.item.uri()) {
                 app.actions.push(Action::TogglePlay);
             } else {
                 app.actions.push(Action::PlayFromRow {
@@ -3455,7 +3566,36 @@ pub(crate) fn row_clicks(
             });
         }
     }
-    fastframe_ui::Menu::new().show_context(response, |ui| {
+    let menu = response.id.with("fastframe-context-menu");
+    // Artist and album links take the click from the row. In the queue
+    // panel, a secondary click over those links still opens the song menu.
+    // The release that made the click names the row, wherever the pointer
+    // moved after it within the frame.
+    if queue_menu && ui.is_enabled() {
+        let clip = ui.clip_rect();
+        let release = ui.input(|input| {
+            if !input.pointer.button_clicked(egui::PointerButton::Secondary) {
+                return None;
+            }
+            input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    ..
+                } if response.rect.contains(*pos) && clip.contains(*pos) => Some(*pos),
+                _ => None,
+            })
+        });
+        // A release on a popup over the row belongs to the popup.
+        let layer = ui.layer_id();
+        if let Some(at) = release
+            && ui.ctx().layer_id_at(at).is_none_or(|top| top == layer)
+        {
+            fastframe_ui::Menu::open_at(ui.ctx(), menu, at);
+        }
+    }
+    fastframe_ui::Menu::new().id(menu).show_context(response, |ui| {
         // Right-clicking one of several picked rows acts on all of
         // them; on anything else it is the ordinary single-song menu,
         // including a picked row that is the only one picked.
@@ -5937,7 +6077,10 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         theme::apply(&ctx, &app.palette);
-        let context = RowContext::Queue;
+        let context = RowContext::Context {
+            uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
         // The strongest alpha each piece of text is drawn with.
         let mut strengths = |item: &PlayableItem| {
             let mut draw = || {
@@ -6010,6 +6153,13 @@ mod tests {
         };
         let shown = strengths(&song(None));
         let faded = strengths(&song(Some(false)));
+        // A playlist row missing the details that would say whether it
+        // plays fades the same.
+        let mut incomplete = song(None);
+        if let PlayableItem::Track(track) = &mut incomplete {
+            track.duration_ms = 0;
+        }
+        let incomplete = strengths(&incomplete);
         for text in ["1", "Gone", "Someone", "WOW", "3:20"] {
             let (Some(&before), Some(&after)) = (shown.get(text), faded.get(text)) else {
                 panic!("{text} is drawn in both rows: {shown:?} {faded:?}");
@@ -6018,6 +6168,9 @@ mod tests {
                 f32::from(after) <= f32::from(before) * UNAVAILABLE_ROW_OPACITY + 1.0,
                 "{text} fades with its row: {before} -> {after}"
             );
+            if text != "3:20" {
+                assert_eq!(incomplete.get(text), Some(&after));
+            }
         }
         assert!(app.actions.is_empty());
     }

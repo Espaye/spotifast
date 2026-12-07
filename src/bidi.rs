@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use egui::epaint::text::Row;
 use egui::text::LayoutJob;
 use egui::{Align, Align2, Color32, FontId, Galley, Painter, Pos2, Rect, pos2};
 use unicode_bidi::{BidiClass, bidi_class};
@@ -145,7 +146,7 @@ pub fn layout_on_rows_of(
         job.halign = Align::RIGHT;
     }
     let mut galley = painter.layout_job(job);
-    if has_rtl(text) {
+    if fastframe_ui::bidi::has_rtl(text) {
         reorder(&mut galley);
     }
     galley

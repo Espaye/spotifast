@@ -1662,7 +1662,9 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 widgets::title_cell(ui, cell.id, app, &track_row, &look, trimmed, !added_shown);
             }
             column::ALBUM => widgets::album_cell(ui, cell.id, app, &track_row, &look, trimmed),
-            column::ADDED_BY => widgets::added_by_cell(ui, &palette, &track_row, trimmed),
+            column::ADDED_BY => {
+                widgets::added_by_link_cell(ui, cell.id, app, &track_row, trimmed)
+            }
             column::ADDED => widgets::added_cell(ui, app, &track_row, full),
             column::RELEASED => widgets::released_cell(ui, app, &track_row, full),
             column::PLAYS => widgets::plays_cell(ui, app, &track_row, full),

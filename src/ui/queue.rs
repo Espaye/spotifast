@@ -767,6 +767,7 @@ fn rows(
         });
         ui.add_space(4.0);
         let unqueued = queue_len - queued_len;
+        warm_queue_covers(ui, app, queued_len, unqueued, row_height, compact);
         let top = ui.cursor().top();
         let next_slot = landing
             .and_then(|_| ui.ctx().pointer_latest_pos())
@@ -778,7 +779,6 @@ fn rows(
                 manual: false,
             });
         }
-        warm_queue_covers(ui, app, queued_len, unqueued, row_height, compact);
         widgets::virtual_rows(ui, queue_len - queued_len, row_height, |ui, index| {
             queue_row(app, ui, queued_len + index, compact, 0.0);
         });

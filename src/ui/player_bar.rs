@@ -759,13 +759,12 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
 
     let shuffle_color = if shuffle { palette.accent } else { dim };
     let id = transport_id(ui, "shuffle");
-    let shuffle_button = theme::icon_button_in_cell(
+    let shuffle_button = theme::toggle_icon_button_in_cell(
         ui,
         id,
         slot(widths[0]),
         Icon::Shuffle,
         17.0,
-        shuffle_color,
         shuffle_color,
         hidden,
         &gettext(app.locale, "Shuffle"),
@@ -876,13 +875,12 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         ),
     };
     let id = transport_id(ui, "repeat");
-    let repeat_button = theme::icon_button_in_cell(
+    let repeat_button = theme::toggle_icon_button_in_cell(
         ui,
         id,
         slot(widths[4]),
         repeat_icon,
         17.0,
-        repeat_color,
         repeat_color,
         hidden,
         &tooltip,

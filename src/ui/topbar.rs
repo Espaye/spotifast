@@ -523,6 +523,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 &gettext(locale, "Profile"),
                             )
                         {
+                            let id = crate::link::encode_user_id(&id);
                             app.actions.push(Action::Open(Page::User(id)));
                         }
                         if super::widgets::menu_item(

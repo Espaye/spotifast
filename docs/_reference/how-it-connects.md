@@ -309,7 +309,9 @@ song whose audio does not arrive is skipped as before.
 - Spotifast has no telemetry, analytics, or hosted service. When the lyrics
   panel is open and neither Spotify nor a local file has lyrics, it sends
   the track's artist, title, album, and length to
-  [lrclib.net](https://lrclib.net). It also checks
+  [lrclib.net](https://lrclib.net). On a connection that is not metered it
+  does the same for the next song in the queue while the playing one plays,
+  so its lyrics are there when it starts. It also checks
   api.github.com once a day for updates. You can turn off automatic checks in
   Settings, or request one there at any time. On macOS, **Check for Updates**
   is also in the application menu. On a connection the system reports as
@@ -400,6 +402,34 @@ On a connection the system reports as metered (Windows), none of this is
 fetched ahead: covers load as they come into view, albums when opened, and
 the device list when the picker opens.
 
+Playlists and Liked Songs also download the covers of the songs within a
+screen above and below the visible rows, so a song scrolled into view shows its
+cover at once. The queue does the same for the songs within two screens, once
+the visible rows' own covers have arrived or failed, and the Albums, Artists
+and Podcasts grids in Your Library for the cards within a screen above and
+below. These use the same artwork URLs and cache as the visible rows and add no
+Web API request. On a connection the system reports as metered (Windows), no
+cover is fetched ahead: covers load as they come into view.
+
+Resting the pointer on an album's card for a quarter of a second, in Your
+Library, search results or an artist's discography, requests that album
+ahead of the click, so its page opens complete. Only one such request is on
+its way at a time, it waits behind requests you made, and passing over a
+card requests nothing. An album fetched this way and never opened is the
+first page Spotifast lets go of. Resting on a device button requests the
+device list and looks for receivers on the local network, unless the list
+is less than 12 seconds old, and the picker opened within 5 seconds shows
+that answer without asking again. On a connection the system reports as
+metered (Windows), neither is fetched ahead: albums load when opened, and
+the device list when the picker opens.
+
+While a song plays, the cover of the next song in the queue is downloaded
+once the playing song's cover has arrived, so it shows the moment that song
+starts. Lyrics on show read the queue as the queue panel does, every 20
+seconds, to know the next song. Opening the queue panel also requests its
+Recent tab, and keeps a queue read in the last 20 seconds instead of reading
+it again. On a metered connection none of this is fetched ahead.
+
 Since 0.8.0, album and playlist scrollbars can request a distant track
 page through the existing session or Web API read path, without fetching all
 preceding tracks. These reads run one at a time per list and retain the existing
@@ -477,6 +507,18 @@ correct continuation offset. A
 successful write advances the cached playlist to Spotify's returned snapshot
 instead of downloading the playlist again. If Spotify cannot answer the scan,
 Spotifast preserves the requested edit and lets the write report its result.
+
+A heart is green when its song is in Liked Songs or in any playlist the account
+can edit, and its checklist ticks each playlist that holds the song. To know
+this, Spotifast reads the song list of each editable playlist in the background
+over the playback session, the same read that removes one copy of a repeated
+song: one request per thousand rows, at most two playlists at a time, so the
+index takes no more than half of the session's four background read slots. A
+playlist is read again only when the library reports a new snapshot for it, and
+a failed read waits a minute before it is retried. Edits made in Spotifast
+update the index at once and hold back reads of that playlist until Spotify
+confirms them. Without a playback session the index waits; it never pages
+through the Web API, so it spends none of the Web API quota.
 
 Since 0.8.0, manually reloading an edited playlist waits for all
 pending writes and confirmation of the returned Spotify revision before
@@ -724,6 +766,61 @@ reads it again, and sends the edit once more from that fresh snapshot; only a
 second miss reports an error. Receivers that restrict these edits,
 including Soloist through its documented API, omit those controls.
 
+Playing a row of Next up is one `skip_next` command that names the row, as
+Spotify's own apps send it: the song's URI, and the row's uid when the latest
+Connect cluster push listed that device's next tracks, which tells copies of a
+song apart. The device goes to that row itself. The song alone names its first
+copy, so a later copy without a uid gets one plain `skip_next` per row down to
+it instead. A second click's command, and a Next or Previous pressed
+meanwhile, waits for the first one's answer. A click right after a Next counts
+its rows from where that Next lands, before the next cluster push shows it,
+and a command that fails leaves the count where the device got to: where it
+was, or for a Next per row stopped partway, past the rows it passed. A row
+without a uid is told apart by the copies of its song after it. A device the
+Web API controls has no such command and gets one Next per row down to the
+song, the song's own row included (one for the top row), each sent after the
+one before it is answered.
+
+Reordering, removing and clearing the songs queued on another device go over
+the Connect route to any device, restricted or not, as one `set_queue` command:
+the device's queued rows from the latest cluster push, uids kept, in the new
+order, then its other next tracks and its previous tracks unchanged, with the
+push's `queue_revision`. The app offers these edits only while that push's
+restrictions allow `set_queue` and the reorder or removal, and the push's
+`queue` provider rows decide which songs show under Next in queue.
+
+Positional queue drags and removal of an individual upcoming song use the
+rows published by the built-in player or the active Connect device. The Web
+API supplies track details. A failed metadata refresh keeps the loaded rows;
+a matching player snapshot can also supply the list without that response.
+If its queue response covers fewer songs than
+the player's list, Spotifast looks up the missing details in batches over
+the same-account playback session. It reuses known details, limits the
+lookup to one batch at a time, and waits before retrying a failed lookup.
+Each edit appears immediately. Spotifast sends a
+`set_queue` command and waits for the player to publish the new queue before
+sending the next edit with its revision. Receivers that restrict these edits,
+including Soloist through its documented API, omit those controls.
+
+Previous on another device shows where it lands before the device answers
+when the destination is known: the song before, the last of the previous
+tracks the latest Connect cluster push listed for the playing song. A
+receiver that leaves queued songs out of that list can go to another song
+than the one shown; its next answer corrects the display. A second quick
+Previous steps back again from the song shown, and a quick Previous after
+Next can use the song that Next left, even before a new Connect push. Three
+seconds into a song, Previous restarts it: the app sends a seek to its start
+rather than a Previous, because a device given Previous applies its own rule
+and a Sonos always steps back. This computer's player restarts the same way.
+When the earlier song is unknown, the first Connect push identifying the new
+song can update the display before the next Web API poll. Previous history
+crosses the delimiter at a context boundary. Spotifast reuses cached details
+and requests the previous song's details when they are missing.
+
+Repeat on another device shows the mode just chosen for up to six seconds,
+while answers from before the change still report the old one. A change
+made from another client in that time shows once the hold ends.
+
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their
 places, and a failed write stops the remaining songs. Signing out cancels
@@ -735,8 +832,8 @@ A Sonos is recognised by its receiver endpoint (`/spotifyzc` on port 1400)
 and is offered in the picker from the network even while Spotify does not list
 it. Its receiver asks for an OAuth authorization code instead of the librespot
 credential. Transfer and player commands go through Spotify using the existing
-playback session. If both transfer routes, or a playback command to a known
-Sonos, return HTTP 404, Spotifast probes the receiver again and checks its
+playback session. If both transfer routes, or a Play, Resume, Next or Previous
+to a known Sonos, return HTTP 404, Spotifast probes the receiver again and checks its
 device ID and token type.
 It then exchanges the session's existing Login5 token at
 `https://accounts.spotify.com/api/token` for an authorization code with the fixed
@@ -748,19 +845,22 @@ Only the resulting authorization code is sent to the same `/spotifyzc` endpoint
 using `addUser`, together with the account username and this computer's Connect
 device ID. LAN requests bypass proxies, do not follow redirects, and limit replies
 to 64 KiB. Activation has a 20-second limit. A successful activation is followed
-by at most five attempts to complete the request, 300 ms apart while Spotify
-still returns HTTP 404. Transfers retain the session-source fallback. If there
-is no playback to move, successful activation selects the speaker for the
-next command. Next and Previous use the playback Spotify still holds, or
-Spotifast's remembered playback if it is showing a paused session. A bare
-Previous at the restart cutoff can send a seek to zero. Codes and token
-responses are neither saved nor logged. If Spotify or Sonos refuses
-activation, start the speaker in Spotify once, then select it again in Spotifast.
-If playback carries its song, position and queue from this computer, the
-carry is tried again after activation. Playback controls wait behind a Sonos
-transfer in flight. A Sonos transfer or transport request has a 30-second
-deadline. A new device choice supersedes a pending retry. A speaker already
-playing from Spotify on a phone takes the normal Connect route.
+by at most five attempts to complete the original request, 300 ms apart while
+Spotify still returns HTTP 404. Transfers retain the session-source fallback.
+Play, Resume, Next and Previous are sent again unchanged; one that needs the
+playback Spotify still holds on another device first moves it to the speaker.
+If there is no playback to move, a successful activation leaves the speaker
+selected for the next command, and Play then starts the remembered song there.
+Other failures do not trigger activation. Codes and token responses are neither
+saved nor logged. If Spotify or Sonos refuses activation, start the speaker in
+Spotify once, then select it again in Spotifast.
+
+A Sonos transfer or playback command, waking included, has a 30-second limit,
+and the two steps of a shuffled play share one. Requests to a Sonos take
+turns, so a speaker is woken once, and Pause or a seek, which never wake one,
+land after the command that started it. A new device
+choice, including going back to this computer, cancels a transfer still on its
+way and drops Sonos commands still waiting.
 Other receivers keep the encrypted login blob described above.
 
 ## Google Cast devices

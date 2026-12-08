@@ -75,6 +75,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     #[cfg(feature = "milkdrop")]
     if app.immersive() {
+        // The click that leaves is input too: full screen lyrics come back
+        // with their controls showing.
+        lyrics::forget_fullscreen_controls(ctx);
         if lyrics::immersive(app, ui) {
             player_bar::show(app, ui);
         }
@@ -288,7 +291,11 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .and_then(|page| page.playlist.get())
             .or_else(|| app.known_playlist(id))
             .and_then(|playlist| pick_image(&playlist.images, 64))
-            .map(str::to_string),
+            .map(str::to_string)
+            .or_else(|| {
+                let playlist = app.profile_playlist(id)?;
+                pick_image(&playlist.images, 64).map(str::to_string)
+            }),
         Page::Album(id) => app
             .album_pages
             .get(id)

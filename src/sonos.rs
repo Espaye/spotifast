@@ -34,6 +34,7 @@ const ZEROCONF_PATH: &str = "/spotifyzc";
 /// The audience used by Sonos's Spotify integration, never supplied by the LAN.
 const SONOS_CLIENT_ID: &str = "9b377073ea334637b1406f329ce005de";
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a Sonos transfer or playback command may take, waking included.
 pub(crate) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A Sonos player known by its Spotify Connect device id.
@@ -62,12 +63,12 @@ struct Known {
 pub struct Controller {
     known: Mutex<Known>,
     queue_writes: tokio::sync::Mutex<()>,
-    /// Keep a second request from reactivating a speaker while it wakes.
-    connection: tokio::sync::Mutex<()>,
     /// Skips to a Next up row, and Next and Previous, reach the device in
     /// the order they were asked for: a second click's skip follows the
     /// first one's, and a Next pressed after a click follows its skip.
     queue_skips: tokio::sync::Mutex<()>,
+    /// Keeps a second request from waking a speaker again while it wakes.
+    connection: tokio::sync::Mutex<()>,
 }
 
 impl Controller {
@@ -175,10 +176,6 @@ impl Controller {
         }
     }
 
-    pub(crate) async fn connection_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.connection.lock().await
-    }
-
     /// Holds skips to a Next up row to one at a time, in the order asked.
     pub async fn queue_skip_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.queue_skips.lock().await
@@ -196,6 +193,10 @@ impl Controller {
             RemoteAction::Next | RemoteAction::Previous => Some(self.queue_skips.lock().await),
             _ => None,
         }
+    }
+
+    pub(crate) async fn connection_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.connection.lock().await
     }
 }
 
@@ -239,7 +240,7 @@ pub fn command_body(
         RemoteAction::Previous => json!({ "endpoint": "skip_prev" }),
         RemoteAction::Seek => json!({ "endpoint": "seek_to", "value": position_ms }),
         RemoteAction::Shuffle => json!({ "endpoint": "set_shuffling_context", "value": flag }),
-        RemoteAction::Repeat => json!({
+        RemoteAction::Repeat { .. } => json!({
             "endpoint": "set_options",
             "repeating_context": repeat != "off",
             "repeating_track": repeat == "track",
@@ -576,8 +577,9 @@ async fn wake(
         .map_err(|error| failure(format!("{error:#}")))
 }
 
-/// Registration may finish before Spotify will accept a command. An explicit
-/// 404 can be retried without applying a skip twice.
+/// addUser can finish before Spotify publishes the newly signed-in device,
+/// so an explicit 404 is retried. A transfer also retains the session source
+/// for when there is no active source to transfer from.
 async fn retry_missing<F, Fut>(
     mut send: F,
     try_session_source: bool,
@@ -601,6 +603,8 @@ where
     unreachable!()
 }
 
+/// Sends a playback command, and when Spotify cannot find the device, wakes
+/// it once and sends the same command again.
 async fn playback_with_activation<F, Fut, A, AF>(
     mut send: F,
     activation: A,
@@ -688,45 +692,78 @@ async fn transfer_once(
     session.spclient().transfer(from, to, None).await.map(drop)
 }
 
+/// What a playback command does when Spotify cannot find the Sonos it is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wake {
+    /// Nothing: pausing or seeking a sleeping speaker has nothing to act on.
+    No,
+    /// Wakes it and sends the command again.
+    Yes,
+    /// Wakes it, moves there what another device plays, then sends the
+    /// command again.
+    TakingPlayback,
+}
+
 impl Controller {
-    /// Wake a LAN-discovered Sonos and repeat the original transport request
-    /// after a missing-device reply. A context-dependent command can first
-    /// take the playback that Spotify still holds on another device.
+    /// Wakes a LAN-discovered Sonos and repeats the original transport
+    /// request after a missing-device reply, as `wake` allows. A command
+    /// for a speaker waits for any wake in progress, so it lands after the
+    /// command that started it.
     pub(crate) async fn playback_command(
         &self,
         session: &Session,
         to: &str,
         body: &Value,
-        move_context: bool,
+        wake: Wake,
     ) -> Result<(), crate::api::client::ApiError> {
-        let Some(speaker) = self.speaker(to) else {
+        if self.speaker(to).is_none() {
             return command(session, to, body).await;
-        };
+        }
         tokio::time::timeout(TRANSFER_TIMEOUT, async {
             let _turn = self.connection_turn().await;
-            playback_with_activation(
-                || send_command(session, to, body),
-                || async {
-                    log::info!("Waking idle Sonos for a playback command");
-                    activate(session, &speaker).await?;
-                    if move_context {
-                        retry_missing(
-                            |from_session| transfer_once(session, to, from_session),
-                            true,
-                        )
-                        .await
-                        .context("Sonos could not take over the current playback")?;
-                    }
-                    Ok(())
-                },
-            )
-            .await
+            self.playback_command_in_turn(session, to, body, wake).await
         })
         .await
         .unwrap_or_else(|_| Err(failure("Sonos did not finish connecting")))
     }
 
+    /// `playback_command` for a caller that already holds the connection
+    /// turn, so that several commands land with nothing in between.
+    pub(crate) async fn playback_command_in_turn(
+        &self,
+        session: &Session,
+        to: &str,
+        body: &Value,
+        wake: Wake,
+    ) -> Result<(), crate::api::client::ApiError> {
+        let Some(speaker) = self.speaker(to) else {
+            return command(session, to, body).await;
+        };
+        if wake == Wake::No {
+            return command(session, to, body).await;
+        }
+        playback_with_activation(
+            || send_command(session, to, body),
+            || async {
+                log::info!("Waking idle Sonos for a playback command");
+                activate(session, &speaker).await?;
+                if wake == Wake::TakingPlayback {
+                    retry_missing(
+                        |from_session| transfer_once(session, to, from_session),
+                        true,
+                    )
+                    .await
+                    .context("Sonos could not take over the current playback")?;
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
+
     /// Moves playback to a restricted device through Spotify Connect.
+    /// `has_context` says whether any device plays, so there is playback
+    /// to move once an idle Sonos is awake.
     pub(crate) async fn transfer(
         &self,
         session: &Session,
@@ -1125,6 +1162,29 @@ mod tests {
             assert_eq!(attempts, 1);
             assert_eq!(result.is_ok(), status.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn a_playback_command_keeps_retrying_while_the_woken_device_is_missing() {
+        let mut attempts = 0;
+        let mut wakes = 0;
+        let result = playback_with_activation(
+            || {
+                attempts += 1;
+                std::future::ready(if attempts < 4 {
+                    Err(not_found())
+                } else {
+                    Ok(())
+                })
+            },
+            || {
+                wakes += 1;
+                std::future::ready(Ok(()))
+            },
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!((attempts, wakes), (4, 1));
     }
 
     async fn mock_receiver(

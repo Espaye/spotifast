@@ -442,7 +442,7 @@ fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
                         ui,
                         locale,
                         egui::TextEdit::multiline(description)
-                            .id(egui::Id::new("new-playlist-description"))
+                            .id(egui::Id::unique("new-playlist-description"))
                             .hint_text(
                                 egui::RichText::new(gettext(locale, "Optional description"))
                                     .color(palette.dim),

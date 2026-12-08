@@ -204,7 +204,7 @@ pub fn playing_cover_stands_in(
     key: &str,
     url: Option<&str>,
 ) -> bool {
-    let id = egui::Id::new(("playing-cover", key));
+    let id = egui::Id::unique(("playing-cover", key));
     let now = ui.input(|input| input.time);
     let shown = ui.ctx().data(|data| data.get_temp::<ShownCover>(id));
     stand_in(shown.as_ref(), url, now).is_some() && !url.is_some_and(|url| art.has_copy(url))
@@ -420,70 +420,6 @@ pub fn virtual_rows(
     ui.spacing_mut().item_spacing = previous_spacing;
 }
 
-fn list_edge_id() -> egui::Id {
-    egui::Id::new("spotifast-list-edge-fade")
-}
-
-/// Draws the scroll area `add` makes with its rows fading out from `band`
-/// points before its top and bottom edges, for a list on a rounded pane:
-/// a row the area's square edge cuts shows what of it is inside, faint, and
-/// the list reads as part of the pane rather than a box inside it. Rows from
-/// [`virtual_rows`] fade on their own; anything else in the list goes through
-/// [`edge_faded`].
-pub fn fade_list_edges<R>(ui: &mut Ui, band: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let id = list_edge_id();
-    ui.ctx().data_mut(|data| data.insert_temp(id, band));
-    let shown = add(ui);
-    ui.ctx().data_mut(|data| data.remove::<f32>(id));
-    shown
-}
-
-/// Draws `add`, `height` points tall at the cursor, faded by how near it is
-/// to an edge of the visible list while [`fade_list_edges`] is on, and as it
-/// is otherwise.
-pub fn edge_faded<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let Some(band) = ui.ctx().data(|data| data.get_temp::<f32>(list_edge_id())) else {
-        return add(ui);
-    };
-    let item = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
-    let opacity = ui.opacity();
-    ui.set_opacity(opacity * list_edge_opacity(item, ui.clip_rect(), band));
-    let shown = add(ui);
-    ui.set_opacity(opacity);
-    shown
-}
-
-/// How visible `item` is near the edges of `view`. It fades by whichever of
-/// its edges is nearer the edge of `view`, over `band` points, and is gone
-/// before that edge reaches it, so the clip never cuts it in half. An item
-/// too tall to clear the band at both ends at once fades over the room it
-/// has, so it still shows whole in the middle, and one taller than `view`
-/// does not fade at all.
-pub fn edge_opacity(item: Rect, view: Rect, band: f32) -> f32 {
-    let band = band.min((view.height() - item.height()) / 2.0);
-    if band <= 0.0 {
-        return 1.0;
-    }
-    let room = (item.top() - view.top()).min(view.bottom() - item.bottom());
-    let edge = (room / band).clamp(0.0, 1.0);
-    edge * edge * (3.0 - 2.0 * edge)
-}
-
-/// How visible a list row `item` is near the edges of `view`: whole while it
-/// is `band` points inside them, then fading as it nears and crosses the
-/// nearer edge until it has left `view`. A row the edge cuts still shows what
-/// of it is inside, so a list never ends in an empty strip where its next row
-/// is waiting for room.
-pub fn list_edge_opacity(item: Rect, view: Rect, band: f32) -> f32 {
-    let band = band.min((view.height() - item.height()) / 2.0);
-    if band <= 0.0 {
-        return 1.0;
-    }
-    let room = (item.top() - view.top()).min(view.bottom() - item.bottom());
-    let edge = ((room + item.height()) / (band + item.height())).clamp(0.0, 1.0);
-    edge * edge * (3.0 - 2.0 * edge)
-}
-
 /// The rows [`virtual_rows`] lays out, as a range's start and end: those
 /// that meet `clip`, with a neighbour on either side so Tab can focus it
 /// and scroll it in.
@@ -629,6 +565,70 @@ fn row_cover_size(compact: bool) -> f32 {
     if compact { 36.0 } else { 40.0 }
 }
 
+fn list_edge_id() -> egui::Id {
+    egui::Id::unique("spotifast-list-edge-fade")
+}
+
+/// Draws the scroll area `add` makes with its rows fading out from `band`
+/// points before its top and bottom edges, for a list on a rounded pane:
+/// a row the area's square edge cuts shows what of it is inside, faint, and
+/// the list reads as part of the pane rather than a box inside it. Rows from
+/// [`virtual_rows`] fade on their own; anything else in the list goes through
+/// [`edge_faded`].
+pub fn fade_list_edges<R>(ui: &mut Ui, band: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = list_edge_id();
+    ui.ctx().data_mut(|data| data.insert_temp(id, band));
+    let shown = add(ui);
+    ui.ctx().data_mut(|data| data.remove::<f32>(id));
+    shown
+}
+
+/// Draws `add`, `height` points tall at the cursor, faded by how near it is
+/// to an edge of the visible list while [`fade_list_edges`] is on, and as it
+/// is otherwise.
+pub fn edge_faded<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some(band) = ui.ctx().data(|data| data.get_temp::<f32>(list_edge_id())) else {
+        return add(ui);
+    };
+    let item = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+    let opacity = ui.opacity();
+    ui.set_opacity(opacity * list_edge_opacity(item, ui.clip_rect(), band));
+    let shown = add(ui);
+    ui.set_opacity(opacity);
+    shown
+}
+
+/// How visible `item` is near the edges of `view`. It fades by whichever of
+/// its edges is nearer the edge of `view`, over `band` points, and is gone
+/// before that edge reaches it, so the clip never cuts it in half. An item
+/// too tall to clear the band at both ends at once fades over the room it
+/// has, so it still shows whole in the middle, and one taller than `view`
+/// does not fade at all.
+pub fn edge_opacity(item: Rect, view: Rect, band: f32) -> f32 {
+    let band = band.min((view.height() - item.height()) / 2.0);
+    if band <= 0.0 {
+        return 1.0;
+    }
+    let room = (item.top() - view.top()).min(view.bottom() - item.bottom());
+    let edge = (room / band).clamp(0.0, 1.0);
+    edge * edge * (3.0 - 2.0 * edge)
+}
+
+/// How visible a list row `item` is near the edges of `view`: whole while it
+/// is `band` points inside them, then fading as it nears and crosses the
+/// nearer edge until it has left `view`. A row the edge cuts still shows what
+/// of it is inside, so a list never ends in an empty strip where its next row
+/// is waiting for room.
+pub fn list_edge_opacity(item: Rect, view: Rect, band: f32) -> f32 {
+    let band = band.min((view.height() - item.height()) / 2.0);
+    if band <= 0.0 {
+        return 1.0;
+    }
+    let room = (item.top() - view.top()).min(view.bottom() - item.bottom());
+    let edge = ((room + item.height()) / (band + item.height())).clamp(0.0, 1.0);
+    edge * edge * (3.0 - 2.0 * edge)
+}
+
 /// A wrapping grid of cards, laid out row by row so only visible cards are
 /// measured and painted.
 pub fn virtual_wrapped_cards(
@@ -682,7 +682,7 @@ const PRELOAD_REST: f64 = 0.25;
 /// what it opens. True once per visit.
 pub fn rested_on(ui: &Ui, response: &egui::Response) -> bool {
     type Rest = (egui::Id, f64, bool);
-    let key = egui::Id::new("spotifast-card-rest");
+    let key = egui::Id::unique("spotifast-card-rest");
     let mine = ui
         .data(|data| data.get_temp::<Rest>(key))
         .filter(|(id, ..)| *id == response.id);
@@ -1159,12 +1159,12 @@ const HEART_MENU_WHEEL: &str = "heart-menu-wheel";
 /// once a frame, before anything is drawn.
 pub(crate) fn hold_wheel_for_heart_menu(ctx: &egui::Context) {
     let open = ctx
-        .data(|data| data.get_temp::<egui::Id>(egui::Id::new(HEART_MENU_OPEN)))
+        .data(|data| data.get_temp::<egui::Id>(egui::Id::unique(HEART_MENU_OPEN)))
         .is_some_and(|id| egui::Popup::is_id_open(ctx, id));
     let wheel = open.then(|| {
         ctx.input_mut(|input| std::mem::replace(&mut input.smooth_scroll_delta, Vec2::ZERO))
     });
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new(HEART_MENU_WHEEL), wheel));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(HEART_MENU_WHEEL), wheel));
 }
 
 /// A heart's menu for `item`, opened by the heart's `response`: a
@@ -1189,9 +1189,9 @@ pub(crate) fn heart_menu(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(menu_frame(&palette))
         .show(|ui| {
-            ui.data_mut(|data| data.insert_temp(egui::Id::new(HEART_MENU_OPEN), popup_id));
+            ui.data_mut(|data| data.insert_temp(egui::Id::unique(HEART_MENU_OPEN), popup_id));
             let wheel = ui
-                .data(|data| data.get_temp::<Option<Vec2>>(egui::Id::new(HEART_MENU_WHEEL)))
+                .data(|data| data.get_temp::<Option<Vec2>>(egui::Id::unique(HEART_MENU_WHEEL)))
                 .flatten();
             if let Some(wheel) = wheel {
                 ui.input_mut(|input| input.smooth_scroll_delta = wheel);
@@ -2716,7 +2716,7 @@ fn track_row_contents(
         None
     }
     .map(|width| Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), vec2(width, row_height)));
-    let pick = row_clicks_in(ui, app, &row, &look, &response, control, queue_menu);
+    let pick = row_clicks(ui, app, &row, &look, &response, control, queue_menu);
     crate::autoscroll::row(ui, &response);
     (response, pick)
 }
@@ -3218,23 +3218,6 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     }
 }
 
-/// The cell naming who added the song, painted; [`added_by_link_cell`]
-/// links it to their profile.
-pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
-    if let Some((_, adder)) = row.added_by {
-        let clipped = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
-        crate::bidi::paint_line(
-            &clipped,
-            cell.left(),
-            cell.right(),
-            cell.center().y,
-            adder,
-            theme::regular(13.0),
-            palette.secondary,
-        );
-    }
-}
-
 /// The cell naming who added the song, as a link to their profile, drawn
 /// into `ui` itself where a left-to-right child over `cell` would put it
 /// (`Line`).
@@ -3255,8 +3238,9 @@ pub(crate) fn added_by_link_cell(
     if line
         .link(name, theme::regular(13.0), app.palette.secondary)
         .clicked()
+        && let Some(user) = crate::link::user_id(user)
     {
-        app.actions.push(Action::Open(Page::User(user.clone())));
+        app.actions.push(Action::Open(Page::User(user)));
     }
     ui.set_clip_rect(clip);
 }
@@ -3543,20 +3527,6 @@ pub(crate) fn row_clicks(
     look: &RowLook,
     response: &egui::Response,
     control: Option<Rect>,
-) -> Option<RowPick> {
-    row_clicks_in(ui, app, row, look, response, control, false)
-}
-
-/// [`row_clicks`], for a row of the queue panel when `queue_menu` says so:
-/// a secondary click over its artist and album links still opens the
-/// song's menu there.
-fn row_clicks_in(
-    ui: &Ui,
-    app: &mut App,
-    row: &TrackRow<'_>,
-    look: &RowLook,
-    response: &egui::Response,
-    control: Option<Rect>,
     queue_menu: bool,
 ) -> Option<RowPick> {
     let mut pick = None;
@@ -3727,13 +3697,13 @@ const PLAYLIST_APPEND_HINT: &str = "playlist-append-hint";
 
 /// Mark a valid append target for the drag preview drawn at the end of this pass.
 pub fn show_playlist_append_hint(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new(PLAYLIST_APPEND_HINT), true));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PLAYLIST_APPEND_HINT), true));
 }
 
 /// The chip that rides the pointer while a song is being dragged.
 pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
     let append = ctx
-        .data_mut(|data| data.remove_temp::<bool>(egui::Id::new(PLAYLIST_APPEND_HINT)))
+        .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(PLAYLIST_APPEND_HINT)))
         .unwrap_or(false);
     // A song and a sidebar row ride the pointer the same way.
     let chip = egui::DragAndDrop::payload::<DragTrack>(ctx)
@@ -5496,7 +5466,7 @@ mod tests {
             for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
                 for enabled in [true, false] {
                     let ctx = egui::Context::default();
-                    let id = egui::Id::new("hover-preview");
+                    let id = egui::Id::unique("hover-preview");
                     let palette = if dark {
                         Palette::dark()
                     } else {
@@ -5520,6 +5490,7 @@ mod tests {
                                 ui.add_enabled_ui(enabled, |ui| {
                                     let event =
                                         thin_slider(ui, &palette, id, "Test", 0.4, 100.0, kind);
+                                    // Hovering never moves the value.
                                     assert!(matches!(event, SliderEvent::None));
                                 });
                             },
@@ -5549,7 +5520,50 @@ mod tests {
                         let (preview, _) = preview.iter().find(|(_, fill)| *fill == tint).unwrap();
                         assert!((preview.right() - ahead.x).abs() < 0.01);
                     }
+                    let away = pos2(rect.left() + 80.0, rect.bottom() + 40.0);
+                    let left = frame(Some(away));
+                    assert_eq!(left.len(), idle.len(), "the preview clears on leaving");
+                    assert!(left.iter().all(|(_, fill)| *fill != tint));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn slider_thumbs_are_solid_twelve_point_circles() {
+        for palette in [Palette::dark(), Palette::light()] {
+            for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
+                let ctx = egui::Context::default();
+                let id = egui::Id::unique("thumb");
+                let frame = |pointer: Option<egui::Pos2>| {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(300.0, 100.0),
+                            )),
+                            events: pointer.into_iter().map(egui::Event::PointerMoved).collect(),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            // The player bar's volume slider is 92 points wide.
+                            thin_slider(ui, &palette, id, "Test", 0.5, 92.0, kind);
+                        },
+                    );
+                    output.textures_delta.clear();
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Circle(circle) => Some((circle.radius, circle.fill)),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert!(frame(None).is_empty());
+                let rect = ctx.read_response(id).unwrap().rect;
+                let thumbs = frame(Some(rect.center()));
+                assert_eq!(thumbs, vec![(6.0, palette.text)], "dark: {}", palette.dark);
             }
         }
     }
@@ -5792,6 +5806,29 @@ mod tests {
         );
     }
 
+    /// The covers fetched ahead of a card grid are counted in its own
+    /// columns.
+    #[test]
+    fn card_grids_fetch_covers_by_their_own_columns() {
+        assert_eq!(grid_columns(100.0), 1);
+        assert_eq!(grid_columns(CARD_WIDTH * 2.0 + CARD_GAP / 2.0), 2);
+        assert_eq!(grid_columns(CARD_WIDTH * 2.0 + CARD_GAP / 2.0 - 1.0), 1);
+        let (mut tops, mut width) = (Vec::new(), 0.0);
+        let size = vec2(800.0, 400.0);
+        run(
+            size,
+            Rect::from_min_size(pos2(0.0, 0.0), size),
+            Vec::new(),
+            |ui| {
+                width = ui.available_width();
+                virtual_wrapped_cards(ui, 40, 180.0, |ui, _| tops.push(ui.min_rect().top()));
+            },
+        );
+        let first_row = tops.iter().take_while(|top| (**top - tops[0]).abs() < 0.5);
+        assert_eq!(first_row.count(), grid_columns(width));
+        assert!(grid_columns(width) > 1);
+    }
+
     #[test]
     fn virtual_wrapped_cards_keep_widget_ids_when_the_first_row_changes() {
         use std::collections::HashMap;
@@ -5851,29 +5888,6 @@ mod tests {
         assert_eq!(painted[0], 0);
     }
 
-    /// The covers fetched ahead of a card grid are counted in its own
-    /// columns.
-    #[test]
-    fn card_grids_fetch_covers_by_their_own_columns() {
-        assert_eq!(grid_columns(100.0), 1);
-        assert_eq!(grid_columns(CARD_WIDTH * 2.0 + CARD_GAP / 2.0), 2);
-        assert_eq!(grid_columns(CARD_WIDTH * 2.0 + CARD_GAP / 2.0 - 1.0), 1);
-        let (mut tops, mut width) = (Vec::new(), 0.0);
-        let size = vec2(800.0, 400.0);
-        run(
-            size,
-            Rect::from_min_size(pos2(0.0, 0.0), size),
-            Vec::new(),
-            |ui| {
-                width = ui.available_width();
-                virtual_wrapped_cards(ui, 40, 180.0, |ui, _| tops.push(ui.min_rect().top()));
-            },
-        );
-        let first_row = tops.iter().take_while(|top| (**top - tops[0]).abs() < 0.5);
-        assert_eq!(first_row.count(), grid_columns(width));
-        assert!(grid_columns(width) > 1);
-    }
-
     /// Passing over a card asks for nothing; resting on it asks once per
     /// visit.
     #[test]
@@ -5891,7 +5905,7 @@ mod tests {
                 |ui| {
                     for (index, left) in [0.0, 150.0].into_iter().enumerate() {
                         let rect = Rect::from_min_size(pos2(left, 0.0), vec2(100.0, 100.0));
-                        let id = egui::Id::new(("rest-card", index));
+                        let id = egui::Id::unique(("rest-card", index));
                         let response = ui.interact(rect, id, Sense::click());
                         rested[index] = rested_on(ui, &response);
                     }
@@ -6030,13 +6044,17 @@ mod tests {
 
     #[test]
     fn missing_playlist_metadata_only_fades_unknown_catalogue_tracks() {
-        let context = RowContext::View {
-            uris: std::sync::Arc::from([]),
-            context_uri: "spotify:playlist:other".into(),
+        let playlist = RowContext::Context {
+            uri: "spotify:playlist:followed".into(),
             editable_playlist: None,
         };
-        let track = Track {
-            uri: "spotify:track:metadata".into(),
+        let view = RowContext::View {
+            uris: Default::default(),
+            context_uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
+        let complete = Track {
+            uri: "spotify:track:song".into(),
             name: "Song".into(),
             duration_ms: 180_000,
             artists: vec![ArtistRef {
@@ -6046,36 +6064,37 @@ mod tests {
             ..Default::default()
         };
         assert!(!incomplete_playlist_track(
-            &context,
-            &PlayableItem::Track(track.clone())
+            &playlist,
+            &PlayableItem::Track(complete.clone())
         ));
         for missing in [
             Track {
-                duration_ms: 0,
-                ..track.clone()
-            },
-            Track {
                 name: " ".into(),
-                ..track.clone()
+                ..complete.clone()
             },
             Track {
-                artists: Vec::new(),
-                ..track.clone()
+                artists: vec![ArtistRef::default()],
+                ..complete.clone()
+            },
+            Track {
+                duration_ms: 0,
+                ..complete.clone()
             },
         ] {
             let item = PlayableItem::Track(missing.clone());
-            assert!(incomplete_playlist_track(&context, &item));
-            assert!(row_playable(&item));
+            assert!(incomplete_playlist_track(&playlist, &item));
+            assert!(incomplete_playlist_track(&view, &item));
             assert!(!incomplete_playlist_track(&RowContext::Queue, &item));
+            assert!(row_playable(&item));
             assert!(!incomplete_playlist_track(
-                &context,
+                &playlist,
                 &PlayableItem::Track(Track {
                     is_playable: Some(true),
                     ..missing.clone()
                 })
             ));
             assert!(!incomplete_playlist_track(
-                &context,
+                &playlist,
                 &PlayableItem::Track(Track {
                     is_local: true,
                     ..missing
@@ -6394,64 +6413,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod list_edge_tests {
-    use super::*;
-
-    fn item(top: f32) -> Rect {
-        Rect::from_min_size(pos2(0.0, top), vec2(100.0, 20.0))
-    }
-
-    #[test]
-    fn a_row_fades_out_by_its_nearer_edge_of_the_list() {
-        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 200.0));
-        assert_eq!(edge_opacity(item(0.0), view, 12.0), 0.0, "at the top");
-        assert_eq!(edge_opacity(item(6.0), view, 12.0), 0.5, "half way in");
-        assert_eq!(edge_opacity(item(12.0), view, 12.0), 1.0, "a band inside");
-        assert_eq!(edge_opacity(item(90.0), view, 12.0), 1.0, "in the middle");
-        assert_eq!(edge_opacity(item(180.0), view, 12.0), 0.0, "at the bottom");
-        assert_eq!(edge_opacity(item(-30.0), view, 12.0), 0.0, "scrolled past");
-    }
-
-    #[test]
-    fn a_list_row_the_edge_cuts_still_shows_what_is_inside() {
-        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 200.0));
-        let at = |top: f32| list_edge_opacity(item(top), view, 12.0);
-        assert_eq!(at(12.0), 1.0, "a band inside");
-        assert_eq!(at(90.0), 1.0, "in the middle");
-        assert_eq!(at(168.0), 1.0, "a band above the bottom");
-        assert_eq!(at(0.0), at(180.0), "both edges alike");
-        assert!(at(180.0) > 0.5 && at(180.0) < 1.0, "whole at the bottom");
-        assert!(at(190.0) > 0.0 && at(190.0) < at(180.0), "half cut");
-        assert!(at(-10.0) > 0.0 && at(-10.0) < at(0.0), "half gone");
-        assert_eq!(at(200.0), 0.0, "below the list");
-        assert_eq!(at(-20.0), 0.0, "scrolled past");
-    }
-
-    #[test]
-    fn only_a_list_that_asks_for_it_fades_its_edges() {
-        let ctx = egui::Context::default();
-        let mut seen = Vec::new();
-        let mut output = ctx.run_ui(Default::default(), |ui| {
-            seen.clear();
-            ui.set_clip_rect(Rect::from_min_size(ui.cursor().min, vec2(200.0, 100.0)));
-            seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
-            fade_list_edges(ui, 12.0, |ui| {
-                seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
-                ui.add_space(12.0);
-                seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
-            });
-            seen.push(ui.opacity());
-            seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
-        });
-        output.textures_delta.clear();
-        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 100.0));
-        let at_edge = list_edge_opacity(item(0.0), view, 12.0);
-        assert!(at_edge < 1.0);
-        assert_eq!(seen, [1.0, at_edge, 1.0, 1.0, 1.0]);
-    }
-}
-
-#[cfg(test)]
 mod playing_bars_tests {
     use super::*;
 
@@ -6521,5 +6482,63 @@ mod playing_bars_tests {
             delay(Budget::Normal, true) > Duration::from_secs(1),
             "still bars, and no frames, when less motion is asked for"
         );
+    }
+}
+
+#[cfg(test)]
+mod list_edge_tests {
+    use super::*;
+
+    fn item(top: f32) -> Rect {
+        Rect::from_min_size(pos2(0.0, top), vec2(100.0, 20.0))
+    }
+
+    #[test]
+    fn a_row_fades_out_by_its_nearer_edge_of_the_list() {
+        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 200.0));
+        assert_eq!(edge_opacity(item(0.0), view, 12.0), 0.0, "at the top");
+        assert_eq!(edge_opacity(item(6.0), view, 12.0), 0.5, "half way in");
+        assert_eq!(edge_opacity(item(12.0), view, 12.0), 1.0, "a band inside");
+        assert_eq!(edge_opacity(item(90.0), view, 12.0), 1.0, "in the middle");
+        assert_eq!(edge_opacity(item(180.0), view, 12.0), 0.0, "at the bottom");
+        assert_eq!(edge_opacity(item(-30.0), view, 12.0), 0.0, "scrolled past");
+    }
+
+    #[test]
+    fn a_list_row_the_edge_cuts_still_shows_what_is_inside() {
+        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 200.0));
+        let at = |top: f32| list_edge_opacity(item(top), view, 12.0);
+        assert_eq!(at(12.0), 1.0, "a band inside");
+        assert_eq!(at(90.0), 1.0, "in the middle");
+        assert_eq!(at(168.0), 1.0, "a band above the bottom");
+        assert_eq!(at(0.0), at(180.0), "both edges alike");
+        assert!(at(180.0) > 0.5 && at(180.0) < 1.0, "whole at the bottom");
+        assert!(at(190.0) > 0.0 && at(190.0) < at(180.0), "half cut");
+        assert!(at(-10.0) > 0.0 && at(-10.0) < at(0.0), "half gone");
+        assert_eq!(at(200.0), 0.0, "below the list");
+        assert_eq!(at(-20.0), 0.0, "scrolled past");
+    }
+
+    #[test]
+    fn only_a_list_that_asks_for_it_fades_its_edges() {
+        let ctx = egui::Context::default();
+        let mut seen = Vec::new();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            seen.clear();
+            ui.set_clip_rect(Rect::from_min_size(ui.cursor().min, vec2(200.0, 100.0)));
+            seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+            fade_list_edges(ui, 12.0, |ui| {
+                seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+                ui.add_space(12.0);
+                seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+            });
+            seen.push(ui.opacity());
+            seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+        });
+        output.textures_delta.clear();
+        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 100.0));
+        let at_edge = list_edge_opacity(item(0.0), view, 12.0);
+        assert!(at_edge < 1.0);
+        assert_eq!(seen, [1.0, at_edge, 1.0, 1.0, 1.0]);
     }
 }

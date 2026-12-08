@@ -83,7 +83,7 @@ fn home_shelf(
         theme::section_title(ui, palette, title)
     };
     ui.add_space(4.0);
-    let page_key = egui::Id::new(("shelf-page", id));
+    let page_key = egui::Id::unique(("shelf-page", id));
     let paged = ui.ctx().data_mut(|data| data.remove_temp::<f32>(page_key));
     let shelf = crate::autoscroll::show(
         ui,

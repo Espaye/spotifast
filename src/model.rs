@@ -176,9 +176,9 @@ impl Page {
                     "playlist" => Page::Playlist(id.into()),
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
-                    "user" if crate::link::valid_user_id(id) => Page::User(id.into()),
-                    "followers" if crate::link::valid_user_id(id) => Page::Followers(id.into()),
-                    "following" if crate::link::valid_user_id(id) => Page::Following(id.into()),
+                    "user" => Page::User(crate::link::user_id(id)?),
+                    "followers" => Page::Followers(crate::link::user_id(id)?),
+                    "following" => Page::Following(crate::link::user_id(id)?),
                     "show" => Page::Show(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
                     _ => return None,
@@ -197,7 +197,7 @@ impl Page {
             "playlist" => Page::Playlist(id),
             "album" => Page::Album(id),
             "artist" => Page::Artist(id),
-            "user" if parts.next().is_none() && crate::link::valid_user_id(&id) => Page::User(id),
+            "user" if parts.next().is_none() => Page::User(crate::link::user_id(&id)?),
             "show" => Page::Show(id),
             _ => return None,
         })
@@ -993,6 +993,7 @@ impl DiscographyFilter {
 /// share it, and late responses carry the generation of the original read.
 #[derive(Default)]
 pub struct ProfilePage {
+    /// The account id as in its URI, percent-encoded.
     pub id: String,
     pub generation: u64,
     pub has_session: bool,
@@ -1004,9 +1005,11 @@ pub struct ProfilePage {
     /// Followers the listener's own presses added (or took away) since the
     /// read, so the count moves with the Follow button.
     pub follow_change: i64,
-    /// The Follow button was pressed, so an earlier membership answer is
-    /// stale.
-    pub follow_pressed: bool,
+    /// The first read generation asked after Spotify took the last press,
+    /// whose count therefore holds it.
+    pub follow_counted_from: Option<u64>,
+    /// A newer read of the profile on show is on its way.
+    pub rereading: bool,
 }
 
 impl ProfilePage {
@@ -1025,12 +1028,29 @@ impl ProfilePage {
         Self::lists(self.view.get().map(|v| &v.following), me)
     }
 
+    /// Takes back the listener's presses from the count once the read on
+    /// show was asked after Spotify took them, so its count holds them. An
+    /// earlier read may predate them, and its lists, read apart from the
+    /// count, say nothing of the count: a hidden list never holds anyone.
+    pub fn settle_follow_change(&mut self) {
+        if self
+            .follow_counted_from
+            .is_some_and(|from| self.generation >= from)
+        {
+            self.follow_change = 0;
+            self.follow_counted_from = None;
+        }
+    }
+
     fn lists(entries: Option<&Vec<crate::session_reads::ProfileEntry>>, me: Option<&str>) -> bool {
-        let Some(me) = me else { return false };
+        // Ids on a page are kept encoded, as in their URIs.
+        let Some(me) = me.map(crate::link::encode_user_id) else {
+            return false;
+        };
         entries.is_some_and(|entries| {
             entries
                 .iter()
-                .any(|e| matches!(&e.page, Page::User(id) if id == me))
+                .any(|e| matches!(&e.page, Page::User(id) if *id == me))
         })
     }
 }

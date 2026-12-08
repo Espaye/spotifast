@@ -105,11 +105,11 @@ clients. Spotifast uses its session for:
   user presses the button. No Web API grant implements this operation.
 - **Profiles** supply names and avatars for playlist owners and contributors,
   public playlist counts and cards, and visible follower and following lists.
-  The Development Mode Web API no longer serves other people's profiles.
-  Your own monthly top artists and tracks come from the Web API. A name
-  lookup Spotify does not answer, such as one it rate limits, is asked again
-  after one minute, then two, four and eight, five asks in all; the ID shows
-  until a name arrives.
+  The Development Mode Web API no longer serves other people's profiles. A
+  name lookup Spotify does not answer, such as one it rate limits, is asked
+  again after one minute, then two, four and eight, five asks in all; the ID
+  shows until a name arrives.
+  Your own monthly top artists and tracks come from the Web API.
   Following and unfollowing a person, and whether you follow them, go
   through the Web API library (`/me/library` with the person's
   `spotify:user:` URI), as saving does.

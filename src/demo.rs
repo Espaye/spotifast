@@ -888,6 +888,11 @@ fn sample_lyrics() -> crate::lyrics::Lyrics {
 
 pub(crate) fn load_profile(app: &mut App) {
     use crate::session_reads::{ProfileEntry, ProfileView, UserProfile};
+    let listener = app.user.as_ref().map(|user| ProfileEntry {
+        page: Page::User(user.id.clone()),
+        name: user.display_name.clone().unwrap_or_default(),
+        image: user.images.first().map(|i| i.url.clone()),
+    });
     let page = &mut app.profile;
     if page.own {
         page.top_tracks = Loadable::Loaded((0..6).map(track).collect());
@@ -906,7 +911,18 @@ pub(crate) fn load_profile(app: &mut App) {
             })
         })
         .collect();
-    let mut following = people.clone();
+    // Nobody is on their own lists, and everyone else follows the
+    // listener, so their profiles say Follows you.
+    let viewed = Page::User(page.id.clone());
+    let followers: Vec<_> = people
+        .iter()
+        .filter(|entry| entry.page != viewed)
+        .cloned()
+        .collect();
+    let mut following = followers.clone();
+    if !page.own {
+        following.extend(listener);
+    }
     let artist = artist(0);
     following.push(ProfileEntry {
         page: Page::Artist(artist.id),
@@ -927,7 +943,7 @@ pub(crate) fn load_profile(app: &mut App) {
         UserProfile {
             name: people
                 .iter()
-                .find(|e| e.page == Page::User(page.id.clone()))
+                .find(|e| e.page == viewed)
                 .map(|e| e.name.clone()),
             image_url: None,
         }
@@ -936,10 +952,11 @@ pub(crate) fn load_profile(app: &mut App) {
         user,
         playlist_count: Some(3),
         playlists: Some(playlists),
-        followers_count: Some(people.len() as u64),
+        followers_count: Some(followers.len() as u64),
         following_count: Some(following.len() as u64),
-        followers: people,
+        followers,
         following,
+        ..Default::default()
     });
 }
 
@@ -2501,6 +2518,10 @@ mod tests {
             .max_by(|(_, a), (_, b)| top(a).total_cmp(&top(b)))
             .unwrap_or_else(|| panic!("missing {label:?} with role {role:?}"))
             .0
+    }
+
+    fn has_label(tree: &egui::accesskit::TreeUpdate, text: &str) -> bool {
+        tree.nodes.iter().any(|(_, n)| n.label() == Some(text))
     }
 
     fn accessible_action(
@@ -5558,17 +5579,149 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[cfg(feature = "demo")]
+    #[test]
+    fn fullscreen_lyrics_keep_a_scrolling_line_in_place_across_a_queue_toggle() {
+        const LINE: &str = "Somewhere past the county line";
+        let (ctx, mut app) = accessible_app("lyrics-queue-glide");
+        app.backend.set_offline(true);
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Paused;
+        app.local.position_ms = 98_500;
+        app.lyrics_fullscreen = Some(false);
+        app.show_queue_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        for _ in 0..45 {
+            frame(&ctx, &mut app);
+        }
+        // With less motion asked for, the view jumps to each line and there
+        // is no scroll under way to keep.
+        if crate::motion::reduced(&ctx) {
+            app.backend.shutdown();
+            return;
+        }
+
+        // The next line lights up and the view sets off towards it.
+        app.local.position_ms = 105_000;
+        for _ in 0..6 {
+            frame(&ctx, &mut app);
+        }
+        let before = lyric_at(&ctx, &mut app, LINE);
+        app.actions.push(Action::ToggleQueuePanel);
+        frame(&ctx, &mut app);
+        assert!(!app.show_queue_panel);
+        let after = lyric_at(&ctx, &mut app, LINE);
+        for _ in 0..45 {
+            frame(&ctx, &mut app);
+        }
+        let settled = lyric_at(&ctx, &mut app, LINE);
+        assert!(
+            (settled.y - before.y).abs() > 12.0,
+            "{before:?} -> {settled:?}"
+        );
+        assert!(
+            (after.y - before.y).abs() < (settled.y - before.y).abs() / 2.0,
+            "{before:?} -> {after:?} -> {settled:?}"
+        );
+        assert!(app.lyrics_following);
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_press_on_the_fullscreen_lyrics_scrollbar_stops_following() {
+        fn draw(
+            ctx: &egui::Context,
+            app: &mut App,
+            event: egui::Event,
+        ) -> Vec<egui::epaint::ClippedShape> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events: vec![event],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            output.shapes
+        }
+        let (ctx, mut app) = accessible_app("lyrics-scrollbar-press");
+        app.backend.set_offline(true);
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Paused;
+        app.local.position_ms = 105_000;
+        app.lyrics_fullscreen = Some(false);
+        app.show_queue_panel = false;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        let hover = egui::pos2(1276.0, 400.0);
+        for _ in 0..45 {
+            draw(&ctx, &mut app, egui::Event::PointerMoved(hover));
+        }
+        // The handle is the shortest bar drawn at the right-hand edge.
+        let thumb = draw(&ctx, &mut app, egui::Event::PointerMoved(hover))
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.width() > 0.0
+                        && rect.rect.width() <= 8.0
+                        && rect.rect.height() >= 28.0
+                        && (rect.rect.right() - 1280.0).abs() <= 4.0
+                        && rect.fill != egui::Color32::TRANSPARENT =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("the lyrics scrollbar is drawn");
+        assert!(app.lyrics_following);
+        // On the track well clear of the handle, which jumps there on the
+        // press alone.
+        let y = if thumb.center().y > 400.0 {
+            thumb.top() - 60.0
+        } else {
+            thumb.bottom() + 60.0
+        };
+        let track = egui::pos2(thumb.center().x, y);
+        draw(&ctx, &mut app, egui::Event::PointerMoved(track));
+        for pressed in [true, false] {
+            draw(
+                &ctx,
+                &mut app,
+                egui::Event::PointerButton {
+                    pos: track,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                },
+            );
+        }
+        assert!(!app.lyrics_following);
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
     #[test]
     fn fullscreen_lyrics_leave_room_for_the_scrollbar() {
         let (ctx, mut app) = accessible_app("lyrics-scrollbar-clearance");
         app.backend.set_offline(true);
+        // Followed, so the line being sung shows at its full size.
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Paused;
+        app.local.position_ms = 105_000;
         let mut lyrics = sample_lyrics();
         for line in &mut lyrics.lines {
             line.text = "W".repeat(100);
         }
         app.lyrics_uri = app.now_playing().map(|now| now.uri);
         app.lyrics = Loadable::Loaded(Some(lyrics));
-        app.lyrics_following = false;
+        app.lyrics_following = true;
         app.lyrics_fullscreen = Some(false);
         app.settings.queue_width = 380.0;
 
@@ -5589,7 +5742,7 @@ mod tests {
                 ))],
                 ..Default::default()
             };
-            for _ in 0..12 {
+            for _ in 0..45 {
                 let mut output = ctx.run_ui(draw(), |ui| app.frame_ui(ui));
                 output.textures_delta.clear();
             }
@@ -5611,6 +5764,8 @@ mod tests {
                     _ => None,
                 })
                 .expect("the lyrics scrollbar is drawn");
+            // Under the pointer the scrollbar is at its widest.
+            assert!(scrollbar.width() >= 7.5, "{scrollbar:?}");
             let mut visible_lines = 0;
             for shape in &output.shapes {
                 if let egui::Shape::Text(text) = &shape.shape
@@ -5740,8 +5895,9 @@ mod tests {
         timed(&ctx, &mut app, 41.1, pointer_click(far, Primary));
         assert!(!app.immersive());
         assert!(!app.milkdrop_behind_lyrics(), "off as it was, not toggled");
-        let text = timed(&ctx, &mut app, 41.2, Vec::new());
+        let (text, cursor) = timed_output(&ctx, &mut app, 41.2, Vec::new());
         assert!(text.iter().any(|text| one_line(text) == LINE));
+        assert_ne!(cursor, egui::CursorIcon::None, "the click is input");
 
         // With the backdrop on, it stays on.
         app.actions.push(Action::ToggleLyricsMilkdrop);
@@ -5801,6 +5957,81 @@ mod tests {
         timed(&ctx, &mut app, 55.4, vec![key(egui::Key::V)]);
         assert!(!app.immersive());
         assert!(!app.milkdrop_behind_lyrics(), "V is the backdrop's own key");
+        app.backend.shutdown();
+    }
+
+    /// The top bar's Show MilkDrop is drawn only in the window, so it opens
+    /// full screen lyrics on the way to MilkDrop.
+    #[cfg(feature = "milkdrop")]
+    #[test]
+    fn show_milkdrop_from_the_window_opens_full_screen() {
+        let (ctx, mut app) = immersive_app("immersive-window");
+        app.lyrics_fullscreen = None;
+        app.actions.push(crate::model::Action::EnterImmersive);
+        timed(&ctx, &mut app, 10.0, Vec::new());
+        assert!(app.lyrics_fullscreen.is_some());
+        // Full screen lyrics draw MilkDrop, and its first frame takes over.
+        for t in [10.1, 10.2] {
+            timed(&ctx, &mut app, t, Vec::new());
+        }
+        assert!(app.immersive());
+        app.backend.shutdown();
+    }
+
+    /// Show MilkDrop from the window with no MilkDrop to be had goes back
+    /// to the window and the side panel it had, as if it was never clicked.
+    #[cfg(feature = "milkdrop")]
+    #[test]
+    fn show_milkdrop_without_milkdrop_stays_in_the_window() {
+        use crate::milkdrop::pane::Picture;
+        for (lyrics, friends) in [(true, false), (false, false), (false, true)] {
+            let name = format!("immersive-window-none-{lyrics}-{friends}");
+            let (ctx, mut app) = immersive_app(&name);
+            app.answer_milkdrop(Picture::None);
+            app.lyrics_fullscreen = None;
+            app.show_lyrics_panel = lyrics;
+            app.show_friends_panel = friends;
+            app.actions.push(crate::model::Action::EnterImmersive);
+            timed(&ctx, &mut app, 10.0, Vec::new());
+            assert!(app.lyrics_fullscreen.is_some(), "on the way to MilkDrop");
+            for t in [10.1, 10.2] {
+                timed(&ctx, &mut app, t, Vec::new());
+            }
+            assert!(app.lyrics_fullscreen.is_none());
+            assert!(!app.immersive());
+            assert_eq!(
+                (app.show_lyrics_panel, app.show_friends_panel),
+                (lyrics, friends),
+                "the panels it left"
+            );
+            app.backend.shutdown();
+        }
+    }
+
+    /// A queue opened while Show MilkDrop is on its way is the newer choice:
+    /// going back to the window keeps it, and Friend activity stays closed.
+    #[cfg(feature = "milkdrop")]
+    #[test]
+    fn a_queue_opened_on_the_way_to_milkdrop_stays_the_side_panel() {
+        use crate::milkdrop::pane::Picture;
+        let (ctx, mut app) = immersive_app("immersive-window-queue");
+        app.answer_milkdrop(Picture::None);
+        app.lyrics_fullscreen = None;
+        app.show_queue_panel = false;
+        app.show_lyrics_panel = false;
+        app.show_friends_panel = true;
+        app.actions.push(crate::model::Action::EnterImmersive);
+        timed(&ctx, &mut app, 10.0, Vec::new());
+        assert!(app.lyrics_fullscreen.is_some(), "on the way to MilkDrop");
+        app.actions.push(crate::model::Action::ToggleQueuePanel);
+        for t in [10.1, 10.2] {
+            timed(&ctx, &mut app, t, Vec::new());
+        }
+        assert!(app.lyrics_fullscreen.is_none());
+        assert!(!app.immersive());
+        assert!(app.show_queue_panel);
+        assert!(!app.show_lyrics_panel);
+        assert!(!app.show_friends_panel);
         app.backend.shutdown();
     }
 
@@ -6610,7 +6841,7 @@ mod tests {
             Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
         let click = |app: &mut App, label: &str, role: Role| {
             let tree = accessible_frame(&ctx, app, vec![]);
-            let node = accessible_node(&tree, label, role);
+            let node = lowest_node(&tree, label, role);
             accessible_frame(
                 &ctx,
                 app,
@@ -6638,6 +6869,16 @@ mod tests {
         accessible_frame(&ctx, &mut app, vec![]);
         let now = app.now_playing().unwrap().uri;
         assert_eq!(app.is_saved(&now), Some(true));
+
+        // Until a check changes, the button cancels and changes nothing.
+        click(&mut app, "Add to playlist", Role::Button);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(!has_label(&tree, "Done"), "nothing to apply yet");
+        click(&mut app, "Cancel", Role::Button);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(!has_label(&tree, "Filter playlists"), "Cancel closes it");
+        assert!(asked(&app).is_empty(), "Cancel changes nothing");
+        assert_eq!(app.is_saved(&now), Some(true), "Cancel keeps the like");
 
         check_both(&mut app);
         // The margin at the bar's left edge, beside the cover.
@@ -9532,7 +9773,7 @@ mod tests {
                             output.textures_delta.clear();
                         }
                         let dialog = app.dialog_rect.expect("playlist dialog");
-                        // Both forms carry a cover and a description.
+                        // New playlist has Edit's cover and description too.
                         let limit = 600.0;
                         assert!(
                             dialog.height() <= limit,
@@ -11906,6 +12147,7 @@ mod tests {
             .unwrap();
         let end = egui::pos2(bounds.x0 as f32 + 130.0, bounds.y0 as f32 + 1.0);
 
+        app.backend.take_queued_tracks();
         let start = egui::pos2(40.0, 755.0);
         frame_events(
             &ctx,
@@ -11947,6 +12189,10 @@ mod tests {
         assert!(
             app.backend.take_queue_requests().is_empty(),
             "no append as well as the insert"
+        );
+        assert!(
+            app.backend.take_queued_tracks().is_empty(),
+            "no local append either"
         );
         app.backend.shutdown();
     }
@@ -12190,6 +12436,9 @@ mod tests {
         app.queue_tab = QueueTab::Recents;
         let mut song = track(0);
         song.name = "Played before".into();
+        // Its own song, so a menu for the song playing cannot pass for it.
+        song.id = Some("played-before".into());
+        song.uri = "spotify:track:played-before".into();
         let entry = crate::api::models::PlayHistory {
             track: song,
             played_at: None,
@@ -12232,7 +12481,7 @@ mod tests {
             .expect("artist link in the Recent row");
         let has_menu = |tree: &egui::accesskit::TreeUpdate| {
             tree.nodes.iter().any(|(_, node)| {
-                node.role() == Role::Button && node.label() == Some("Add to queue")
+                node.role() == Role::MenuItem && node.label() == Some("Add to queue")
             })
         };
         assert!(!has_menu(&tree));
@@ -12247,6 +12496,34 @@ mod tests {
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         assert!(has_menu(&tree), "the song menu opens over the artist link");
+        let add = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::MenuItem && node.label() == Some("Add to queue"))
+            .and_then(|(_, node)| node.bounds())
+            .expect("Add to queue in the song menu");
+        app.backend.take_queued_tracks();
+        app.backend.take_queue_requests();
+        let at = egui::pos2(
+            ((add.x0 + add.x1) / 2.0) as f32,
+            ((add.y0 + add.y1) / 2.0) as f32,
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            pointer_click(at, egui::PointerButton::Primary),
+        );
+        let mut queued = app.backend.take_queued_tracks();
+        for request in app.backend.take_queue_requests() {
+            if let crate::backend::ApiRequest::AddManyToQueue { uris, .. } = request {
+                queued.extend(uris);
+            }
+        }
+        assert_eq!(
+            queued,
+            ["spotify:track:played-before"],
+            "the menu is the Recent song's"
+        );
         app.backend.shutdown();
     }
 
@@ -12573,10 +12850,16 @@ mod tests {
 
     /// Without local playback active, neither the Web API nor librespot can
     /// reorder or insert into the live queue, so a drop still just appends,
-    /// exactly like before this position-aware behavior existed.
+    /// exactly like before this position-aware behavior existed, on a row
+    /// of Next in queue and on one of Next up alike.
     #[test]
     fn dropping_on_the_queue_without_local_playback_still_just_appends() {
-        let (ctx, mut app) = accessible_app("queue-remote-fallback");
+        drop_without_local_playback("queue-remote-fallback", 0);
+        drop_without_local_playback("queue-remote-next-up", 3);
+    }
+
+    fn drop_without_local_playback(name: &str, row: usize) {
+        let (ctx, mut app) = accessible_app(name);
         app.show_queue_panel = true;
         let uris = seed_queued_songs(&mut app);
         app.local_ready = false;
@@ -12584,22 +12867,23 @@ mod tests {
         for _ in 0..3 {
             frame_events(&ctx, &mut app, vec![]);
         }
+        let prefix = format!("Play {},", app.queue.get().unwrap().queue[row].name());
         let tree = accessible_frame(&ctx, &mut app, vec![]);
+        // The queue panel's own row: the panel opens against the right edge.
         let bounds = tree
             .nodes
             .iter()
             .find(|(_, node)| {
                 node.role() == egui::accesskit::Role::Button
-                    && node
-                        .label()
-                        .is_some_and(|text| text.starts_with("Play Queued 0,"))
+                    && node.label().is_some_and(|text| text.starts_with(&prefix))
+                    && node.bounds().is_some_and(|bounds| bounds.x0 >= 900.0)
             })
             .unwrap()
             .1
             .bounds()
             .unwrap();
-        // Drop right on the first queued row; without local playback this
-        // still appends at the end, ignoring the row it landed on.
+        // Drop right on the row; without local playback this still appends
+        // at the end, ignoring the row it landed on.
         let end = egui::pos2(bounds.x0 as f32 + 130.0, bounds.y0 as f32 + 2.0);
 
         let start = egui::pos2(40.0, 755.0);
@@ -12881,7 +13165,16 @@ mod tests {
         let uris = seed_queued_songs(&mut app);
         app.local_ready = false;
         assert!(!app.queue_reorderable());
-        let rows_before = app.queue.get().unwrap().queue.len();
+        let rows = |app: &App| -> Vec<String> {
+            app.queue
+                .get()
+                .unwrap()
+                .queue
+                .iter()
+                .map(|item| item.uri().to_string())
+                .collect()
+        };
+        let rows_before = rows(&app);
         for _ in 0..3 {
             frame_events(&ctx, &mut app, vec![]);
         }
@@ -12891,7 +13184,7 @@ mod tests {
             Some((crate::model::QUEUED_ROW.to_string(), 2))
         );
         assert_eq!(app.manual_queue, uris);
-        assert_eq!(app.queue.get().unwrap().queue.len(), rows_before);
+        assert_eq!(rows(&app), rows_before, "the rows keep their order");
         assert!(
             app.toasts.iter().any(|toast| toast.message
                 == "Spotifast has not seen this device's queue yet. Try again in a moment."),
@@ -14605,9 +14898,11 @@ mod tests {
                     output
                 };
                 frame(vec![]);
-                let tree = frame(vec![])
+                let mut resting = frame(vec![]);
+                let tree = resting
                     .platform_output
                     .accesskit_update
+                    .take()
                     .expect("screen-reader tree");
                 let bounds = tree
                     .nodes
@@ -14626,18 +14921,21 @@ mod tests {
                 frame(vec![egui::Event::PointerMoved(centre)]);
                 let output = frame(vec![egui::Event::PointerMoved(centre)]);
                 // Icons are textured rects tinted by their fill.
-                let tints: Vec<_> = output
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| match &shape.shape {
-                        egui::Shape::Rect(rect)
-                            if rect.brush.is_some() && rect.rect.contains(centre) =>
-                        {
-                            Some(rect.fill)
-                        }
-                        _ => None,
-                    })
-                    .collect();
+                let icons = |output: &egui::FullOutput| -> Vec<(egui::Color32, f32)> {
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Rect(rect)
+                                if rect.brush.is_some() && rect.rect.contains(centre) =>
+                            {
+                                Some((rect.fill, rect.rect.width()))
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                };
+                let tints: Vec<_> = icons(&output).into_iter().map(|(tint, _)| tint).collect();
                 // The player bar's toggles keep their colour and grow instead.
                 let saved = if place == "player bar" {
                     app.palette.accent
@@ -14649,6 +14947,19 @@ mod tests {
                     "a hovered {place} button in {theme} must still look saved: {tints:?}"
                 );
                 assert!(!tints.contains(&app.palette.text), "{place} in {theme}");
+                if place == "player bar" {
+                    let width = |output: &egui::FullOutput| {
+                        icons(output)
+                            .into_iter()
+                            .filter(|(tint, _)| *tint == saved)
+                            .map(|(_, width)| width)
+                            .fold(0.0, f32::max)
+                    };
+                    assert!(
+                        width(&output) > width(&resting),
+                        "a hovered {place} toggle in {theme} grows"
+                    );
+                }
                 app.backend.shutdown();
             }
         }

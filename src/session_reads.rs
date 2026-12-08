@@ -1215,6 +1215,10 @@ pub struct ProfileView {
     pub playlists: Option<Vec<ProfileEntry>>,
     pub followers: Vec<ProfileEntry>,
     pub following: Vec<ProfileEntry>,
+    /// The followers list was not read: it is missing, not empty.
+    pub followers_failed: bool,
+    /// The following list was not read: it is missing, not empty.
+    pub following_failed: bool,
 }
 
 fn profile_entries(json: &serde_json::Value, key: &str, people: bool) -> Option<Vec<ProfileEntry>> {
@@ -1230,12 +1234,18 @@ fn profile_entries(json: &serde_json::Value, key: &str, people: bool) -> Option<
                     (Page::Artist(_) | Page::User(_), true) | (Page::Playlist(_), false) => {}
                     _ => return None,
                 }
-                let name = item
+                let name = match item
                     .get("name")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| uri.rsplit(':').next().unwrap_or_default())
-                    .to_owned();
+                {
+                    Some(name) => name.to_owned(),
+                    // The account id as people read it, for want of a name.
+                    None => match &page {
+                        Page::User(id) => crate::link::shown_user_id(id).into_owned(),
+                        _ => uri.rsplit(':').next().unwrap_or_default().to_owned(),
+                    },
+                };
                 let image = item
                     .get("image_url")
                     .and_then(|v| v.as_str())
@@ -1287,8 +1297,7 @@ pub async fn profile_view(session: &Session, id: &str) -> Result<ProfileView, Pr
         }
         Err(_) => return Err(ProfileError::passing("Spotify took too long to answer.")),
     };
-    let json: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|_| ProfileError::passing("Spotify's answer was not a profile."))?;
+    let json = profile_json(&bytes)?;
     let mut view = ProfileView {
         user: profile_from_json(&json),
         playlist_count: json["total_public_playlists_count"].as_u64(),
@@ -1308,22 +1317,35 @@ pub async fn profile_view(session: &Session, id: &str) -> Result<ProfileView, Pr
                 client.get_user_following(id)
             )
         );
-        for (list, response, entries) in [
-            ("followers", followers, &mut view.followers),
-            ("following", following, &mut view.following),
+        for (list, response, entries, failed) in [
+            (
+                "followers",
+                followers,
+                &mut view.followers,
+                &mut view.followers_failed,
+            ),
+            (
+                "following",
+                following,
+                &mut view.following,
+                &mut view.following_failed,
+            ),
         ] {
-            // The profile still shows without a list, and the log says why
-            // the list is missing.
-            match response {
-                Ok(Ok(bytes)) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
-                    Ok(json) => {
-                        *entries = profile_entries(&json, "profiles", true).unwrap_or_default();
+            // The profile still shows without a list. The list's page says it
+            // was not read and offers it again, and the log says why.
+            let reason = match response {
+                Ok(Ok(bytes)) => match profile_people(&bytes) {
+                    Some(people) => {
+                        *entries = people;
+                        continue;
                     }
-                    Err(_) => log::warn!("profile {list}: Spotify's answer was not a list"),
+                    None => "Spotify's answer was not a list".to_owned(),
                 },
-                Ok(Err(error)) => log::warn!("profile {list} not read: {}", error.kind),
-                Err(_) => log::warn!("profile {list} not read: Spotify took too long to answer"),
-            }
+                Ok(Err(error)) => error.kind.to_string(),
+                Err(_) => "Spotify took too long to answer".to_owned(),
+            };
+            log::warn!("profile {list} not read: {reason}");
+            *failed = true;
         }
     }
     if let Some(playlists) = &view.playlists {
@@ -1348,11 +1370,37 @@ pub async fn profile_view(session: &Session, id: &str) -> Result<ProfileView, Pr
     Ok(view)
 }
 
-/// A reference up to its second colon, such as `spotify:mosaic`.
+/// A profile answer, which is an object. Anything else, `null` included,
+/// is a failed read to be asked again, never a profile with nothing on it.
+fn profile_json(bytes: &[u8]) -> Result<serde_json::Value, ProfileError> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .ok_or_else(|| ProfileError::passing("Spotify's answer was not a profile."))
+}
+
+/// The people in a followers or following answer. An answer without the
+/// list holds nobody; one that is no list at all is a failed read, never an
+/// empty one.
+fn profile_people(bytes: &[u8]) -> Option<Vec<ProfileEntry>> {
+    let json: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    if !json.is_object() {
+        return None;
+    }
+    if json.get("profiles").is_none_or(serde_json::Value::is_null) {
+        return Some(Vec::new());
+    }
+    profile_entries(&json, "profiles", true)
+}
+
+/// A reference up to its second colon, such as `spotify:mosaic`. One
+/// without a colon has no scheme to name, and is not logged whole.
 fn reference_scheme(reference: &str) -> &str {
     match reference.match_indices(':').nth(1) {
         Some((at, _)) => &reference[..at],
-        None => reference.split(':').next().unwrap_or_default(),
+        None => reference
+            .split_once(':')
+            .map_or("no scheme", |(scheme, _)| scheme),
     }
 }
 
@@ -2842,6 +2890,43 @@ mod tests {
         }
         assert_eq!(reference_scheme("spotify:other:ab01:cd"), "spotify:other");
         assert_eq!(reference_scheme("data:abc"), "data");
+        assert_eq!(reference_scheme("ab01cd02"), "no scheme");
+    }
+
+    #[test]
+    fn a_profile_answer_that_is_no_object_is_a_failed_read() {
+        let broken: [&[u8]; 5] = [b"null", b"[]", b"3", b"\"profile\"", b"not json"];
+        for broken in broken {
+            let error = profile_json(broken).unwrap_err();
+            assert!(!error.definitive, "asked again");
+        }
+        let empty: [&[u8]; 2] = [b"{}", br#"{"public_playlists":[],"show_follows":false}"#];
+        for profile in empty {
+            assert!(
+                profile_json(profile).is_ok(),
+                "nothing to show is a profile"
+            );
+        }
+    }
+
+    #[test]
+    fn a_people_answer_that_is_no_list_is_a_failed_read() {
+        let answer = br#"{"profiles":[{"uri":"spotify:user:juniper"}]}"#;
+        let people = profile_people(answer).unwrap();
+        assert_eq!(people[0].page, crate::model::Page::User("juniper".into()));
+        assert_eq!(people[0].name, "juniper", "the id, for want of a name");
+        let answer = br#"{"profiles":[{"uri":"spotify:user:zo%C3%A9"}]}"#;
+        let people = profile_people(answer).unwrap();
+        assert_eq!(people[0].page, crate::model::Page::User("zo%C3%A9".into()));
+        assert_eq!(people[0].name, "zoé", "as people read it");
+        let nobody: [&[u8]; 2] = [b"{}", br#"{"profiles":null}"#];
+        for answer in nobody {
+            assert_eq!(profile_people(answer).map(|p| p.len()), Some(0));
+        }
+        let broken: [&[u8]; 3] = [b"not json", b"[]", br#"{"profiles":3}"#];
+        for broken in broken {
+            assert!(profile_people(broken).is_none());
+        }
     }
 
     #[test]

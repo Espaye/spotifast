@@ -346,9 +346,10 @@ pub enum EngineEvent {
     },
     /// Spotify pushed a change to playback on another device: a switch,
     /// play or pause, a seek, another song or collection, shuffle or
-    /// repeat. It names the song playing there and the songs Previous steps
-    /// back through, oldest first.
+    /// repeat. It names the device, the song playing there and the songs
+    /// Previous steps back through, oldest first.
     RemoteChanged {
+        device: String,
         track: String,
         previous: Vec<String>,
     },
@@ -809,6 +810,15 @@ impl QueueEdit {
             .get(to)
             .copied()
             .unwrap_or_else(|| visible.last().map_or(0, |last| last + 1));
+        if into_manual {
+            // The end of Next in queue is right after its last row, ahead
+            // of a hidden row, such as Repeat's delimiter, that follows it.
+            let queued = next
+                .iter()
+                .take_while(|row| row.provider == QUEUE_PROVIDER)
+                .count();
+            at = at.min(queued);
+        }
         let mut insert = if let Some(from) = from {
             let index = *visible[..self.before.len()].get(from)?;
             at -= usize::from(index < at);
@@ -854,10 +864,10 @@ impl QueueEdit {
         Some(next)
     }
 
-    /// Whether `current` confirms the rewrite of `before` at all.
+    /// Confirm the complete rewrite, including duplicate identities and the tail.
     #[cfg(test)]
     pub(crate) fn confirmed_state(&self, before: &PlayerState, current: &PlayerState) -> bool {
-        self.confirmation(before, current, false) != QueueConfirmation::No
+        self.confirmation(before, current, false) == QueueConfirmation::Exact
     }
 
     /// How `current` confirms the rewrite of `before`: every row, duplicate
@@ -876,33 +886,25 @@ impl QueueEdit {
             return QueueConfirmation::No;
         };
         if current.queue_revision == before.queue_revision {
-            // librespot hashes only URIs and assigns fresh UIDs to manual
-            // rows. The new section still has to differ from the old one.
-            let ids = if built_in {
-                QueueRowIds::LocalManualMayChange
-            } else {
-                QueueRowIds::Exact
+            // librespot hashes the URIs alone, so a move between sections
+            // keeps its revision. Rows carrying the UIDs sent, which the
+            // old rows do not, still prove the rewrite. librespot numbers
+            // every Next in queue row it is sent anew, so there the rows'
+            // sections prove it, where they tell it from the old rows.
+            let proves = |uids| {
+                !rows_match(&wanted, before, before, uids, None)
+                    && rows_match(&wanted, before, current, uids, None)
             };
-            return if !rows_match(&wanted, before, before, ids, None)
-                && rows_match(&wanted, before, current, ids, None)
-            {
+            return if proves(Uids::Sent) || proves(Uids::SentOutsideQueue) {
                 QueueConfirmation::Exact
             } else {
                 QueueConfirmation::No
             };
         }
         let shown = self.shown_rows(&wanted);
-        if rows_match(&wanted, before, current, QueueRowIds::MayChange, None) {
+        if rows_match(&wanted, before, current, Uids::New, None) {
             QueueConfirmation::Exact
-        } else if shown > 0
-            && rows_match(
-                &wanted,
-                before,
-                current,
-                QueueRowIds::MayChange,
-                Some(shown),
-            )
-        {
+        } else if shown > 0 && rows_match(&wanted, before, current, Uids::New, Some(shown)) {
             QueueConfirmation::ShownRows
         } else {
             QueueConfirmation::No
@@ -996,30 +998,38 @@ pub(crate) enum QueueConfirmation {
     ShownRows,
 }
 
+/// The UIDs a published row must carry to be the row sent.
 #[derive(Clone, Copy)]
-enum QueueRowIds {
-    Exact,
-    LocalManualMayChange,
-    MayChange,
+enum Uids {
+    /// The UID sent, on every row.
+    Sent,
+    /// The UID sent, on every row outside Next in queue.
+    SentOutsideQueue,
+    /// The UID sent, or one none of `before`'s rows had.
+    New,
 }
 
-/// Compares the affected prefix and all manual rows, allowing unrelated
-/// context changes after the prefix. A reused UID still identifies its row.
+/// Whether `current`'s rows are `wanted`, carrying the UIDs `uids` asks.
+/// With `shown`, only that many of `wanted`'s rows, and Next in queue, are
+/// compared, and the device may hold more or fewer rows after them.
 fn rows_match(
     wanted: &[ProvidedTrack],
     before: &PlayerState,
     current: &PlayerState,
-    ids: QueueRowIds,
+    uids: Uids,
     shown: Option<usize>,
 ) -> bool {
-    let actual = &current.next_tracks;
-    let queued = actual.iter().filter(|row| row.provider == QUEUE_PROVIDER);
-    let actual_manual = queued.clone().count();
-    let tail = actual.len() - actual_manual;
+    let mut actual = current.next_tracks.clone();
+    actual.sort_by_key(|row| row.provider != QUEUE_PROVIDER);
     let manual = wanted
         .iter()
         .take_while(|row| row.provider == QUEUE_PROVIDER)
         .count();
+    let actual_manual = actual
+        .iter()
+        .take_while(|row| row.provider == QUEUE_PROVIDER)
+        .count();
+    let tail = actual.len() - actual_manual;
     let fits = match shown {
         None => tail == wanted.len() - manual,
         Some(shown) => tail >= shown.max(manual) - manual,
@@ -1033,32 +1043,37 @@ fn rows_match(
         .filter(|row| !row.uid.is_empty())
         .map(|row| row.uid.as_str())
         .collect();
-    // A row that the edit removed must be gone even if the device
-    // republished it beyond the part of its next tracks on show.
+    // Manual rows past the wanted ones were queued since. One that was
+    // already queued is a row the edit should have moved or removed. Where
+    // only the rows on show are compared, a row that the edit removed must
+    // be gone even if the device republished it beyond them.
     let kept: std::collections::HashSet<_> = wanted.iter().map(|row| row.uid.as_str()).collect();
-    if actual.iter().any(|row| {
+    let checked = if shown.is_some() {
+        &actual[..]
+    } else {
+        &actual[manual..actual_manual]
+    };
+    if checked.iter().any(|row| {
         !row.uid.is_empty()
             && original_uids.contains(row.uid.as_str())
             && !kept.contains(row.uid.as_str())
     }) {
         return false;
     }
-    let context = actual.iter().filter(|row| row.provider != QUEUE_PROVIDER);
     wanted
         .iter()
-        .zip(queued.take(manual).chain(context))
+        .zip(actual[..manual].iter().chain(&actual[actual_manual..]))
         .take(shown.unwrap_or(wanted.len()).max(manual))
         .all(|(wanted, actual)| {
             wanted.uri == actual.uri
                 && wanted.provider == actual.provider
                 && wanted.metadata.get("hidden") == actual.metadata.get("hidden")
                 && (wanted.uid == actual.uid
-                    || (!original_uids.contains(actual.uid.as_str())
-                        && match ids {
-                            QueueRowIds::Exact => false,
-                            QueueRowIds::LocalManualMayChange => wanted.provider == QUEUE_PROVIDER,
-                            QueueRowIds::MayChange => true,
-                        }))
+                    || match uids {
+                        Uids::Sent => false,
+                        Uids::SentOutsideQueue => wanted.provider == QUEUE_PROVIDER,
+                        Uids::New => !original_uids.contains(actual.uid.as_str()),
+                    })
         })
 }
 
@@ -1081,6 +1096,14 @@ struct RemoteQueue {
 impl RemoteQueue {
     /// Takes what a cluster push tells of the device that plays.
     fn show(&mut self, cluster: Cluster) {
+        if cluster.active_device_id != self.device {
+            // Another device plays: the rows a skip on the one before was
+            // counted on are not its rows.
+            self.target = None;
+            self.before = None;
+            self.planned = None;
+            self.planned_from = None;
+        }
         self.published_at = Some(Instant::now());
         self.device = cluster.active_device_id;
         self.state = cluster.player_state.into_option();
@@ -1238,9 +1261,9 @@ async fn watch_cluster(
 ) {
     use futures_util::StreamExt as _;
     let mut shown = ClusterView::default();
-    let mut shown_queue = RemoteQueueView::default();
     // Nothing to measure a seek from until a push has said where the song is.
     let mut position: Option<ClusterPosition> = None;
+    let mut shown_queue = RemoteQueueView::default();
     while let Some(update) = updates.next().await {
         let Some(cluster) = update.ok().and_then(|update| update.cluster.into_option()) else {
             continue;
@@ -1263,6 +1286,9 @@ async fn watch_cluster(
         }
         let view = ClusterView::of(&cluster);
         let now = ClusterPosition::of(&cluster);
+        // This device's own seek comes with the engine's events.
+        let sought = view.active_device != own_device
+            && position.is_some_and(|before| before.jumped_to(&now));
         let published_at = {
             let mut kept = queue.lock().unwrap_or_else(|p| p.into_inner());
             kept.show(cluster);
@@ -1273,9 +1299,6 @@ async fn watch_cluster(
             queued.published_at = published_at;
             notify(EngineEvent::RemoteQueue(queued));
         }
-        // This device's own seek comes with the engine's events.
-        let sought = view.active_device != own_device
-            && position.is_some_and(|before| before.jumped_to(&now));
         if shown.changed_elsewhere(&view, &own_device) || sought {
             notify(match shown.volume_only(&view) {
                 Some(volume) if !sought => EngineEvent::RemoteVolume {
@@ -1283,6 +1306,7 @@ async fn watch_cluster(
                     volume,
                 },
                 _ => EngineEvent::RemoteChanged {
+                    device: view.active_device.clone(),
                     track: view.track.clone(),
                     previous: view.previous.clone(),
                 },
@@ -2297,12 +2321,6 @@ impl Engine {
     }
 }
 
-/// librespot's Next passes queue delimiters, and songs found unavailable
-/// this session, without stopping on them.
-fn next_stops_on(track: &ProvidedTrack) -> bool {
-    !track.uid.starts_with("delimiter") && track.provider != "unavailable"
-}
-
 /// What tells a row apart from the rows `after` it: its uid, or for a row
 /// without one its URI and the copies of the song without a uid after it,
 /// which the Nexts that pass the rows above it leave as they are.
@@ -2427,6 +2445,12 @@ fn local_skip_rows<'a>(
         .enumerate()
         .filter(|(_, row)| next_stops_on(row))
         .map(|(index, row)| (index, row.uri.as_str()))
+}
+
+/// Next passes queue delimiters, and songs found unavailable, without
+/// stopping on them, as librespot's does.
+fn next_stops_on(track: &ProvidedTrack) -> bool {
+    !track.uid.starts_with("delimiter") && track.provider != "unavailable"
 }
 
 /// What to pick up: `resume` as it was when the session dropped, or where a
@@ -4034,6 +4058,50 @@ mod tests {
             "some receivers replace all UIDs"
         );
         confirmed.next_tracks[2].uri = "unrelated".into();
+        assert!(
+            !edit.confirmed_state(&state, &confirmed),
+            "the untouched tail still matters"
+        );
+    }
+
+    #[test]
+    fn duplicate_edits_need_a_new_revision_and_the_affected_occurrences_round53() {
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "first", "queue"),
+                provided("a", "second", "queue"),
+                provided("tail", "t", "context"),
+            ],
+        );
+        state.queue_revision = "r0".into();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["a".into(), "a".into()],
+            manual: 2,
+            operation: super::QueueEditOperation::Move {
+                from: 0,
+                to: 2,
+                into_manual: true,
+            },
+        };
+        assert!(!edit.confirmed_state(&state, &state));
+        let mut confirmed = state.clone();
+        confirmed.queue_revision = "r1".into();
+        assert!(
+            !edit.confirmed_state(&state, &confirmed),
+            "a revision alone cannot swap retained UIDs"
+        );
+        confirmed.next_tracks.swap(0, 1);
+        assert!(edit.confirmed_state(&state, &confirmed));
+        for (index, row) in confirmed.next_tracks.iter_mut().enumerate() {
+            row.uid = format!("fresh-{index}");
+        }
+        assert!(
+            edit.confirmed_state(&state, &confirmed),
+            "some receivers replace all UIDs"
+        );
+        confirmed.next_tracks[2].uri = "unrelated".into();
         assert_eq!(
             edit.confirmation(&state, &confirmed, false),
             super::QueueConfirmation::ShownRows
@@ -4071,18 +4139,10 @@ mod tests {
         applied.next_tracks[1].provider = "queue".into();
         assert!(edit.confirmed_state(&state, &applied));
         // #when the rows lack the UIDs sent #then only a new revision can
-        for (index, row) in applied.next_tracks[..2].iter_mut().enumerate() {
-            row.uid = format!("q{}", index + 10);
+        for row in &mut applied.next_tracks {
+            row.uid = format!("fresh-{}", row.uid);
         }
         assert!(!edit.confirmed_state(&state, &applied));
-        assert_eq!(
-            edit.confirmation(&state, &applied, true),
-            super::QueueConfirmation::Exact
-        );
-        assert_eq!(
-            edit.confirmation(&state, &state, true),
-            super::QueueConfirmation::No
-        );
         applied.queue_revision = "r1".into();
         assert!(edit.confirmed_state(&state, &applied));
     }
@@ -4369,9 +4429,9 @@ mod tests {
         );
     }
 
-    /// A Next up click counts the rows librespot's Next stops on, which the
-    /// rows on screen do not tell: Spotify still lists a song this session
-    /// found unavailable, and never shows a queue delimiter.
+    /// A Next up click counts the rows Next stops on, which the rows on
+    /// screen do not tell: Spotify still lists a song found unavailable,
+    /// and never shows a queue delimiter.
     #[test]
     fn a_queue_skip_counts_only_the_rows_next_stops_on() {
         let state = player_state(
@@ -4719,6 +4779,149 @@ mod tests {
         queue.stopped("sonos", 2);
         let after = queue.row("sonos", "spotify:track:b", 0);
         assert_eq!(after.as_deref(), Some("u6"), "not the b passed");
+    }
+
+
+    #[test]
+    fn a_row_joining_next_in_queue_goes_ahead_of_a_hidden_delimiter() {
+        // #given Repeat's delimiter between Next in queue and the songs
+        // after it
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "manual", "queue"),
+                provided("spotify:delimiter", "delimiter", "context"),
+                provided("b", "first", "context"),
+                provided("c", "second", "context"),
+            ],
+        );
+        state.queue_revision = "r0".into();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["a".into(), "b".into(), "c".into()],
+            manual: 1,
+            operation: super::QueueEditOperation::Move {
+                from: 1,
+                to: 1,
+                into_manual: true,
+            },
+        };
+        // #when b is dragged to the end of Next in queue
+        let body = edit.command(&state, false).unwrap();
+        let next = body["command"]["next_tracks"].as_array().unwrap();
+        // #then it joins that section, ahead of the delimiter
+        assert_eq!(
+            next.iter()
+                .map(|row| row["uid"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["manual", "first", "delimiter", "second"]
+        );
+        // #and the rows the receiver publishes confirm it
+        let mut applied = state.clone();
+        let moved = applied.next_tracks.remove(2);
+        applied.next_tracks.insert(1, moved);
+        applied.next_tracks[1].provider = "queue".into();
+        assert!(edit.confirmed_state(&state, &applied));
+    }
+
+    #[test]
+    fn a_move_into_next_in_queue_confirms_when_librespot_renumbers_queued_rows() {
+        // #given the first Next from row dragged to the end of Next in queue
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "manual", "queue"),
+                provided("b", "first", "context"),
+                provided("c", "second", "context"),
+            ],
+        );
+        state.queue_revision = "r0".into();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["a".into(), "b".into()],
+            manual: 1,
+            operation: super::QueueEditOperation::Move {
+                from: 1,
+                to: 1,
+                into_manual: true,
+            },
+        };
+        // #when librespot publishes it under the same revision, with every
+        // Next in queue row numbered anew as each set_queue gets
+        let mut applied = state.clone();
+        applied.next_tracks[0].uid = "q7".into();
+        applied.next_tracks[1].uid = "q8".into();
+        applied.next_tracks[1].provider = "queue".into();
+        // #then the rows' sections confirm it
+        assert!(edit.confirmed_state(&state, &applied));
+        // #when only the numbers changed #then nothing moved
+        let mut renumbered = state.clone();
+        renumbered.next_tracks[0].uid = "q7".into();
+        assert!(!edit.confirmed_state(&state, &renumbered));
+
+        // #given two copies in Next in queue swapped, which sections cannot
+        // tell apart
+        let mut twice = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "q1", "queue"),
+                provided("a", "q2", "queue"),
+                provided("b", "first", "context"),
+            ],
+        );
+        twice.queue_revision = "r0".into();
+        let swap = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["a".into(), "a".into()],
+            manual: 2,
+            operation: super::QueueEditOperation::Move {
+                from: 1,
+                to: 0,
+                into_manual: true,
+            },
+        };
+        // #when the rows come back renumbered #then that proves no swap
+        let mut renumbered = twice.clone();
+        renumbered.next_tracks[0].uid = "q7".into();
+        renumbered.next_tracks[1].uid = "q8".into();
+        assert!(!swap.confirmed_state(&twice, &renumbered));
+    }
+
+    /// The row a skip on one device goes to means nothing on another: once
+    /// another device plays, a click counts from the top of its list, and a
+    /// late failure from the device before brings nothing back.
+    #[test]
+    fn a_skip_target_is_forgotten_when_another_device_plays() {
+        let listed = |device: &str, next: Vec<ProvidedTrack>| {
+            let mut pushed = cluster(device, "spotify:track:now", true, 30_000);
+            pushed.player_state.mut_or_insert_default().next_tracks = next;
+            pushed
+        };
+        let sonos = listed(
+            "sonos",
+            vec![
+                provided("spotify:track:a", "", "context"),
+                provided("spotify:track:c", "u2", "context"),
+            ],
+        );
+        let kitchen = listed(
+            "kitchen",
+            vec![
+                provided("spotify:track:b", "u1", "context"),
+                provided("spotify:track:a", "", "context"),
+                provided("spotify:track:b", "u3", "context"),
+            ],
+        );
+        let mut queue = RemoteQueue::default();
+        queue.show(sonos);
+        queue.note_next("sonos");
+        let first = queue.row("sonos", "spotify:track:c", 0);
+        assert_eq!(first.as_deref(), Some("u2"));
+
+        queue.show(kitchen);
+        queue.refused();
+        let other = queue.row("kitchen", "spotify:track:b", 0);
+        assert_eq!(other.as_deref(), Some("u1"), "not the copy after a");
     }
 
     #[test]
@@ -5355,6 +5558,29 @@ mod tests {
         cluster
     }
 
+    /// A push names the songs Previous steps back through: those Spotify
+    /// lists before the playing song, across a context delimiter.
+    #[test]
+    fn a_push_names_the_song_before_the_playing_one() {
+        let mut pushed = cluster("sonos", "spotify:track:c", true, 30_000);
+        assert!(
+            ClusterView::of(&pushed).previous.is_empty(),
+            "the first song"
+        );
+        let state = pushed.player_state.mut_or_insert_default();
+        for uri in ["spotify:track:a", "spotify:track:b", "spotify:delimiter"] {
+            let mut track = librespot_protocol::player::ProvidedTrack::new();
+            track.uri = uri.into();
+            state.prev_tracks.push(track);
+        }
+        let view = ClusterView::of(&pushed);
+        assert_eq!(view.previous, ["spotify:track:a", "spotify:track:b"]);
+        assert!(
+            ClusterView::of(&cluster("sonos", "spotify:track:c", true, 30_000))
+                .changed_elsewhere(&view, "this")
+        );
+    }
+
     /// A knob turned on the speaker that plays is news; the position
     /// heartbeats Spotify pushes in between are not.
     #[test]
@@ -5436,40 +5662,6 @@ mod tests {
         assert!(elsewhere.changed_elsewhere(&ours, "this"));
     }
 
-    /// A push names the song Previous steps back to: the last one Spotify
-    /// lists before the playing song, when it is a song.
-    #[test]
-    fn a_push_names_the_song_before_the_playing_one() {
-        let mut pushed = cluster("sonos", "spotify:track:c", true, 30_000);
-        assert!(
-            ClusterView::of(&pushed).previous.is_empty(),
-            "the first song"
-        );
-        let state = pushed.player_state.mut_or_insert_default();
-        for uri in ["spotify:track:a", "spotify:track:b", "spotify:delimiter"] {
-            let mut track = ProvidedTrack::new();
-            track.uri = uri.into();
-            state.prev_tracks.push(track);
-        }
-        let view = ClusterView::of(&pushed);
-        assert_eq!(view.previous, ["spotify:track:a", "spotify:track:b"]);
-        assert!(
-            ClusterView::of(&cluster("sonos", "spotify:track:c", true, 30_000))
-                .changed_elsewhere(&view, "this")
-        );
-    }
-
-    /// A body that does not parse fails the request, so the cache keeps no
-    /// "none" for it and older finds stand in; a parsed body is an answer.
-    #[test]
-    fn an_unparseable_lyrics_answer_fails_rather_than_saying_none() {
-        let (json, outcome) = read_lyrics(b"<html>secret</html>");
-        let error = lyrics_answer(json, &outcome).unwrap_err().to_string();
-        assert!(!error.contains("secret"), "{error}");
-        let (json, outcome) = read_lyrics(br#"{"lyrics":{"lines":[]}}"#);
-        assert!(lyrics_answer(json, &outcome).unwrap().is_some());
-    }
-
     /// `cluster` with its song at `position_ms` when Spotify's clock read
     /// `at_ms`.
     fn at(mut cluster: Cluster, at_ms: i64, position_ms: i64) -> Cluster {
@@ -5487,14 +5679,14 @@ mod tests {
         let notify: Notify = {
             let told = told.clone();
             Arc::new(move |event| {
-                let news = match event {
+                let said = match event {
                     EngineEvent::RemoteChanged { .. } => "changed",
                     EngineEvent::RemoteVolume { .. } => "volume",
-                    // What the device has queued is told apart from news.
+                    // What the device has coming up is told on its own.
                     EngineEvent::RemoteQueue(_) => return,
                     _ => "something else",
                 };
-                told.lock().unwrap().push(news);
+                told.lock().unwrap().push(said);
             })
         };
         let updates = [before, next].into_iter().map(|cluster| {
@@ -5595,6 +5787,17 @@ mod tests {
             )
         };
         assert_eq!(told_after(ours(0, 30_000), ours(5_000, 95_000)), None);
+    }
+
+    /// A body that does not parse fails the request, so the cache keeps no
+    /// "none" for it and older finds stand in; a parsed body is an answer.
+    #[test]
+    fn an_unparseable_lyrics_answer_fails_rather_than_saying_none() {
+        let (json, outcome) = read_lyrics(b"<html>secret</html>");
+        let error = lyrics_answer(json, &outcome).unwrap_err().to_string();
+        assert!(!error.contains("secret"), "{error}");
+        let (json, outcome) = read_lyrics(br#"{"lyrics":{"lines":[]}}"#);
+        assert!(lyrics_answer(json, &outcome).unwrap().is_some());
     }
 
     /// The log says which of the ways to no lyrics it was, without the words.

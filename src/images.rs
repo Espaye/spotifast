@@ -2291,6 +2291,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Covers further down a list wait for those on screen to settle:
+    /// arrived or failed, never still on their way.
+
     #[test]
     fn prefetching_starts_one_download_and_not_another() {
         let dir = std::env::temp_dir().join(format!("spotifast-prefetch-{}", std::process::id()));

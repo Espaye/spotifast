@@ -95,6 +95,12 @@ drawn again.
    queue can show them separately from playlist and Autoplay songs. Only
    the Web API fallback needs padding removed.
 
+   A long queue can show more songs than Spotify includes in its first
+   response. Their titles, covers and durations fill in as the details arrive.
+
+   The built-in and Connect player lists are used as reported, including
+   repeated songs. Only the Web API fallback needs padding removed.
+
    Spotify pads a short queue by going round it again, back to the playing
    song, even with Repeat off. With Repeat off, Spotifast leaves out the
    rows from where the list comes back round, so a song started on its own,
@@ -147,15 +153,27 @@ drawn again.
 
 5. **Playing a row from the queue skips to it.** The rows above it are
    skipped and removed, as if you had pressed Next down to it. The rows
-   below it stay, and the playlist keeps going afterwards. This computer's
-   player removes the preceding rows from its upcoming list and starts the
-   chosen song with one skip. Until the player
-   reaches the song, here or on another device, the chosen row stays the
-   playing one and the songs passed on the way show nowhere: not as the
-   song playing, not in the player bar, and not as a queue in which the
-   chosen song is still waiting. A second row clicked meanwhile is counted
-   on the rows as shown. A skip that has not landed after twelve seconds
-   gives way to what Spotify reports.
+   below it stay, and the playlist keeps going afterwards. On this
+   computer the rows above leave the queue without playing, so only the
+   chosen song loads and no song in between is heard or named. Previous
+   then returns to the song that was playing, not to a skipped row. Another
+   device, Soloist included, skips down to the row instead: one skip
+   naming the row where Spotify Connect
+   takes one, as on a Sonos speaker, and otherwise one skip per row, each
+   sent once the one before it is answered. Until that device reaches the
+   song, the chosen row stays the playing one and the songs passed on the
+   way show nowhere: not as the song playing, not in the player bar, and
+   not as a queue in which the chosen song is still waiting. A second row
+   clicked meanwhile is counted on the rows as shown. A skip that has not
+   landed after twelve seconds gives way to what Spotify reports, and so
+   does one whose device is no longer the one playing: another device
+   chosen or reported playing, or this computer's player taking over.
+   Previous ends the wait at once, and so does a skip the device refuses:
+   the song it got to is then the one playing, and the queue shows what
+   Spotify reports. For the same twelve seconds, a queue Spotify still
+   lists from the song before the click, or from one passed on the way,
+   does not bring back the rows taken out, even once the chosen song
+   plays.
 
 6. **Starting a playlist or album keeps your songs.** The rows underneath
    change to the new collection; your songs stay under **Next in queue**
@@ -168,12 +186,7 @@ drawn again.
    beside the *Next in queue* heading and empties that section; the
    playlist's rows below stay. It shows while this computer is the player,
    and on another device whose Connect state lets the app rewrite its
-   queued songs. It stays while a drag is still being confirmed: the songs
-   go at once, and the clear waits its turn behind the drag. If playback
-   advances in the meantime, the clear uses the queue on that same device.
-   Individual songs and albums appended on the built-in player also wait
-   for the rewrite to finish so it cannot overwrite them. Songs added
-   after pressing Clear still play.
+   queued songs, once every drag or removal sent before is confirmed.
 
 8. **Changes appear immediately.** Spotifast updates the queue before Spotify
    confirms the change. For local playback, it updates its own player directly.
@@ -210,36 +223,24 @@ counts once, and the notification reports only the rows actually added.
     above the Next up heading. The order comes from the active player's
     queue and each drop appears immediately. You can keep dragging while a
     device confirms earlier drops. Spotifast sends them in order using the
-    latest confirmed queue revision. Clear queue uses that same sequence.
-    Confirmation checks the edited occurrences and manual rows. Songs the
-    device adds or drops later in the context can stay as the player
-    reported them. The built-in player can keep the same queue revision
-    when a move changes only the boundary between the two sections. Its
-    reported change to that boundary can confirm the edit. A device that has not
-    confirmed an edit within 6 seconds is read again and sent the edit once
-    more; the order on show holds meanwhile, and only a second miss reports
-    an error. If playback advances or another app
+    latest confirmed queue revision. **Clear queue** is hidden until they
+    are confirmed.
+    Confirmation requires a new revision with the edited occurrences in
+    place; an addition appended meanwhile can stay. If playback advances or another app
     changes the affected rows, pick up the song again from the updated list.
-    On the built-in player, the queue refreshes when a song starts and
-    when playback returns to this computer, including when it resumes on
-    the same paused song. Songs dropped into the playlist's upcoming
-    section keep the current position in that playlist as they play.
+    On the built-in player, the queue refreshes when a song starts, so you
+    can reorder while it plays or while it is paused.
 
     Drag from a playlist into the queue to add songs to the listening
     session. Drop a song from either queue section onto an editable
-    playlist to save it there. When a sorted or filtered playlist accepts
-    the drop, the drag preview says the songs will go to the end of the
-    playlist. Changes to the play order affect the listening session only.
-    Positional drops require queue editing support from the active player.
-    On append-only devices, a playlist drop anywhere in the queue adds
-    songs to the end of Next in queue. If an editable player's queue is
-    still updating, a positional drop waits for a new attempt on the
-    updated list.
+    playlist to save it there. Changes to the play order affect the
+    listening session only. Positional drops require queue editing support
+    from the active player. On append-only devices, a playlist drag can
+    still add songs to the end of Next in queue.
 
 12. **Remove an upcoming song from the play order.** Right-click anywhere
     on a row under *Next in queue*, *Next from* or *Next up*, or open its
     **…** menu, and choose **Remove from queue**. Only the selected occurrence
     leaves the current play order. Saved playlists and albums stay intact.
     The option is available on this computer's built-in player and on
-    compatible Connect devices that allow removal, including the managed
-    Soloist when its separate Spotify access is connected.
+    compatible Connect devices that allow removal.

@@ -484,7 +484,13 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                 // Translators: {owner} is the name of the playlist's owner.
                 gettext(app.locale, "By {owner}").replace("{owner}", playlist.owner_name())
             });
-        let context_here = app.playing_context_uri().as_deref() == Some(playlist.uri.as_str());
+        let playing_context = app.playing_context_uri();
+        // A device playing DJ may report its session rather than the playlist.
+        let context_here = playing_context.as_deref() == Some(playlist.uri.as_str())
+            || (playlist.uri == crate::made_for_you::UNSUPPORTED_DJ_URI
+                && playing_context
+                    .as_deref()
+                    .is_some_and(crate::dj::is_dj_context));
         let playing_here = context_here && app.believed_playing();
         let card_art = app.art_px(widgets::CARD_ART);
         let card = widgets::card(

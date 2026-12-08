@@ -51756,4 +51756,109 @@ mod tests {
             widgets::sanitize_error_message("500 Internal Server Error", Locale::English);
         assert_eq!(server_err.as_ref(), "500 Internal Server Error");
     }
+
+    const DJ_PLAYLIST: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+
+    fn dj_line(uri: &str) -> PlayableItem {
+        PlayableItem::Track(crate::api::models::Track {
+            uri: uri.into(),
+            name: "DJ".into(),
+            duration_ms: 3_200,
+            ..Default::default()
+        })
+    }
+
+    /// While the DJ plays on a speaker, Next up lists none of the rows it
+    /// lines up, its spoken lines included, and Next does not guess which
+    /// comes on. A song queued by hand still shows and still plays next.
+    /// Any other context lists its rows as before.
+    #[test]
+    fn the_dj_on_a_speaker_shows_only_the_songs_queued_by_hand() {
+        for context in [DJ_PLAYLIST, "hm://lexicon-session-provider/session/abc"] {
+            let mut app = app_with_connect_edit_rows();
+            assert!(!app.dj_playing());
+            assert_eq!(app.shown_queue_len(), 3, "another context lists its rows");
+            app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
+                uri: context.into(),
+                ..Default::default()
+            });
+            assert!(app.dj_playing(), "{context}");
+            assert_eq!(app.shown_queue_len(), 1, "only the song queued by hand");
+            let queue = app.queue.get().unwrap();
+            assert_eq!(app.next_queue_row(queue), Some(0));
+            app.remote_queue.as_mut().unwrap().queued.clear();
+            assert_eq!(app.shown_queue_len(), 0);
+            let queue = app.queue.get().unwrap();
+            assert_eq!(app.next_queue_row(queue), None);
+            app.backend.shutdown();
+        }
+    }
+
+    /// The built-in player lists the DJ's songs in its queue too; only the
+    /// songs queued by hand show.
+    #[test]
+    fn the_dj_on_this_computer_shows_only_the_songs_queued_by_hand() {
+        let mut app = app_with_local_manual_queue();
+        app.backend.set_offline(true);
+        assert_eq!(app.shown_queue_len(), 4, "another context lists its rows");
+        app.assumed_context = Some(AssumedContext {
+            uri: DJ_PLAYLIST.into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        assert!(app.dj_playing());
+        assert_eq!(app.shown_queue_len(), 3, "the three songs queued by hand");
+        app.backend.shutdown();
+    }
+
+    /// Soloist plays each DJ line as an item of its own. The player bar
+    /// shows the DJ speaking with the line's own progress, playing, and
+    /// nothing of the song the line introduces; Next up shows none of the
+    /// DJ's rows.
+    #[test]
+    fn a_soloist_dj_line_shows_as_the_dj_speaking() {
+        let mut app = headless_app();
+        app.soloist_device_id = Some("soloist".into());
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("soloist".into()),
+                    ..Default::default()
+                }),
+                context: Some(crate::api::models::Context {
+                    uri: DJ_PLAYLIST.into(),
+                    ..Default::default()
+                }),
+                item: Some(dj_line(line)),
+                progress_ms: Some(1_200),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.queue = Loadable::Loaded(Queue {
+            manual_count: None,
+            currently_playing: Some(dj_line(line)),
+            queue: vec![
+                queued_song("spotify:track:4uLU6hMCjMI75M1A2tKUQC"),
+                dj_line("spotify:media:next"),
+                queued_song("spotify:track:next"),
+            ],
+        });
+        let now = app.now_playing().expect("the DJ is on show");
+        assert_eq!(now.uri, line);
+        assert_eq!(now.title, "DJ");
+        assert_eq!(now.subtitle, "Introducing the next song");
+        assert!(now.artists.is_empty());
+        assert_eq!(now.id, None);
+        assert_eq!(now.art_url, None);
+        assert!(now.playing);
+        assert!(!now.resuming);
+        assert!((1_200..=3_200).contains(&now.position_ms), "{}", now.position_ms);
+        assert_eq!(now.duration_ms, 3_200);
+        assert!(app.now_playing_item().is_none(), "no song to save or drag");
+        assert_eq!(app.shown_queue_len(), 0);
+        app.backend.shutdown();
+    }
 }

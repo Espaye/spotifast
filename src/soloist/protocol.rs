@@ -633,6 +633,43 @@ mod tests {
         assert_eq!(got.repeat_state, "track");
         assert!(got.shuffle_state);
     }
+    /// A DJ line, "Up next" by "N/A" and named after the song it
+    /// introduces, reads as the DJ speaking with its own progress, whatever
+    /// entity type Soloist gives it, and none of that song's details.
+    #[test]
+    fn a_dj_line_reads_as_the_dj_speaking() {
+        for entity_type in ["track", "unknown"] {
+            let line = json!({"uri":"spotify:media:4uLU6hMCjMI75M1A2tKUQC","entity_type":entity_type,"decorations":{"identity":{"name":"Up next"},"playback":{"duration_ms":3200},"creators":[{"entity":{"uri":"","decorations":{"identity":{"name":"N/A"}}}}]}});
+            let state = json!({"is_active":true,"status":"playing","position":{"position_ms":1200,"speed":0},"context":{"uri":"spotify:playlist:37i9dQZF1EYkqdzj48dyYq","entity_type":"playlist"},"item":line.clone()});
+            let got = playback(&state, Device::default(), 0).unwrap();
+            assert!(got.is_playing);
+            assert_eq!(got.progress_ms, Some(1200));
+            let item = got.item.expect("the line is what plays");
+            assert_eq!(item.uri(), "spotify:media:4uLU6hMCjMI75M1A2tKUQC");
+            assert_eq!(item.name(), "DJ");
+            assert_eq!(item.id(), None);
+            assert_eq!(item.subtitle(), "");
+            assert_eq!(item.duration_ms(), 3200);
+            assert_eq!(item.image(64), None);
+            // A line in the queue is read too, so it is never mistaken for
+            // the song after it.
+            let response = json!({"upcoming": [
+                {"source": "context", "item": line},
+                {"source": "context", "item": {"entity_type": "track", "uri": "spotify:track:4uLU6hMCjMI75M1A2tKUQC"}}
+            ]});
+            let queue = read_queue(&state, &response).unwrap();
+            assert_eq!(queue.currently_playing.unwrap().name(), "DJ");
+            assert_eq!(
+                queue
+                    .queue
+                    .iter()
+                    .map(PlayableItem::name)
+                    .collect::<Vec<_>>(),
+                ["DJ", ""]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn unbound_or_inactive_player_does_not_replace_remote_state() {
         let client = Client::default();

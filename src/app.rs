@@ -3401,7 +3401,7 @@ impl App {
                 true,
             ),
         };
-        Some(self.with_selected_playlist_release(NowPlaying {
+        let now = self.with_selected_playlist_release(NowPlaying {
             local: false,
             device_name: device.map(|device| device.name.clone()),
             device_kind: device.map(|device| device.kind.clone()),
@@ -3430,7 +3430,37 @@ impl App {
             }),
             is_episode,
             resuming: false,
-        }))
+        });
+        Some(if crate::dj::is_dj_line(&now.uri) {
+            self.dj_speaking(now)
+        } else {
+            now
+        })
+    }
+
+    /// One of the DJ's spoken lines, shown as the DJ speaking with the
+    /// line's own progress. The line is named after the song it introduces,
+    /// so nothing of that song may show: no title, artist, cover or heart,
+    /// and no song to save, drag or look up lyrics for, as with an episode.
+    fn dj_speaking(&self, now: NowPlaying) -> NowPlaying {
+        NowPlaying {
+            id: None,
+            title: crate::dj::TITLE.to_string(),
+            artists: Vec::new(),
+            subtitle: gettext(
+                self.locale,
+                // Translators: Under "DJ" in the player bar while Spotify's DJ talks between songs.
+                "Introducing the next song",
+            )
+            .into_owned(),
+            album_name: String::new(),
+            album_id: None,
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            is_episode: true,
+            ..now
+        }
     }
 
     /// Last session's track, shown paused when no device is playing.
@@ -5680,9 +5710,13 @@ impl App {
         if now.local {
             self.last_now_playing_sequence = self.local.track_sequence;
         }
-        self.resume_context = self.playing_context_uri();
-        self.resume_track = Some(now.uri.clone());
-        self.resume_position_ms = 0;
+        // A DJ line is no song to resume: the song before it stays the
+        // resume point.
+        if !crate::dj::is_dj_line(&now.uri) {
+            self.resume_context = self.playing_context_uri();
+            self.resume_track = Some(now.uri.clone());
+            self.resume_position_ms = 0;
+        }
         if now.local
             && !now.is_episode
             && let Some(id) = &now.id
@@ -9737,6 +9771,24 @@ impl App {
         }
     }
 
+    /// Whether Spotify's DJ is the context playing, on any device.
+    pub fn dj_playing(&self) -> bool {
+        self.playing_context_uri()
+            .is_some_and(|uri| crate::dj::is_dj_context(&uri))
+    }
+
+    /// How many rows of the queue Next up shows. The DJ chooses its own
+    /// songs and speaks between them, so while it plays only the songs
+    /// queued by hand show, as in Spotify's apps.
+    pub fn shown_queue_len(&self) -> usize {
+        let len = self.queue.get().map_or(0, |queue| queue.queue.len());
+        if self.dj_playing() {
+            self.queued_rows_len().min(len)
+        } else {
+            len
+        }
+    }
+
     /// Index after the rows queued by hand, counting both the songs queued
     /// here, `manual`, and those the device playing elsewhere lists as
     /// queued, which include songs queued from another app.
@@ -10788,6 +10840,12 @@ impl App {
         if queue.queue.is_empty() {
             return None;
         }
+        // The DJ's next song is its own to choose, and on some devices the
+        // row after the playing song is a spoken line: Next names nothing
+        // until the device says what came on.
+        if self.dj_playing() && self.queued_end(&queue.queue, self.queued_by_hand()) == 0 {
+            return None;
+        }
         let Some(pending) = &self.queue_shuffle_pending else {
             return Some(0);
         };
@@ -11364,6 +11422,7 @@ impl App {
                 || self.saved.contains_key(&uri)
                 || self.saved_pending.contains(&uri)
                 || uri.starts_with("spotify:local")
+                || crate::dj::is_dj_line(&uri)
             {
                 continue;
             }
@@ -20563,7 +20622,10 @@ impl App {
     fn save_session(&mut self) {
         self.session_dirty = false;
         self.last_session_save = Instant::now();
-        if let Some(now) = self.now_playing() {
+        if let Some(now) = self
+            .now_playing()
+            .filter(|now| !crate::dj::is_dj_line(&now.uri))
+        {
             // A paused song from a sorted view has no context to report, but
             // its playlist is still what it plays from (#1013).
             let same_song = self.resume_track.as_deref() == Some(now.uri.as_str());

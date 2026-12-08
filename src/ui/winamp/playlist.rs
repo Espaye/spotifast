@@ -315,6 +315,8 @@ fn rows(app: &App, now: Option<&NowPlaying>) -> (Vec<Row>, Vec<String>) {
         });
     }
     let queued: &[PlayableItem] = queue.map(|queue| queue.queue.as_slice()).unwrap_or(&[]);
+    // While the DJ plays, the rows it lines up stay out of sight.
+    let queued = &queued[..app.shown_queue_len().min(queued.len())];
     let stale = current.is_none() && queue.is_some();
     let mut skipped_playing = false;
     for (index, item) in queued.iter().enumerate() {

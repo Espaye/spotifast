@@ -552,7 +552,8 @@ fn rows(
             .get()
             .and_then(|queue| queue.currently_playing.clone())
             .filter(|item| item.uri() == now.uri)
-            .or_else(|| app.now_playing_item()),
+            .or_else(|| app.now_playing_item())
+            .or_else(|| crate::dj::is_dj_line(&now.uri).then(|| dj_speaking(now))),
         None => app
             .queue
             .get()
@@ -625,7 +626,8 @@ fn rows(
         );
         return None;
     }
-    let queue_len = app.queue.get().map(|queue| queue.queue.len()).unwrap_or(0);
+    // While the DJ plays, the rows it lines up stay out of sight.
+    let queue_len = app.shown_queue_len();
     // The user's own songs get their own section on top; the playing
     // context's rows follow under the usual heading. One numbering runs
     // through both, because that is the order things play.
@@ -720,7 +722,7 @@ fn rows(
         index,
         manual: true,
     });
-    if queue_len > queued_len || (dragging.is_some() && queued_len > 0) {
+    if queue_len > queued_len || (dragging.is_some() && queued_len > 0 && !app.dj_playing()) {
         let heading_top = ui.cursor().top();
         // Named after where its songs come from, which opens on a click. A
         // radio has no page, so its name is plain text.
@@ -791,8 +793,18 @@ fn rows(
     target
 }
 
+/// The DJ speaking between songs, as the Now playing row shows it.
+fn dj_speaking(now: &crate::app::NowPlaying) -> PlayableItem {
+    PlayableItem::Track(crate::api::models::Track {
+        uri: now.uri.clone(),
+        name: now.title.clone(),
+        duration_ms: now.duration_ms,
+        ..Default::default()
+    })
+}
+
 fn queue_is_empty(app: &App) -> bool {
-    app.queue.get().is_none_or(|queue| queue.queue.is_empty())
+    app.shown_queue_len() == 0
 }
 
 fn recents_contents(app: &mut App, ui: &mut egui::Ui) {

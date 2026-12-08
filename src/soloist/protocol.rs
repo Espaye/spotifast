@@ -465,6 +465,17 @@ fn item(entity: &Value) -> Option<PlayableItem> {
     let explicit = decorations["playback"]["content_ratings"]
         .as_array()
         .is_some_and(|ratings| ratings.iter().any(|rating| rating == "explicit"));
+    // One of the DJ's spoken lines, "Up next" by "N/A", is named after the
+    // song it introduces. It shows as the DJ speaking, with nothing of that
+    // song: no ID, artist, album or cover (see `crate::dj`).
+    if crate::dj::is_dj_line(&uri(entity)) {
+        return Some(PlayableItem::Track(Track {
+            uri: uri(entity),
+            name: crate::dj::TITLE.into(),
+            duration_ms,
+            ..Default::default()
+        }));
+    }
     match entity["entity_type"].as_str()? {
         "track" => {
             let parent = &decorations["parent"]["entity"];

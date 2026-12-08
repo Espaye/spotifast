@@ -5431,7 +5431,7 @@ impl Worker {
                 play: Some(_),
                 ..
             } | ApiRequest::Remote {
-                action: RemoteAction::Repeat,
+                action: RemoteAction::Repeat { .. },
                 ..
             } | ApiRequest::ShufflePlay { .. }
         );

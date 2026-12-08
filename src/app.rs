@@ -8109,8 +8109,12 @@ impl App {
                 })
             });
             if let Some(mut playlists) = playlists {
-                playlists
-                    .retain(|playlist| playlist.uri != crate::made_for_you::UNSUPPORTED_DJ_URI);
+                // The personalized shelf keeps DJ, which starts DJ; the
+                // search stand-in never offered it.
+                if !personalized {
+                    playlists
+                        .retain(|playlist| playlist.uri != crate::made_for_you::UNSUPPORTED_DJ_URI);
+                }
                 home.made_for_you = Loadable::Loaded(playlists);
                 home.made_for_you_personalized = personalized;
             }

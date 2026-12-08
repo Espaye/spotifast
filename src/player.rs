@@ -1264,10 +1264,22 @@ async fn watch_cluster(
     // Nothing to measure a seek from until a push has said where the song is.
     let mut position: Option<ClusterPosition> = None;
     let mut shown_queue = RemoteQueueView::default();
+    // DJ test build diagnostics: the last DJ push logged, without its
+    // position, so an unchanged push logs nothing.
+    let mut dj_logged: Option<String> = None;
     while let Some(update) = updates.next().await {
         let Some(cluster) = update.ok().and_then(|update| update.cluster.into_option()) else {
             continue;
         };
+        // DJ test build diagnostics
+        match dj_cluster_summary(&cluster) {
+            Some((key, line)) if dj_logged.as_deref() != Some(key.as_str()) => {
+                log::info!("DJ cluster: {line}");
+                dj_logged = Some(key);
+            }
+            Some(_) => {}
+            None => dj_logged = None,
+        }
         let mut queued = RemoteQueueView::of(&cluster);
         if (queued.can_reorder, queued.can_remove)
             != (shown_queue.can_reorder, shown_queue.can_remove)
@@ -1315,6 +1327,60 @@ async fn watch_cluster(
         shown = view;
         position = Some(now);
     }
+}
+
+// DJ test build diagnostics
+/// What a cluster push tells of a running DJ, for the log, or `None` when
+/// the DJ is not its context. The first string is the line without the
+/// position, which moves with every push: a new one is a change to log.
+fn dj_cluster_summary(cluster: &Cluster) -> Option<(String, String)> {
+    let state = &cluster.player_state;
+    if !crate::dj::is_dj_context(&state.context_uri)
+        && !crate::dj::is_dj_context(&state.context_url)
+    {
+        return None;
+    }
+    let track = &state.track;
+    let mut keys: Vec<&str> = track.metadata.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let mut disallowed: Vec<&str> = state
+        .restrictions
+        .disallow_signals
+        .keys()
+        .map(String::as_str)
+        .collect();
+    disallowed.sort_unstable();
+    let next: Vec<String> = state
+        .next_tracks
+        .iter()
+        .take(8)
+        .map(|track| {
+            let intro = track
+                .metadata
+                .keys()
+                .any(|key| key.starts_with("narration.intro"));
+            format!("{}/{}/{}", track.uri, track.provider, intro)
+        })
+        .collect();
+    let head = format!(
+        "device {} track {} uid {} provider {} metadata keys [{}] duration {}",
+        cluster.active_device_id,
+        track.uri,
+        track.uid,
+        track.provider,
+        keys.join(", "),
+        state.duration,
+    );
+    let tail = format!(
+        "paused {} signals {:?} disallow_signals [{}] context_url {} next [{}]",
+        state.is_paused,
+        state.signals,
+        disallowed.join(", "),
+        state.context_url,
+        next.join(", "),
+    );
+    let line = format!("{head} position {} {tail}", state.position_as_of_timestamp);
+    Some((format!("{head} {tail}"), line))
 }
 
 pub type Notify = Arc<dyn Fn(EngineEvent) + Send + Sync>;

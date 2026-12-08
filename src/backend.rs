@@ -6111,6 +6111,38 @@ where
     }
 }
 
+// DJ test build diagnostics: the last DJ item the playback poll logged, so
+// an unchanged one logs nothing.
+static DJ_POLL_LOGGED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+// DJ test build diagnostics
+/// Logs the item the playback poll reports while the DJ is the context,
+/// once per change, including no item at all.
+fn log_dj_poll(state: Option<&PlaybackState>) {
+    let dj = state
+        .and_then(|state| state.context.as_ref())
+        .is_some_and(|context| crate::dj::is_dj_context(&context.uri));
+    let mut logged = DJ_POLL_LOGGED.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(state) = state.filter(|_| dj) else {
+        *logged = None;
+        return;
+    };
+    let kind = match &state.item {
+        Some(PlayableItem::Track(_)) => "track",
+        Some(PlayableItem::Episode(_)) => "episode",
+        None => "none",
+    };
+    let summary = format!(
+        "type {kind} (currently_playing_type {}) uri {}",
+        state.currently_playing_type.as_deref().unwrap_or("none"),
+        state.item.as_ref().map_or("none", PlayableItem::uri),
+    );
+    if logged.as_deref() != Some(summary.as_str()) {
+        log::info!("DJ poll: {summary} progress {}", state.progress_ms.unwrap_or(0));
+        *logged = Some(summary);
+    }
+}
+
 /// Tries the session Home route before the shared fallback and routes other API work.
 async fn handle(
     api: &ApiGateway,
@@ -6338,10 +6370,14 @@ async fn handle(
         ),
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
-        ApiRequest::PlaybackState { seq } => ApiResponse::PlaybackState {
-            seq,
-            result: routed!(playback_state()),
-        },
+        ApiRequest::PlaybackState { seq } => {
+            let result = routed!(playback_state());
+            // DJ test build diagnostics
+            if let Ok(state) = &result {
+                log_dj_poll(state.as_ref());
+            }
+            ApiResponse::PlaybackState { seq, result }
+        }
         ApiRequest::Queue {
             seq,
             transfer_device,

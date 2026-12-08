@@ -137,7 +137,12 @@ mod tests {
         request.position_ms = 1_000;
         assert!(plays_dj(&request));
         dj_only(&mut request);
-        assert_eq!(request, PlayRequest::context(crate::made_for_you::UNSUPPORTED_DJ_URI));
-        assert!(!plays_dj(&PlayRequest::context("spotify:playlist:1234567890123456789012")));
+        assert_eq!(
+            request,
+            PlayRequest::context(crate::made_for_you::UNSUPPORTED_DJ_URI)
+        );
+        assert!(!plays_dj(&PlayRequest::context(
+            "spotify:playlist:1234567890123456789012"
+        )));
     }
 }

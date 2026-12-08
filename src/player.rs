@@ -4781,7 +4781,6 @@ mod tests {
         assert_eq!(after.as_deref(), Some("u6"), "not the b passed");
     }
 
-
     #[test]
     fn a_row_joining_next_in_queue_goes_ahead_of_a_hidden_delimiter() {
         // #given Repeat's delimiter between Next in queue and the songs

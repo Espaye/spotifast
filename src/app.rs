@@ -6360,9 +6360,8 @@ impl App {
                 // another device as surely as its time running out.
                 // A skip this computer's own engine makes has no such end:
                 // only a skip sent to another device keeps its way.
-                let local_playing = self.queue_skip_passed.is_some()
-                    && self.local_ready
-                    && self.local.is_active();
+                let local_playing =
+                    self.queue_skip_passed.is_some() && self.local_ready && self.local.is_active();
                 if left.is_zero() || local_playing {
                     if left.is_zero() {
                         // A Next counted for it still unanswered by now is
@@ -13905,7 +13904,8 @@ impl App {
                 if first.request != request {
                     return;
                 }
-                let same_device = self.queue_edit_device().as_deref() == Some(first.device.as_str());
+                let same_device =
+                    self.queue_edit_device().as_deref() == Some(first.device.as_str());
                 let applies = self.current_track_uri().as_deref()
                     == Some(first.edit.playing.as_str())
                     && same_device;
@@ -35046,7 +35046,10 @@ mod tests {
         let mut app = test_app("soloist-visualizers-before-sound");
         app.backend.set_offline(true);
         app.settings.soloist_enabled = true;
-        assert!(!app.visualizers_available(), "a starting Soloist has no sound");
+        assert!(
+            !app.visualizers_available(),
+            "a starting Soloist has no sound"
+        );
         // Ready while the music plays on another speaker: the capture has
         // heard nothing from Soloist yet.
         app.on_soloist(Update::Status(Status::Ready {
@@ -35061,7 +35064,10 @@ mod tests {
         );
         assert!(!app.audio_processing_available());
         app.on_soloist(Update::Status(Status::Starting));
-        assert!(!app.visualizers_available(), "a restarting Soloist hides them");
+        assert!(
+            !app.visualizers_available(),
+            "a restarting Soloist hides them"
+        );
         app.backend.shutdown();
     }
 
@@ -49096,7 +49102,10 @@ mod tests {
         assert_eq!(loads[0].shuffle, None);
         assert!(loads[0].play);
         assert!(!commands.contains(&PlayerCommand::Shuffle(true)));
-        assert!(app.shuffle_wanted, "the shuffle choice stays for later plays");
+        assert!(
+            app.shuffle_wanted,
+            "the shuffle choice stays for later plays"
+        );
 
         // #and a remote device is asked for the context alone
         let mut app = headless_app();
@@ -51855,7 +51864,11 @@ mod tests {
         assert_eq!(now.art_url, None);
         assert!(now.playing);
         assert!(!now.resuming);
-        assert!((1_200..=3_200).contains(&now.position_ms), "{}", now.position_ms);
+        assert!(
+            (1_200..=3_200).contains(&now.position_ms),
+            "{}",
+            now.position_ms
+        );
         assert_eq!(now.duration_ms, 3_200);
         assert!(app.now_playing_item().is_none(), "no song to save or drag");
         assert_eq!(app.shown_queue_len(), 0);

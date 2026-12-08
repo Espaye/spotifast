@@ -5318,7 +5318,11 @@ mod tests {
                     }),
                     ..Default::default()
                 };
-                (PlayableItem::Track(track), None, Some((format!("user{index}"), name.into())))
+                (
+                    PlayableItem::Track(track),
+                    None,
+                    Some((format!("user{index}"), name.into())),
+                )
             })
             .collect();
 
@@ -6472,7 +6476,11 @@ mod tests {
                         }),
                         ..Default::default()
                     };
-                    (PlayableItem::Track(track), None, Some((format!("user{index}"), name.into())))
+                    (
+                        PlayableItem::Track(track),
+                        None,
+                        Some((format!("user{index}"), name.into())),
+                    )
                 })
                 .collect();
             let page = Page::Playlist("test".into());

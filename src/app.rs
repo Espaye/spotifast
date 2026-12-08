@@ -3438,11 +3438,17 @@ impl App {
         })
     }
 
-    /// One of the DJ's spoken lines, shown as the DJ speaking with the
-    /// line's own progress. The line is named after the song it introduces,
-    /// so nothing of that song may show: no title, artist, cover or heart,
+    /// One of the DJ's spoken lines, shown as the DJ speaking under the
+    /// DJ's own cover. The line is named after the song it introduces, so
+    /// nothing of that song may show: no title, artist, cover or heart,
     /// and no song to save, drag or look up lyrics for, as with an episode.
+    /// The player bar shows no times or seek bar for it.
     fn dj_speaking(&self, now: NowPlaying) -> NowPlaying {
+        let cover = |target: u32| -> Option<String> {
+            let id = crate::made_for_you::UNSUPPORTED_DJ_URI.strip_prefix("spotify:playlist:")?;
+            let playlist = self.known_playlist(id)?;
+            crate::api::models::pick_image(&playlist.images, target).map(str::to_string)
+        };
         NowPlaying {
             id: None,
             title: crate::dj::TITLE.to_string(),
@@ -3456,8 +3462,8 @@ impl App {
             album_name: String::new(),
             album_id: None,
             show_id: None,
-            art_url: None,
-            art_small: None,
+            art_url: cover(640),
+            art_small: cover(64),
             is_episode: true,
             ..now
         }
@@ -51872,6 +51878,55 @@ mod tests {
         assert_eq!(now.duration_ms, 3_200);
         assert!(app.now_playing_item().is_none(), "no song to save or drag");
         assert_eq!(app.shown_queue_len(), 0);
+        app.backend.shutdown();
+    }
+
+    /// While the DJ speaks, the player bar shows the DJ's own cover when
+    /// Home has loaded the DJ playlist, and no cover when it has not.
+    #[test]
+    fn a_dj_line_carries_the_dj_cover_when_the_dj_playlist_is_known() {
+        let mut app = headless_app();
+        app.soloist_device_id = Some("soloist".into());
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("soloist".into()),
+                    ..Default::default()
+                }),
+                context: Some(crate::api::models::Context {
+                    uri: DJ_PLAYLIST.into(),
+                    ..Default::default()
+                }),
+                item: Some(dj_line(line)),
+                progress_ms: Some(1_200),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        assert_eq!(app.now_playing().expect("the DJ is on show").art_url, None);
+        let image = |url: &str, width| crate::api::models::Image {
+            url: url.into(),
+            width: Some(width),
+            height: Some(width),
+        };
+        app.home.made_for_you = Loadable::Loaded(vec![Playlist {
+            id: "37i9dQZF1EYkqdzj48dyYq".into(),
+            uri: DJ_PLAYLIST.into(),
+            name: "DJ".into(),
+            images: vec![
+                image("https://i.scdn.co/image/dj-large", 640),
+                image("https://i.scdn.co/image/dj-small", 64),
+            ],
+            ..Default::default()
+        }]);
+        let now = app.now_playing().expect("the DJ is on show");
+        assert_eq!(now.title, "DJ");
+        assert_eq!(now.subtitle, "Introducing the next song");
+        assert_eq!(now.art_url.as_deref(), Some("https://i.scdn.co/image/dj-large"));
+        assert_eq!(now.art_small.as_deref(), Some("https://i.scdn.co/image/dj-small"));
+        assert_eq!(now.id, None);
         app.backend.shutdown();
     }
 }

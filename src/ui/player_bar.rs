@@ -909,19 +909,30 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     } else {
         palette.dim
     };
+    // The DJ speaking between songs is no song to follow or seek in: the
+    // bar shows no times and no seek bar until the next song comes on.
+    let dj_line = now.is_some_and(|now| crate::dj::is_dj_line(&now.uri));
+    if dj_line {
+        app.seek_preview = None;
+    }
     let slider_left = region.center().x - slider_width / 2.0;
-    ui.painter().text(
-        pos2(slider_left - 8.0, row_cy),
-        egui::Align2::RIGHT_CENTER,
-        util::format_duration_ms(shown_position),
-        theme::regular(11.5),
-        time_color,
-    );
+    if !dj_line {
+        ui.painter().text(
+            pos2(slider_left - 8.0, row_cy),
+            egui::Align2::RIGHT_CENTER,
+            util::format_duration_ms(shown_position),
+            theme::regular(11.5),
+            time_color,
+        );
+    }
     let slider_rect =
         Rect::from_center_size(pos2(region.center().x, row_cy), vec2(slider_width, 16.0));
     // The slider fills its rectangle, as it did in a child Ui of its own;
     // the id that child took stays taken, so the bar's later ids keep.
     ui.skip_ahead_auto_ids(1);
+    if dj_line {
+        return;
+    }
     let fraction = if duration > 0 {
         position as f32 / duration as f32
     } else {

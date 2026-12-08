@@ -51924,8 +51924,14 @@ mod tests {
         let now = app.now_playing().expect("the DJ is on show");
         assert_eq!(now.title, "DJ");
         assert_eq!(now.subtitle, "Introducing the next song");
-        assert_eq!(now.art_url.as_deref(), Some("https://i.scdn.co/image/dj-large"));
-        assert_eq!(now.art_small.as_deref(), Some("https://i.scdn.co/image/dj-small"));
+        assert_eq!(
+            now.art_url.as_deref(),
+            Some("https://i.scdn.co/image/dj-large")
+        );
+        assert_eq!(
+            now.art_small.as_deref(),
+            Some("https://i.scdn.co/image/dj-small")
+        );
         assert_eq!(now.id, None);
         app.backend.shutdown();
     }

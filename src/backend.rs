@@ -6138,7 +6138,10 @@ fn log_dj_poll(state: Option<&PlaybackState>) {
         state.item.as_ref().map_or("none", PlayableItem::uri),
     );
     if logged.as_deref() != Some(summary.as_str()) {
-        log::info!("DJ poll: {summary} progress {}", state.progress_ms.unwrap_or(0));
+        log::info!(
+            "DJ poll: {summary} progress {}",
+            state.progress_ms.unwrap_or(0)
+        );
         *logged = Some(summary);
     }
 }

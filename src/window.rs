@@ -105,7 +105,7 @@ pub fn keep_shadow_out_of_fullscreen(ctx: &egui::Context, undecorated: bool) {
         let Some(fullscreen) = ctx.input(|input| input.viewport().fullscreen) else {
             return;
         };
-        let id = egui::Id::new("window-fullscreen-shadow");
+        let id = egui::Id::unique("window-fullscreen-shadow");
         let before = ctx.data(|data| data.get_temp::<bool>(id));
         if before == Some(fullscreen) {
             return;

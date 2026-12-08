@@ -1027,6 +1027,9 @@ pub struct App {
     /// loaded, and whether it shuffles first; it starts once they arrive
     /// (see `wait_for_liked_songs`).
     liked_play_wait: Option<(PlayRequest, bool)>,
+    /// DJ loading on the built-in player on its way to Soloist, which
+    /// cannot start DJ itself (see `dj.rs`).
+    dj_handoff: Option<dj::DjHandoff>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -1854,6 +1857,7 @@ impl App {
             pending_play_at: None,
             queued_play: None,
             liked_play_wait: None,
+            dj_handoff: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -5205,6 +5209,7 @@ impl App {
             self.poll_remote_soon();
         }
         self.local = state;
+        self.note_dj_loaded();
         if self.queue_target.is_some() {
             self.bind_playback_queue();
         }
@@ -6101,6 +6106,9 @@ impl App {
         }
         self.apply_soloist_prefs_when_due(ctx);
         if let Some(wait) = self.send_song_radio_when_due() {
+            ctx.request_repaint_after(wait);
+        }
+        if let Some(wait) = self.send_dj_handoff_when_due() {
             ctx.request_repaint_after(wait);
         }
         if self.queued_play.is_some() && self.soloist_waiting() && !self.soloist_recovering() {
@@ -14815,6 +14823,8 @@ impl App {
         self.held_queue_skip = None;
         // Whatever starts now replaces a play still waiting for Liked Songs.
         self.liked_play_wait = None;
+        // Or DJ still loading here on its way to Soloist.
+        self.dj_handoff = None;
         // A newer play outranks a song still waiting for its radio.
         self.song_radio = None;
         if self.soloist_waiting() && !self.soloist_recovering() {
@@ -14828,13 +14838,20 @@ impl App {
         // starts first; otherwise choose a random starting track.
         let mut request = request;
         self.queue_shuffle_pending = None;
-        if shuffle_first {
+        // DJ picks its own songs, in its own order: it starts as its
+        // context alone, unshuffled, and leaves the shuffle choice as it was.
+        let dj = dj::plays_dj(&request);
+        if dj {
+            dj::dj_only(&mut request);
+        }
+        if shuffle_first && !dj {
             self.shuffle_wanted = true;
             self.shuffle_set_at = Some(Instant::now());
             self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
         }
-        let shuffle = shuffle_first || self.shuffle_wanted;
-        if request.offset_uri.is_none()
+        let shuffle = !dj && (shuffle_first || self.shuffle_wanted);
+        if !dj
+            && request.offset_uri.is_none()
             && request.offset_position.is_none()
             && request.uris.is_empty()
             && let Some(context) = request.context_uri.as_deref()
@@ -14920,6 +14937,15 @@ impl App {
         // would carry it over a song sent before it is answered.
         if self.transfer_unanswered() {
             self.queued_play = Some(request);
+            return;
+        }
+        // Soloist cannot open DJ's session: the built-in player opens it
+        // and playback then moves to Soloist.
+        if dj
+            && let Target::Remote(Some(device_id)) = &target
+            && self.soloist_device_id.as_deref() == Some(device_id.as_str())
+            && self.start_dj_for_soloist(device_id, &request)
+        {
             return;
         }
         match target {
@@ -16118,6 +16144,8 @@ impl App {
     fn transfer(&mut self, device_id: String) {
         // A Next up click's skip went to the device playing until now.
         self.drop_queue_skip();
+        // A device chosen now outranks DJ on its way to Soloist.
+        self.dj_handoff = None;
         self.transfer_choice = Some(device_id.clone());
         if self
             .pending_remote_volume
@@ -21272,6 +21300,7 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
     }
 }
 
+mod dj;
 mod radio;
 
 /// A list read before the playback session is up may come from a personal

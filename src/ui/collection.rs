@@ -366,7 +366,9 @@ pub fn actions_row(
                     || is_filtered
                     || actions.save_radio.is_some()
                     || actions.plays_shown_rows);
-            let can_start = actions.view.as_ref().is_none_or(|uris| !uris.is_empty());
+            // DJ's page lists no songs, yet its Play starts DJ.
+            let dj = uri == crate::made_for_you::UNSUPPORTED_DJ_URI;
+            let can_start = dj || actions.view.as_ref().is_none_or(|uris| !uris.is_empty());
             let icon = if now_playing_here {
                 Icon::PauseFilled
             } else {
@@ -406,6 +408,7 @@ pub fn actions_row(
                     app.actions.push(Action::TogglePlay);
                 } else if let Some(uris) = actions.view.clone()
                     && play_view
+                    && !dj
                 {
                     app.actions.push(Action::PlayFromRow {
                         context: RowContext::View {

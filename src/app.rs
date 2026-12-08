@@ -48995,6 +48995,127 @@ mod tests {
         assert_eq!(request.offset_position, None);
     }
 
+    /// The engine loads named in `commands`.
+    fn dj_loads(commands: &[PlayerCommand]) -> Vec<LoadSpec> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                PlayerCommand::Load(spec) => Some(spec.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// DJ picks its own songs: a start of it names no row and never
+    /// shuffles, on the built-in player or on a remote device.
+    #[test]
+    fn a_dj_start_carries_no_offset_or_shuffle() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        // #given the built-in player, with shuffle on
+        let mut app = headless_app();
+        app.local = LocalState {
+            connected: true,
+            ..Default::default()
+        };
+        app.shuffle_wanted = true;
+        app.backend.take_player_commands();
+
+        // #when DJ starts from a row, shuffled
+        app.play_request(PlayRequest::context(dj).starting_at_index(0), true);
+
+        // #then the built-in player loads DJ alone, unshuffled
+        let commands = app.backend.take_player_commands();
+        let loads = dj_loads(&commands);
+        assert_eq!(loads.len(), 1, "{commands:?}");
+        assert_eq!(loads[0].context_uri.as_deref(), Some(dj));
+        assert_eq!(loads[0].offset_uri, None);
+        assert_eq!(loads[0].offset_index, None);
+        assert!(loads[0].uris.is_empty());
+        assert_eq!(loads[0].shuffle, None);
+        assert!(loads[0].play);
+        assert!(!commands.contains(&PlayerCommand::Shuffle(true)));
+        assert!(app.shuffle_wanted, "the shuffle choice stays for later plays");
+
+        // #and a remote device is asked for the context alone
+        let mut app = headless_app();
+        app.selected_device = Some("speaker".into());
+        app.shuffle_wanted = true;
+        app.backend.take_remote_play_requests();
+        app.play_request(PlayRequest::context(dj).starting_at_index(0), true);
+        let sent = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [ApiRequest::Remote { play: Some(play), device_id: Some(device), .. }]
+                    if *play == PlayRequest::context(dj) && device == "speaker"
+            ),
+            "{sent:?}"
+        );
+    }
+
+    /// Soloist cannot open DJ's session, but plays one moved to it: the
+    /// built-in player loads DJ paused, then playback moves to Soloist.
+    #[test]
+    fn a_dj_start_for_soloist_loads_here_then_moves_to_soloist() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        // #given Soloist as the player, and the built-in player connected
+        let (_ctx, mut app) = listening_on_soloist("soloist-dj-start");
+        app.selected_device = Some("own".into());
+        app.local_ready = true;
+        app.local = LocalState {
+            connected: true,
+            ..Default::default()
+        };
+        app.backend.take_player_commands();
+        app.backend.take_transfer_requests();
+        app.backend.take_remote_play_requests();
+
+        // #when DJ starts
+        app.play_request(PlayRequest::context(dj), false);
+
+        // #then the built-in player loads it paused, and Soloist is not
+        // asked to play the empty playlist
+        let commands = app.backend.take_player_commands();
+        let loads = dj_loads(&commands);
+        assert_eq!(loads.len(), 1, "{commands:?}");
+        assert_eq!(loads[0].context_uri.as_deref(), Some(dj));
+        assert_eq!(loads[0].offset_index, None);
+        assert!(!loads[0].play, "nothing is heard here");
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(app.backend.take_transfer_requests().is_empty());
+        assert!(app.believed_playing(), "DJ shows starting at once");
+
+        // #when DJ's first song has loaded here
+        app.handle_local(LocalState {
+            connected: true,
+            playback: Playback::Paused,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:dj-first".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            track_sequence: 1,
+            ..Default::default()
+        });
+        assert!(app.believed_playing(), "the pause here is not shown");
+        assert!(app.send_dj_handoff_when_due().is_some());
+        assert!(app.backend.take_transfer_requests().is_empty());
+
+        // #then, once Spotify has heard of the session, it moves to Soloist
+        app.dj_handoff.as_mut().unwrap().loaded = Some(Instant::now() - Duration::from_secs(1));
+        assert_eq!(app.send_dj_handoff_when_due(), None);
+        let transfers = app.backend.take_transfer_requests();
+        assert!(
+            matches!(
+                transfers.as_slice(),
+                [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"
+            ),
+            "{transfers:?}"
+        );
+        assert!(app.dj_handoff.is_none());
+        app.backend.shutdown();
+    }
+
     #[test]
     fn failed_proxy_migration_preserves_the_original_until_storage_is_confirmed() {
         let mut app = test_app("proxy-migration-settings");

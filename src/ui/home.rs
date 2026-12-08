@@ -39,10 +39,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         return;
     }
-    // Keep each shelf's scrollbar below its cards, including their hover backgrounds.
-    let scroll = &mut ui.spacing_mut().scroll;
-    scroll.floating_allocated_width =
-        scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin;
     ui.add_space(6.0);
     let greeting = crate::util::greeting(app.locale);
     theme::text(ui, greeting.as_ref(), theme::bold(30.0), palette.text);
@@ -64,8 +60,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// A Home shelf scrolls when its cards are dragged, and pages with the
-/// chevrons beside its title. True when a linked title was clicked.
+/// A Home shelf, as every shelf is ([`widgets::shelf`]). True when a linked
+/// title was clicked.
 fn home_shelf(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -75,75 +71,12 @@ fn home_shelf(
     title: &str,
     cards: impl FnOnce(&mut egui::Ui),
 ) -> bool {
-    ui.add_space(8.0);
-    let heading = ui.available_rect_before_wrap();
-    let title = if linked {
-        theme::link(ui, title, theme::bold(17.0), palette.text)
+    if linked {
+        widgets::linked_shelf(ui, palette, locale, id, title, cards)
     } else {
-        theme::section_title(ui, palette, title)
-    };
-    ui.add_space(4.0);
-    let page_key = egui::Id::unique(("shelf-page", id));
-    let paged = ui.ctx().data_mut(|data| data.remove_temp::<f32>(page_key));
-    let shelf = crate::autoscroll::show(
-        ui,
-        id,
-        egui::ScrollArea::horizontal().scroll_source(egui::scroll_area::ScrollSource::ALL),
-        egui::Vec2b::new(true, false),
-        |ui| {
-            // A chevron's page glides like a wheel turn, within this shelf.
-            if let Some(delta) = paged {
-                ui.scroll_with_delta(egui::vec2(-delta, 0.0));
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = widgets::CARD_GAP / 2.0;
-                cards(ui);
-            });
-        },
-    );
-    let page = shelf.inner_rect.width();
-    let end = shelf.content_size.x - page;
-    if end > 1.0 {
-        let arrows = egui::Rect::from_min_max(
-            egui::pos2(title.rect.right(), heading.top()),
-            egui::pos2(heading.right(), title.rect.bottom()),
-        );
-        let mut bar = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt(("shelf-arrows", id))
-                .max_rect(arrows)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
-        let offset = shelf.state.clamped_offset().x;
-        let buttons = [
-            (
-                Icon::ChevronRight,
-                page,
-                offset < end - 1.0,
-                gettext(locale, "Scroll right"),
-            ),
-            (
-                Icon::ChevronLeft,
-                -page,
-                offset > 1.0,
-                gettext(locale, "Scroll left"),
-            ),
-        ];
-        for (icon, delta, enabled, label) in buttons {
-            let clicked = bar
-                .add_enabled_ui(enabled, |ui| {
-                    theme::icon_button(ui, icon, 16.0, palette.secondary, palette.text, &label)
-                        .clicked()
-                })
-                .inner;
-            if clicked {
-                ui.ctx().data_mut(|data| data.insert_temp(page_key, delta));
-                ui.ctx().request_repaint();
-            }
-        }
+        widgets::shelf(ui, palette, locale, id, title, cards);
+        false
     }
-    ui.add_space(12.0);
-    linked && title.clicked()
 }
 
 struct Tile {

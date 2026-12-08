@@ -532,6 +532,7 @@ fn shelf_artists(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-artists",
         &gettext(app.locale, "Artists"),
         |ui| {
@@ -601,6 +602,7 @@ fn shelf_albums(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-albums",
         &gettext(app.locale, "Albums"),
         |ui| {
@@ -673,6 +675,7 @@ fn shelf_playlists(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-playlists",
         &gettext(app.locale, "Playlists"),
         |ui| {
@@ -723,6 +726,7 @@ fn shelf_shows(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-shows",
         &gettext(app.locale, "Podcasts"),
         |ui| {

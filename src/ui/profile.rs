@@ -304,6 +304,7 @@ fn shelf(
         return;
     }
     let palette = app.palette;
+    let locale = app.locale;
     let cards = |ui: &mut egui::Ui| {
         for entry in entries {
             entry_card(app, ui, entry);
@@ -311,11 +312,11 @@ fn shelf(
     };
     match open {
         Some(page) => {
-            if widgets::linked_shelf(ui, &palette, id, title, cards) {
+            if widgets::linked_shelf(ui, &palette, locale, id, title, cards) {
                 app.actions.push(Action::Open(page));
             }
         }
-        None => widgets::shelf(ui, &palette, id, title, cards),
+        None => widgets::shelf(ui, &palette, locale, id, title, cards),
     }
 }
 
@@ -357,7 +358,7 @@ fn private_shelf(
     ui.add_space(8.0);
     theme::section_title(ui, palette, title);
     theme::subtle(ui, palette, &gettext(locale, "Only visible to you"));
-    widgets::shelf_cards(ui, id, add_contents);
+    widgets::shelf_cards(ui, palette, locale, id, add_contents);
 }
 
 fn top_shelves(app: &mut App, ui: &mut egui::Ui, page: &ProfilePage) {

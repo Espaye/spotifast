@@ -69,9 +69,13 @@ list, greyed out, and is skipped when the playlist plays; **Show in this
 playlist** brings it back. Spotify keeps the choice, so it carries over to
 its other apps. This needs local playback.
 
-Point at a horizontal shelf, such as Made for you or Recently played on
-Home, and hold `Shift` while turning the mouse wheel. The shelf moves while
-the surrounding page stays put. Release `Shift` to scroll the page normally.
+A horizontal shelf, such as Made for you or Recently played on Home, a
+profile's playlists, or Search's albums, has no scroll bar. Point at it and
+a round arrow appears over each edge with more cards beyond it; click it to
+glide the shelf a page that way. You can also drag the cards sideways, swipe
+on a trackpad, or hold `Shift` while turning the mouse wheel. The shelf
+moves while the surrounding page stays put. Release `Shift` to scroll the
+page normally.
 
 ## Podcasts on Home
 

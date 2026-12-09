@@ -49310,8 +49310,7 @@ mod tests {
         }
 
         // #when Soloist has not taken the last move either
-        app.dj_handoff.as_mut().unwrap().moved =
-            Some((Instant::now() - Duration::from_secs(9), 3));
+        app.dj_handoff.as_mut().unwrap().moved = Some((Instant::now() - Duration::from_secs(9), 3));
         let toasts = app.toasts.len();
 
         // #then DJ gives up and says so
@@ -49335,7 +49334,9 @@ mod tests {
         assert!(!loads[0].play, "nothing is heard here");
         assert!(app.backend.take_remote_play_requests().is_empty());
         assert_eq!(
-            app.dj_handoff.as_ref().map(|handoff| handoff.device_id.as_str()),
+            app.dj_handoff
+                .as_ref()
+                .map(|handoff| handoff.device_id.as_str()),
             Some("own")
         );
         app.backend.shutdown();

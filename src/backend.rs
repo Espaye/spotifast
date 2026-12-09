@@ -1900,7 +1900,11 @@ impl Backend {
 
     /// Asks the streaming session to start DJ on Soloist itself. Setting
     /// `cancelled` stops further plays.
-    pub(crate) fn dj_direct(&self, device_id: String, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+    pub(crate) fn dj_direct(
+        &self,
+        device_id: String,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) {
         self.send(Command::DjDirect {
             device_id,
             cancelled,
@@ -4834,7 +4838,11 @@ impl Worker {
 
     /// Sends Soloist DJ plays over the streaming session and reports
     /// whether it took one. Without a session it took none.
-    fn start_dj_direct(&mut self, device_id: String, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+    fn start_dj_direct(
+        &mut self,
+        device_id: String,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) {
         let Some(engine) = self.engine.clone() else {
             self.emit(Event::DjDirect {
                 cancelled,

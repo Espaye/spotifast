@@ -203,11 +203,12 @@ impl App {
     /// while the built-in player still has it, or gives up on a load that
     /// never came. Returns how long to wait.
     pub(super) fn send_dj_handoff_when_due(&mut self) -> Option<Duration> {
-        if let Some((waited, cancelled)) = self
-            .dj_direct
-            .as_ref()
-            .map(|direct| (direct.asked.elapsed(), std::sync::Arc::clone(&direct.cancelled)))
-        {
+        if let Some((waited, cancelled)) = self.dj_direct.as_ref().map(|direct| {
+            (
+                direct.asked.elapsed(),
+                std::sync::Arc::clone(&direct.cancelled),
+            )
+        }) {
             if waited < DJ_DIRECT_WAIT {
                 // Soloist is being asked: DJ shows starting meanwhile.
                 self.optimistic_playing = Some((true, Instant::now()));

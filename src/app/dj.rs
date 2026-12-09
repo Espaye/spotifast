@@ -5,7 +5,8 @@
 //! Soloist cannot: handed the context through the Web API it loads the
 //! empty shell. It does play a running session moved to it, so with
 //! Soloist as the player the built-in player loads DJ paused and playback
-//! is then moved to Soloist.
+//! is then moved to Soloist. Spotify accepts a move Soloist now and then
+//! does not take, so the move is sent again until Soloist has DJ.
 
 use super::*;
 
@@ -14,6 +15,11 @@ const DJ_HANDOFF_WAIT: Duration = Duration::from_secs(20);
 /// Time for the built-in player's report of the loaded session to reach
 /// Spotify before playback moves on from it.
 const DJ_HANDOFF_SETTLE: Duration = Duration::from_millis(500);
+/// How long Soloist may take to take DJ before the move is sent again. It
+/// took about 7 s in a test.
+const DJ_HANDOFF_RETRY: Duration = Duration::from_secs(8);
+/// Moves sent to Soloist before DJ gives up.
+const DJ_HANDOFF_MOVES: u8 = 3;
 
 /// A DJ start for Soloist, loading on the built-in player first.
 pub(super) struct DjHandoff {
@@ -24,6 +30,9 @@ pub(super) struct DjHandoff {
     pub(super) asked: Instant,
     /// When the built-in player reported DJ's first song loaded.
     pub(super) loaded: Option<Instant>,
+    /// When playback was last moved to Soloist, and how many moves have
+    /// been sent.
+    pub(super) moved: Option<(Instant, u8)>,
 }
 
 /// Whether `uri` is Spotify DJ.
@@ -65,6 +74,7 @@ impl App {
             sequence: self.local.track_sequence,
             asked: Instant::now(),
             loaded: None,
+            moved: None,
         });
         // Paused, so nothing is heard here before Soloist takes over.
         self.backend.player(PlayerCommand::Load(LoadSpec {
@@ -95,10 +105,14 @@ impl App {
         }
     }
 
-    /// Moves DJ to Soloist once the built-in player has loaded it, or
-    /// gives up on a load that never came. Returns how long to wait.
+    /// Moves DJ to Soloist once the built-in player has loaded it, and
+    /// again while the built-in player still has it, or gives up on a load
+    /// or a move that never came. Returns how long to wait.
     pub(super) fn send_dj_handoff_when_due(&mut self) -> Option<Duration> {
         let handoff = self.dj_handoff.as_ref()?;
+        if let Some((sent, moves)) = handoff.moved {
+            return self.check_dj_moved(sent, moves);
+        }
         let Some(loaded) = handoff.loaded else {
             let waited = handoff.asked.elapsed();
             if waited < DJ_HANDOFF_WAIT {
@@ -116,10 +130,42 @@ impl App {
         if waited < DJ_HANDOFF_SETTLE {
             return Some(DJ_HANDOFF_SETTLE - waited);
         }
-        let handoff = self.dj_handoff.take()?;
         log::info!("DJ loaded here; moving it to Soloist");
-        self.transfer_remote(handoff.device_id, true);
+        self.move_dj_to_soloist(1)
+    }
+
+    fn move_dj_to_soloist(&mut self, moves: u8) -> Option<Duration> {
+        let handoff = self.dj_handoff.as_mut()?;
+        handoff.moved = Some((Instant::now(), moves));
+        let device_id = handoff.device_id.clone();
+        self.transfer_remote(device_id, true);
         self.optimistic_playing = Some((true, Instant::now()));
+        Some(DJ_HANDOFF_RETRY)
+    }
+
+    /// Soloist has DJ once the built-in player has let it go. Until then
+    /// the move is sent again, a few times.
+    fn check_dj_moved(&mut self, sent: Instant, moves: u8) -> Option<Duration> {
+        if !self.local.is_active() {
+            log::info!(
+                "DJ is on Soloist, {} ms after move {moves}",
+                sent.elapsed().as_millis()
+            );
+            self.dj_handoff = None;
+            return None;
+        }
+        let waited = sent.elapsed();
+        if waited < DJ_HANDOFF_RETRY {
+            return Some(DJ_HANDOFF_RETRY - waited);
+        }
+        if moves < DJ_HANDOFF_MOVES {
+            log::info!("Soloist has not taken DJ after move {moves}; moving it again");
+            return self.move_dj_to_soloist(moves + 1);
+        }
+        log::warn!("Soloist did not take DJ after {moves} moves");
+        self.dj_handoff = None;
+        self.optimistic_playing = None;
+        self.toast_error(gettext(self.locale, "DJ didn't start. Try again."));
         None
     }
 }

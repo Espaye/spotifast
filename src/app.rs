@@ -14994,7 +14994,16 @@ impl App {
             }
             None => {}
         }
-        let target = self.play_target();
+        let mut target = self.play_target();
+        // The built-in player still has DJ from a move Soloist did not
+        // take; Soloist is still the player chosen.
+        if dj
+            && matches!(target, Target::Local)
+            && let Some(soloist) = self.soloist_device_id.clone()
+            && self.selected_device.as_deref() == Some(soloist.as_str())
+        {
+            target = Target::Remote(Some(soloist));
+        }
         let expected_track = keys.iter().find(|key| key.contains(":track:")).cloned();
         if let Some(uri) = expected_track {
             if let Some(context) = &request.context_uri {
@@ -49215,7 +49224,7 @@ mod tests {
 
         // #then, once Spotify has heard of the session, it moves to Soloist
         app.dj_handoff.as_mut().unwrap().loaded = Some(Instant::now() - Duration::from_secs(1));
-        assert_eq!(app.send_dj_handoff_when_due(), None);
+        assert!(app.send_dj_handoff_when_due().is_some());
         let transfers = app.backend.take_transfer_requests();
         assert!(
             matches!(
@@ -49224,7 +49233,111 @@ mod tests {
             ),
             "{transfers:?}"
         );
+
+        // #when the built-in player lets DJ go
+        app.handle_local(LocalState {
+            connected: true,
+            ..Default::default()
+        });
+
+        // #then Soloist has it, and the move is not sent again
+        assert_eq!(app.send_dj_handoff_when_due(), None);
         assert!(app.dj_handoff.is_none());
+        assert!(app.backend.take_transfer_requests().is_empty());
+        app.backend.shutdown();
+    }
+
+    /// Spotify accepts a move of DJ that Soloist now and then does not
+    /// take: the move is sent again, and DJ started again while the
+    /// built-in player still has it goes to Soloist the same way.
+    #[test]
+    fn a_dj_move_soloist_does_not_take_is_sent_again() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        // #given DJ loaded here and moved to Soloist once
+        let (_ctx, mut app) = listening_on_soloist("soloist-dj-move-again");
+        app.selected_device = Some("own".into());
+        app.local_ready = true;
+        app.local = LocalState {
+            connected: true,
+            ..Default::default()
+        };
+        app.play_request(PlayRequest::context(dj), false);
+        let loaded_here = LocalState {
+            connected: true,
+            playback: Playback::Paused,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:dj-first".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            track_sequence: 1,
+            ..Default::default()
+        };
+        app.handle_local(loaded_here);
+        app.dj_handoff.as_mut().unwrap().loaded = Some(Instant::now() - Duration::from_secs(1));
+        assert!(app.send_dj_handoff_when_due().is_some());
+        let moved_to_soloist = |app: &mut App| {
+            let transfers = app.backend.take_transfer_requests();
+            matches!(
+                transfers.as_slice(),
+                [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"
+            )
+        };
+        assert!(moved_to_soloist(&mut app));
+        app.handle_api(ApiResponse::Transferred {
+            device_id: "own".into(),
+            result: Ok(()),
+        });
+
+        // #when the built-in player still has DJ a while later
+        assert!(
+            app.send_dj_handoff_when_due().is_some(),
+            "Soloist gets time to take it"
+        );
+        assert!(app.backend.take_transfer_requests().is_empty());
+        for moves in 1..3 {
+            app.dj_handoff.as_mut().unwrap().moved =
+                Some((Instant::now() - Duration::from_secs(9), moves));
+
+            // #then the move is sent again
+            assert!(app.send_dj_handoff_when_due().is_some());
+            assert!(moved_to_soloist(&mut app), "move {}", moves + 1);
+            assert_eq!(app.dj_handoff.as_ref().unwrap().moved.unwrap().1, moves + 1);
+            app.handle_api(ApiResponse::Transferred {
+                device_id: "own".into(),
+                result: Ok(()),
+            });
+        }
+
+        // #when Soloist has not taken the last move either
+        app.dj_handoff.as_mut().unwrap().moved =
+            Some((Instant::now() - Duration::from_secs(9), 3));
+        let toasts = app.toasts.len();
+
+        // #then DJ gives up and says so
+        assert_eq!(app.send_dj_handoff_when_due(), None);
+        assert!(app.dj_handoff.is_none());
+        assert!(app.backend.take_transfer_requests().is_empty());
+        assert_eq!(app.toasts.len(), toasts + 1);
+        assert!(app.toasts.last().unwrap().message.contains("DJ"));
+
+        // #when DJ starts again, the built-in player still having it
+        app.transfer_away.as_mut().unwrap().at = Instant::now() - Duration::from_secs(30);
+        assert!(matches!(app.target(), Target::Local));
+        app.backend.take_player_commands();
+        app.backend.take_remote_play_requests();
+        app.play_request(PlayRequest::context(dj), false);
+
+        // #then it loads here paused again, on its way to Soloist
+        let commands = app.backend.take_player_commands();
+        let loads = dj_loads(&commands);
+        assert_eq!(loads.len(), 1, "{commands:?}");
+        assert!(!loads[0].play, "nothing is heard here");
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert_eq!(
+            app.dj_handoff.as_ref().map(|handoff| handoff.device_id.as_str()),
+            Some("own")
+        );
         app.backend.shutdown();
     }
 

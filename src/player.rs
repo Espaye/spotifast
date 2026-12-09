@@ -2024,6 +2024,43 @@ impl Engine {
             })
     }
 
+    /// What `device`, playing DJ, tells of a jump to its next set.
+    pub(crate) fn dj_jump(&self, device: &str) -> Option<crate::dj::Jump> {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue
+            .state
+            .as_ref()
+            .filter(|_| queue.device == device)
+            .and_then(crate::dj::Jump::of)
+    }
+
+    /// Whether `device` has told since `since` that it made `jump`.
+    pub(crate) fn dj_jumped(&self, device: &str, jump: &crate::dj::Jump, since: Instant) -> bool {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.device == device
+            && queue.published_at.is_some_and(|at| at > since)
+            && queue.state.as_ref().is_some_and(|state| jump.landed(state))
+    }
+
+    /// The song a DJ start on `device` opens with, and how long the line
+    /// that opens the start has left, see [`crate::dj::opening`].
+    pub(crate) fn dj_opening(&self, device: &str) -> Option<(String, Duration)> {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        let age = queue.published_at?.elapsed();
+        queue
+            .state
+            .as_ref()
+            .filter(|_| queue.device == device)
+            .and_then(|state| crate::dj::opening(state, age))
+    }
+
+    /// Where this computer's own player, playing DJ, skips to for a jump
+    /// to the next set, see [`crate::dj::next_set`].
+    pub(crate) fn dj_next_set(&self) -> Option<(String, usize)> {
+        let (state, _) = self.queue_state(self.device_id(), None)?;
+        crate::dj::next_set(&state)
+    }
+
     /// The uid of the row that a skip to the `occurrence`th copy of `uri`
     /// in the Next up of `device`, playing elsewhere, names. `None` leaves
     /// the skip to name the song alone.

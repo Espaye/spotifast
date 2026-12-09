@@ -1035,10 +1035,21 @@ pub enum Command {
     /// Ask the streaming session which saved shows are audiobooks.
     AudiobookShows(Vec<String>),
     /// Start DJ on Soloist with plays sent straight to it over the
-    /// streaming session, until `cancelled` is set (DJ test build).
+    /// streaming session, until `cancelled` is set (DJ test build). A
+    /// start that opens with `heard` again jumps to the next set.
     DjDirect {
         device_id: String,
         cancelled: Arc<std::sync::atomic::AtomicBool>,
+        heard: Option<String>,
+    },
+    /// Make DJ leave its set for the next one on `device_id`, or on the
+    /// device playing when none is named.
+    DjJump {
+        device_id: Option<String>,
+    },
+    /// Internal: the jump asked of DJ ended, made or not.
+    DjJumpDone {
+        jumped: bool,
     },
     /// Internal: the DJ plays sent to Soloist ended, one taken or none.
     DjDirectDone {
@@ -1277,6 +1288,10 @@ pub enum Event {
     DjDirect {
         cancelled: Arc<std::sync::atomic::AtomicBool>,
         played: bool,
+    },
+    /// Whether DJ left its set for the next one, as asked.
+    DjJump {
+        jumped: bool,
     },
     /// The header the streaming session read for a library playlist the
     /// Web API listed blank.
@@ -1899,16 +1914,25 @@ impl Backend {
     }
 
     /// Asks the streaming session to start DJ on Soloist itself. Setting
-    /// `cancelled` stops further plays.
+    /// `cancelled` stops further plays. `heard` is the song DJ was left
+    /// on: a start that opens with it again jumps to the next set.
     pub(crate) fn dj_direct(
         &self,
         device_id: String,
         cancelled: Arc<std::sync::atomic::AtomicBool>,
+        heard: Option<String>,
     ) {
         self.send(Command::DjDirect {
             device_id,
             cancelled,
+            heard,
         });
+    }
+
+    /// Asks DJ to leave its set for the next one, on `device_id` or on
+    /// the device playing when none is named.
+    pub(crate) fn dj_jump(&self, device_id: Option<String>) {
+        self.send(Command::DjJump { device_id });
     }
 
     #[cfg(test)]
@@ -3153,10 +3177,13 @@ impl Worker {
                 Command::DjDirect {
                     device_id,
                     cancelled,
-                } => self.start_dj_direct(device_id, cancelled),
+                    heard,
+                } => self.start_dj_direct(device_id, cancelled, heard),
                 Command::DjDirectDone { cancelled, played } => {
                     self.emit(Event::DjDirect { cancelled, played });
                 }
+                Command::DjJump { device_id } => self.start_dj_jump(device_id),
+                Command::DjJumpDone { jumped } => self.emit(Event::DjJump { jumped }),
                 Command::AudiobookShows(uris) => {
                     self.audiobook_lookup.extend(uris);
                     self.start_audiobook_lookup();
@@ -4842,6 +4869,7 @@ impl Worker {
         &mut self,
         device_id: String,
         cancelled: Arc<std::sync::atomic::AtomicBool>,
+        heard: Option<String>,
     ) {
         let Some(engine) = self.engine.clone() else {
             self.emit(Event::DjDirect {
@@ -4854,6 +4882,54 @@ impl Worker {
         tokio::spawn(async move {
             let played = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
             let _ = commands.send(Command::DjDirectDone { cancelled, played });
+            // DJ opening with the song it was left on would introduce it
+            // a second time: it goes on to its next set.
+            if played && let Some(heard) = heard {
+                crate::dj::skip_heard(&engine, &device_id, &heard).await;
+            }
+        });
+    }
+
+    /// Makes DJ leave its set for the next one and reports whether it
+    /// did. This computer's own player skips to the next set's first
+    /// song; another device is asked over the streaming session. Without
+    /// a session there is no jump.
+    fn start_dj_jump(&mut self, device_id: Option<String>) {
+        let Some(engine) = self.engine.clone() else {
+            self.emit(Event::DjJump { jumped: false });
+            return;
+        };
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let jumped = match device_id.or_else(|| engine.active_device()) {
+                Some(device) if device == engine.device_id() => match engine.dj_next_set() {
+                    Some((uri, skips)) => {
+                        log::info!("DJ jump here: {skips} rows down to the next set");
+                        let skip = PlayerCommand::SkipTo {
+                            uri,
+                            occurrence: 0,
+                            skips,
+                        };
+                        match engine.command(skip) {
+                            Ok(()) => true,
+                            Err(error) => {
+                                log::warn!("DJ jump here: the skip failed: {error}");
+                                false
+                            }
+                        }
+                    }
+                    None => {
+                        log::warn!("DJ jump here: the list names no next set");
+                        false
+                    }
+                },
+                Some(device) => crate::dj::jump(&engine, &device).await,
+                None => {
+                    log::warn!("DJ jump: no device plays");
+                    false
+                }
+            };
+            let _ = commands.send(Command::DjJumpDone { jumped });
         });
     }
 

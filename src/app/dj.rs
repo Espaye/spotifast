@@ -29,6 +29,12 @@ const DJ_HANDOFF_MOVES: u8 = 2;
 const DJ_DIRECT_WAIT: Duration = Duration::from_secs(45);
 /// How often DJ is shown starting while Soloist is asked.
 const DJ_DIRECT_SHOWN: Duration = Duration::from_millis(500);
+/// A second click on DJ this soon after one is the rest of a double click,
+/// which is one start or pause, not two.
+const DJ_CLICK_GAP: Duration = Duration::from_millis(400);
+/// How long a jump asked of DJ may go unanswered before its button takes
+/// another. The ways to ask are tried in turn, 5 s each.
+const DJ_JUMP_WAIT: Duration = Duration::from_secs(20);
 
 /// A DJ start sent straight to Soloist, waiting for whether it took it.
 pub(super) struct DjDirect {
@@ -83,6 +89,78 @@ pub(super) fn dj_only(request: &mut PlayRequest) {
 }
 
 impl App {
+    /// What a click on DJ does, which shows as a playlist but has no page
+    /// to open: it starts DJ, or pauses and resumes it while DJ is what
+    /// plays. `None` while a start is already under way, and for the
+    /// second click of a double click.
+    pub(super) fn dj_click(&mut self) -> Option<Action> {
+        let again = self
+            .dj_clicked
+            .replace(Instant::now())
+            .is_some_and(|last| last.elapsed() < DJ_CLICK_GAP);
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        if again || self.play_pending(dj) || self.dj_direct.is_some() || self.dj_handoff.is_some()
+        {
+            return None;
+        }
+        Some(if self.dj_playing() {
+            Action::TogglePlay
+        } else {
+            Action::PlayContext {
+                uri: dj.to_owned(),
+                offset_uri: None,
+                offset_index: None,
+            }
+        })
+    }
+
+    /// Spotify's DJ button: asks DJ to leave the set it plays for its
+    /// next, on the device that plays it.
+    pub(super) fn jump_dj(&mut self) {
+        if !self.dj_playing() || self.dj_jump_pending() {
+            return;
+        }
+        let device_id = match self.play_target() {
+            Target::Local => self.local_device_id.clone(),
+            Target::Remote(device_id) => device_id,
+        };
+        self.dj_jump = Some(Instant::now());
+        self.backend.dj_jump(device_id);
+    }
+
+    /// Whether DJ was asked for its next set and has not answered.
+    pub fn dj_jump_pending(&self) -> bool {
+        self.dj_jump
+            .is_some_and(|asked| asked.elapsed() < DJ_JUMP_WAIT)
+    }
+
+    /// Takes the answer to a jump asked of DJ.
+    pub(super) fn receive_dj_jump(&mut self, jumped: bool) {
+        if self.dj_jump.take().is_none() {
+            return;
+        }
+        if jumped {
+            self.poll_remote_soon();
+        } else {
+            self.toast_error(gettext(self.locale, "DJ didn't switch. Try again."));
+        }
+    }
+
+    /// Remembers the song DJ plays. A later start that opens with the same
+    /// song would introduce it a second time, so that start goes on to the
+    /// next set (`crate::dj::play_on_soloist`).
+    pub(super) fn note_dj_song(&mut self, uri: &str, playing: bool) {
+        if playing
+            && uri.starts_with("spotify:track:")
+            && self.dj_song.as_deref() != Some(uri)
+            && self.dj_direct.is_none()
+            && !self.any_play_pending()
+            && self.dj_playing()
+        {
+            self.dj_song = Some(uri.to_owned());
+        }
+    }
+
     /// Starts DJ on Soloist with plays sent straight to it, which name
     /// DJ's session. Returns whether the play was taken: sent, or handed
     /// to `start_dj_for_soloist` without this computer's Spotify
@@ -99,7 +177,8 @@ impl App {
             asked: Instant::now(),
             cancelled: std::sync::Arc::clone(&cancelled),
         });
-        self.backend.dj_direct(device_id.to_owned(), cancelled);
+        self.backend
+            .dj_direct(device_id.to_owned(), cancelled, self.dj_song.clone());
         self.optimistic_playing = Some((true, Instant::now()));
         true
     }

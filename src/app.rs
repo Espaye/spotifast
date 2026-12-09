@@ -1033,6 +1033,14 @@ pub struct App {
     /// A DJ start sent straight to Soloist, waiting for whether it took
     /// it (see `dj.rs`).
     dj_direct: Option<dj::DjDirect>,
+    /// When DJ was asked to leave its set for the next one, until the
+    /// device playing answers (see `dj.rs`).
+    dj_jump: Option<Instant>,
+    /// When DJ was last clicked, to take a double click as one click.
+    dj_clicked: Option<Instant>,
+    /// The song DJ last played, for a later start that would open with it,
+    /// and so introduce it, again (see `dj.rs`).
+    dj_song: Option<String>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -1602,6 +1610,8 @@ impl App {
             .as_deref()
             .and_then(Page::decode)
             .filter(|page| !matches!(page, Page::Settings | Page::Queue))
+            // DJ has no page: an earlier build may have left on one.
+            .filter(|page| !crate::dj::is_dj_page(page))
             .unwrap_or(Page::Home);
 
         let palette = settings.fixed_palette().unwrap_or_else(Palette::dark);
@@ -1862,6 +1872,9 @@ impl App {
             liked_play_wait: None,
             dj_handoff: None,
             dj_direct: None,
+            dj_jump: None,
+            dj_clicked: None,
+            dj_song: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -4238,6 +4251,7 @@ impl App {
                 Event::AudiobookShows(uris) => {
                     self.audiobook_shows.extend(uris);
                 }
+                Event::DjJump { jumped } => self.receive_dj_jump(jumped),
                 Event::DjDirect { cancelled, played } => {
                     self.receive_dj_direct(&cancelled, played);
                 }
@@ -5465,7 +5479,8 @@ impl App {
         };
         Some(PlayingFrom {
             name,
-            page: Some(page),
+            // DJ has no page to open.
+            page: Some(page).filter(|page| !crate::dj::is_dj_page(page)),
         })
     }
 
@@ -14124,6 +14139,11 @@ impl App {
     // ---- navigation ------------------------------------------------------------
 
     pub fn open(&mut self, page: Page) {
+        // DJ shows as a playlist, as in Spotify's apps, but has no page: a
+        // click on it starts or pauses it instead (`Action::Open`).
+        if crate::dj::is_dj_page(&page) {
+            return;
+        }
         self.pending_link = None;
         self.linked_song = None;
         self.prerelease_request = None;
@@ -14574,6 +14594,13 @@ impl App {
         let playing = requested
             .or_else(|| self.now_playing_live())
             .filter(|now| !now.uri.is_empty());
+        // The DJ speaking is no song played: the song before it leads on.
+        if playing
+            .as_ref()
+            .is_some_and(|now| crate::dj::is_dj_line(&now.uri))
+        {
+            return;
+        }
         let play = playing.as_ref().map(|now| {
             (
                 now.uri.clone(),
@@ -17576,6 +17603,21 @@ impl App {
     /// Apply one queued UI action after drawing, updating optimistic local state
     /// and scheduling any backend work or preference persistence it requires.
     pub(crate) fn apply(&mut self, action: Action, ctx: &egui::Context) {
+        // DJ shows as a playlist but has no page: a click on it starts DJ,
+        // or pauses and resumes it.
+        let opens_dj = match &action {
+            Action::Open(page) => crate::dj::is_dj_page(page),
+            Action::OpenUri(uri) => dj::is_dj(uri),
+            _ => false,
+        };
+        let action = if opens_dj {
+            let Some(action) = self.dj_click() else {
+                return;
+            };
+            action
+        } else {
+            action
+        };
         // Covers buttons, row double-clicks, keyboard/media shortcuts and IPC
         // before any optimistic state or queued request can change.
         let held = self.soloist_recovering()
@@ -17600,6 +17642,7 @@ impl App {
                     | Action::ShufflePlay(_)
                     | Action::TogglePlay
                     | Action::Next
+                    | Action::DjJump
                     | Action::Previous
                     | Action::Seek(_)
                     | Action::SeekBy(_)
@@ -17716,6 +17759,7 @@ impl App {
         }
         match action {
             Action::Open(page) => self.open(page),
+            Action::DjJump => self.jump_dj(),
             Action::OpenSongRadio { uri, track } => self.open_song_radio(&uri, &track),
             Action::PrepareTint(url) => {
                 if self.settings.accent_from_art {
@@ -20386,6 +20430,12 @@ impl App {
             self.listening = None;
             return;
         };
+        // The DJ speaking between songs is no song played.
+        if crate::dj::is_dj_line(&now.uri) {
+            self.listening = None;
+            return;
+        }
+        self.note_dj_song(&now.uri, now.playing);
         let listening = match &mut self.listening {
             Some(held) if held.uri == now.uri => held,
             _ => {
@@ -49274,6 +49324,132 @@ mod tests {
         app.receive_dj_direct(&cancelled, false);
         assert!(app.dj_handoff.is_none());
         assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
+        app.backend.shutdown();
+    }
+
+    /// Soloist as the player chosen, with the built-in player connected:
+    /// what a DJ start is sent to.
+    fn dj_on_soloist(name: &str) -> (egui::Context, App) {
+        let (ctx, mut app) = listening_on_soloist(name);
+        app.selected_device = Some("own".into());
+        app.local_ready = true;
+        app.local = LocalState {
+            connected: true,
+            ..Default::default()
+        };
+        (ctx, app)
+    }
+
+    /// Soloist plays the DJ start sent to it.
+    fn soloist_plays_dj(app: &mut App) {
+        let direct = app.dj_direct.as_ref().expect("a DJ start sent to Soloist");
+        let cancelled = std::sync::Arc::clone(&direct.cancelled);
+        app.receive_dj_direct(&cancelled, true);
+        app.clear_play_pending();
+        // The next click is no double click.
+        app.dj_clicked = None;
+    }
+
+    /// DJ shows as a playlist but has no page. A click on it starts DJ,
+    /// and pauses or resumes it while DJ is what plays; no page opens.
+    #[test]
+    fn a_click_on_dj_starts_or_pauses_it_and_opens_no_page() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        let page = Page::Playlist(dj.rsplit(':').next().unwrap_or_default().to_owned());
+        assert!(crate::dj::is_dj_page(&page));
+        assert!(!crate::dj::is_dj_page(&Page::Playlist(
+            "1234567890123456789012".into()
+        )));
+        // #given Soloist as the player, and nothing playing
+        let (ctx, mut app) = dj_on_soloist("soloist-dj-click");
+        let shown = app.page().clone();
+
+        // #when DJ is clicked
+        app.apply(Action::Open(page.clone()), &ctx);
+
+        // #then DJ starts, and the page shown stays
+        assert!(app.dj_direct.is_some(), "DJ starts");
+        assert_eq!(app.page(), &shown);
+
+        // #and a click while it starts changes nothing
+        app.dj_clicked = None;
+        assert!(app.dj_click().is_none());
+        assert!(app.dj_direct.is_some());
+
+        // #when Soloist plays DJ
+        soloist_plays_dj(&mut app);
+        assert!(app.dj_playing());
+
+        // #then a click pauses or resumes it, and a double click is one click
+        assert!(matches!(app.dj_click(), Some(Action::TogglePlay)));
+        assert!(app.dj_click().is_none(), "the second click of a double");
+
+        // #and neither a link to DJ nor an open from elsewhere shows a page
+        app.dj_clicked = Some(Instant::now());
+        app.apply(Action::OpenUri(dj.to_owned()), &ctx);
+        app.open(page);
+        assert_eq!(app.page(), &shown);
+        app.backend.shutdown();
+    }
+
+    /// The DJ button asks for the next set only while DJ plays, once until
+    /// the device answers, and says so when DJ did not move on.
+    #[test]
+    fn the_dj_button_asks_for_the_next_set_once() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        // #given Soloist as the player, and nothing playing
+        let (ctx, mut app) = dj_on_soloist("soloist-dj-jump");
+
+        // #then there is nothing to jump in
+        app.apply(Action::DjJump, &ctx);
+        assert!(!app.dj_jump_pending());
+
+        // #when DJ plays and its button is used
+        app.play_request(PlayRequest::context(dj), false);
+        soloist_plays_dj(&mut app);
+        app.apply(Action::DjJump, &ctx);
+
+        // #then DJ is asked, and not again until it answers
+        let asked = app.dj_jump.expect("a jump asked of DJ");
+        app.apply(Action::DjJump, &ctx);
+        assert_eq!(app.dj_jump, Some(asked));
+
+        // #when DJ did not move on
+        let toasts = app.toasts.len();
+        app.receive_dj_jump(false);
+
+        // #then the button is free again and the listener is told
+        assert!(!app.dj_jump_pending());
+        assert_eq!(app.toasts.len(), toasts + 1);
+
+        // #and an answer nobody waits for says nothing
+        app.receive_dj_jump(false);
+        assert_eq!(app.toasts.len(), toasts + 1);
+        app.backend.shutdown();
+    }
+
+    /// The song DJ plays is remembered for its next start, which would
+    /// introduce it again; the DJ speaking, and other music, are not.
+    #[test]
+    fn the_song_dj_played_is_remembered_for_its_next_start() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        let (_ctx, mut app) = dj_on_soloist("soloist-dj-heard");
+
+        // #given other music playing
+        app.note_dj_song("spotify:track:other", true);
+        assert_eq!(app.dj_song, None);
+
+        // #when DJ plays a song, speaks, and plays on paused
+        app.play_request(PlayRequest::context(dj), false);
+        app.note_dj_song("spotify:track:starting", true);
+        assert_eq!(app.dj_song, None, "DJ has not started yet");
+        soloist_plays_dj(&mut app);
+        app.note_dj_song("spotify:track:a", true);
+        app.note_dj_song("spotify:media:b", true);
+        app.note_dj_song("spotify:track:b", false);
+
+        // #then the song it played is the one remembered
+        assert_eq!(app.dj_song.as_deref(), Some("spotify:track:a"));
         app.backend.shutdown();
     }
 

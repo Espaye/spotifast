@@ -1356,6 +1356,8 @@ pub enum Action {
     TogglePlay,
     Next,
     Previous,
+    /// Spotify's DJ button: the DJ leaves the set it plays for its next.
+    DjJump,
     Seek(u32),
     SeekBy(i64),
     SetVolume(u8),

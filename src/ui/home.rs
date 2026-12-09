@@ -512,21 +512,8 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                 });
             }
         }
-        // DJ's own page lists no songs: its card starts DJ, or resumes it.
-        let dj = playlist.uri == crate::made_for_you::UNSUPPORTED_DJ_URI;
-        if card.clicked && dj {
-            if context_here {
-                if !playing_here {
-                    app.actions.push(Action::TogglePlay);
-                }
-            } else {
-                app.actions.push(Action::PlayContext {
-                    uri: playlist.uri.clone(),
-                    offset_uri: None,
-                    offset_index: None,
-                });
-            }
-        } else if card.clicked {
+        // DJ has no page: opening it starts DJ, or pauses and resumes it.
+        if card.clicked {
             app.actions
                 .push(Action::Open(Page::Playlist(playlist.id.clone())));
         }

@@ -156,7 +156,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             .max_rect(right_band)
             .layout(Layout::right_to_left(Align::Center)),
     );
-    let transport_right = center.center().x + transport_width() / 2.0;
+    let mut transport_right = center.center().x + transport_width() / 2.0;
+    if app.dj_playing() {
+        transport_right += TRANSPORT_GAP + DJ_BUTTON_WIDTH;
+    }
     extras(app, &mut right_ui, now.as_ref(), transport_right);
 }
 
@@ -572,8 +575,15 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     );
     text_ui.set_clip_rect(info_rect.intersect(ui.clip_rect()));
     text_ui.spacing_mut().item_spacing.y = 2.0;
-    let title_response = theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
-        .interact(drag_sense);
+    // The DJ speaking is nothing to open: its name and what it says it is
+    // doing are plain words, not links.
+    let dj_line = crate::dj::is_dj_line(&now.uri);
+    let title_response = if dj_line {
+        theme::text(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
+    } else {
+        theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
+            .interact(drag_sense)
+    };
     if title_response.clicked() {
         if let Some(id) = &now.album_id {
             app.actions.push(Action::Open(Page::Album(id.clone())));
@@ -583,7 +593,10 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
     let mut responses = vec![cover_response, title_response];
     text_ui.horizontal_top(|ui| {
-        if now.artists.is_empty() {
+        if dj_line {
+            let response = theme::text(ui, &now.subtitle, theme::regular(12.0), palette.secondary);
+            responses.push(response);
+        } else if now.artists.is_empty() {
             let response = theme::link(ui, &now.subtitle, theme::regular(12.0), palette.secondary)
                 .interact(drag_sense);
             if response.clicked()
@@ -704,6 +717,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
 /// disc is 36.
 const TRANSPORT_WIDTHS: [f32; 5] = [29.0, 30.0, 36.0, 30.0, 29.0];
 const TRANSPORT_GAP: f32 = 10.0;
+/// The DJ's button, which follows Repeat while the DJ plays. The five
+/// buttons before it stay centred in the bar.
+const DJ_BUTTON_WIDTH: f32 = 29.0;
 
 /// The transport's buttons from Shuffle to Repeat, centred in the bar.
 fn transport_width() -> f32 {
@@ -900,6 +916,31 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &*name));
     if repeat_button.clicked() {
         app.actions.push(Action::CycleRepeat);
+    }
+
+    // Spotify's DJ button: the DJ leaves the set it plays for its next,
+    // with a word about it. It lights up until the DJ answers.
+    if app.dj_playing() {
+        let asked = app.dj_jump_pending();
+        // No `transport_id`: a button that comes and goes takes no id from
+        // `ui`, so the bar's later widgets keep theirs.
+        let id = ui.scope_id().with(("transport", "dj"));
+        if theme::icon_button_in_cell(
+            ui,
+            id,
+            slot(DJ_BUTTON_WIDTH),
+            Icon::Sparkles,
+            17.0,
+            if asked { palette.accent } else { dim },
+            if asked { palette.accent } else { palette.text },
+            hidden,
+            &gettext(app.locale, "DJ: play something else"),
+        )
+        .clicked()
+            && !asked
+        {
+            app.actions.push(Action::DjJump);
+        }
     }
 
     // Progress row, just below the buttons (disc bottom + 6px gap + half of

@@ -52029,6 +52029,75 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// While the DJ speaks the bar shows no seek bar, so its buttons sit on
+    /// the bar's midline instead of above the progress row.
+    #[test]
+    fn the_buttons_centre_in_the_bar_while_the_dj_speaks() {
+        // The Shuffle button's vertical centre, and whether a seek bar shows.
+        fn buttons_and_seek_bar(item: PlayableItem) -> (f64, bool) {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut app = headless_app();
+            app.attach(&ctx);
+            app.soloist_device_id = Some("soloist".into());
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some("soloist".into()),
+                        ..Default::default()
+                    }),
+                    context: Some(crate::api::models::Context {
+                        uri: DJ_PLAYLIST.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(item),
+                    progress_ms: Some(1_200),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            let mut tree = None;
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| crate::ui::player_bar::show(&mut app, ui),
+                );
+                output.textures_delta.clear();
+                tree = output.platform_output.accesskit_update;
+            }
+            app.backend.shutdown();
+            let tree = tree.expect("the bar's accessibility tree");
+            let shuffle = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some("Shuffle"))
+                .and_then(|(_, node)| node.bounds())
+                .expect("the Shuffle button");
+            let seek_bar = tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Playback position (%)"));
+            ((shuffle.y0 + shuffle.y1) / 2.0, seek_bar)
+        }
+
+        let (song, song_seek_bar) = buttons_and_seek_bar(queued_song("spotify:track:song"));
+        let (line, line_seek_bar) =
+            buttons_and_seek_bar(dj_line("spotify:media:4uLU6hMCjMI75M1A2tKUQC"));
+        assert!(song_seek_bar);
+        assert!(!line_seek_bar, "no seek bar while the DJ speaks");
+        assert!(
+            (line - song - 8.0).abs() < 0.5,
+            "the buttons move down to the midline: song {song}, DJ {line}"
+        );
+    }
+
     /// While the DJ speaks, the player bar shows the DJ's own cover when
     /// Home has loaded the DJ playlist, and no cover when it has not.
     #[test]

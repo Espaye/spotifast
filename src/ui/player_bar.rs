@@ -729,7 +729,16 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     // above the bar's midline and the progress row 23px below it. Measured
     // on screen this puts equal breathing room above and beneath the
     // cluster.
-    let cy = region.center().y - 8.0;
+    //
+    // The DJ speaking between songs is no song to follow or seek in: the
+    // bar shows no times and no seek bar until the next song comes on, and
+    // the buttons, alone, sit on the bar's midline.
+    let dj_line = now.is_some_and(|now| crate::dj::is_dj_line(&now.uri));
+    let cy = if dj_line {
+        region.center().y
+    } else {
+        region.center().y - 8.0
+    };
     let enabled = now.is_some_and(|now| now.can_control) || app.is_connected();
     let playing = now.is_some_and(|now| now.playing);
     let loading = now.is_some_and(|now| now.loading);
@@ -909,9 +918,6 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     } else {
         palette.dim
     };
-    // The DJ speaking between songs is no song to follow or seek in: the
-    // bar shows no times and no seek bar until the next song comes on.
-    let dj_line = now.is_some_and(|now| crate::dj::is_dj_line(&now.uri));
     if dj_line {
         app.seek_preview = None;
     }

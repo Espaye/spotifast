@@ -1030,6 +1030,9 @@ pub struct App {
     /// DJ loading on the built-in player on its way to Soloist, which
     /// cannot start DJ itself (see `dj.rs`).
     dj_handoff: Option<dj::DjHandoff>,
+    /// A DJ start sent straight to Soloist, waiting for whether it took
+    /// it (see `dj.rs`).
+    dj_direct: Option<dj::DjDirect>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -1858,6 +1861,7 @@ impl App {
             queued_play: None,
             liked_play_wait: None,
             dj_handoff: None,
+            dj_direct: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -4233,6 +4237,9 @@ impl App {
                 } => self.receive_play_counts(uri, generation, result),
                 Event::AudiobookShows(uris) => {
                     self.audiobook_shows.extend(uris);
+                }
+                Event::DjDirect { cancelled, played } => {
+                    self.receive_dj_direct(&cancelled, played);
                 }
                 Event::PlaylistHeader(header) => {
                     self.playlist_headers.insert(header.id.clone(), *header);
@@ -14923,8 +14930,10 @@ impl App {
         self.held_queue_skip = None;
         // Whatever starts now replaces a play still waiting for Liked Songs.
         self.liked_play_wait = None;
-        // Or DJ still loading here on its way to Soloist.
+        // Or DJ still loading here on its way to Soloist, or a DJ start
+        // Soloist has not answered.
         self.dj_handoff = None;
+        self.dj_direct = None;
         // A newer play outranks a song still waiting for its radio.
         self.song_radio = None;
         if self.soloist_waiting() && !self.soloist_recovering() {
@@ -15048,12 +15057,13 @@ impl App {
             self.queued_play = Some(request);
             return;
         }
-        // Soloist cannot open DJ's session: the built-in player opens it
-        // and playback then moves to Soloist.
+        // Soloist cannot open DJ's session from its playlist: it is sent
+        // the session itself, and where it takes none of that the built-in
+        // player opens it and playback then moves to Soloist.
         if dj
             && let Target::Remote(Some(device_id)) = &target
             && self.soloist_device_id.as_deref() == Some(device_id.as_str())
-            && self.start_dj_for_soloist(device_id, &request)
+            && self.start_dj_on_soloist(device_id, &request)
         {
             return;
         }
@@ -16255,6 +16265,7 @@ impl App {
         self.drop_queue_skip();
         // A device chosen now outranks DJ on its way to Soloist.
         self.dj_handoff = None;
+        self.dj_direct = None;
         self.transfer_choice = Some(device_id.clone());
         if self
             .pending_remote_volume
@@ -49174,9 +49185,101 @@ mod tests {
         );
     }
 
-    /// Soloist cannot open DJ's session, but plays one moved to it: the
-    /// built-in player starts DJ, taking playback over from a device still
-    /// playing, then playback moves to Soloist.
+    /// Soloist takes none of the DJ plays sent straight to it.
+    fn soloist_takes_no_dj_play(app: &mut App) {
+        let direct = app.dj_direct.as_ref().expect("a DJ start sent to Soloist");
+        let cancelled = std::sync::Arc::clone(&direct.cancelled);
+        app.receive_dj_direct(&cancelled, false);
+        assert!(app.dj_direct.is_none());
+    }
+
+    /// A DJ start on Soloist is sent to Soloist itself first, with the
+    /// session it cannot open from DJ's playlist. Where Soloist plays it,
+    /// nothing starts here and nothing moves.
+    #[test]
+    fn a_dj_start_for_soloist_is_sent_to_soloist_first() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        // #given Soloist as the player, and the built-in player connected
+        let (_ctx, mut app) = listening_on_soloist("soloist-dj-direct");
+        app.selected_device = Some("own".into());
+        app.local_ready = true;
+        app.local = LocalState {
+            connected: true,
+            ..Default::default()
+        };
+        app.backend.take_player_commands();
+        app.backend.take_transfer_requests();
+        app.backend.take_remote_play_requests();
+
+        // #when DJ starts
+        app.play_request(PlayRequest::context(dj), false);
+
+        // #then Soloist is asked, DJ shows starting, and nothing starts here
+        let direct = app.dj_direct.as_ref().expect("a DJ start sent to Soloist");
+        assert_eq!(direct.device_id, "own");
+        let cancelled = std::sync::Arc::clone(&direct.cancelled);
+        assert!(!cancelled.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(app.believed_playing(), "DJ shows starting at once");
+        assert!(app.send_dj_handoff_when_due().is_some());
+        assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+
+        // #when an answer to an earlier start arrives
+        let earlier = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        app.receive_dj_direct(&earlier, false);
+
+        // #then it changes nothing
+        assert!(app.dj_direct.is_some());
+        assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
+
+        // #when Soloist plays it
+        app.receive_dj_direct(&cancelled, true);
+
+        // #then the start is done: nothing loads here and nothing moves
+        assert!(app.dj_direct.is_none());
+        assert!(app.dj_handoff.is_none());
+        assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
+        assert!(app.backend.take_transfer_requests().is_empty());
+        assert!(app.believed_playing());
+        app.backend.shutdown();
+    }
+
+    /// A newer play lets a DJ start Soloist has not answered go, so no
+    /// further DJ play is sent to Soloist over it.
+    #[test]
+    fn a_newer_play_stops_the_dj_plays_sent_to_soloist() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        // #given a DJ start Soloist has not answered
+        let (_ctx, mut app) = listening_on_soloist("soloist-dj-direct-newer");
+        app.selected_device = Some("own".into());
+        app.local_ready = true;
+        app.local = LocalState {
+            connected: true,
+            ..Default::default()
+        };
+        app.play_request(PlayRequest::context(dj), false);
+        let cancelled =
+            std::sync::Arc::clone(&app.dj_direct.as_ref().expect("a DJ start").cancelled);
+        app.backend.take_player_commands();
+
+        // #when another list starts
+        app.play_request(
+            PlayRequest::context("spotify:playlist:1234567890123456789012"),
+            false,
+        );
+
+        // #then the DJ plays stop, and their answer starts nothing here
+        assert!(app.dj_direct.is_none());
+        assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed));
+        app.receive_dj_direct(&cancelled, false);
+        assert!(app.dj_handoff.is_none());
+        assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
+        app.backend.shutdown();
+    }
+
+    /// Where Soloist takes no DJ play sent to it, it still plays a session
+    /// moved to it: the built-in player starts DJ, taking playback over
+    /// from a device still playing, then playback moves to Soloist.
     #[test]
     fn a_dj_start_for_soloist_plays_here_then_moves_to_soloist() {
         let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
@@ -49192,8 +49295,10 @@ mod tests {
         app.backend.take_transfer_requests();
         app.backend.take_remote_play_requests();
 
-        // #when DJ starts
+        // #when DJ starts, and Soloist takes none of the plays sent to it
         app.play_request(PlayRequest::context(dj), false);
+        assert!(app.dj_handoff.is_none(), "Soloist is asked first");
+        soloist_takes_no_dj_play(&mut app);
 
         // #then the built-in player plays it, and Soloist is not asked to
         // play the empty playlist
@@ -49272,6 +49377,7 @@ mod tests {
             ..Default::default()
         };
         app.play_request(PlayRequest::context(dj), false);
+        soloist_takes_no_dj_play(&mut app);
         let loaded_here = LocalState {
             connected: true,
             playback: Playback::Playing,
@@ -49336,6 +49442,7 @@ mod tests {
         app.backend.take_player_commands();
         app.backend.take_remote_play_requests();
         app.play_request(PlayRequest::context(dj), false);
+        soloist_takes_no_dj_play(&mut app);
 
         // #then it starts here again, on its way to Soloist
         let commands = app.backend.take_player_commands();

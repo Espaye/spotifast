@@ -3,8 +3,9 @@
 //!
 //! A remote device and the built-in player open the session themselves.
 //! Soloist cannot: handed the context through the Web API it loads the
-//! empty shell. It does play a running session moved to it, so with
-//! Soloist as the player the built-in player starts DJ and playback is
+//! empty shell. So a start on Soloist first sends it the session itself,
+//! over the streaming session (`crate::dj::play_on_soloist`). Where it
+//! takes none of that, the built-in player starts DJ and playback is
 //! then moved to Soloist. DJ plays here meanwhile: a paused load does not
 //! take playback over from a device still playing, and a move then hands
 //! Soloist nothing it can play. Soloist plays through this computer too,
@@ -23,6 +24,31 @@ const DJ_HANDOFF_SETTLE: Duration = Duration::from_secs(1);
 const DJ_HANDOFF_RETRY: Duration = Duration::from_secs(10);
 /// Moves sent to Soloist before DJ stays on the built-in player.
 const DJ_HANDOFF_MOVES: u8 = 2;
+/// How long the plays sent straight to Soloist may go unanswered before
+/// the built-in player starts DJ. They take up to 30 s by themselves.
+const DJ_DIRECT_WAIT: Duration = Duration::from_secs(45);
+/// How often DJ is shown starting while Soloist is asked.
+const DJ_DIRECT_SHOWN: Duration = Duration::from_millis(500);
+
+/// A DJ start sent straight to Soloist, waiting for whether it took it.
+pub(super) struct DjDirect {
+    /// Soloist's device.
+    pub(super) device_id: String,
+    /// The start, for the built-in player where Soloist takes none.
+    request: PlayRequest,
+    asked: Instant,
+    /// Tells the plays to stop, and names this start in their answer.
+    pub(super) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for DjDirect {
+    /// A start let go, for a newer play or a device chosen, sends
+    /// Soloist no further play.
+    fn drop(&mut self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
 
 /// A DJ start for Soloist, loading on the built-in player first.
 pub(super) struct DjHandoff {
@@ -57,6 +83,70 @@ pub(super) fn dj_only(request: &mut PlayRequest) {
 }
 
 impl App {
+    /// Starts DJ on Soloist with plays sent straight to it, which name
+    /// DJ's session. Returns whether the play was taken: sent, or handed
+    /// to `start_dj_for_soloist` without this computer's Spotify
+    /// connection, which carries those plays.
+    pub(super) fn start_dj_on_soloist(&mut self, device_id: &str, request: &PlayRequest) -> bool {
+        if !self.local_ready || !self.local.connected {
+            return self.start_dj_for_soloist(device_id, request);
+        }
+        self.queued_play = None;
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.dj_direct = Some(DjDirect {
+            device_id: device_id.to_owned(),
+            request: request.clone(),
+            asked: Instant::now(),
+            cancelled: std::sync::Arc::clone(&cancelled),
+        });
+        self.backend.dj_direct(device_id.to_owned(), cancelled);
+        self.optimistic_playing = Some((true, Instant::now()));
+        true
+    }
+
+    /// Takes the answer to the DJ plays sent to Soloist: it plays DJ, or
+    /// the built-in player starts DJ to move it there. An answer to a
+    /// start already let go is dropped.
+    pub(super) fn receive_dj_direct(
+        &mut self,
+        cancelled: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        played: bool,
+    ) {
+        if self
+            .dj_direct
+            .as_ref()
+            .is_none_or(|direct| !std::sync::Arc::ptr_eq(&direct.cancelled, cancelled))
+        {
+            return;
+        }
+        let Some(direct) = self.dj_direct.take() else {
+            return;
+        };
+        if played {
+            log::info!(
+                "Soloist plays DJ from a play sent to it, {} ms after the start",
+                direct.asked.elapsed().as_millis()
+            );
+            self.optimistic_playing = Some((true, Instant::now()));
+            self.poll_remote_soon();
+            return;
+        }
+        log::warn!("Soloist took no DJ play sent to it; DJ starts here to move there");
+        if !self.start_dj_for_soloist(&direct.device_id, &direct.request) {
+            self.dj_did_not_start();
+        }
+    }
+
+    /// Lets go of a DJ start that came to nothing, and says so.
+    fn dj_did_not_start(&mut self) {
+        self.dj_handoff = None;
+        self.queue_start_pending = None;
+        self.clear_play_pending();
+        self.assumed_context = None;
+        self.optimistic_playing = None;
+        self.toast_error(gettext(self.locale, "DJ didn't start. Try again."));
+    }
+
     /// Starts DJ for Soloist through the built-in player. Returns whether
     /// the play was taken: sent, or held for the built-in player still
     /// connecting. Without the built-in player the play goes to Soloist
@@ -113,6 +203,19 @@ impl App {
     /// while the built-in player still has it, or gives up on a load that
     /// never came. Returns how long to wait.
     pub(super) fn send_dj_handoff_when_due(&mut self) -> Option<Duration> {
+        if let Some((waited, cancelled)) = self
+            .dj_direct
+            .as_ref()
+            .map(|direct| (direct.asked.elapsed(), std::sync::Arc::clone(&direct.cancelled)))
+        {
+            if waited < DJ_DIRECT_WAIT {
+                // Soloist is being asked: DJ shows starting meanwhile.
+                self.optimistic_playing = Some((true, Instant::now()));
+                return Some(DJ_DIRECT_SHOWN.min(DJ_DIRECT_WAIT - waited));
+            }
+            log::warn!("the DJ plays sent to Soloist went unanswered");
+            self.receive_dj_direct(&cancelled, false);
+        }
         let handoff = self.dj_handoff.as_ref()?;
         if let Some((sent, moves)) = handoff.moved {
             return self.check_dj_moved(sent, moves);
@@ -122,12 +225,7 @@ impl App {
             if waited < DJ_HANDOFF_WAIT {
                 return Some(DJ_HANDOFF_WAIT - waited);
             }
-            self.dj_handoff = None;
-            self.queue_start_pending = None;
-            self.clear_play_pending();
-            self.assumed_context = None;
-            self.optimistic_playing = None;
-            self.toast_error(gettext(self.locale, "DJ didn't start. Try again."));
+            self.dj_did_not_start();
             return None;
         };
         let waited = loaded.elapsed();

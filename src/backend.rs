@@ -1034,6 +1034,17 @@ pub enum Command {
     AlbumTypes(Vec<String>),
     /// Ask the streaming session which saved shows are audiobooks.
     AudiobookShows(Vec<String>),
+    /// Start DJ on Soloist with plays sent straight to it over the
+    /// streaming session, until `cancelled` is set (DJ test build).
+    DjDirect {
+        device_id: String,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    },
+    /// Internal: the DJ plays sent to Soloist ended, one taken or none.
+    DjDirectDone {
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        played: bool,
+    },
     /// Read the headers of library playlists the Web API listed blank
     /// through the streaming session.
     PlaylistHeaders(Vec<String>),
@@ -1261,6 +1272,12 @@ pub enum Event {
     /// Saved shows that Spotify's metadata marks as audiobooks. librespot
     /// cannot play them, so the Podcasts shelf leaves them out.
     AudiobookShows(Vec<String>),
+    /// Whether Soloist took a DJ play sent straight to it, for the start
+    /// that holds `cancelled`.
+    DjDirect {
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        played: bool,
+    },
     /// The header the streaming session read for a library playlist the
     /// Web API listed blank.
     PlaylistHeader(Box<crate::api::models::Playlist>),
@@ -1879,6 +1896,15 @@ impl Backend {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(uris.clone());
         self.send(Command::AlbumTypes(uris));
+    }
+
+    /// Asks the streaming session to start DJ on Soloist itself. Setting
+    /// `cancelled` stops further plays.
+    pub(crate) fn dj_direct(&self, device_id: String, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+        self.send(Command::DjDirect {
+            device_id,
+            cancelled,
+        });
     }
 
     #[cfg(test)]
@@ -3120,6 +3146,13 @@ impl Worker {
                     }
                 }
                 Command::AlbumTypes(uris) => self.fetch_album_types(uris),
+                Command::DjDirect {
+                    device_id,
+                    cancelled,
+                } => self.start_dj_direct(device_id, cancelled),
+                Command::DjDirectDone { cancelled, played } => {
+                    self.emit(Event::DjDirect { cancelled, played });
+                }
                 Command::AudiobookShows(uris) => {
                     self.audiobook_lookup.extend(uris);
                     self.start_audiobook_lookup();
@@ -4797,6 +4830,23 @@ impl Worker {
         self.album_type_lookup
             .enqueue(self.signed_in, self.premium, uris);
         self.start_album_type_lookup();
+    }
+
+    /// Sends Soloist DJ plays over the streaming session and reports
+    /// whether it took one. Without a session it took none.
+    fn start_dj_direct(&mut self, device_id: String, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+        let Some(engine) = self.engine.clone() else {
+            self.emit(Event::DjDirect {
+                cancelled,
+                played: false,
+            });
+            return;
+        };
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let played = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
+            let _ = commands.send(Command::DjDirectDone { cancelled, played });
+        });
     }
 
     /// Asks the streaming session about the waiting shows. Without a

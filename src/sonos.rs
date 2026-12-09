@@ -324,6 +324,23 @@ fn play_command(request: &PlayRequest) -> Value {
     })
 }
 
+/// A play of a context given whole, for the device to open as it stands:
+/// DJ's session, which no context URI names.
+pub fn context_play(context: Value) -> Value {
+    json!({
+        "command": {
+            "endpoint": "play",
+            "context": context,
+            "play_origin": { "feature_identifier": "spotifast" },
+            "options": {
+                "license": "on-demand",
+                "skip_to": {},
+                "player_options_override": {},
+            },
+        }
+    })
+}
+
 /// The play that takes what this computer plays to another device: the
 /// collection or list at the playing song and its position, with shuffle
 /// and repeat as they are here, paused when this computer is.

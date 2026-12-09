@@ -2008,6 +2008,22 @@ impl Engine {
             .clone()
     }
 
+    /// Whether `device` has told since `since` that it plays DJ: a song or
+    /// a spoken line of DJ's, playing, not paused and not still loading.
+    pub(crate) fn plays_dj(&self, device: &str, since: Instant) -> bool {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.device == device
+            && queue.published_at.is_some_and(|at| at > since)
+            && queue.state.as_ref().is_some_and(|state| {
+                (crate::dj::is_dj_context(&state.context_uri)
+                    || crate::dj::is_dj_context(&state.context_url))
+                    && !state.track.uri.is_empty()
+                    && state.is_playing
+                    && !state.is_paused
+                    && !state.is_buffering
+            })
+    }
+
     /// The uid of the row that a skip to the `occurrence`th copy of `uri`
     /// in the Next up of `device`, playing elsewhere, names. `None` leaves
     /// the skip to name the song alone.

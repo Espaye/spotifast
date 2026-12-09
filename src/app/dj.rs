@@ -4,22 +4,25 @@
 //! A remote device and the built-in player open the session themselves.
 //! Soloist cannot: handed the context through the Web API it loads the
 //! empty shell. It does play a running session moved to it, so with
-//! Soloist as the player the built-in player loads DJ paused and playback
-//! is then moved to Soloist. Spotify accepts a move Soloist now and then
-//! does not take, so the move is sent again until Soloist has DJ.
+//! Soloist as the player the built-in player starts DJ and playback is
+//! then moved to Soloist. DJ plays here meanwhile: a paused load does not
+//! take playback over from a device still playing, and a move then hands
+//! Soloist nothing it can play. Soloist plays through this computer too,
+//! so DJ is heard at once and goes on there. A move Soloist does not take
+//! is sent once more; after that DJ stays here.
 
 use super::*;
 
 /// How long the built-in player may take to load DJ for Soloist.
 const DJ_HANDOFF_WAIT: Duration = Duration::from_secs(20);
-/// Time for the built-in player's report of the loaded session to reach
-/// Spotify before playback moves on from it.
-const DJ_HANDOFF_SETTLE: Duration = Duration::from_millis(500);
+/// Time for Spotify to make the built-in player the device playing DJ
+/// before playback moves on from it.
+const DJ_HANDOFF_SETTLE: Duration = Duration::from_secs(1);
 /// How long Soloist may take to take DJ before the move is sent again. It
-/// took about 7 s in a test.
-const DJ_HANDOFF_RETRY: Duration = Duration::from_secs(8);
-/// Moves sent to Soloist before DJ gives up.
-const DJ_HANDOFF_MOVES: u8 = 3;
+/// took 7 to 9 s in tests.
+const DJ_HANDOFF_RETRY: Duration = Duration::from_secs(10);
+/// Moves sent to Soloist before DJ stays on the built-in player.
+const DJ_HANDOFF_MOVES: u8 = 2;
 
 /// A DJ start for Soloist, loading on the built-in player first.
 pub(super) struct DjHandoff {
@@ -28,7 +31,7 @@ pub(super) struct DjHandoff {
     /// The built-in player's track sequence when the load was sent.
     sequence: u64,
     pub(super) asked: Instant,
-    /// When the built-in player reported DJ's first song loaded.
+    /// When the built-in player reported DJ's first song playing.
     pub(super) loaded: Option<Instant>,
     /// When playback was last moved to Soloist, and how many moves have
     /// been sent.
@@ -76,10 +79,11 @@ impl App {
             loaded: None,
             moved: None,
         });
-        // Paused, so nothing is heard here before Soloist takes over.
+        // Playing, so this computer takes playback over from a device
+        // still playing; Soloist goes on from where it is.
         self.backend.player(PlayerCommand::Load(LoadSpec {
             context_uri: request.context_uri.clone(),
-            play: false,
+            play: true,
             repeat: Some(self.local_repeat()),
             ..LoadSpec::default()
         }));
@@ -87,27 +91,27 @@ impl App {
         true
     }
 
-    /// Notes the built-in player's report of DJ's first song, loaded and
-    /// ready to move on.
+    /// Notes the built-in player's report of DJ's first song playing, and
+    /// so ready to move on.
     pub(super) fn note_dj_loaded(&mut self) {
         let Some(handoff) = &mut self.dj_handoff else {
             return;
         };
-        // Loading and the pause here are only on the way to Soloist.
+        // Loading here is only on the way to Soloist.
         self.optimistic_playing = Some((true, Instant::now()));
         if handoff.loaded.is_none()
             && self.local.track.is_some()
             && self.local.track_sequence != handoff.sequence
             && !self.local.loading
-            && matches!(self.local.playback, Playback::Paused | Playback::Playing)
+            && self.local.playback == Playback::Playing
         {
             handoff.loaded = Some(Instant::now());
         }
     }
 
-    /// Moves DJ to Soloist once the built-in player has loaded it, and
-    /// again while the built-in player still has it, or gives up on a load
-    /// or a move that never came. Returns how long to wait.
+    /// Moves DJ to Soloist once the built-in player plays it, and again
+    /// while the built-in player still has it, or gives up on a load that
+    /// never came. Returns how long to wait.
     pub(super) fn send_dj_handoff_when_due(&mut self) -> Option<Duration> {
         let handoff = self.dj_handoff.as_ref()?;
         if let Some((sent, moves)) = handoff.moved {
@@ -130,7 +134,7 @@ impl App {
         if waited < DJ_HANDOFF_SETTLE {
             return Some(DJ_HANDOFF_SETTLE - waited);
         }
-        log::info!("DJ loaded here; moving it to Soloist");
+        log::info!("DJ plays here; moving it to Soloist");
         self.move_dj_to_soloist(1)
     }
 
@@ -144,7 +148,7 @@ impl App {
     }
 
     /// Soloist has DJ once the built-in player has let it go. Until then
-    /// the move is sent again, a few times.
+    /// the move is sent again, once; after that DJ plays on here.
     fn check_dj_moved(&mut self, sent: Instant, moves: u8) -> Option<Duration> {
         if !self.local.is_active() {
             log::info!(
@@ -162,10 +166,8 @@ impl App {
             log::info!("Soloist has not taken DJ after move {moves}; moving it again");
             return self.move_dj_to_soloist(moves + 1);
         }
-        log::warn!("Soloist did not take DJ after {moves} moves");
+        log::warn!("Soloist did not take DJ after {moves} moves; it plays on here");
         self.dj_handoff = None;
-        self.optimistic_playing = None;
-        self.toast_error(gettext(self.locale, "DJ didn't start. Try again."));
         None
     }
 }

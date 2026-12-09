@@ -34,6 +34,14 @@ pub(crate) fn is_dj_line(uri: &str) -> bool {
     uri.starts_with(LINE_PREFIX)
 }
 
+/// The line the DJ speaks around a song, named as Soloist and the Connect
+/// cluster name it: `spotify:media:` and the song's ID. The built-in player
+/// speaks a line inside the song itself, so only the song is reported.
+pub(crate) fn line_for(song_uri: &str) -> String {
+    let id = song_uri.rsplit(':').next().unwrap_or_default();
+    format!("{LINE_PREFIX}{id}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,5 +60,8 @@ mod tests {
         assert!(is_dj_line("spotify:media:4uLU6hMCjMI75M1A2tKUQC"));
         assert!(!is_dj_line("spotify:track:4uLU6hMCjMI75M1A2tKUQC"));
         assert!(!is_dj_line("spotify:episode:4uLU6hMCjMI75M1A2tKUQC"));
+        let line = line_for("spotify:track:4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(line, "spotify:media:4uLU6hMCjMI75M1A2tKUQC");
+        assert!(is_dj_line(&line));
     }
 }

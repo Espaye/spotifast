@@ -205,6 +205,9 @@ pub struct LocalState {
     /// `Paused` that brings the position counts as a seek for media
     /// controls, which would otherwise count on past the end (#587).
     pub replay_pending: bool,
+    /// The DJ is speaking one of its lines before or after `track`. The
+    /// player plays a line inside the song, so `track` still names the song.
+    pub dj_speaking: bool,
 }
 
 /// What local playback was doing when its session ended, so the engine
@@ -2983,6 +2986,7 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
             changed |= set(&mut state.loading_uri, None);
             changed |= set(&mut state.position_ms, 0);
             changed |= set(&mut state.position_at, None);
+            changed |= set(&mut state.dj_speaking, false);
             changed
         }
         PlayerEvent::Loading {
@@ -3000,6 +3004,7 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
             changed |= set(&mut state.position_ms, position_ms);
             changed |= set(&mut state.position_at, None);
             changed |= set(&mut state.error, None);
+            changed |= set(&mut state.dj_speaking, false);
             changed
         }
         PlayerEvent::Playing { position_ms, .. } => {
@@ -3043,6 +3048,8 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
                 .is_some_and(|previous| previous.uri == track.uri);
             state.track = Some(track);
             state.error = None;
+            // A new song's own lines report as they start.
+            state.dj_speaking = false;
             // librespot emits this when a loaded track starts, including a
             // repeat whose URI and metadata are identical to the previous play.
             state.track_sequence = state.track_sequence.wrapping_add(1);
@@ -3068,6 +3075,7 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
             changed |= set(&mut state.loading_uri, None);
             changed
         }
+        PlayerEvent::DjSpeaking { speaking, .. } => set(&mut state.dj_speaking, speaking),
         PlayerEvent::VolumeChanged { volume } => set(&mut state.volume, volume),
         PlayerEvent::SessionConnected { user_name, .. } => {
             let mut changed = set(&mut state.connected, true);
@@ -3621,6 +3629,42 @@ mod tests {
                 disc_number: 1,
             },
         }
+    }
+
+    /// The engine says when the DJ starts and stops speaking a line around
+    /// the song; a new song starts with the DJ quiet, so a line from the
+    /// song before never carries over.
+    #[test]
+    fn the_dj_speaking_follows_the_player_and_ends_with_the_song() {
+        let mut state = LocalState::default();
+        let speaking = |speaking| PlayerEvent::DjSpeaking {
+            play_request_id: 1,
+            speaking,
+        };
+        assert!(apply_event(&mut state, speaking(true)));
+        assert!(state.dj_speaking);
+        assert!(!apply_event(&mut state, speaking(true)), "no change");
+        assert!(apply_event(&mut state, speaking(false)));
+        assert!(!state.dj_speaking);
+
+        apply_event(&mut state, speaking(true));
+        apply_event(
+            &mut state,
+            PlayerEvent::TrackChanged {
+                audio_item: Box::new(interlude()),
+            },
+        );
+        assert!(!state.dj_speaking, "a new song starts with the DJ quiet");
+
+        apply_event(&mut state, speaking(true));
+        apply_event(
+            &mut state,
+            PlayerEvent::Stopped {
+                play_request_id: 1,
+                track_id: uri(),
+            },
+        );
+        assert!(!state.dj_speaking);
     }
 
     #[test]

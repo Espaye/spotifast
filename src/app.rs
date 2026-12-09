@@ -3280,54 +3280,62 @@ impl App {
                 Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
                 _ => self.local.playback == Playback::Playing,
             };
-            return Some(
-                self.with_selected_playlist_release(NowPlaying {
-                    local: true,
-                    device_name: None,
-                    device_kind: None,
-                    uri: track.uri.clone(),
-                    id: util::uri_id(&track.uri).map(str::to_string),
-                    title: track.title.clone(),
-                    subtitle: track.artist_names(),
-                    artists,
-                    album_name: track.album.clone(),
-                    album_id: cached
-                        .and_then(|cached| cached.album.as_ref())
-                        .map(|album| album.id.clone()),
-                    show_id: None,
-                    art_url: track.art_url.clone().or_else(|| self.local_art(&track.uri)),
-                    art_small: track
-                        .art_small_url
-                        .clone()
-                        .or_else(|| track.art_url.clone())
-                        .or_else(|| self.local_art(&track.uri)),
-                    duration_ms: track.duration_ms,
-                    position_ms: match self.pending_local_position {
-                        Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => {
-                            if self.local.playback == Playback::Playing {
-                                let elapsed = at.elapsed().as_millis() as u32;
-                                let limit = track.duration_ms.max(position);
-                                position.saturating_add(elapsed).min(limit)
-                            } else {
-                                position
-                            }
+            let now = self.with_selected_playlist_release(NowPlaying {
+                local: true,
+                device_name: None,
+                device_kind: None,
+                uri: track.uri.clone(),
+                id: util::uri_id(&track.uri).map(str::to_string),
+                title: track.title.clone(),
+                subtitle: track.artist_names(),
+                artists,
+                album_name: track.album.clone(),
+                album_id: cached
+                    .and_then(|cached| cached.album.as_ref())
+                    .map(|album| album.id.clone()),
+                show_id: None,
+                art_url: track.art_url.clone().or_else(|| self.local_art(&track.uri)),
+                art_small: track
+                    .art_small_url
+                    .clone()
+                    .or_else(|| track.art_url.clone())
+                    .or_else(|| self.local_art(&track.uri)),
+                duration_ms: track.duration_ms,
+                position_ms: match self.pending_local_position {
+                    Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => {
+                        if self.local.playback == Playback::Playing {
+                            let elapsed = at.elapsed().as_millis() as u32;
+                            let limit = track.duration_ms.max(position);
+                            position.saturating_add(elapsed).min(limit)
+                        } else {
+                            position
                         }
-                        _ => self.local.position_now(),
-                    },
-                    playing,
-                    // `Playback` keeps reading `Playing` through a load so the
-                    // controls stay visible; the engine's own loading flag is
-                    // what the spinner follows.
-                    loading: self.local.loading,
-                    shuffle: self.shuffle_wanted,
-                    repeat: self.shown_repeat(self.local.repeat),
-                    volume_percent: volume_to_percent(self.local.volume),
-                    can_control: true,
-                    can_set_volume: true,
-                    is_episode: track.is_episode,
-                    resuming: false,
-                }),
-            );
+                    }
+                    _ => self.local.position_now(),
+                },
+                playing,
+                // `Playback` keeps reading `Playing` through a load so the
+                // controls stay visible; the engine's own loading flag is
+                // what the spinner follows.
+                loading: self.local.loading,
+                shuffle: self.shuffle_wanted,
+                repeat: self.shown_repeat(self.local.repeat),
+                volume_percent: volume_to_percent(self.local.volume),
+                can_control: true,
+                can_set_volume: true,
+                is_episode: track.is_episode,
+                resuming: false,
+            });
+            // The built-in player speaks a DJ line inside the song it
+            // introduces or closes, so it names only the song.
+            return Some(if self.local.dj_speaking {
+                self.dj_speaking(NowPlaying {
+                    uri: crate::dj::line_for(&now.uri),
+                    ..now
+                })
+            } else {
+                now
+            });
         }
         let remote = self.remote_fresh()?;
         // Ignore a remote snapshot for this device when the local engine has
@@ -3342,7 +3350,14 @@ impl App {
         {
             return None;
         }
-        let item = remote.state.item.as_ref()?;
+        // While another device's DJ speaks between songs, the Web API
+        // reports no item; the device's Connect push names the line.
+        let item = remote.state.item.as_ref();
+        let uri = match item {
+            Some(item) => item.uri().to_string(),
+            None => self.dj_line_elsewhere(remote)?,
+        };
+        let duration_ms = item.map_or(0, PlayableItem::duration_ms);
         let device = remote.state.device.as_ref();
         let playing = match self.optimistic_playing {
             Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
@@ -3354,7 +3369,7 @@ impl App {
                 let base = remote.state.progress_ms.unwrap_or(0);
                 if remote.state.is_playing {
                     (base as u64 + remote.received_at.elapsed().as_millis() as u64)
-                        .min(item.duration_ms() as u64) as u32
+                        .min(duration_ms as u64) as u32
                 } else {
                     base
                 }
@@ -3378,7 +3393,7 @@ impl App {
             }
         };
         let (artists, album_name, album_id, show_id, is_episode) = match item {
-            PlayableItem::Track(track) => (
+            Some(PlayableItem::Track(track)) => (
                 track.artists.clone(),
                 track
                     .album
@@ -3389,7 +3404,7 @@ impl App {
                 None,
                 false,
             ),
-            PlayableItem::Episode(episode) => (
+            Some(PlayableItem::Episode(episode)) => (
                 Vec::new(),
                 episode
                     .show
@@ -3400,22 +3415,23 @@ impl App {
                 episode.show.as_ref().map(|show| show.id.clone()),
                 true,
             ),
+            None => (Vec::new(), String::new(), None, None, true),
         };
         let now = self.with_selected_playlist_release(NowPlaying {
             local: false,
             device_name: device.map(|device| device.name.clone()),
             device_kind: device.map(|device| device.kind.clone()),
-            uri: item.uri().to_string(),
-            id: item.id().map(str::to_string),
-            title: item.name().to_string(),
-            subtitle: item.subtitle(),
+            uri,
+            id: item.and_then(PlayableItem::id).map(str::to_string),
+            title: item.map(|item| item.name().to_string()).unwrap_or_default(),
+            subtitle: item.map(PlayableItem::subtitle).unwrap_or_default(),
             artists,
             album_name,
             album_id,
             show_id,
-            art_url: self.item_image(item, 640),
-            art_small: self.item_image(item, 64),
-            duration_ms: item.duration_ms(),
+            art_url: item.and_then(|item| self.item_image(item, 640)),
+            art_small: item.and_then(|item| self.item_image(item, 64)),
+            duration_ms,
             position_ms: position,
             playing,
             loading: false,
@@ -3436,6 +3452,25 @@ impl App {
         } else {
             now
         })
+    }
+
+    /// The DJ line another device is speaking while the playback poll
+    /// shows the DJ with no item, as that device's latest Connect push
+    /// names it.
+    fn dj_line_elsewhere(&self, remote: &RemoteSnapshot) -> Option<String> {
+        let context = remote.state.context.as_ref()?;
+        let push = self.remote_previous.as_ref()?;
+        // The Web API reports a Sonos without its device id.
+        let device = remote
+            .state
+            .device
+            .as_ref()
+            .and_then(|device| device.id.as_deref());
+        (crate::dj::is_dj_context(&context.uri)
+            && crate::dj::is_dj_line(&push.track)
+            && device.is_none_or(|id| id == push.device)
+            && Some(push.device.as_str()) != self.local_device_id.as_deref())
+        .then(|| push.track.clone())
     }
 
     /// One of the DJ's spoken lines, shown as the DJ speaking under the
@@ -51933,6 +51968,123 @@ mod tests {
             Some("https://i.scdn.co/image/dj-small")
         );
         assert_eq!(now.id, None);
+        app.backend.shutdown();
+    }
+
+    /// Home's DJ playlist, so a DJ line can carry the DJ's cover.
+    fn know_the_dj(app: &mut App) {
+        app.home.made_for_you = Loadable::Loaded(vec![Playlist {
+            id: "37i9dQZF1EYkqdzj48dyYq".into(),
+            uri: DJ_PLAYLIST.into(),
+            name: "DJ".into(),
+            images: vec![crate::api::models::Image {
+                url: "https://i.scdn.co/image/dj-large".into(),
+                width: Some(640),
+                height: Some(640),
+            }],
+            ..Default::default()
+        }]);
+    }
+
+    /// The built-in player speaks a DJ line inside the song it introduces.
+    /// While the engine says the DJ speaks, the player bar shows the DJ
+    /// under its cover, and the song once the line ends.
+    #[test]
+    fn the_built_in_player_shows_the_dj_while_it_speaks() {
+        let mut app = headless_app();
+        know_the_dj(&mut app);
+        app.local = LocalState {
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:4uLU6hMCjMI75M1A2tKUQC".into(),
+                title: "The song".into(),
+                art_url: Some("https://i.scdn.co/image/song".into()),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            dj_speaking: true,
+            ..Default::default()
+        };
+        let now = app.now_playing().expect("the DJ is on show");
+        assert_eq!(now.uri, "spotify:media:4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(now.title, "DJ");
+        assert_eq!(now.subtitle, "Introducing the next song");
+        assert_eq!(now.id, None);
+        assert_eq!(
+            now.art_url.as_deref(),
+            Some("https://i.scdn.co/image/dj-large")
+        );
+        assert!(now.local && now.playing);
+
+        app.local.dj_speaking = false;
+        let now = app.now_playing().expect("the song is on show");
+        assert_eq!(now.uri, "spotify:track:4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(now.title, "The song");
+        assert_eq!(now.art_url.as_deref(), Some("https://i.scdn.co/image/song"));
+        app.backend.shutdown();
+    }
+
+    /// While a speaker's DJ speaks between songs, the Web API reports the
+    /// DJ with no item and the speaker without its id. The speaker's
+    /// Connect push names the line, so the DJ shows under its cover rather
+    /// than nothing at all. A push of a song, another context, or another
+    /// device's push shows nothing, as before.
+    #[test]
+    fn a_speakers_dj_line_shows_from_its_connect_push() {
+        let mut app = headless_app();
+        know_the_dj(&mut app);
+        app.local_device_id = Some("this-computer".into());
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        let poll = |context: &str, id: Option<&str>| RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: id.map(str::to_string),
+                    name: "Kitchen".into(),
+                    ..Default::default()
+                }),
+                context: Some(crate::api::models::Context {
+                    uri: context.into(),
+                    ..Default::default()
+                }),
+                item: None,
+                progress_ms: Some(0),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        };
+        let push = |device: &str, track: &str| RemotePrevious {
+            device: device.into(),
+            track: track.into(),
+            previous: Vec::new(),
+            stepped: None,
+        };
+        app.remote = Some(poll(DJ_PLAYLIST, None));
+        app.remote_previous = Some(push("sonos", line));
+        let now = app.now_playing().expect("the DJ is on show");
+        assert_eq!(now.uri, line);
+        assert_eq!(now.title, "DJ");
+        assert_eq!(now.device_name.as_deref(), Some("Kitchen"));
+        assert_eq!(
+            now.art_url.as_deref(),
+            Some("https://i.scdn.co/image/dj-large")
+        );
+        assert_eq!(now.duration_ms, 0);
+        assert!(!now.local && now.playing);
+
+        app.remote = Some(poll(DJ_PLAYLIST, Some("sonos")));
+        assert_eq!(app.now_playing().map(|now| now.uri).as_deref(), Some(line));
+
+        for (poll, push) in [
+            (poll(DJ_PLAYLIST, None), push("sonos", "spotify:track:a")),
+            (poll("spotify:playlist:other", None), push("sonos", line)),
+            (poll(DJ_PLAYLIST, Some("phone")), push("sonos", line)),
+            (poll(DJ_PLAYLIST, None), push("this-computer", line)),
+        ] {
+            app.remote = Some(poll);
+            app.remote_previous = Some(push);
+            assert!(app.now_playing().is_none());
+        }
         app.backend.shutdown();
     }
 }

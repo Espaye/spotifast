@@ -334,9 +334,8 @@ impl Jump {
     /// and it is a line into another set or a set's first song.
     pub(crate) fn landed(&self, state: &PlayerState) -> bool {
         let track = &state.track;
-        let named = |row: &Option<(String, String)>| {
-            row.as_ref().is_some_and(|(uri, _)| *uri == track.uri)
-        };
+        let named =
+            |row: &Option<(String, String)>| row.as_ref().is_some_and(|(uri, _)| *uri == track.uri);
         track.uid != self.from
             && (track.provider == JUMP_PROVIDER
                 || track.metadata.contains_key(SET_START)
@@ -393,7 +392,9 @@ pub(crate) fn next_set(state: &PlayerState) -> Option<(String, usize)> {
         .next_tracks
         .iter()
         .enumerate()
-        .find(|(_, track)| track.uri.starts_with(SONG_PREFIX) && track.metadata.contains_key(SET_START))
+        .find(|(_, track)| {
+            track.uri.starts_with(SONG_PREFIX) && track.metadata.contains_key(SET_START)
+        })
         .map(|(index, track)| (track.uri.clone(), index + 1))
 }
 
@@ -631,11 +632,7 @@ mod tests {
 
         // #and a start that lists no song yet names none
         state.track = protobuf::MessageField::some(row("spotify:media:0", "w", WELCOME_PROVIDER));
-        state.next_tracks = vec![row(
-            "spotify:meta:node_rules_placeholder",
-            "",
-            "node_rules",
-        )];
+        state.next_tracks = vec![row("spotify:meta:node_rules_placeholder", "", "node_rules")];
         assert_eq!(opening(&state, Duration::ZERO), None);
     }
 

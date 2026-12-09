@@ -99,8 +99,7 @@ impl App {
             .replace(Instant::now())
             .is_some_and(|last| last.elapsed() < DJ_CLICK_GAP);
         let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
-        if again || self.play_pending(dj) || self.dj_direct.is_some() || self.dj_handoff.is_some()
-        {
+        if again || self.play_pending(dj) || self.dj_direct.is_some() || self.dj_handoff.is_some() {
             return None;
         }
         Some(if self.dj_playing() {

@@ -1041,6 +1041,12 @@ pub struct App {
     /// The song DJ last played, for a later start that would open with it,
     /// and so introduce it, again (see `dj.rs`).
     dj_song: Option<String>,
+    /// The DJ's next song whose details were last asked for, to ready its
+    /// cover and lyrics; each is asked for once.
+    dj_next_asked: Option<String>,
+    /// While DJ starts, until it speaks or plays a song of its own, the
+    /// player shows the DJ, not the song left playing before (see `dj.rs`).
+    dj_start: Option<dj::DjStart>,
     /// When Play was last sent to resume DJ on one of its spoken lines,
     /// until the device answers (see `dj.rs`).
     dj_line_resume: Option<Instant>,
@@ -1878,6 +1884,8 @@ impl App {
             dj_jump: None,
             dj_clicked: None,
             dj_song: None,
+            dj_next_asked: None,
+            dj_start: None,
             dj_line_resume: None,
             local_list: None,
             pending_transfer_to: None,
@@ -3147,13 +3155,24 @@ impl App {
         self.requested_track_preview()
             .or_else(|| self.now_playing_live())
             .or_else(|| self.resume_preview())
+            .map(|now| self.held_for_dj_start(now))
     }
 
     fn refresh_frame_now(&mut self) {
-        self.frame_now = self
+        let now = self
             .requested_track_preview()
             .or_else(|| self.now_playing_live())
             .or_else(|| self.resume_preview());
+        let holding = self.dj_start.is_some();
+        self.settle_dj_start(now.as_ref());
+        self.frame_now = now.map(|now| self.held_for_dj_start(now));
+        // A song a DJ start held back shows now, and so do its lyrics.
+        if holding
+            && self.dj_start.is_none()
+            && (self.show_lyrics_panel || self.lyrics_fullscreen.is_some())
+        {
+            self.request_lyrics();
+        }
     }
 
     /// Keep the player bar on the same requested song as the playlist marker
@@ -6013,22 +6032,49 @@ impl App {
         {
             return;
         }
-        let Some(queue) = self.queue.get() else {
-            return;
+        let track = if self.dj_playing() {
+            // The DJ lines up its songs out of sight, so Next up names none.
+            let Some(uri) = self.dj_next_song(&now.uri) else {
+                return;
+            };
+            let id = util::uri_id(&uri).unwrap_or_default();
+            let queued = self.queue.get().and_then(|queue| {
+                queue.queue.iter().find_map(|item| match item {
+                    PlayableItem::Track(track) if track.uri == uri => Some(track),
+                    _ => None,
+                })
+            });
+            let Some(track) = queued.or_else(|| self.track_cache.get(id)) else {
+                // Its details are asked for once: an answer that fails is
+                // not asked again every frame.
+                if self.dj_next_asked.as_deref() != Some(uri.as_str())
+                    && self.track_requests.insert(id.to_string())
+                {
+                    self.backend.api(ApiRequest::Track { id: id.to_string() });
+                    self.dj_next_asked = Some(uri);
+                }
+                return;
+            };
+            track
+        } else {
+            let Some(queue) = self.queue.get() else {
+                return;
+            };
+            if queue.currently_playing.as_ref().map(PlayableItem::uri) != Some(now.uri.as_str()) {
+                return;
+            }
+            // The song Next plays, also right after Shuffle was switched.
+            let Some(item @ PlayableItem::Track(track)) = self
+                .next_queue_row(queue)
+                .and_then(|row| queue.queue.get(row))
+            else {
+                return;
+            };
+            if track.uri == now.uri || !self.row_playable(item) {
+                return;
+            }
+            track
         };
-        if queue.currently_playing.as_ref().map(PlayableItem::uri) != Some(now.uri.as_str()) {
-            return;
-        }
-        // The song Next plays, also right after Shuffle was switched.
-        let Some(item @ PlayableItem::Track(track)) = self
-            .next_queue_row(queue)
-            .and_then(|row| queue.queue.get(row))
-        else {
-            return;
-        };
-        if track.uri == now.uri || !self.row_playable(item) {
-            return;
-        }
         let art = self.backend.art();
         let fullscreen = self.lyrics_fullscreen.is_some();
         let size = if fullscreen { 320.0 } else { 56.0 };
@@ -6038,7 +6084,11 @@ impl App {
         {
             return;
         }
-        if let Some(url) = self.item_image(item, self.playing_art_px(size)) {
+        if let Some(url) = track
+            .image(self.playing_art_px(size))
+            .map(str::to_string)
+            .or_else(|| self.local_art(&track.uri))
+        {
             art.prefetch(ctx, &url);
         }
         // Once the playing song's lookup has ended or waits to ask again.
@@ -10925,6 +10975,32 @@ impl App {
         queue.queue.iter().position(|item| item.uri() == next)
     }
 
+    /// The song the DJ plays after `playing`, for its cover and lyrics to
+    /// be ready: the first song the device playing lists, songs queued by
+    /// hand first, past the lines the DJ speaks. Without the device's own
+    /// list, the Web API's queue names it.
+    fn dj_next_song(&self, playing: &str) -> Option<String> {
+        let song = |uri: &&str| uri.starts_with("spotify:track:") && *uri != playing;
+        let view = if self.queue_locally_reorderable() {
+            self.local_queue
+                .as_ref()
+                .filter(|view| self.local_device_id.as_deref() == Some(view.device.as_str()))
+        } else {
+            self.remote_queue_seen()
+        };
+        let next = match view {
+            Some(view) => view.rows.iter().map(|(uri, _)| uri.as_str()).find(song),
+            None => self
+                .queue
+                .get()?
+                .queue
+                .iter()
+                .map(PlayableItem::uri)
+                .find(song),
+        };
+        next.map(str::to_string)
+    }
+
     /// Shows the song Next plays as playing before the engine confirms it.
     fn pop_queue_head(&mut self, target: &Target) {
         // A restored or stale queue has no trustworthy relationship to the
@@ -14983,6 +15059,7 @@ impl App {
         // Soloist has not answered.
         self.dj_handoff = None;
         self.dj_direct = None;
+        self.dj_start = None;
         // A newer play outranks a song still waiting for its radio.
         self.song_radio = None;
         if self.soloist_waiting() && !self.soloist_recovering() {
@@ -15001,6 +15078,10 @@ impl App {
         let dj = dj::plays_dj(&request);
         if dj {
             dj::dj_only(&mut request);
+            // The DJ shows at once, not the song before nor the one DJ was
+            // left on and moves on from.
+            let before = self.now_playing().map(|now| now.uri);
+            self.dj_start = Some(dj::DjStart::new(before));
         }
         if shuffle_first && !dj {
             self.shuffle_wanted = true;
@@ -16316,6 +16397,7 @@ impl App {
         // A device chosen now outranks DJ on its way to Soloist.
         self.dj_handoff = None;
         self.dj_direct = None;
+        self.dj_start = None;
         self.transfer_choice = Some(device_id.clone());
         if self
             .pending_remote_volume
@@ -49549,6 +49631,77 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A DJ start shows the DJ at once: not the music playing before it,
+    /// nor the song DJ was left on, which a start on Soloist opens with and
+    /// moves on from. The DJ's new pick shows as it plays.
+    #[test]
+    fn a_dj_start_shows_the_dj_until_its_new_pick_plays() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        let (left, pick) = ("spotify:track:left", "spotify:track:pick");
+        let (_ctx, mut app) = dj_on_soloist("soloist-dj-start-hold");
+        let device = app.devices[0].clone();
+        let plays = |app: &mut App, item: PlayableItem, context: &str| {
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(device.clone()),
+                    context: Some(crate::api::models::Context {
+                        uri: context.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(item),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.refresh_frame_now();
+            app.now_playing().expect("something shows")
+        };
+        let the_dj =
+            |now: &NowPlaying| now.title == crate::dj::TITLE && crate::dj::is_dj_line(&now.uri);
+
+        // #given other music playing, and the song DJ was left on
+        let other = "spotify:playlist:1234567890123456789012";
+        let now = plays(&mut app, queued_song("spotify:track:other"), other);
+        assert!(!the_dj(&now));
+        app.dj_song = Some(left.into());
+
+        // #when DJ starts
+        app.play_request(PlayRequest::context(dj), false);
+        app.refresh_frame_now();
+
+        // #then the DJ shows at once, playing
+        let now = app.now_playing().expect("the DJ shows");
+        assert!(the_dj(&now));
+        assert!(now.playing);
+        // #and a state still naming the music before does not undo it
+        assert!(the_dj(&plays(&mut app, queued_song("spotify:track:other"), other)));
+
+        // #and while it welcomes, plays the song it was left on, and goes
+        // on to its next set, the DJ shows
+        soloist_plays_dj(&mut app);
+        assert!(the_dj(&plays(&mut app, dj_line("spotify:media:welcome"), dj)));
+        assert!(the_dj(&plays(&mut app, queued_song(left), dj)));
+        assert!(the_dj(&plays(&mut app, dj_line("spotify:media:next"), dj)));
+
+        // #and its new pick shows as it plays
+        let now = plays(&mut app, queued_song(pick), dj);
+        assert_eq!(now.uri, pick);
+        assert!(app.dj_start.is_none());
+
+        // #given a start that plays on the song DJ was left on
+        app.play_request(PlayRequest::context(dj), false);
+        soloist_plays_dj(&mut app);
+        assert!(the_dj(&plays(&mut app, queued_song(left), dj)));
+
+        // #then that song shows once it has played a while
+        app.dj_start.as_mut().expect("a DJ start").left_on_since =
+            Instant::now().checked_sub(Duration::from_secs(16));
+        assert_eq!(plays(&mut app, queued_song(left), dj).uri, left);
+        assert!(app.dj_start.is_none());
+        app.backend.shutdown();
+    }
+
     /// Where Soloist takes no DJ play sent to it, it still plays a session
     /// moved to it: the built-in player starts DJ, taking playback over
     /// from a device still playing, then playback moves to Soloist.
@@ -52361,6 +52514,126 @@ mod tests {
         });
         assert!(app.dj_playing());
         assert_eq!(app.shown_queue_len(), 3, "the three songs queued by hand");
+        app.backend.shutdown();
+    }
+
+    /// While the DJ speaks on a speaker, Next up shows no row for it: the
+    /// song it introduces shows once it plays. With no song queued by hand
+    /// it does not say nothing is queued either, as the DJ has its songs
+    /// lined up out of sight.
+    #[test]
+    fn next_up_shows_neither_the_dj_speaking_nor_an_empty_queue() {
+        fn texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => out.push(text.galley.job.text.clone()),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, out));
+                }
+                _ => {}
+            }
+        }
+        let drawn = |app: &mut App| -> Vec<String> {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut out = Vec::new();
+            for _ in 0..2 {
+                app.refresh_frame_now();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| crate::ui::queue::side_panel(app, ui),
+                );
+                output.textures_delta.clear();
+                out.clear();
+                for shape in &output.shapes {
+                    texts(&shape.shape, &mut out);
+                }
+            }
+            out
+        };
+        let empty = gettext(Locale::English, "Nothing queued").into_owned();
+
+        // #given a speaker with nothing queued by hand, in another list
+        let mut app = app_with_connect_edit_rows();
+        app.show_queue_panel = true;
+        app.queue_tab = QueueTab::Queue;
+        app.remote_queue.as_mut().unwrap().queued.clear();
+        app.queue = loaded_queue("spotify:track:now", &[]);
+        assert!(drawn(&mut app).contains(&empty), "another list says so");
+
+        // #when the DJ speaks there
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        let snapshot = app.remote.as_mut().unwrap();
+        snapshot.state.context = Some(crate::api::models::Context {
+            uri: DJ_PLAYLIST.into(),
+            ..Default::default()
+        });
+        snapshot.state.item = Some(dj_line(line));
+        app.queue = Loadable::Loaded(Queue {
+            manual_count: None,
+            currently_playing: Some(dj_line(line)),
+            queue: vec![queued_song("spotify:track:4uLU6hMCjMI75M1A2tKUQC")],
+        });
+        assert!(app.dj_playing());
+        let drawn = drawn(&mut app);
+
+        // #then Next up shows neither the DJ nor an empty queue
+        assert!(!drawn.iter().any(|text| text == crate::dj::TITLE), "{drawn:?}");
+        assert!(!drawn.contains(&empty), "{drawn:?}");
+        app.backend.shutdown();
+    }
+
+    /// While the DJ plays, the song after the playing one is the first song
+    /// the device lists, past the DJ's lines, songs queued by hand first.
+    /// Its details are asked for once, so its cover and lyrics are ready.
+    #[test]
+    fn the_djs_next_song_is_read_ahead_from_the_devices_own_list() {
+        let mut app = app_with_connect_edit_rows();
+        app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
+            uri: DJ_PLAYLIST.into(),
+            ..Default::default()
+        });
+        let view = app.remote_queue.as_mut().unwrap();
+        view.queued.clear();
+        view.rows = ["spotify:media:line", "spotify:track:pick", "spotify:track:after"]
+            .map(|uri| (uri.to_string(), String::new()))
+            .to_vec();
+        assert!(app.dj_playing());
+
+        // #then the next song is the DJ's pick, past its line, while a
+        // song plays and while the line plays
+        let next = |app: &App, playing: &str| app.dj_next_song(playing);
+        assert_eq!(next(&app, "spotify:track:now").as_deref(), Some("spotify:track:pick"));
+        assert_eq!(next(&app, "spotify:media:line").as_deref(), Some("spotify:track:pick"));
+
+        // #and a song queued by hand comes first
+        let view = app.remote_queue.as_mut().unwrap();
+        view.rows.insert(0, ("spotify:track:a".into(), String::new()));
+        view.queued = vec!["spotify:track:a".into()];
+        assert_eq!(next(&app, "spotify:track:now").as_deref(), Some("spotify:track:a"));
+        app.remote_queue.as_mut().unwrap().rows.remove(0);
+        app.remote_queue.as_mut().unwrap().queued.clear();
+
+        // #and the pick's details are asked for, once
+        let ctx = egui::Context::default();
+        app.show_lyrics_panel = false;
+        app.refresh_frame_now();
+        app.prepare_next_song(&ctx);
+        assert!(app.track_requests.contains("pick"));
+        assert_eq!(app.dj_next_asked.as_deref(), Some("spotify:track:pick"));
+        app.track_requests.remove("pick");
+        app.prepare_next_song(&ctx);
+        assert!(!app.track_requests.contains("pick"), "a failed answer is not asked again");
+
+        // #and without the device's own list, the Web API's queue names it
+        app.remote_queue = None;
+        app.queue = loaded_queue("spotify:track:now", &["spotify:media:x", "spotify:track:b"]);
+        assert_eq!(next(&app, "spotify:track:now").as_deref(), Some("spotify:track:b"));
         app.backend.shutdown();
     }
 

@@ -547,18 +547,21 @@ fn rows(
     // Prefer the player's current track because the Web API can lag after a
     // skip.
     let current: Option<PlayableItem> = match &now {
+        // While the DJ speaks no song plays: the song it introduces shows
+        // once it starts.
+        Some(now) if crate::dj::is_dj_line(&now.uri) => None,
         Some(now) => app
             .queue
             .get()
             .and_then(|queue| queue.currently_playing.clone())
             .filter(|item| item.uri() == now.uri)
-            .or_else(|| app.now_playing_item())
-            .or_else(|| crate::dj::is_dj_line(&now.uri).then(|| dj_speaking(now))),
+            .or_else(|| app.now_playing_item()),
         None => app
             .queue
             .get()
             .and_then(|queue| queue.currently_playing.clone()),
-    };
+    }
+    .filter(|item| !crate::dj::is_dj_line(item.uri()));
     let row_height = if compact {
         theme::COMPACT_ROW_HEIGHT
     } else {
@@ -617,13 +620,17 @@ fn rows(
             0.0
         };
     if queue_is_empty(app) && dragging.is_none() {
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::ListVideo,
-            &gettext(app.locale, "Nothing queued"),
-            &gettext(app.locale, "Queued songs appear here."),
-        );
+        // The DJ lines up its own songs out of sight: something is
+        // queued, so nothing says otherwise.
+        if !app.dj_playing() {
+            widgets::empty_state(
+                ui,
+                &palette,
+                Icon::ListVideo,
+                &gettext(app.locale, "Nothing queued"),
+                &gettext(app.locale, "Queued songs appear here."),
+            );
+        }
         return None;
     }
     // While the DJ plays, the rows it lines up stay out of sight.
@@ -791,16 +798,6 @@ fn rows(
         }
     }
     target
-}
-
-/// The DJ speaking between songs, as the Now playing row shows it.
-fn dj_speaking(now: &crate::app::NowPlaying) -> PlayableItem {
-    PlayableItem::Track(crate::api::models::Track {
-        uri: now.uri.clone(),
-        name: now.title.clone(),
-        duration_ms: now.duration_ms,
-        ..Default::default()
-    })
 }
 
 fn queue_is_empty(app: &App) -> bool {

@@ -39,6 +39,40 @@ const DJ_JUMP_WAIT: Duration = crate::dj::JUMP_ANSWER.saturating_add(Duration::f
 /// How long the answer to a Play that resumes DJ on one of its spoken
 /// lines may take to still be that Play's.
 const DJ_LINE_RESUME_WAIT: Duration = Duration::from_secs(15);
+/// How long a DJ start may show the DJ in place of what plays: as long as
+/// Soloist may take to answer one.
+const DJ_START_HOLD: Duration = DJ_DIRECT_WAIT;
+/// How long the song DJ was left on may play after a start before it shows:
+/// a start that opens with it goes on to the next set as it plays
+/// (`crate::dj::skip_heard`), and one that does not plays it on.
+const DJ_LEFT_ON_HOLD: Duration = Duration::from_secs(15);
+
+/// A DJ start, until the DJ speaks or plays a song of its own. Until then
+/// the player shows the DJ, not the song left playing before, nor the one
+/// DJ was left on and moves on from at once (see `App::dj_start_holds`).
+pub(super) struct DjStart {
+    asked: Instant,
+    /// The song DJ was left on, where the start moves on from it.
+    pub(super) left_on: Option<String>,
+    /// The song shown when DJ was started.
+    before: Option<String>,
+    /// Whether the DJ has spoken since.
+    spoke: bool,
+    /// Since when the song DJ was left on has played.
+    pub(super) left_on_since: Option<Instant>,
+}
+
+impl DjStart {
+    pub(super) fn new(before: Option<String>) -> Self {
+        Self {
+            asked: Instant::now(),
+            left_on: None,
+            before: before.filter(|uri| !crate::dj::is_dj_line(uri)),
+            spoke: false,
+            left_on_since: None,
+        }
+    }
+}
 
 /// A DJ start sent straight to Soloist, waiting for whether it took it.
 pub(super) struct DjDirect {
@@ -194,6 +228,71 @@ impl App {
         }
     }
 
+    /// Whether `now` shows as the DJ while DJ starts: what played before
+    /// until the device tells of DJ, the song shown at the start until the
+    /// DJ has spoken, and the song DJ was left on while it moves on from
+    /// it. A line is the DJ already; any other song is DJ's new pick.
+    pub(super) fn dj_start_holds(&self, now: &NowPlaying) -> bool {
+        let Some(start) = &self.dj_start else {
+            return false;
+        };
+        if crate::dj::is_dj_line(&now.uri) || start.asked.elapsed() >= DJ_START_HOLD {
+            return false;
+        }
+        if !self.dj_playing() {
+            // Until the device tells of DJ, while its start is on its way.
+            return self.any_play_pending() || self.dj_direct.is_some() || self.dj_handoff.is_some();
+        }
+        if start.left_on.as_deref() == Some(now.uri.as_str()) {
+            return start
+                .left_on_since
+                .is_none_or(|since| since.elapsed() < DJ_LEFT_ON_HOLD);
+        }
+        !start.spoke && start.before.as_deref() == Some(now.uri.as_str())
+    }
+
+    /// Shows `now` as the DJ while DJ starts (`dj_start_holds`).
+    pub(super) fn held_for_dj_start(&self, now: NowPlaying) -> NowPlaying {
+        if !self.dj_start_holds(&now) {
+            return now;
+        }
+        let playing = match self.optimistic_playing {
+            Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
+            _ => now.playing,
+        };
+        self.dj_speaking(NowPlaying {
+            uri: crate::dj::line_for(&now.uri),
+            playing,
+            ..now
+        })
+    }
+
+    /// Follows a DJ start by what plays, `now`, and lets it go once the
+    /// DJ's own pick plays or it has held long enough.
+    pub(super) fn settle_dj_start(&mut self, now: Option<&NowPlaying>) {
+        let holds = now.is_some_and(|now| self.dj_start_holds(now));
+        let Some(start) = &mut self.dj_start else {
+            return;
+        };
+        if start.asked.elapsed() >= DJ_START_HOLD {
+            self.dj_start = None;
+            return;
+        }
+        let Some(now) = now else {
+            return;
+        };
+        if crate::dj::is_dj_line(&now.uri) {
+            start.spoke = true;
+            return;
+        }
+        if start.left_on.as_deref() == Some(now.uri.as_str()) {
+            start.left_on_since.get_or_insert_with(Instant::now);
+        }
+        if !holds {
+            self.dj_start = None;
+        }
+    }
+
     /// Starts DJ on Soloist with plays sent straight to it, which name
     /// DJ's session. Returns whether the play was taken: sent, or handed
     /// to `start_dj_for_soloist` without this computer's Spotify
@@ -212,6 +311,10 @@ impl App {
         });
         self.backend
             .dj_direct(device_id.to_owned(), cancelled, self.dj_song.clone());
+        // A start that opens with the song DJ was left on moves on from it.
+        if let Some(start) = &mut self.dj_start {
+            start.left_on = self.dj_song.clone();
+        }
         self.optimistic_playing = Some((true, Instant::now()));
         true
     }
@@ -240,6 +343,13 @@ impl App {
                 direct.asked.elapsed().as_millis()
             );
             self.optimistic_playing = Some((true, Instant::now()));
+            // Soloist tells of DJ before Spotify's state does: an answer
+            // still naming the music before is stale.
+            self.assumed_context = Some(AssumedContext {
+                uri: direct.request.context_uri.clone().unwrap_or_default(),
+                shuffle: None,
+                at: Instant::now(),
+            });
             self.poll_remote_soon();
             return;
         }
@@ -251,6 +361,7 @@ impl App {
 
     /// Lets go of a DJ start that came to nothing, and says so.
     fn dj_did_not_start(&mut self) {
+        self.dj_start = None;
         self.dj_handoff = None;
         self.queue_start_pending = None;
         self.clear_play_pending();

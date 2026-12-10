@@ -77,7 +77,7 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
             kind: gettext(locale, "Radio"),
             title: &name,
             description,
-            byline,
+            byline: byline.into_iter().map(Into::into).collect(),
             byline_tooltip: None,
             avatar: None,
             round: false,

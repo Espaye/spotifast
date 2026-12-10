@@ -474,6 +474,8 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
                 added_by: None,
                 show_added_by: false,
                 show_plays: false,
+                show_released: false,
+                show_duration: true,
                 compact: limit != usize::MAX,
                 thin: false,
                 shift: 0.0,
@@ -481,6 +483,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                show_saved_heart: false,
             },
         );
     }
@@ -529,6 +532,7 @@ fn shelf_artists(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-artists",
         &gettext(app.locale, "Artists"),
         |ui| {
@@ -579,6 +583,8 @@ fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Albu
     if card.clicked {
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
+    } else if widgets::rested_on(ui, &card.response) {
+        app.actions.push(Action::PreloadAlbum(album.id.clone()));
     }
     fastframe_ui::Menu::new()
         .id(ui.make_persistent_id(("search-album-menu", &album.uri)))
@@ -596,6 +602,7 @@ fn shelf_albums(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-albums",
         &gettext(app.locale, "Albums"),
         |ui| {
@@ -668,6 +675,7 @@ fn shelf_playlists(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-playlists",
         &gettext(app.locale, "Playlists"),
         |ui| {
@@ -718,6 +726,7 @@ fn shelf_shows(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "search-shows",
         &gettext(app.locale, "Podcasts"),
         |ui| {

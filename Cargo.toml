@@ -230,6 +230,11 @@ urlencoding = "2"
 jiff = "0.2"
 mdns-sd = "0.21"
 unicode-bidi = "0.3"
+# Locale-aware order for song tables and library names, which std lacks: ICU
+# collation with compiled data on all platforms, and the locale tag parser its
+# preferences take.
+icu_collator = "~2.3.0"
+icu_locale_core = "2.3"
 hmac = "0.12"
 pbkdf2 = "0.12"
 aes = "0.8"
@@ -259,10 +264,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", default-features = false }
-# Message loops, the taskbar thumbnail buttons and window styles, and DPAPI
-# for the sealed copies of the grants (src/credentials.rs). The job object
+# Message loops, the taskbar thumbnail buttons, window styles and who draws
+# the window frame (src/window.rs), and DPAPI for the sealed copies of the
+# grants (src/credentials.rs). The job object
 # ends the Soloist child with Spotifast however it exits (src/soloist/owned.rs).
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Routes only the owned Soloist player through EQ and visualizers. Already

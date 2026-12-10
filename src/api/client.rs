@@ -4,7 +4,7 @@
 //! concurrency, honors `Retry-After`, and formats API errors. The gateway
 //! handles capability differences before dispatch.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -939,27 +939,67 @@ impl ApiClient {
     /// Requested songs already present in a playlist.
     ///
     /// Spotify has no membership endpoint for playlists, so walk its pages
-    /// until every requested URI has been found or the playlist ends.
-    pub async fn playlist_duplicates(&self, id: &str, uris: &[String]) -> Result<Vec<String>> {
-        let wanted: HashSet<&str> = uris.iter().map(String::as_str).collect();
-        if wanted.is_empty() {
-            return Ok(Vec::new());
+    /// until every requested recording has been found or the playlist ends.
+    pub async fn playlist_duplicates(
+        &self,
+        id: &str,
+        items: &[PlayableItem],
+        known_uris: &HashMap<String, HashSet<String>>,
+    ) -> Result<PlaylistDuplicates> {
+        if items.is_empty() {
+            return Ok(PlaylistDuplicates::default());
         }
-        let mut found = HashSet::new();
+        let mut wanted: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, item) in items.iter().enumerate() {
+            let known = known_uris.get(item.uri()).into_iter().flatten().cloned();
+            for key in item.recording_match_keys().chain(known) {
+                wanted.entry(key).or_default().push(index);
+            }
+        }
+        let mut found = vec![false; items.len()];
+        let mut similar = vec![false; items.len()];
+        let mut recording_details = HashMap::new();
         let mut offset = 0;
         loop {
             let page = self.playlist_items(id, offset, 50).await?;
-            for uri in page
-                .items
-                .iter()
-                .filter_map(PlaylistItem::playable)
-                .map(PlayableItem::uri)
-            {
-                if wanted.contains(uri) {
-                    found.insert(uri.to_string());
+            for row in page.items.iter().filter_map(PlaylistItem::playable) {
+                for key in row.recording_match_keys() {
+                    if let Some(matches) = wanted.remove(&key) {
+                        for index in matches {
+                            found[index] = true;
+                        }
+                    }
+                }
+                let PlayableItem::Track(candidate) = row else {
+                    continue;
+                };
+                for (index, item) in items.iter().enumerate() {
+                    let PlayableItem::Track(track) = item else {
+                        continue;
+                    };
+                    if !found[index] && !similar[index] && track.similar_release(candidate) {
+                        similar[index] = true;
+                    }
+                    if found[index]
+                        || (track.recording_key().is_some() && candidate.recording_key().is_some())
+                        || !track.could_be_same_recording(candidate)
+                    {
+                        continue;
+                    }
+                    if let Some(key) = self
+                        .duplicate_recording_key(track, &mut recording_details)
+                        .await
+                        && self
+                            .duplicate_recording_key(candidate, &mut recording_details)
+                            .await
+                            .as_ref()
+                            == Some(&key)
+                    {
+                        found[index] = true;
+                    }
                 }
             }
-            if found.len() == wanted.len() {
+            if found.iter().all(|found| *found) {
                 break;
             }
             let Some(next) = page.next_offset() else {
@@ -967,11 +1007,38 @@ impl ApiClient {
             };
             offset = next;
         }
-        Ok(uris
-            .iter()
-            .filter(|uri| found.contains(uri.as_str()))
-            .cloned()
-            .collect())
+        let mut result = PlaylistDuplicates::default();
+        for ((item, confirmed), similar) in items.iter().zip(found).zip(similar) {
+            if confirmed {
+                result.confirmed.push(item.uri().to_owned());
+            } else if similar {
+                result.similar.push(item.uri().to_owned());
+            }
+        }
+        Ok(result)
+    }
+
+    /// Complete missing details only for a plausible duplicate, at most
+    /// once per ID within a check of the destination playlist.
+    async fn duplicate_recording_key(
+        &self,
+        track: &Track,
+        details: &mut HashMap<String, Option<String>>,
+    ) -> Option<String> {
+        if let Some(key) = track.recording_key() {
+            return Some(key);
+        }
+        let id = track.uri.strip_prefix("spotify:track:")?;
+        if let Some(known) = details.get(id) {
+            return known.clone();
+        }
+        let key = self
+            .track(id)
+            .await
+            .ok()
+            .and_then(|details| details.recording_key());
+        details.insert(id.to_owned(), key.clone());
+        key
     }
 
     pub async fn create_playlist(

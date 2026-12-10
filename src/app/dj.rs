@@ -1,0 +1,407 @@
+//! Spotify DJ: its playlist is an empty shell naming a DJ session, so DJ
+//! starts as its context alone, never as a list of songs or at a row.
+//!
+//! A remote device and the built-in player open the session themselves.
+//! Soloist cannot: handed the context through the Web API it loads the
+//! empty shell. So a start on Soloist first sends it the session itself,
+//! over the streaming session (`crate::dj::play_on_soloist`). Where it
+//! takes none of that, the built-in player starts DJ and playback is
+//! then moved to Soloist. DJ plays here meanwhile: a paused load does not
+//! take playback over from a device still playing, and a move then hands
+//! Soloist nothing it can play. Soloist plays through this computer too,
+//! so DJ is heard at once and goes on there. A move Soloist does not take
+//! is sent once more; after that DJ stays here.
+
+use super::*;
+
+/// How long the built-in player may take to load DJ for Soloist.
+const DJ_HANDOFF_WAIT: Duration = Duration::from_secs(20);
+/// Time for Spotify to make the built-in player the device playing DJ
+/// before playback moves on from it.
+const DJ_HANDOFF_SETTLE: Duration = Duration::from_secs(1);
+/// How long Soloist may take to take DJ before the move is sent again. It
+/// took 7 to 9 s in tests.
+const DJ_HANDOFF_RETRY: Duration = Duration::from_secs(10);
+/// Moves sent to Soloist before DJ stays on the built-in player.
+const DJ_HANDOFF_MOVES: u8 = 2;
+/// How long the plays sent straight to Soloist may go unanswered before
+/// the built-in player starts DJ. They take up to 30 s by themselves.
+const DJ_DIRECT_WAIT: Duration = Duration::from_secs(45);
+/// How often DJ is shown starting while Soloist is asked.
+const DJ_DIRECT_SHOWN: Duration = Duration::from_millis(500);
+/// A second click on DJ this soon after one is the rest of a double click,
+/// which is one start or pause, not two.
+const DJ_CLICK_GAP: Duration = Duration::from_millis(400);
+/// How long a jump asked of DJ may go unanswered before its button takes
+/// another: longer than the answer takes, which waits for a song while
+/// the DJ speaks.
+const DJ_JUMP_WAIT: Duration = crate::dj::JUMP_ANSWER.saturating_add(Duration::from_secs(5));
+/// How long the answer to a Play that resumes DJ on one of its spoken
+/// lines may take to still be that Play's.
+const DJ_LINE_RESUME_WAIT: Duration = Duration::from_secs(15);
+
+/// A DJ start sent straight to Soloist, waiting for whether it took it.
+pub(super) struct DjDirect {
+    /// Soloist's device.
+    pub(super) device_id: String,
+    /// The start, for the built-in player where Soloist takes none.
+    request: PlayRequest,
+    asked: Instant,
+    /// Tells the plays to stop, and names this start in their answer.
+    pub(super) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for DjDirect {
+    /// A start let go, for a newer play or a device chosen, sends
+    /// Soloist no further play.
+    fn drop(&mut self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// A DJ start for Soloist, loading on the built-in player first.
+pub(super) struct DjHandoff {
+    /// Soloist's device, which takes playback once DJ has loaded.
+    pub(super) device_id: String,
+    /// The built-in player's track sequence when the load was sent.
+    sequence: u64,
+    pub(super) asked: Instant,
+    /// When the built-in player reported DJ's first song playing.
+    pub(super) loaded: Option<Instant>,
+    /// When playback was last moved to Soloist, and how many moves have
+    /// been sent.
+    pub(super) moved: Option<(Instant, u8)>,
+}
+
+/// Whether `uri` is Spotify DJ.
+pub(super) fn is_dj(uri: &str) -> bool {
+    uri == crate::made_for_you::UNSUPPORTED_DJ_URI
+}
+
+/// Whether `request` starts DJ.
+pub(super) fn plays_dj(request: &PlayRequest) -> bool {
+    request.context_uri.as_deref().is_some_and(is_dj)
+}
+
+/// DJ picks its own songs: a start names no row, song or position.
+pub(super) fn dj_only(request: &mut PlayRequest) {
+    request.uris.clear();
+    request.offset_uri = None;
+    request.offset_position = None;
+    request.position_ms = 0;
+}
+
+impl App {
+    /// What a click on DJ does, which shows as a playlist but has no page
+    /// to open: it starts DJ, or pauses and resumes it while DJ is what
+    /// plays. `None` while a start is already under way, and for the
+    /// second click of a double click.
+    pub(super) fn dj_click(&mut self) -> Option<Action> {
+        let again = self
+            .dj_clicked
+            .replace(Instant::now())
+            .is_some_and(|last| last.elapsed() < DJ_CLICK_GAP);
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        if again || self.play_pending(dj) || self.dj_direct.is_some() || self.dj_handoff.is_some() {
+            return None;
+        }
+        Some(if self.dj_playing() {
+            Action::TogglePlay
+        } else {
+            Action::PlayContext {
+                uri: dj.to_owned(),
+                offset_uri: None,
+                offset_index: None,
+            }
+        })
+    }
+
+    /// Spotify's DJ button: asks DJ to leave the set it plays for its
+    /// next, on the device that plays it.
+    pub(super) fn jump_dj(&mut self) {
+        if !self.dj_playing() || self.dj_jump_pending() {
+            return;
+        }
+        let device_id = match self.play_target() {
+            Target::Local => self.local_device_id.clone(),
+            Target::Remote(device_id) => device_id,
+        };
+        self.dj_jump = Some(Instant::now());
+        self.backend.dj_jump(device_id);
+    }
+
+    /// Whether DJ was asked for its next set and has not answered.
+    pub fn dj_jump_pending(&self) -> bool {
+        self.dj_jump
+            .is_some_and(|asked| asked.elapsed() < DJ_JUMP_WAIT)
+    }
+
+    /// Takes the answer to a jump asked of DJ.
+    pub(super) fn receive_dj_jump(&mut self, jumped: bool) {
+        if self.dj_jump.take().is_none() {
+            return;
+        }
+        if jumped {
+            self.poll_remote_soon();
+        } else if self.dj_playing() {
+            // Left for other music meanwhile, DJ has nothing to switch.
+            self.toast_error(gettext(self.locale, "DJ didn't switch. Try again."));
+        }
+    }
+
+    /// Notes a Play sent to resume DJ on one of its spoken lines.
+    pub(super) fn note_dj_line_resume(&mut self) {
+        self.dj_line_resume = self
+            .now_playing()
+            .is_some_and(|now| crate::dj::is_dj_line(&now.uri))
+            .then(Instant::now);
+    }
+
+    /// Takes the answer to a Play: where it was sent to resume DJ on one
+    /// of its spoken lines and `failed`, DJ starts again. A device plays
+    /// no line by itself, and Spotify's own player, stopped on one,
+    /// answers "Unsupported uri kind: media". Returns whether DJ starts.
+    pub(super) fn restart_dj_line(&mut self, failed: bool) -> bool {
+        let resumed = self
+            .dj_line_resume
+            .take()
+            .is_some_and(|asked| asked.elapsed() < DJ_LINE_RESUME_WAIT);
+        if !(resumed && failed) {
+            return false;
+        }
+        self.optimistic_playing = None;
+        self.actions.push(Action::PlayContext {
+            uri: crate::made_for_you::UNSUPPORTED_DJ_URI.to_owned(),
+            offset_uri: None,
+            offset_index: None,
+        });
+        true
+    }
+
+    /// Remembers the song DJ plays. A later start that opens with the same
+    /// song would introduce it a second time, so that start goes on to the
+    /// next set (`crate::dj::play_on_soloist`).
+    pub(super) fn note_dj_song(&mut self, uri: &str, playing: bool) {
+        if playing
+            && uri.starts_with("spotify:track:")
+            && self.dj_song.as_deref() != Some(uri)
+            && self.dj_direct.is_none()
+            && !self.any_play_pending()
+            && self.dj_playing()
+        {
+            self.dj_song = Some(uri.to_owned());
+        }
+    }
+
+    /// Starts DJ on Soloist with plays sent straight to it, which name
+    /// DJ's session. Returns whether the play was taken: sent, or handed
+    /// to `start_dj_for_soloist` without this computer's Spotify
+    /// connection, which carries those plays.
+    pub(super) fn start_dj_on_soloist(&mut self, device_id: &str, request: &PlayRequest) -> bool {
+        if !self.local_ready || !self.local.connected {
+            return self.start_dj_for_soloist(device_id, request);
+        }
+        self.queued_play = None;
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.dj_direct = Some(DjDirect {
+            device_id: device_id.to_owned(),
+            request: request.clone(),
+            asked: Instant::now(),
+            cancelled: std::sync::Arc::clone(&cancelled),
+        });
+        self.backend
+            .dj_direct(device_id.to_owned(), cancelled, self.dj_song.clone());
+        self.optimistic_playing = Some((true, Instant::now()));
+        true
+    }
+
+    /// Takes the answer to the DJ plays sent to Soloist: it plays DJ, or
+    /// the built-in player starts DJ to move it there. An answer to a
+    /// start already let go is dropped.
+    pub(super) fn receive_dj_direct(
+        &mut self,
+        cancelled: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        played: bool,
+    ) {
+        if self
+            .dj_direct
+            .as_ref()
+            .is_none_or(|direct| !std::sync::Arc::ptr_eq(&direct.cancelled, cancelled))
+        {
+            return;
+        }
+        let Some(direct) = self.dj_direct.take() else {
+            return;
+        };
+        if played {
+            log::info!(
+                "Soloist plays DJ from a play sent to it, {} ms after the start",
+                direct.asked.elapsed().as_millis()
+            );
+            self.optimistic_playing = Some((true, Instant::now()));
+            self.poll_remote_soon();
+            return;
+        }
+        log::warn!("Soloist took no DJ play sent to it; DJ starts here to move there");
+        if !self.start_dj_for_soloist(&direct.device_id, &direct.request) {
+            self.dj_did_not_start();
+        }
+    }
+
+    /// Lets go of a DJ start that came to nothing, and says so.
+    fn dj_did_not_start(&mut self) {
+        self.dj_handoff = None;
+        self.queue_start_pending = None;
+        self.clear_play_pending();
+        self.assumed_context = None;
+        self.optimistic_playing = None;
+        self.toast_error(gettext(self.locale, "DJ didn't start. Try again."));
+    }
+
+    /// Starts DJ for Soloist through the built-in player. Returns whether
+    /// the play was taken: sent, or held for the built-in player still
+    /// connecting. Without the built-in player the play goes to Soloist
+    /// as any other.
+    pub(super) fn start_dj_for_soloist(&mut self, device_id: &str, request: &PlayRequest) -> bool {
+        if !self.local_ready || !self.local.connected {
+            if self.local_ready || self.local_player_coming() {
+                self.queued_play = Some(request.clone());
+                return true;
+            }
+            log::warn!("DJ needs this computer's Spotify connection to start on Soloist");
+            return false;
+        }
+        self.queued_play = None;
+        self.local_list = None;
+        self.dj_handoff = Some(DjHandoff {
+            device_id: device_id.to_owned(),
+            sequence: self.local.track_sequence,
+            asked: Instant::now(),
+            loaded: None,
+            moved: None,
+        });
+        // Playing, so this computer takes playback over from a device
+        // still playing; Soloist goes on from where it is.
+        self.backend.player(PlayerCommand::Load(LoadSpec {
+            context_uri: request.context_uri.clone(),
+            play: true,
+            repeat: Some(self.local_repeat()),
+            ..LoadSpec::default()
+        }));
+        self.optimistic_playing = Some((true, Instant::now()));
+        true
+    }
+
+    /// Notes the built-in player's report of DJ's first song playing, and
+    /// so ready to move on.
+    pub(super) fn note_dj_loaded(&mut self) {
+        let Some(handoff) = &mut self.dj_handoff else {
+            return;
+        };
+        // Loading here is only on the way to Soloist.
+        self.optimistic_playing = Some((true, Instant::now()));
+        if handoff.loaded.is_none()
+            && self.local.track.is_some()
+            && self.local.track_sequence != handoff.sequence
+            && !self.local.loading
+            && self.local.playback == Playback::Playing
+        {
+            handoff.loaded = Some(Instant::now());
+        }
+    }
+
+    /// Moves DJ to Soloist once the built-in player plays it, and again
+    /// while the built-in player still has it, or gives up on a load that
+    /// never came. Returns how long to wait.
+    pub(super) fn send_dj_handoff_when_due(&mut self) -> Option<Duration> {
+        if let Some((waited, cancelled)) = self.dj_direct.as_ref().map(|direct| {
+            (
+                direct.asked.elapsed(),
+                std::sync::Arc::clone(&direct.cancelled),
+            )
+        }) {
+            if waited < DJ_DIRECT_WAIT {
+                // Soloist is being asked: DJ shows starting meanwhile.
+                self.optimistic_playing = Some((true, Instant::now()));
+                return Some(DJ_DIRECT_SHOWN.min(DJ_DIRECT_WAIT - waited));
+            }
+            log::warn!("the DJ plays sent to Soloist went unanswered");
+            self.receive_dj_direct(&cancelled, false);
+        }
+        let handoff = self.dj_handoff.as_ref()?;
+        if let Some((sent, moves)) = handoff.moved {
+            return self.check_dj_moved(sent, moves);
+        }
+        let Some(loaded) = handoff.loaded else {
+            let waited = handoff.asked.elapsed();
+            if waited < DJ_HANDOFF_WAIT {
+                return Some(DJ_HANDOFF_WAIT - waited);
+            }
+            self.dj_did_not_start();
+            return None;
+        };
+        let waited = loaded.elapsed();
+        if waited < DJ_HANDOFF_SETTLE {
+            return Some(DJ_HANDOFF_SETTLE - waited);
+        }
+        log::info!("DJ plays here; moving it to Soloist");
+        self.move_dj_to_soloist(1)
+    }
+
+    fn move_dj_to_soloist(&mut self, moves: u8) -> Option<Duration> {
+        let handoff = self.dj_handoff.as_mut()?;
+        handoff.moved = Some((Instant::now(), moves));
+        let device_id = handoff.device_id.clone();
+        self.transfer_remote(device_id, true);
+        self.optimistic_playing = Some((true, Instant::now()));
+        Some(DJ_HANDOFF_RETRY)
+    }
+
+    /// Soloist has DJ once the built-in player has let it go. Until then
+    /// the move is sent again, once; after that DJ plays on here.
+    fn check_dj_moved(&mut self, sent: Instant, moves: u8) -> Option<Duration> {
+        if !self.local.is_active() {
+            log::info!(
+                "DJ is on Soloist, {} ms after move {moves}",
+                sent.elapsed().as_millis()
+            );
+            self.dj_handoff = None;
+            return None;
+        }
+        let waited = sent.elapsed();
+        if waited < DJ_HANDOFF_RETRY {
+            return Some(DJ_HANDOFF_RETRY - waited);
+        }
+        if moves < DJ_HANDOFF_MOVES {
+            log::info!("Soloist has not taken DJ after move {moves}; moving it again");
+            return self.move_dj_to_soloist(moves + 1);
+        }
+        log::warn!("Soloist did not take DJ after {moves} moves; it plays on here");
+        self.dj_handoff = None;
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dj_start_names_no_row_song_or_position() {
+        let mut request = PlayRequest::context(crate::made_for_you::UNSUPPORTED_DJ_URI)
+            .starting_at_uri("spotify:track:first")
+            .starting_at_index(3);
+        request.uris = vec!["spotify:track:first".into()];
+        request.position_ms = 1_000;
+        assert!(plays_dj(&request));
+        dj_only(&mut request);
+        assert_eq!(
+            request,
+            PlayRequest::context(crate::made_for_you::UNSUPPORTED_DJ_URI)
+        );
+        assert!(!plays_dj(&PlayRequest::context(
+            "spotify:playlist:1234567890123456789012"
+        )));
+    }
+}

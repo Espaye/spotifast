@@ -2042,16 +2042,28 @@ impl Engine {
             && queue.state.as_ref().is_some_and(|state| jump.landed(state))
     }
 
-    /// The song a DJ start on `device` opens with, and how long the line
-    /// that opens the start has left, see [`crate::dj::opening`].
-    pub(crate) fn dj_opening(&self, device: &str) -> Option<(String, Duration)> {
+    /// The song a DJ start on `device` opens with, see
+    /// [`crate::dj::opening`].
+    pub(crate) fn dj_opening(&self, device: &str) -> Option<String> {
         let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
-        let age = queue.published_at?.elapsed();
         queue
             .state
             .as_ref()
             .filter(|_| queue.device == device)
-            .and_then(|state| crate::dj::opening(state, age))
+            .and_then(crate::dj::opening)
+    }
+
+    /// Where the DJ start on `device` that opens with `song` stands, see
+    /// [`crate::dj::heard`].
+    pub(crate) fn dj_heard(&self, device: &str, song: &str) -> crate::dj::Heard {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue
+            .state
+            .as_ref()
+            .filter(|_| queue.device == device)
+            .map_or(crate::dj::Heard::Elsewhere, |state| {
+                crate::dj::heard(state, song)
+            })
     }
 
     /// Where this computer's own player, playing DJ, skips to for a jump

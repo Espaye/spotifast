@@ -4883,9 +4883,26 @@ impl Worker {
             let played = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
             let _ = commands.send(Command::DjDirectDone { cancelled, played });
             // DJ opening with the song it was left on would introduce it
-            // a second time: it goes on to its next set.
+            // a second time: it goes on to its next set. The Next that
+            // passes over the introduction goes the way the Next button's
+            // does.
             if played && let Some(heard) = heard {
-                crate::dj::skip_heard(&engine, &device_id, &heard).await;
+                let next = {
+                    let commands = commands.clone();
+                    let device_id = device_id.clone();
+                    move || {
+                        let _ = commands.send(Command::Api(ApiRequest::Remote {
+                            action: RemoteAction::Next,
+                            device_id: Some(device_id),
+                            play: None,
+                            position_ms: 0,
+                            percent: 0,
+                            flag: false,
+                            repeat: String::new(),
+                        }));
+                    }
+                };
+                crate::dj::skip_heard(&engine, &device_id, &heard, next).await;
             }
         });
     }

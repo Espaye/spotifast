@@ -1041,6 +1041,9 @@ pub struct App {
     /// The song DJ last played, for a later start that would open with it,
     /// and so introduce it, again (see `dj.rs`).
     dj_song: Option<String>,
+    /// When Play was last sent to resume DJ on one of its spoken lines,
+    /// until the device answers (see `dj.rs`).
+    dj_line_resume: Option<Instant>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -1875,6 +1878,7 @@ impl App {
             dj_jump: None,
             dj_clicked: None,
             dj_song: None,
+            dj_line_resume: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -13755,6 +13759,14 @@ impl App {
                     }
                     self.queue_skip_unanswered = self.queue_skip_unanswered.saturating_sub(1);
                 }
+                // A device does not resume the DJ on one of its spoken
+                // lines: the DJ starts again, and nothing failed.
+                if action == RemoteAction::Play && self.restart_dj_line(result.is_err()) {
+                    if let Err(error) = &result {
+                        log::info!("the DJ's line does not resume ({error}); DJ starts again");
+                    }
+                    return;
+                }
                 match result {
                     Ok(()) => {
                         if matches!(
@@ -13939,6 +13951,16 @@ impl App {
                 added,
                 result,
             } => {
+                // DJ test build diagnostics
+                if self.dj_playing() {
+                    log::info!(
+                        "DJ queue add {request}: {added} taken, {}",
+                        match &result {
+                            Ok(()) => "accepted".to_string(),
+                            Err(error) => format!("refused: {error}"),
+                        }
+                    );
+                }
                 if self.pending_queue_batches.remove(&request).as_ref() != Some(&self.target()) {
                     return;
                 }
@@ -15607,6 +15629,7 @@ impl App {
                 if playing == Some(true) {
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
+                    self.note_dj_line_resume();
                     self.remote(RemoteAction::Play, device_id);
                 }
             }
@@ -16697,6 +16720,13 @@ impl App {
             .enumerate()
         {
             addition.write = Some((request, index));
+        }
+        // DJ test build diagnostics
+        if self.dj_playing() {
+            log::info!(
+                "DJ queue add {request}: {} song(s) sent for device {device_id:?}",
+                uris.len()
+            );
         }
         self.pending_queue_batches.insert(request, target);
         self.backend.api(ApiRequest::AddManyToQueue {
@@ -49428,6 +49458,72 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A device does not resume the DJ on one of its spoken lines, where
+    /// Spotify's own player stops when a line has nothing after it: Play
+    /// there starts DJ again instead of telling that it failed. A Play
+    /// that fails on a song still says so.
+    #[test]
+    fn play_on_a_dj_line_that_does_not_resume_starts_dj() {
+        let refused = || ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Err(crate::api::ApiError::Network(
+                "Unsupported uri kind: media".into(),
+            )),
+        };
+        // #given Soloist stopped on a line of the DJ
+        let mut app = headless_app();
+        app.soloist_device_id = Some("soloist".into());
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("soloist".into()),
+                    ..Default::default()
+                }),
+                context: Some(crate::api::models::Context {
+                    uri: crate::made_for_you::UNSUPPORTED_DJ_URI.into(),
+                    ..Default::default()
+                }),
+                item: Some(PlayableItem::Track(crate::api::models::Track {
+                    uri: line.into(),
+                    name: "DJ".into(),
+                    duration_ms: 3_200,
+                    ..Default::default()
+                })),
+                progress_ms: Some(1_200),
+                is_playing: false,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+
+        // #when Play is sent to resume it, and the device refuses
+        app.note_dj_line_resume();
+        assert!(app.dj_line_resume.is_some(), "a resume on a line of the DJ");
+        let toasts = app.toasts.len();
+        app.actions.clear();
+        app.handle_api(refused());
+
+        // #then DJ starts again, and no failure is told
+        assert_eq!(app.toasts.len(), toasts);
+        assert!(
+            matches!(
+                app.actions.as_slice(),
+                [Action::PlayContext { uri, offset_uri: None, offset_index: None }]
+                    if dj::is_dj(uri)
+            ),
+            "DJ starts"
+        );
+        assert!(app.dj_line_resume.is_none());
+
+        // #and a Play nobody sent to a line of the DJ still tells it failed
+        app.actions.clear();
+        app.handle_api(refused());
+        assert!(app.actions.is_empty());
+        assert_eq!(app.toasts.len(), toasts + 1);
+        app.backend.shutdown();
+    }
+
     /// The song DJ plays is remembered for its next start, which would
     /// introduce it again; the DJ speaking, and other music, are not.
     #[test]
@@ -52327,7 +52423,7 @@ mod tests {
     /// the bar's midline instead of above the progress row.
     #[test]
     fn the_buttons_centre_in_the_bar_while_the_dj_speaks() {
-        // The Shuffle button's vertical centre, and whether a seek bar shows.
+        // The Previous button's vertical centre, and whether a seek bar shows.
         fn buttons_and_seek_bar(item: PlayableItem) -> (f64, bool) {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
@@ -52368,12 +52464,13 @@ mod tests {
             }
             app.backend.shutdown();
             let tree = tree.expect("the bar's accessibility tree");
+            // The DJ's button stands in Shuffle's place while the DJ plays.
             let shuffle = tree
                 .nodes
                 .iter()
-                .find(|(_, node)| node.label() == Some("Shuffle"))
+                .find(|(_, node)| node.label() == Some("Previous"))
                 .and_then(|(_, node)| node.bounds())
-                .expect("the Shuffle button");
+                .expect("the Previous button");
             let seek_bar = tree
                 .nodes
                 .iter()

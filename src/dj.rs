@@ -56,15 +56,19 @@ const JUMP_PROVIDER: &str = "narration/jump";
 const WELCOME_PROVIDER: &str = "narration/welcome";
 /// The metadata that marks the first song of a set.
 const SET_START: &str = "dj.jump_target";
-/// How long a device may take to show a jump before the next way is tried.
+/// How long a device may take to show a jump it was asked for.
 const JUMP_WAIT: Duration = Duration::from_secs(5);
-/// How long before the end of the line that opens a start a jump is sent,
-/// for the device to make it as that line ends.
-const JUMP_LEAD: Duration = Duration::from_millis(400);
-/// The longest a jump waits for that line to end.
-const WELCOME_WAIT: Duration = Duration::from_secs(3);
+/// How long a jump asked for while the DJ speaks waits for a song: the DJ
+/// takes the jump during a song only.
+const SONG_WAIT: Duration = Duration::from_secs(40);
+/// The longest a jump takes to be answered: the wait for a song, then for
+/// the device to show the jump.
+pub(crate) const JUMP_ANSWER: Duration = Duration::from_secs(45);
 /// How long a start may take to list the song it opens with.
 const OPENING_WAIT: Duration = Duration::from_secs(2);
+/// How long a start that opens with the song the DJ was left on may take
+/// to get from its welcome to that song's introduction.
+const HEARD_WAIT: Duration = Duration::from_secs(20);
 
 /// The title the player bar shows while the DJ speaks. "DJ" is Spotify's
 /// name for the feature, so it is not translated.
@@ -303,31 +307,12 @@ impl Jump {
         })
     }
 
-    /// The commands that ask the device for the jump, in the order to try
-    /// them, each with its name for the log: the signal Spotify's apps
-    /// send, then a skip to the line into the next set, then a skip to
-    /// that set's first song.
-    fn commands(&self) -> Vec<(&'static str, Value)> {
-        let mut commands = Vec::new();
-        if self.signal {
-            commands.push((
-                "the jump signal",
-                json!({ "command": { "endpoint": "signal", "signal_id": JUMP_SIGNAL } }),
-            ));
-        }
-        if let Some((uri, uid)) = &self.line {
-            commands.push((
-                "a skip to the line into the next set",
-                crate::sonos::skip_to_body(uri, Some(uid.as_str())),
-            ));
-        }
-        if let Some((uri, uid)) = &self.song {
-            commands.push((
-                "a skip to the next set's first song",
-                crate::sonos::skip_to_body(uri, Some(uid.as_str())),
-            ));
-        }
-        commands
+    /// The command that asks the device for the jump: the signal Spotify's
+    /// apps send. A skip that names a row of the next set is no second
+    /// way: sent while the DJ speaks, Spotify's own player finds nothing
+    /// to play and stops.
+    fn signal() -> Value {
+        json!({ "command": { "endpoint": "signal", "signal_id": JUMP_SIGNAL } })
     }
 
     /// Whether `state` shows the jump made: the device plays another item,
@@ -346,43 +331,49 @@ impl Jump {
 
 /// Makes the DJ playing on `device`, another device than this computer's
 /// own player, leave its set for the next one, as the DJ button of
-/// Spotify's apps does. The ways are tried in turn, each waiting for the
-/// device to show the jump. Returns whether one was made.
+/// Spotify's apps does. The device takes the jump during a song only, so
+/// one asked for while the DJ speaks waits for the song the line leads
+/// into. Returns whether the jump was made.
 pub(crate) async fn jump(engine: &crate::player::Engine, device: &str) -> bool {
-    let session = engine.session();
-    let mut tried = 0;
-    loop {
-        // Read again for each try: the device may have moved on meanwhile.
+    let asked = Instant::now();
+    let jump = loop {
         let Some(jump) = engine.dj_jump(device) else {
             log::warn!("DJ jump: the device does not tell that it plays DJ");
             return false;
         };
-        let Some((name, body)) = jump.commands().into_iter().nth(tried) else {
-            log::warn!("DJ jump: no way left to try after {tried}: {jump:?}");
+        if jump.signal {
+            break jump;
+        }
+        if asked.elapsed() > SONG_WAIT {
+            log::warn!("DJ jump: the device offers no jump: {jump:?}");
             return false;
-        };
-        tried += 1;
-        log::info!("DJ jump by {name}: {jump:?}");
-        let sent = Instant::now();
-        if let Err(error) = crate::sonos::command(session, device, &body).await {
-            log::warn!("DJ jump by {name}: not accepted: {error}");
-            continue;
         }
-        while sent.elapsed() < JUMP_WAIT {
-            if engine.dj_jumped(device, &jump, sent) {
-                log::info!(
-                    "DJ jump by {name}: made after {} ms",
-                    sent.elapsed().as_millis()
-                );
-                return true;
-            }
-            tokio::time::sleep(DIRECT_POLL).await;
+        if asked.elapsed() < DIRECT_POLL {
+            log::info!("DJ jump: the DJ speaks; waiting for its song");
         }
-        log::warn!(
-            "DJ jump by {name}: the device shows no jump after {} ms",
-            sent.elapsed().as_millis()
-        );
+        tokio::time::sleep(DIRECT_POLL).await;
+    };
+    log::info!(
+        "DJ jump by the signal, {} ms after it was asked: {jump:?}",
+        asked.elapsed().as_millis()
+    );
+    let sent = Instant::now();
+    if let Err(error) = crate::sonos::command(engine.session(), device, &Jump::signal()).await {
+        log::warn!("DJ jump: the signal was not accepted: {error}");
+        return false;
     }
+    while sent.elapsed() < JUMP_WAIT {
+        if engine.dj_jumped(device, &jump, sent) {
+            log::info!("DJ jump: made after {} ms", sent.elapsed().as_millis());
+            return true;
+        }
+        tokio::time::sleep(DIRECT_POLL).await;
+    }
+    log::warn!(
+        "DJ jump: the device shows no jump after {} ms",
+        sent.elapsed().as_millis()
+    );
+    false
 }
 
 /// Where this computer's own player, playing the DJ, skips to for a jump:
@@ -398,55 +389,102 @@ pub(crate) fn next_set(state: &PlayerState) -> Option<(String, usize)> {
         .map(|(index, track)| (track.uri.clone(), index + 1))
 }
 
-/// The song a start opens with, as `state` lists it, and how long the line
-/// that opens the start has left to play. `age` is how long ago the device
-/// told `state`. `None` until the device lists a song.
-pub(crate) fn opening(state: &PlayerState, age: Duration) -> Option<(String, Duration)> {
+/// The song a start opens with, as `state` lists it: the one it plays, or
+/// the first after the line it speaks. `None` until the device lists one.
+pub(crate) fn opening(state: &PlayerState) -> Option<String> {
     let track = &state.track;
     if track.uri.starts_with(SONG_PREFIX) {
-        return Some((track.uri.clone(), Duration::ZERO));
+        return Some(track.uri.clone());
     }
-    let song = state
+    state
         .next_tracks
         .iter()
-        .find(|next| next.uri.starts_with(SONG_PREFIX))?;
-    let left = if track.provider == WELCOME_PROVIDER {
-        let left = state.duration - state.position_as_of_timestamp;
-        Duration::from_millis(u64::try_from(left).unwrap_or(0)).saturating_sub(age)
-    } else {
-        Duration::ZERO
-    };
-    Some((song.uri.clone(), left))
+        .find(|next| next.uri.starts_with(SONG_PREFIX))
+        .map(|next| next.uri.clone())
 }
 
-/// Jumps to the next set where the start just made on `device` opens with
-/// `heard`, the song the DJ was left on: it would be introduced a second
-/// time. The jump waits for the line that opens the start to end. A
-/// device that has left the DJ meanwhile is sent nothing.
-pub(crate) async fn skip_heard(engine: &crate::player::Engine, device: &str, heard: &str) {
-    let asked = Instant::now();
-    let (song, left) = loop {
-        if let Some(opening) = engine.dj_opening(device) {
-            break opening;
-        }
-        if asked.elapsed() > OPENING_WAIT {
-            log::info!("DJ start: Soloist lists no song to open with");
-            return;
-        }
-        tokio::time::sleep(DIRECT_POLL).await;
-    };
-    if song != heard {
-        log::info!("DJ start: opens with another song than the one DJ was left on");
-        return;
+/// Where a start that opens with the song the DJ was left on stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// It speaks its welcome: the song's introduction is still to come.
+    Welcome,
+    /// It introduces the song, a second time.
+    Introduced,
+    /// The song plays.
+    Playing,
+    /// It plays something else, or the device has left the DJ.
+    Elsewhere,
+}
+
+/// Where `state`, a start that opens with `song`, stands.
+pub(crate) fn heard(state: &PlayerState, song: &str) -> Heard {
+    let track = &state.track;
+    if !is_dj_context(&state.context_uri) && !is_dj_context(&state.context_url) {
+        Heard::Elsewhere
+    } else if track.uri == song {
+        Heard::Playing
+    } else if track.uri == line_for(song) {
+        Heard::Introduced
+    } else if track.provider == WELCOME_PROVIDER || track.uri.is_empty() {
+        Heard::Welcome
+    } else {
+        Heard::Elsewhere
     }
-    let wait = left.saturating_sub(JUMP_LEAD).min(WELCOME_WAIT);
-    log::info!(
-        "DJ start: opens with the song DJ was left on; jumping to the next set in {} ms",
-        wait.as_millis()
-    );
-    tokio::time::sleep(wait).await;
+}
+
+/// Goes on to the next set where the start just made on `device` opens
+/// with `heard`, the song the DJ was left on: it would be introduced, and
+/// played, a second time. `next` sends the device a plain Next, which
+/// passes over the introduction; the DJ is asked for its next set once a
+/// song plays, which is when it takes the jump. A skip that names a row of
+/// the next set is no shorter way: sent during the welcome, it stops
+/// Spotify's own player. A device that has left the DJ meanwhile is sent
+/// nothing.
+pub(crate) async fn skip_heard(
+    engine: &crate::player::Engine,
+    device: &str,
+    heard: &str,
+    next: impl FnOnce(),
+) {
+    let asked = Instant::now();
+    loop {
+        match engine.dj_opening(device) {
+            Some(song) if song == heard => break,
+            Some(_) => {
+                log::info!("DJ start: opens with another song than the one DJ was left on");
+                return;
+            }
+            None if asked.elapsed() > OPENING_WAIT => {
+                log::info!("DJ start: Soloist lists no song to open with");
+                return;
+            }
+            None => tokio::time::sleep(DIRECT_POLL).await,
+        }
+    }
+    log::info!("DJ start: opens with the song DJ was left on");
+    loop {
+        match engine.dj_heard(device, heard) {
+            Heard::Introduced => {
+                log::info!("DJ start: a Next passes over the introduction heard before");
+                next();
+                break;
+            }
+            Heard::Playing => break,
+            Heard::Welcome if asked.elapsed() < HEARD_WAIT => {
+                tokio::time::sleep(DIRECT_POLL).await;
+            }
+            Heard::Welcome => {
+                log::warn!("DJ start: the welcome does not end; the song plays again");
+                return;
+            }
+            Heard::Elsewhere => {
+                log::info!("DJ start: the device plays something else");
+                return;
+            }
+        }
+    }
     if !jump(engine, device).await {
-        log::warn!("DJ start: no jump made; the song is introduced again");
+        log::warn!("DJ start: no jump made; the song plays again");
     }
 }
 
@@ -489,28 +527,20 @@ mod tests {
     }
 
     #[test]
-    fn a_jump_asks_by_signal_then_by_the_rows_of_the_next_set() {
+    fn a_jump_is_asked_by_signal_alone_and_during_a_song_only() {
         // #given the DJ on a song
         let jump = Jump::of(&playing()).expect("the DJ plays");
 
-        // #then the signal is tried first, then the line, then the song
-        let commands = jump.commands();
-        let names: Vec<&str> = commands.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names.len(), 3, "{names:?}");
-        assert_eq!(commands[0].1["command"]["endpoint"], "signal");
-        assert_eq!(commands[0].1["command"]["signal_id"], "jump");
-        assert_eq!(commands[1].1["command"]["endpoint"], "skip_next");
-        assert_eq!(commands[1].1["command"]["track"]["uri"], "spotify:media:d");
-        assert_eq!(commands[1].1["command"]["track"]["uid"], "ld");
-        assert_eq!(commands[2].1["command"]["track"]["uri"], "spotify:track:d");
-        assert_eq!(commands[2].1["command"]["track"]["uid"], "ud");
+        // #then the device offers the jump, asked by the signal
+        assert!(jump.signal);
+        let signal = Jump::signal();
+        assert_eq!(signal["command"]["endpoint"], "signal");
+        assert_eq!(signal["command"]["signal_id"], "jump");
 
-        // #and while the DJ speaks, which offers no signal, only the rows
+        // #and while the DJ speaks it offers none: the jump waits
         let mut speaking = playing();
         speaking.signals = vec!["interact".into()];
-        let commands = Jump::of(&speaking).expect("the DJ plays").commands();
-        assert_eq!(commands.len(), 2);
-        assert_eq!(commands[0].1["command"]["endpoint"], "skip_next");
+        assert!(!Jump::of(&speaking).expect("the DJ plays").signal);
 
         // #and nothing that is not the DJ jumps
         let mut other = playing();
@@ -600,11 +630,9 @@ mod tests {
 
     #[test]
     fn a_start_opens_with_the_first_song_it_lists() {
-        // #given a start still speaking its welcome, told 300 ms ago
+        // #given a start still speaking its welcome
         let mut state = PlayerState {
             context_uri: CONTEXT_URI.into(),
-            duration: 1_900,
-            position_as_of_timestamp: 400,
             next_tracks: vec![
                 row("spotify:media:a", "la", "narration/intro"),
                 set_start("spotify:track:a", "ua"),
@@ -617,23 +645,49 @@ mod tests {
             WELCOME_PROVIDER,
         ));
 
-        // #then it opens with that song, once the welcome's 1.2 s are over
-        assert_eq!(
-            opening(&state, Duration::from_millis(300)),
-            Some(("spotify:track:a".to_string(), Duration::from_millis(1_200)))
-        );
+        // #then it opens with that song
+        assert_eq!(opening(&state), Some("spotify:track:a".to_string()));
 
-        // #and a start already on its song opens with it, now
+        // #and a start already on its song opens with it
         state.track = protobuf::MessageField::some(set_start("spotify:track:a", "ua"));
-        assert_eq!(
-            opening(&state, Duration::ZERO),
-            Some(("spotify:track:a".to_string(), Duration::ZERO))
-        );
+        assert_eq!(opening(&state), Some("spotify:track:a".to_string()));
 
         // #and a start that lists no song yet names none
         state.track = protobuf::MessageField::some(row("spotify:media:0", "w", WELCOME_PROVIDER));
         state.next_tracks = vec![row("spotify:meta:node_rules_placeholder", "", "node_rules")];
-        assert_eq!(opening(&state, Duration::ZERO), None);
+        assert_eq!(opening(&state), None);
+    }
+
+    #[test]
+    fn a_start_with_the_song_heard_before_is_followed_to_that_song() {
+        let song = "spotify:track:a";
+        // #given a start that opens with the song, on its welcome
+        let mut state = PlayerState {
+            context_uri: CONTEXT_URI.into(),
+            ..Default::default()
+        };
+        state.track = protobuf::MessageField::some(row(
+            "spotify:media:0000000000000000000000",
+            "w",
+            WELCOME_PROVIDER,
+        ));
+        assert_eq!(heard(&state, song), Heard::Welcome);
+
+        // #then the line that introduces the song is the one to pass over
+        state.track =
+            protobuf::MessageField::some(row("spotify:media:a", "la", "narration/intro"));
+        assert_eq!(heard(&state, song), Heard::Introduced);
+
+        // #and the song itself is where the DJ takes a jump
+        state.track = protobuf::MessageField::some(set_start(song, "ua"));
+        assert_eq!(heard(&state, song), Heard::Playing);
+
+        // #and another song, or a device that left the DJ, is left alone
+        state.track = protobuf::MessageField::some(row("spotify:track:b", "ub", "context"));
+        assert_eq!(heard(&state, song), Heard::Elsewhere);
+        state.track = protobuf::MessageField::some(set_start(song, "ua"));
+        state.context_uri = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".into();
+        assert_eq!(heard(&state, song), Heard::Elsewhere);
     }
 
     #[test]

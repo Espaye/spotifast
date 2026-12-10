@@ -33,8 +33,12 @@ const DJ_DIRECT_SHOWN: Duration = Duration::from_millis(500);
 /// which is one start or pause, not two.
 const DJ_CLICK_GAP: Duration = Duration::from_millis(400);
 /// How long a jump asked of DJ may go unanswered before its button takes
-/// another. The ways to ask are tried in turn, 5 s each.
-const DJ_JUMP_WAIT: Duration = Duration::from_secs(20);
+/// another: longer than the answer takes, which waits for a song while
+/// the DJ speaks.
+const DJ_JUMP_WAIT: Duration = crate::dj::JUMP_ANSWER.saturating_add(Duration::from_secs(5));
+/// How long the answer to a Play that resumes DJ on one of its spoken
+/// lines may take to still be that Play's.
+const DJ_LINE_RESUME_WAIT: Duration = Duration::from_secs(15);
 
 /// A DJ start sent straight to Soloist, waiting for whether it took it.
 pub(super) struct DjDirect {
@@ -140,9 +144,39 @@ impl App {
         }
         if jumped {
             self.poll_remote_soon();
-        } else {
+        } else if self.dj_playing() {
+            // Left for other music meanwhile, DJ has nothing to switch.
             self.toast_error(gettext(self.locale, "DJ didn't switch. Try again."));
         }
+    }
+
+    /// Notes a Play sent to resume DJ on one of its spoken lines.
+    pub(super) fn note_dj_line_resume(&mut self) {
+        self.dj_line_resume = self
+            .now_playing()
+            .is_some_and(|now| crate::dj::is_dj_line(&now.uri))
+            .then(Instant::now);
+    }
+
+    /// Takes the answer to a Play: where it was sent to resume DJ on one
+    /// of its spoken lines and `failed`, DJ starts again. A device plays
+    /// no line by itself, and Spotify's own player, stopped on one,
+    /// answers "Unsupported uri kind: media". Returns whether DJ starts.
+    pub(super) fn restart_dj_line(&mut self, failed: bool) -> bool {
+        let resumed = self
+            .dj_line_resume
+            .take()
+            .is_some_and(|asked| asked.elapsed() < DJ_LINE_RESUME_WAIT);
+        if !(resumed && failed) {
+            return false;
+        }
+        self.optimistic_playing = None;
+        self.actions.push(Action::PlayContext {
+            uri: crate::made_for_you::UNSUPPORTED_DJ_URI.to_owned(),
+            offset_uri: None,
+            offset_index: None,
+        });
+        true
     }
 
     /// Remembers the song DJ plays. A later start that opens with the same

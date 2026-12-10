@@ -674,8 +674,7 @@ mod tests {
         assert_eq!(heard(&state, song), Heard::Welcome);
 
         // #then the line that introduces the song is the one to pass over
-        state.track =
-            protobuf::MessageField::some(row("spotify:media:a", "la", "narration/intro"));
+        state.track = protobuf::MessageField::some(row("spotify:media:a", "la", "narration/intro"));
         assert_eq!(heard(&state, song), Heard::Introduced);
 
         // #and the song itself is where the DJ takes a jump

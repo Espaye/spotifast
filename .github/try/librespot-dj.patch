@@ -1,0 +1,1581 @@
+diff --git a/connect/src/context_resolver.rs b/connect/src/context_resolver.rs
+index 6db8553..f1b524d 100644
+--- a/connect/src/context_resolver.rs
++++ b/connect/src/context_resolver.rs
+@@ -34,18 +34,27 @@ pub(super) struct ResolveContext {
+     fallback: Option<String>,
+     update: ContextType,
+     action: ContextAction,
++    /// Started by the listener rather than restored, so a session like DJ's
++    /// begins with a set it hasn't played yet.
++    fresh: bool,
+ }
+ 
+ impl ResolveContext {
+-    fn append_context(uri: impl Into<String>) -> Self {
++    pub fn append_context(uri: impl Into<String>) -> Self {
+         Self {
+             resolve: Resolve::Uri(uri.into()),
+             fallback: None,
+             update: ContextType::Default,
+             action: ContextAction::Append,
++            fresh: false,
+         }
+     }
+ 
++    pub fn starting_fresh(mut self, fresh: bool) -> Self {
++        self.fresh = fresh;
++        self
++    }
++
+     pub fn from_uri(
+         uri: impl Into<String>,
+         fallback: impl Into<String>,
+@@ -58,6 +67,7 @@ impl ResolveContext {
+             fallback: (!fallback_uri.is_empty()).then_some(fallback_uri),
+             update,
+             action,
++            fresh: false,
+         }
+     }
+ 
+@@ -67,6 +77,7 @@ impl ResolveContext {
+             fallback: None,
+             update,
+             action,
++            fresh: false,
+         }
+     }
+ 
+@@ -126,6 +137,9 @@ pub struct ContextResolver {
+     unavailable_contexts: HashMap<ResolveContext, Instant>,
+ }
+ 
++/// Names the session a DJ context draws its tracks from.
++pub(crate) const LEXICON_CONTEXT_URL: &str = "lexicon_context_url";
++
+ // time after which an unavailable context is retried
+ const RETRY_UNAVAILABLE: Duration = Duration::from_secs(3600);
+ 
+@@ -223,10 +237,64 @@ impl ContextResolver {
+ 
+         match next.update {
+             ContextType::Default => {
+-                let mut ctx = self.session.spclient().get_context(resolve_uri).await;
++                let mut ctx = if resolve_uri.starts_with("hm://") {
++                    // the next page of a context that streams in pages
++                    self.session
++                        .spclient()
++                        .get_context_page(resolve_uri)
++                        .await
++                        .map(|page| Context {
++                            pages: vec![page],
++                            ..Default::default()
++                        })
++                } else {
++                    self.session.spclient().get_context(resolve_uri).await
++                };
++                // DJ resolves to an empty shell naming the session that holds its tracks.
++                let session = ctx
++                    .as_ref()
++                    .ok()
++                    .filter(|shell| shell.pages.iter().all(|page| page.tracks.is_empty()))
++                    .and_then(|shell| {
++                        let session = shell.metadata.get(LEXICON_CONTEXT_URL)?;
++                        Some((session.clone(), shell.metadata.clone()))
++                    });
++                // The session, which Spotify's own DJ players report as the context's url
++                // whichever set plays, so that a transfer to one of them carries it on. A
++                // set's own address answers with a bare page, which is no context to them.
++                let mut dj_url = None;
++                if let Some((session, shell_metadata)) = session {
++                    debug!("resolving {resolve_uri} through its session {session}");
++                    ctx = self.session.spclient().get_context_url(&session).await;
++                    dj_url = Some(session.clone());
++                    // The session holds every set since it began, and nothing tells which
++                    // were heard, so a fresh start asks for a new set, as "Let DJ pick" does.
++                    let new_set = ctx
++                        .as_ref()
++                        .ok()
++                        .filter(|_| next.fresh)
++                        .and_then(|ctx| ctx.pages.last()?.next_page_url.clone());
++                    if let Some(new_set) = new_set {
++                        match self.session.spclient().get_context_page(&new_set).await {
++                            Ok(page) => {
++                                if let Ok(ctx) = ctx.as_mut() {
++                                    ctx.pages = vec![page];
++                                }
++                            }
++                            Err(e) => {
++                                warn!("no new set for {resolve_uri}, resuming its session: {e}")
++                            }
++                        }
++                    }
++                    if let Ok(ctx) = ctx.as_mut() {
++                        for (key, value) in shell_metadata {
++                            ctx.metadata.entry(key).or_insert(value);
++                        }
++                    }
++                }
+                 if let Ok(ctx) = ctx.as_mut() {
+                     ctx.uri = Some(next.context_uri().to_string());
+-                    ctx.url = ctx.uri.as_ref().map(|s| format!("context://{s}"));
++                    ctx.url = dj_url.or_else(|| ctx.uri.as_ref().map(|s| format!("context://{s}")));
+                 }
+ 
+                 ctx
+diff --git a/connect/src/spirc.rs b/connect/src/spirc.rs
+index 7aadf83..431ae4e 100644
+--- a/connect/src/spirc.rs
++++ b/connect/src/spirc.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+     LoadContextOptions, LoadRequestOptions, PlayContext,
+-    context_resolver::{ContextAction, ContextResolver, ResolveContext},
++    context_resolver::{ContextAction, ContextResolver, LEXICON_CONTEXT_URL, ResolveContext},
+     core::{
+         Error, Session, SpotifyUri,
+         authentication::Credentials,
+@@ -1565,6 +1565,21 @@ impl SpircTask {
+             "handling: '{}' from {}",
+             request.command, request.sent_by_device_id
+         );
++        // DJ test build diagnostics: what a remote's DJ button sends. A warning, as
++        // Spotifast's log keeps no librespot line below one.
++        {
++            let detail = format!("{:?}", request.command);
++            let end = (0..=detail.len().min(6000))
++                .rev()
++                .find(|&i| detail.is_char_boundary(i))
++                .unwrap_or(0);
++            warn!(
++                "command '{}' from {}: {}",
++                request.command,
++                request.sent_by_device_id,
++                &detail[..end]
++            );
++        }
+ 
+         let response = match self.handle_request(request).await {
+             Ok(_) => Reply::Success,
+@@ -1898,9 +1913,20 @@ impl SpircTask {
+         self.connect_state.reset_options();
+ 
+         let autoplay = matches!(cmd.context_options, Some(LoadContextOptions::Autoplay));
++        // Playing from the top rather than a chosen track starts a context afresh.
++        // Clients start one by picking its first track, so that counts too, unless
++        // the context is already playing and the listener picked it from there.
++        let fresh = match cmd.options.playing_track {
++            None => true,
++            Some(PlayingTrack::Index(0)) => !matches!(
++                &cmd.context,
++                PlayContext::Uri(uri) if uri == self.connect_state.context_uri()
++            ),
++            Some(_) => false,
++        };
+         match cmd.context {
+             PlayContext::Uri(uri) => {
+-                self.load_context_from_uri(uri, page.as_ref(), autoplay)
++                self.load_context_from_uri(uri, page.as_ref(), autoplay, fresh)
+                     .await?
+             }
+             PlayContext::Tracks(tracks) => self.load_context_from_tracks(tracks)?,
+@@ -1991,6 +2017,7 @@ impl SpircTask {
+         context_uri: String,
+         page: Option<&ContextPage>,
+         autoplay: bool,
++        fresh: bool,
+     ) -> Result<(), Error> {
+         if !self.connect_state.is_active() {
+             self.handle_activate();
+@@ -2015,18 +2042,27 @@ impl SpircTask {
+         };
+ 
+         let current_context_uri = self.connect_state.context_uri();
+-
+-        if current_context_uri == &context_uri && fallback == context_uri {
++        // A session like DJ's moves on to a new set each time it starts afresh.
++        let new_set = fresh
++            && self
++                .connect_state
++                .get_context(update_context)
++                .is_ok_and(|ctx| ctx.metadata.contains_key(LEXICON_CONTEXT_URL));
++
++        if current_context_uri == &context_uri && fallback == context_uri && !new_set {
+             debug!("context <{current_context_uri}> didn't change, no resolving required")
+         } else {
+             debug!("resolving context for load command");
+             self.context_resolver.clear();
+-            self.context_resolver.add(ResolveContext::from_uri(
+-                &context_uri,
+-                fallback,
+-                update_context,
+-                ContextAction::Replace,
+-            ));
++            self.context_resolver.add(
++                ResolveContext::from_uri(
++                    &context_uri,
++                    fallback,
++                    update_context,
++                    ContextAction::Replace,
++                )
++                .starting_fresh(fresh),
++            );
+             let context = self.context_resolver.get_next_context(Vec::new).await;
+             self.handle_next_context(context);
+         }
+@@ -2253,7 +2289,8 @@ impl SpircTask {
+             _ => (),
+         }
+ 
+-        if let Some(track_id) = self.connect_state.preview_next_track() {
++        if let Some((track_id, narration)) = self.connect_state.preview_next_track() {
++            self.player.set_narration(track_id.clone(), narration);
+             self.player.preload(track_id);
+         }
+     }
+@@ -2267,13 +2304,23 @@ impl SpircTask {
+     }
+ 
+     fn add_autoplay_resolving_when_required(&mut self) {
+-        let require_load_new = !self
++        let running_low = !self
+             .connect_state
+             .has_next_tracks(Some(CONTEXT_FETCH_THRESHOLD))
+-            && self.session.autoplay()
+             && !self.connect_state.context_uri().is_empty();
+ 
+-        if !require_load_new {
++        if !running_low {
++            return;
++        }
++
++        // A context that streams in pages, like DJ, continues before autoplay takes over.
++        if let Some(next_page) = self.connect_state.take_next_page_url() {
++            self.context_resolver
++                .add(ResolveContext::append_context(next_page));
++            return;
++        }
++
++        if !self.session.autoplay() {
+             return;
+         }
+ 
+@@ -2465,6 +2512,8 @@ impl SpircTask {
+ 
+         let current_uri = self.connect_state.current_track(|t| &t.uri);
+         let id = SpotifyUri::from_uri(current_uri)?;
++        self.player
++            .set_narration(id.clone(), self.connect_state.current_narration());
+         self.player.load(id, start_playing, position_ms);
+ 
+         self.connect_state
+diff --git a/connect/src/state.rs b/connect/src/state.rs
+index 45530e5..80cae11 100644
+--- a/connect/src/state.rs
++++ b/connect/src/state.rs
+@@ -302,7 +302,7 @@ impl ConnectState {
+                 supports_set_backend_metadata: false,
+                 supports_hifi: MessageField::none(),
+                 // that "AI" dj thingy only available to specific regions/users
+-                supports_dj: false,
++                supports_dj: true,
+                 supports_rooms: false,
+                 // AudioQuality::HIFI is available, further investigation necessary
+                 supported_audio_quality: EnumOrUnknown::new(AudioQuality::VERY_HIGH),
+@@ -620,3 +620,92 @@ impl ConnectState {
+             .await
+     }
+ }
++
++#[cfg(test)]
++mod dj_tests {
++    use super::*;
++    use crate::protocol::{
++        context::Context, context_page::ContextPage, context_track::ContextTrack,
++    };
++    use std::collections::HashMap;
++
++    const DJ: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
++
++    fn state() -> ConnectState {
++        let session = Session::new(Default::default(), None);
++        ConnectState::new(Default::default(), &session)
++    }
++
++    /// One DJ segment: `n` tracks from `start`, the first introduced by the DJ.
++    fn segment(start: usize, n: usize, next: &str) -> ContextPage {
++        ContextPage {
++            tracks: (start..start + n)
++                .map(|i| ContextTrack {
++                    uri: Some(format!("spotify:track:{i:022}")),
++                    uid: Some(format!("dj-{i}")),
++                    metadata: if i == start {
++                        HashMap::from([
++                            (
++                                "narration.intro.ssml".into(),
++                                "<speak>Up next</speak>".into(),
++                            ),
++                            ("narration.intro.voice".into(), "VOICE1".into()),
++                        ])
++                    } else {
++                        HashMap::new()
++                    },
++                    ..Default::default()
++                })
++                .collect(),
++            next_page_url: Some(next.into()),
++            ..Default::default()
++        }
++    }
++
++    #[tokio::test]
++    async fn a_dj_session_continues_page_by_page() {
++        let mut state = state();
++        let first = Context {
++            uri: Some(DJ.into()),
++            pages: vec![segment(0, 15, "hm://lexicon/session/1")],
++            ..Default::default()
++        };
++        state.update_context(first, ContextType::Default).unwrap();
++
++        // Handed over once, so a page that fails to load lets autoplay carry on.
++        assert_eq!(
++            state.take_next_page_url().as_deref(),
++            Some("hm://lexicon/session/1")
++        );
++        assert_eq!(state.take_next_page_url(), None);
++
++        state
++            .fill_context_from_page(segment(15, 15, "hm://lexicon/session/2"))
++            .unwrap();
++        let ctx = state.get_context(ContextType::Default).unwrap();
++        assert_eq!(ctx.tracks.len(), 30);
++        assert_eq!(
++            state.take_next_page_url().as_deref(),
++            Some("hm://lexicon/session/2")
++        );
++    }
++
++    #[tokio::test]
++    async fn tracks_carry_the_lines_the_dj_speaks_around_them() {
++        let mut state = state();
++        let first = Context {
++            uri: Some(DJ.into()),
++            pages: vec![segment(0, 3, "hm://lexicon/session/1")],
++            ..Default::default()
++        };
++        state.update_context(first, ContextType::Default).unwrap();
++        state.set_current_track(0).unwrap();
++        state.reset_playback_to_position(Some(0)).unwrap();
++
++        let narration = state.current_narration().unwrap();
++        assert_eq!(narration["narration.intro.voice"], "VOICE1");
++        assert!(narration.keys().all(|key| key.starts_with("narration.")));
++        // The next track has nothing to say.
++        assert_eq!(state.preview_next_track().unwrap().1, None);
++    }
++}
+diff --git a/connect/src/state/context.rs b/connect/src/state/context.rs
+index 52fc68e..f8cbbb1 100644
+--- a/connect/src/state/context.rs
++++ b/connect/src/state/context.rs
+@@ -28,6 +28,8 @@ pub struct StateContext {
+     pub restrictions: Option<Restrictions>,
+     /// is used to keep track which tracks are already loaded into the next_tracks
+     pub index: ContextIndex,
++    /// Where the tracks continue, for contexts that stream in pages like DJ.
++    pub next_page_url: Option<String>,
+ }
+ 
+ #[derive(Default, Debug, Copy, Clone, PartialEq, Hash, Eq)]
+@@ -380,6 +382,7 @@ impl ConnectState {
+             restrictions,
+             metadata,
+             index: ContextIndex::new(),
++            next_page_url: page.next_page_url.filter(|url| !url.is_empty()),
+         }
+     }
+ 
+@@ -514,7 +517,17 @@ impl ConnectState {
+         for t in context.tracks {
+             ctx.tracks.push(t)
+         }
++        ctx.next_page_url = context.next_page_url.or(ctx.next_page_url.take());
+ 
+         Ok(())
+     }
++
++    /// Hands over where the context continues, once: a page that fails to load
++    /// leaves autoplay to carry on rather than asking for it again.
++    pub fn take_next_page_url(&mut self) -> Option<String> {
++        self.get_context_mut(ContextType::Default)
++            .ok()?
++            .next_page_url
++            .take()
++    }
+ }
+diff --git a/connect/src/state/metadata.rs b/connect/src/state/metadata.rs
+index dc59157..618ab82 100644
+--- a/connect/src/state/metadata.rs
++++ b/connect/src/state/metadata.rs
+@@ -55,6 +55,17 @@ pub(super) trait Metadata {
+         self.metadata().get(entry)
+     }
+ 
++    /// The lines DJ speaks around this item: its `narration.*` entries.
++    fn narration(&self) -> Option<HashMap<String, String>> {
++        let narration: HashMap<_, _> = self
++            .metadata()
++            .iter()
++            .filter(|(key, _)| key.starts_with("narration."))
++            .map(|(key, value)| (key.clone(), value.clone()))
++            .collect();
++        (!narration.is_empty()).then_some(narration)
++    }
++
+     metadata_entry!(is_from_queue use get_bool, set_from_queue, remove_from_queue (is_queued: IS_QUEUED) -> bool);
+     metadata_entry!(is_from_autoplay use get_bool, set_from_autoplay, remove_from_autoplay (is_autoplay: IS_AUTOPLAY) -> bool);
+     metadata_entry!(is_hidden use get_bool, set_hidden, remove_hidden (is_hidden: HIDDEN) -> bool);
+diff --git a/connect/src/state/tracks.rs b/connect/src/state/tracks.rs
+index aabe645..7ecd3b0 100644
+--- a/connect/src/state/tracks.rs
++++ b/connect/src/state/tracks.rs
+@@ -10,6 +10,7 @@ use crate::{
+ };
+ use protobuf::MessageField;
+ use rand::Rng;
++use std::collections::HashMap;
+ 
+ // identifier used as part of the uid
+ pub const IDENTIFIER_DELIMITER: &str = "delimiter";
+@@ -396,14 +397,20 @@ impl<'ct> ConnectState {
+         Ok(())
+     }
+ 
+-    pub fn preview_next_track(&mut self) -> Option<SpotifyUri> {
++    /// The next track, with the lines DJ speaks around it.
++    pub fn preview_next_track(&mut self) -> Option<(SpotifyUri, Option<HashMap<String, String>>)> {
+         let next = if self.repeat_track() {
+-            self.current_track(|t| &t.uri)
++            self.current_track(|t| t.as_ref())?
+         } else {
+-            &self.next_tracks().first()?.uri
++            self.next_tracks().first()?
+         };
+ 
+-        SpotifyUri::from_uri(next).ok()
++        Some((SpotifyUri::from_uri(&next.uri).ok()?, next.narration()))
++    }
++
++    /// The lines DJ speaks around the current track.
++    pub fn current_narration(&self) -> Option<HashMap<String, String>> {
++        self.current_track(|t| t.as_ref().and_then(Metadata::narration))
+     }
+ 
+     /// The first `count` tracks and episodes that would play after the current
+diff --git a/core/src/spclient.rs b/core/src/spclient.rs
+index 13cf044..4356f11 100644
+--- a/core/src/spclient.rs
++++ b/core/src/spclient.rs
+@@ -12,6 +12,7 @@ use crate::{
+     error::ErrorKind,
+     protocol::{
+         autoplay_context_request::AutoplayContextRequest,
++        client_tts::TtsRequest,
+         clienttoken_http::{
+             ChallengeAnswer, ChallengeType, ClientTokenRequest, ClientTokenRequestType,
+             ClientTokenResponse, ClientTokenResponseType,
+@@ -19,10 +20,12 @@ use crate::{
+         collection2v2::{CollectionItem, PageRequest, PageResponse, WriteRequest},
+         connect::PutStateRequest,
+         context::Context,
++        context_page::ContextPage,
+         extended_metadata::BatchedEntityRequest,
+         extended_metadata::{BatchedExtensionResponse, EntityRequest, ExtensionQuery},
+         extension_kind::ExtensionKind,
+         playlist4_external::ListChanges,
++        tts_resolve::resolve_request::{AudioFormat, TtsProvider, TtsVoice},
+     },
+     token::Token,
+     util,
+@@ -32,9 +35,10 @@ use bytes::Bytes;
+ use data_encoding::HEXUPPER_PERMISSIVE;
+ use futures_util::future::IntoStream;
+ use http::{Uri, header::HeaderValue};
++use http_body_util::{BodyExt, Limited};
+ use hyper::{
+     HeaderMap, Method, Request,
+-    header::{ACCEPT, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, RANGE},
++    header::{ACCEPT, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, LOCATION, RANGE},
+ };
+ use hyper_util::client::legacy::ResponseFuture;
+ use protobuf::{Enum, EnumOrUnknown, Message, MessageFull};
+@@ -949,6 +953,66 @@ impl SpClient {
+         self.session().http_client().request_body(request).await
+     }
+ 
++    /// Synthesizes a DJ narration script: 44.1 kHz MP3 in the named voice. The
++    /// service answers with a redirect to the audio, which is fetched up to
++    /// `MAX_NARRATION_BYTES`.
++    pub async fn get_narration(
++        &self,
++        ssml: &str,
++        voice: &str,
++        provider: &str,
++    ) -> Result<Bytes, Error> {
++        let mut tts = TtsRequest::new();
++        tts.set_ssml(ssml.to_string());
++        tts.audio_format = AudioFormat::MP3.into();
++        tts.tts_voice = TtsVoice::from_str(voice).unwrap_or(TtsVoice::VOICE1).into();
++        tts.tts_provider = TtsProvider::from_str(provider)
++            .unwrap_or(TtsProvider::SONANTIC_FAST)
++            .into();
++        tts.sample_rate_hz = 44_100;
++
++        let token = self.session().login5().auth_token().await?;
++        let mut request = Request::builder()
++            .method(&Method::POST)
++            .uri(format!("{}/client-tts/v1/fulfill", self.base_url().await?))
++            .header(
++                CONTENT_TYPE,
++                HeaderValue::from_static("application/x-protobuf"),
++            )
++            .header(
++                AUTHORIZATION,
++                HeaderValue::from_str(&format!("{} {}", token.token_type, token.access_token))?,
++            )
++            .body(Bytes::from(tts.write_to_bytes()?))?;
++        if let Ok(client_token) = self.client_token().await {
++            request
++                .headers_mut()
++                .insert(CLIENT_TOKEN, HeaderValue::from_str(&client_token)?);
++        }
++
++        // Not `request_body`: it treats the redirect that carries the answer as a failure.
++        let response = self.session().http_client().request_fut(request)?.await?;
++        let status = response.status();
++        let url = response
++            .headers()
++            .get(LOCATION)
++            .and_then(|location| location.to_str().ok())
++            .ok_or_else(|| {
++                Error::failed_precondition(format!("narration answered {status} without a url"))
++            })?;
++
++        let request = Request::builder()
++            .method(&Method::GET)
++            .uri(url)
++            .body(Bytes::new())?;
++        let response = self.session().http_client().request(request).await?;
++        let audio = Limited::new(response.into_body(), MAX_NARRATION_BYTES)
++            .collect()
++            .await
++            .map_err(|e| Error::failed_precondition(format!("narration audio: {e}")))?;
++        Ok(audio.to_bytes())
++    }
++
+     // Audio preview in 96 kbps MP3, unencrypted
+     pub async fn get_audio_preview(&self, preview_id: &FileId) -> SpClientResult {
+         const ATTRIBUTE: &str = "audio-preview-url-template";
+@@ -1015,10 +1079,30 @@ impl SpClient {
+     ///   - the query result shown by the search expects no query at all
+     ///   - uri looks like `spotify:search:never+gonna`
+     pub async fn get_context(&self, uri: &str) -> Result<Context, Error> {
+-        let uri = format!("/context-resolve/v1/{uri}");
++        self.get_context_at(&format!("/context-resolve/v1/{uri}"))
++            .await
++    }
++
++    /// Resolves a context from an `hm://` url one carries, like the session behind
++    /// DJ's `lexicon_context_url`.
++    pub async fn get_context_url(&self, hm_url: &str) -> Result<Context, Error> {
++        self.get_context_at(lexicon_endpoint(hm_url)?).await
++    }
+ 
++    /// The next page of a context that streams in pages, like DJ, from the
++    /// `next_page_url` of the last. It answers with the page alone.
++    pub async fn get_context_page(&self, next_page_url: &str) -> Result<ContextPage, Error> {
++        lexicon_endpoint(next_page_url)?;
++        let res = self.get_next_page(next_page_url).await?;
++        let page_json = String::from_utf8(res.to_vec())?;
++        Ok(protobuf_json_mapping::parse_from_str::<ContextPage>(
++            &page_json,
++        )?)
++    }
++
++    async fn get_context_at(&self, endpoint: &str) -> Result<Context, Error> {
+         let res = self
+-            .request_with_options(&Method::GET, &uri, None, None, &NO_METRICS_AND_SALT)
++            .request_with_options(&Method::GET, endpoint, None, None, &NO_METRICS_AND_SALT)
+             .await?;
+         let ctx_json = String::from_utf8(res.to_vec())?;
+         if ctx_json.is_empty() {
+@@ -1162,3 +1246,33 @@ mod collection_tests {
+         assert_eq!(provider, ItemProvider::PROVIDER_CONTEXT.value());
+     }
+ }
++
++/// Bounds a narration line's audio; real ones are a few hundred kilobytes.
++const MAX_NARRATION_BYTES: usize = 4 * 1024 * 1024;
++
++/// The endpoint of a DJ session url, the only `hm://` urls a context leads to.
++fn lexicon_endpoint(hm_url: &str) -> Result<&str, Error> {
++    hm_url
++        .strip_prefix("hm:/")
++        .filter(|endpoint| {
++            endpoint.starts_with("/lexicon-session-provider/") && !endpoint.contains("..")
++        })
++        .ok_or_else(|| Error::invalid_argument(format!("not a DJ session url: {hm_url}")))
++}
++
++#[cfg(test)]
++mod lexicon_tests {
++    use super::lexicon_endpoint;
++
++    #[test]
++    fn only_dj_session_urls_resolve() {
++        assert_eq!(
++            lexicon_endpoint("hm://lexicon-session-provider/context-resolve/v2/session?x=1")
++                .unwrap(),
++            "/lexicon-session-provider/context-resolve/v2/session?x=1"
++        );
++        assert!(lexicon_endpoint("hm://keymaster/token/authenticated").is_err());
++        assert!(lexicon_endpoint("hm://lexicon-session-provider/../keymaster").is_err());
++        assert!(lexicon_endpoint("https://lexicon-session-provider/").is_err());
++    }
++}
+diff --git a/playback/src/decoder/mod.rs b/playback/src/decoder/mod.rs
+index e77d6e9..1ab37a0 100644
+--- a/playback/src/decoder/mod.rs
++++ b/playback/src/decoder/mod.rs
+@@ -77,6 +77,11 @@ impl Deref for AudioPacketPosition {
+ pub trait AudioDecoder {
+     fn seek(&mut self, position_ms: u32) -> Result<u32, DecoderError>;
+     fn next_packet(&mut self) -> DecoderResult<Option<(AudioPacketPosition, AudioPacket)>>;
++
++    /// Whether the last packet was one of the DJ's spoken lines rather than the track.
++    fn speaking(&self) -> bool {
++        false
++    }
+ }
+ 
+ impl From<DecoderError> for librespot_core::error::Error {
+diff --git a/playback/src/lib.rs b/playback/src/lib.rs
+index f7d1556..1bd75d3 100644
+--- a/playback/src/lib.rs
++++ b/playback/src/lib.rs
+@@ -12,6 +12,7 @@ pub mod decoder;
+ pub mod dither;
+ pub mod local_file;
+ pub mod mixer;
++pub mod narration;
+ pub mod player;
+ mod resample;
+ mod symphonia_util;
+diff --git a/playback/src/narration.rs b/playback/src/narration.rs
+new file mode 100644
+index 0000000..afabfff
+--- /dev/null
++++ b/playback/src/narration.rs
+@@ -0,0 +1,499 @@
++//! Spotify's DJ talks around the tracks it plays. A DJ context carries the
++//! script of each line in its tracks' metadata (`narration.intro.ssml` and
++//! friends); Spotify synthesizes it on request, and the line plays before or
++//! after its track, never over it. DJ speaks each line once: a track played
++//! again, by going back to it, plays without the lines already spoken.
++
++use std::{
++    collections::{HashMap, HashSet},
++    hash::{DefaultHasher, Hash, Hasher},
++    io::Cursor,
++    time::Duration,
++};
++
++use librespot_core::{Session, SpotifyUri};
++use symphonia::core::probe::Hint;
++
++use crate::{
++    config::PlayerConfig,
++    decoder::{AudioDecoder, AudioPacket, AudioPacketPosition, DecoderResult, SymphoniaDecoder},
++    player::db_to_ratio,
++};
++
++/// A track's `narration.*` metadata, as its context entry carries it.
++pub type Narration = HashMap<String, String>;
++
++/// Bounds synthesis plus download. The line is a nicety; the track must not
++/// wait on it indefinitely.
++const TIMEOUT: Duration = Duration::from_secs(8);
++
++/// Spotify's loudness target, and the levels DJ declares for its own lines,
++/// used when a line arrives without them.
++const TARGET_LUFS: f64 = -14.0;
++const DEFAULT_LOUDNESS: (f64, f64) = (-16.0, -3.0);
++
++/// Wraps a track's decoder with its DJ lines, or returns it unchanged when it
++/// has none. A line that fails to arrive is dropped: losing it is much smaller
++/// than losing the music.
++///
++/// `track_factor` is the normalisation the player will apply to every packet,
++/// lines included, so the lines are pre-scaled to land at their own level.
++pub(crate) async fn narrate(
++    session: &Session,
++    config: &PlayerConfig,
++    narration: &Narration,
++    position_ms: u32,
++    track_factor: f64,
++    track: Box<dyn AudioDecoder + Send>,
++) -> Box<dyn AudioDecoder + Send> {
++    // Resuming mid-track skips the introduction; it belongs to the start.
++    // Otherwise the in-sequence intro, or the `jump` line when that is all there is.
++    // Telling a skip to this track apart would need spirc to say how it got here.
++    let intro_kind = match position_ms {
++        0 if has_script(narration, "intro") => Some("intro"),
++        0 => Some("jump"),
++        _ => None,
++    };
++    let intro = async {
++        match intro_kind {
++            Some(kind) => line(session, config, narration, kind, track_factor).await,
++            None => None,
++        }
++    };
++    // Both at once, so a slow service delays the track by one timeout at most.
++    let (intro, outro) = tokio::join!(
++        intro,
++        line(session, config, narration, "outro", track_factor)
++    );
++
++    if intro.is_none() && outro.is_none() {
++        return track;
++    }
++    Box::new(Narrated {
++        intro,
++        track,
++        track_done: false,
++        outro,
++        end_ms: position_ms,
++        speaking: false,
++    })
++}
++
++fn has_script(narration: &Narration, kind: &str) -> bool {
++    narration
++        .get(&format!("narration.{kind}.ssml"))
++        .is_some_and(|ssml| !ssml.is_empty())
++}
++
++/// One of a track's lines, told apart by its track and its script, so the
++/// same words around another track still play.
++pub(crate) type LineKey = u64;
++
++fn line_key(track: &SpotifyUri, narration: &Narration, kind: &str) -> Option<LineKey> {
++    let ssml = narration
++        .get(&format!("narration.{kind}.ssml"))
++        .filter(|ssml| !ssml.is_empty())?;
++    let mut hasher = DefaultHasher::new();
++    (track, ssml).hash(&mut hasher);
++    Some(hasher.finish())
++}
++
++/// The line a track started from its beginning opens with: its intro, or the
++/// `jump` line when that is all there is.
++pub(crate) fn opening_line(track: &SpotifyUri, narration: &Narration) -> Option<LineKey> {
++    line_key(track, narration, "intro").or_else(|| line_key(track, narration, "jump"))
++}
++
++/// The line after the track.
++pub(crate) fn closing_line(track: &SpotifyUri, narration: &Narration) -> Option<LineKey> {
++    line_key(track, narration, "outro")
++}
++
++/// `narration` without the lines already spoken, or `None` when nothing is
++/// left of it.
++pub(crate) fn unspoken(
++    track: &SpotifyUri,
++    mut narration: Narration,
++    spoken: &HashSet<LineKey>,
++) -> Option<Narration> {
++    let said = |key: Option<LineKey>| key.is_some_and(|key| spoken.contains(&key));
++    let mut said_prefixes = Vec::new();
++    if said(opening_line(track, &narration)) {
++        // Both, or the jump line would open the track instead.
++        said_prefixes.extend(["narration.intro.", "narration.jump."]);
++    }
++    if said(closing_line(track, &narration)) {
++        said_prefixes.push("narration.outro.");
++    }
++    narration.retain(|key, _| !said_prefixes.iter().any(|prefix| key.starts_with(prefix)));
++    (!narration.is_empty()).then_some(narration)
++}
++
++async fn line(
++    session: &Session,
++    config: &PlayerConfig,
++    narration: &Narration,
++    kind: &str,
++    track_factor: f64,
++) -> Option<Line> {
++    if !has_script(narration, kind) {
++        return None;
++    }
++    let field = |key: &str| {
++        narration
++            .get(&format!("narration.{kind}.{key}"))
++            .map(String::as_str)
++            .unwrap_or_default()
++    };
++
++    let spclient = session.spclient();
++    let fetch = spclient.get_narration(field("ssml"), field("voice"), field("tts_provider"));
++    let mp3 = match tokio::time::timeout(TIMEOUT, fetch).await {
++        Ok(Ok(mp3)) => mp3,
++        Ok(Err(e)) => {
++            warn!("DJ {kind} line unavailable, skipping it: {e}");
++            return None;
++        }
++        Err(_) => {
++            warn!(
++                "DJ {kind} line took over {}s, skipping it",
++                TIMEOUT.as_secs()
++            );
++            return None;
++        }
++    };
++
++    let mut hint = Hint::new();
++    hint.with_extension("mp3");
++    let decoder = match SymphoniaDecoder::new(Cursor::new(mp3.to_vec()), hint) {
++        Ok(decoder) => decoder,
++        Err(e) => {
++            warn!("DJ {kind} line undecodable, skipping it: {e}");
++            return None;
++        }
++    };
++
++    let loudness = field("loudness").parse::<f64>().ok();
++    let true_peak = field("true_peak").parse::<f64>().ok();
++    let (loudness, true_peak) = loudness.zip(true_peak).unwrap_or(DEFAULT_LOUDNESS);
++    let gain = line_factor(config, loudness, true_peak) / track_factor;
++    info!("DJ {kind} line ready, {} bytes, gain {gain:.2}", mp3.len());
++
++    Some(Line {
++        decoder: Box::new(decoder),
++        gain,
++    })
++}
++
++/// What a line needs to sit at the level normalised music plays at: Spotify's
++/// target plus the listener's pregain, held below full scale at its peak.
++/// Without normalisation the music plays as mastered and the line as rendered.
++fn line_factor(config: &PlayerConfig, loudness: f64, true_peak: f64) -> f64 {
++    if !config.normalisation {
++        return 1.0;
++    }
++    let factor = db_to_ratio(TARGET_LUFS - loudness + config.normalisation_pregain_db);
++    factor.min(db_to_ratio(-true_peak))
++}
++
++struct Line {
++    decoder: Box<dyn AudioDecoder + Send>,
++    gain: f64,
++}
++
++impl Line {
++    /// The next packet of the line, or None once it ends or fails.
++    fn next(&mut self) -> Option<AudioPacket> {
++        match self.decoder.next_packet() {
++            Ok(Some((_, AudioPacket::Samples(mut samples)))) => {
++                samples.iter_mut().for_each(|s| *s *= self.gain);
++                Some(AudioPacket::Samples(samples))
++            }
++            Ok(Some((_, packet))) => Some(packet),
++            Ok(None) => None,
++            Err(e) => {
++                warn!("DJ line failed mid-play, dropping the rest: {e}");
++                None
++            }
++        }
++    }
++}
++
++/// Plays the introduction, then the track, then the closing remark. Position
++/// stays the track's throughout: 0 while it is introduced, its end while the
++/// DJ signs off.
++struct Narrated {
++    intro: Option<Line>,
++    track: Box<dyn AudioDecoder + Send>,
++    track_done: bool,
++    outro: Option<Line>,
++    end_ms: u32,
++    /// The last packet was a line, not the track.
++    speaking: bool,
++}
++
++impl AudioDecoder for Narrated {
++    /// Seeking means the listener wants the music, so an introduction still
++    /// playing is abandoned. The closing remark stays: it follows the end.
++    fn seek(&mut self, position_ms: u32) -> Result<u32, crate::decoder::DecoderError> {
++        self.intro = None;
++        self.track_done = false;
++        self.track.seek(position_ms)
++    }
++
++    fn next_packet(&mut self) -> DecoderResult<Option<(AudioPacketPosition, AudioPacket)>> {
++        let at = |position_ms| AudioPacketPosition {
++            position_ms,
++            skipped: false,
++        };
++
++        self.speaking = true;
++        if let Some(intro) = &mut self.intro {
++            match intro.next() {
++                Some(packet) => return Ok(Some((at(self.end_ms), packet))),
++                None => self.intro = None,
++            }
++        }
++        self.speaking = false;
++        if !self.track_done {
++            match self.track.next_packet()? {
++                Some((position, packet)) => {
++                    self.end_ms = position.position_ms;
++                    return Ok(Some((position, packet)));
++                }
++                None => self.track_done = true,
++            }
++        }
++        if let Some(outro) = &mut self.outro {
++            match outro.next() {
++                Some(packet) => {
++                    self.speaking = true;
++                    return Ok(Some((at(self.end_ms), packet)));
++                }
++                None => self.outro = None,
++            }
++        }
++        Ok(None)
++    }
++
++    fn speaking(&self) -> bool {
++        self.speaking
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::decoder::DecoderError;
++
++    /// A track of `n` one-sample packets, 10 ms apart.
++    struct Fake {
++        next: u32,
++        n: u32,
++    }
++
++    impl AudioDecoder for Fake {
++        fn seek(&mut self, position_ms: u32) -> Result<u32, DecoderError> {
++            self.next = position_ms / 10;
++            Ok(position_ms)
++        }
++
++        fn next_packet(&mut self) -> DecoderResult<Option<(AudioPacketPosition, AudioPacket)>> {
++            if self.next >= self.n {
++                return Ok(None);
++            }
++            self.next += 1;
++            let position = AudioPacketPosition {
++                position_ms: (self.next - 1) * 10,
++                skipped: false,
++            };
++            Ok(Some((position, AudioPacket::Samples(vec![1.0]))))
++        }
++    }
++
++    fn drain(decoder: &mut dyn AudioDecoder) -> Vec<u32> {
++        std::iter::from_fn(|| decoder.next_packet().unwrap())
++            .map(|(position, _)| position.position_ms)
++            .collect()
++    }
++
++    fn script(lines: &[(&str, &str)]) -> Narration {
++        lines
++            .iter()
++            .map(|(key, value)| (key.to_string(), value.to_string()))
++            .collect()
++    }
++
++    fn track(id: &str) -> SpotifyUri {
++        SpotifyUri::from_uri(&format!("spotify:track:{id}")).unwrap()
++    }
++
++    #[test]
++    fn a_track_played_again_starts_without_its_spoken_intro() {
++        let song = track("4uLU6hMCjMI75M1A2tKUQC");
++        let narration = script(&[
++            ("narration.intro.ssml", "<speak>Up next</speak>"),
++            ("narration.intro.voice", "VOICE1"),
++            ("narration.jump.ssml", "<speak>Jumping in</speak>"),
++            ("narration.outro.ssml", "<speak>That was</speak>"),
++        ]);
++        let mut spoken = HashSet::new();
++        assert_eq!(
++            unspoken(&song, narration.clone(), &spoken),
++            Some(narration.clone())
++        );
++
++        spoken.insert(opening_line(&song, &narration).unwrap());
++        let left = unspoken(&song, narration.clone(), &spoken).unwrap();
++        assert!(!has_script(&left, "intro"));
++        assert!(!has_script(&left, "jump"), "no other line opens it instead");
++        assert!(!left.contains_key("narration.intro.voice"));
++        assert!(has_script(&left, "outro"), "the outro is not spoken yet");
++
++        spoken.insert(closing_line(&song, &narration).unwrap());
++        assert_eq!(unspoken(&song, narration, &spoken), None);
++    }
++
++    #[test]
++    fn a_spoken_jump_line_is_not_spoken_again() {
++        let song = track("4uLU6hMCjMI75M1A2tKUQC");
++        let jump = script(&[("narration.jump.ssml", "<speak>Jumping in</speak>")]);
++        let intro = script(&[
++            ("narration.intro.ssml", "<speak>Up next</speak>"),
++            ("narration.jump.ssml", "<speak>Jumping in</speak>"),
++        ]);
++        let spoken = HashSet::from([opening_line(&song, &jump).unwrap()]);
++        assert_eq!(unspoken(&song, jump, &spoken), None);
++        assert_eq!(
++            unspoken(&song, intro.clone(), &spoken),
++            Some(intro),
++            "an intro not yet spoken still opens its track"
++        );
++    }
++
++    #[test]
++    fn the_same_words_around_another_track_still_play() {
++        let narration = script(&[("narration.intro.ssml", "<speak>Here we go</speak>")]);
++        let first = track("4uLU6hMCjMI75M1A2tKUQC");
++        let spoken = HashSet::from([opening_line(&first, &narration).unwrap()]);
++        let other = track("0VjIjW4GlUZAMYd2vXMi3b");
++        assert_eq!(
++            unspoken(&other, narration.clone(), &spoken),
++            Some(narration)
++        );
++    }
++
++    #[test]
++    fn plays_the_track_through_without_lines() {
++        let mut narrated = Narrated {
++            intro: None,
++            track: Box::new(Fake { next: 0, n: 3 }),
++            track_done: false,
++            outro: None,
++            end_ms: 0,
++            speaking: false,
++        };
++        assert_eq!(drain(&mut narrated), [0, 10, 20]);
++    }
++
++    fn line(n: u32) -> Option<Line> {
++        Some(Line {
++            decoder: Box::new(Fake { next: 0, n }),
++            gain: 0.5,
++        })
++    }
++
++    #[test]
++    fn the_dj_speaks_before_and_after_at_the_tracks_edges() {
++        let mut narrated = Narrated {
++            intro: line(2),
++            track: Box::new(Fake { next: 0, n: 3 }),
++            track_done: false,
++            outro: line(2),
++            end_ms: 0,
++            speaking: false,
++        };
++        let packets: Vec<_> = std::iter::from_fn(|| narrated.next_packet().unwrap())
++            .map(|(position, packet)| (position.position_ms, packet.samples().unwrap()[0]))
++            .collect();
++        assert_eq!(
++            packets,
++            [
++                (0, 0.5),
++                (0, 0.5),
++                (0, 1.0),
++                (10, 1.0),
++                (20, 1.0),
++                (20, 0.5),
++                (20, 0.5)
++            ]
++        );
++    }
++
++    #[test]
++    fn it_says_when_the_dj_is_speaking() {
++        let mut narrated = Narrated {
++            intro: line(1),
++            track: Box::new(Fake { next: 0, n: 2 }),
++            track_done: false,
++            outro: line(1),
++            end_ms: 0,
++            speaking: false,
++        };
++        let speaking: Vec<_> = std::iter::from_fn(|| {
++            narrated.next_packet().unwrap()?;
++            Some(narrated.speaking())
++        })
++        .collect();
++        assert_eq!(speaking, [true, false, false, true]);
++        assert!(!narrated.speaking());
++    }
++
++    #[test]
++    fn seeking_skips_the_intro_but_keeps_the_outro() {
++        let mut narrated = Narrated {
++            intro: line(5),
++            track: Box::new(Fake { next: 0, n: 5 }),
++            track_done: false,
++            outro: line(1),
++            end_ms: 0,
++            speaking: false,
++        };
++        narrated.next_packet().unwrap();
++        narrated.seek(30).unwrap();
++        assert_eq!(drain(&mut narrated), [30, 40, 40]);
++    }
++
++    #[test]
++    fn seeking_resumes_the_track() {
++        let mut narrated = Narrated {
++            intro: None,
++            track: Box::new(Fake { next: 0, n: 5 }),
++            track_done: false,
++            outro: None,
++            end_ms: 0,
++            speaking: false,
++        };
++        assert_eq!(drain(&mut narrated), [0, 10, 20, 30, 40]);
++        narrated.seek(20).unwrap();
++        assert_eq!(drain(&mut narrated), [20, 30, 40]);
++    }
++
++    #[test]
++    fn a_line_sits_at_the_target_below_full_scale() {
++        let config = PlayerConfig {
++            normalisation: true,
++            normalisation_pregain_db: 0.0,
++            ..PlayerConfig::default()
++        };
++        // -16 LUFS needs +2 dB to reach -14.
++        assert!((line_factor(&config, -16.0, -3.0) - db_to_ratio(2.0)).abs() < 1e-9);
++        // A peak at -1 dBTP caps the gain at +1 dB.
++        assert!((line_factor(&config, -20.0, -1.0) - db_to_ratio(1.0)).abs() < 1e-9);
++        let off = PlayerConfig {
++            normalisation: false,
++            ..PlayerConfig::default()
++        };
++        assert_eq!(line_factor(&off, -16.0, -3.0), 1.0);
++    }
++}
+diff --git a/playback/src/player.rs b/playback/src/player.rs
+index f72e041..f913460 100644
+--- a/playback/src/player.rs
++++ b/playback/src/player.rs
+@@ -1,5 +1,5 @@
+ use std::{
+-    collections::HashMap,
++    collections::{HashMap, HashSet},
+     fmt, fs,
+     fs::File,
+     future::Future,
+@@ -33,6 +33,7 @@ use crate::{
+     local_file::{LocalFileLookup, create_local_file_lookup},
+     metadata::audio::{AudioFileFormat, AudioFiles, AudioItem},
+     mixer::VolumeGetter,
++    narration::{self, Narration},
+ };
+ use futures_util::{
+     FutureExt, StreamExt, TryFutureExt, future, future::FusedFuture,
+@@ -108,6 +109,15 @@ struct PlayerInternal {
+     normalisation_knee_factor: f64,
+ 
+     auto_normalise_as_album: bool,
++    narrations: HashMap<SpotifyUri, Narration>,
++    /// The lines the current track's decoder was built with.
++    playing_narration: Option<Narration>,
++    /// The outro of the current track's lines, noted as spoken once it starts.
++    playing_outro: Option<narration::LineKey>,
++    /// The lines spoken so far, each spoken only once.
++    spoken_lines: HashSet<narration::LineKey>,
++    /// The last packet sent to the sink was a DJ line.
++    dj_speaking: bool,
+ 
+     player_id: usize,
+     play_request_id_generator: SeqGenerator<u64>,
+@@ -184,6 +194,10 @@ enum PlayerCommand {
+         track_id: SpotifyUri,
+     },
+     Prefetch(Vec<SpotifyUri>),
++    SetNarration {
++        track_id: SpotifyUri,
++        narration: Option<Narration>,
++    },
+     Play,
+     Pause,
+     Stop,
+@@ -312,6 +326,12 @@ pub enum PlayerEvent {
+         track_id: SpotifyUri,
+         position_ms: u32,
+     },
++    /// The DJ started or stopped speaking one of its lines around the track.
++    /// Sent as the player hands the first packet of the change to the sink.
++    DjSpeaking {
++        play_request_id: u64,
++        speaking: bool,
++    },
+     TrackChanged {
+         audio_item: Box<AudioItem>,
+     },
+@@ -384,6 +404,9 @@ impl PlayerEvent {
+             }
+             | Seeked {
+                 play_request_id, ..
++            }
++            | DjSpeaking {
++                play_request_id, ..
+             } => Some(*play_request_id),
+             _ => None,
+         }
+@@ -397,6 +420,19 @@ pub fn db_to_ratio(db: f64) -> f64 {
+     f64::powf(10.0, db / DB_VOLTAGE_RATIO)
+ }
+ 
++/// The config with `Auto` normalisation settled to what the context asks for.
++fn resolve_auto_normalisation(config: &PlayerConfig, as_album: bool) -> PlayerConfig {
++    let mut config = config.clone();
++    if config.normalisation_type == NormalisationType::Auto {
++        config.normalisation_type = if as_album {
++            NormalisationType::Album
++        } else {
++            NormalisationType::Track
++        };
++    }
++    config
++}
++
+ #[inline]
+ pub fn ratio_to_db(ratio: f64) -> f64 {
+     ratio.log10() * DB_VOLTAGE_RATIO
+@@ -609,6 +645,11 @@ impl Player {
+                 normalisation_knee_factor,
+ 
+                 auto_normalise_as_album: false,
++                narrations: HashMap::new(),
++                playing_narration: None,
++                playing_outro: None,
++                spoken_lines: HashSet::new(),
++                dj_speaking: false,
+ 
+                 player_id,
+                 play_request_id_generator: SeqGenerator::new(0),
+@@ -672,6 +713,15 @@ impl Player {
+         self.command(PlayerCommand::Prefetch(track_ids));
+     }
+ 
++    /// Gives a track the DJ lines to speak around it the next time it loads,
++    /// or takes them away. Send it before the `load` or `preload` it is for.
++    pub fn set_narration(&self, track_id: SpotifyUri, narration: Option<Narration>) {
++        self.command(PlayerCommand::SetNarration {
++            track_id,
++            narration,
++        });
++    }
++
+     pub fn play(&self) {
+         self.command(PlayerCommand::Play)
+     }
+@@ -1111,6 +1161,7 @@ struct PlayerTrackLoader {
+     session: Session,
+     config: PlayerConfig,
+     local_file_lookup: Arc<LocalFileLookup>,
++    normalise_as_album: bool,
+ }
+ 
+ impl PlayerTrackLoader {
+@@ -1177,6 +1228,31 @@ impl PlayerTrackLoader {
+         track_uri: SpotifyUri,
+         position_ms: u32,
+         prefetched: Option<Prefetched>,
++        narration: Option<Narration>,
++    ) -> Result<PlayerLoadedTrackData, LoadError> {
++        let mut loaded = self.load_bare_track(track_uri, position_ms, prefetched).await?;
++        // Passthrough hands on raw Ogg packets, which decoded lines can't sit between.
++        if let Some(narration) = narration.filter(|_| !self.config.passthrough) {
++            let config = resolve_auto_normalisation(&self.config, self.normalise_as_album);
++            let track_factor = NormalisationData::get_factor(&config, loaded.normalisation_data);
++            loaded.decoder = narration::narrate(
++                &self.session,
++                &self.config,
++                &narration,
++                position_ms,
++                track_factor,
++                loaded.decoder,
++            )
++            .await;
++        }
++        Ok(loaded)
++    }
++
++    async fn load_bare_track(
++        &self,
++        track_uri: SpotifyUri,
++        position_ms: u32,
++        prefetched: Option<Prefetched>,
+     ) -> Result<PlayerLoadedTrackData, LoadError> {
+         match track_uri {
+             SpotifyUri::Track { .. } | SpotifyUri::Episode { .. } => {
+@@ -1758,6 +1834,8 @@ impl Future for PlayerInternal {
+ 
+             if self.state.is_playing() {
+                 self.ensure_sink_running();
++                // Read before the state is borrowed below.
++                let (was_speaking, playing_outro) = (self.dj_speaking, self.playing_outro);
+ 
+                 if let PlayerState::Playing {
+                     ref track_id,
+@@ -1772,6 +1850,16 @@ impl Future for PlayerInternal {
+                     let track_id = track_id.clone();
+                     match decoder.next_packet() {
+                         Ok(result) => {
++                            let speaking = decoder.speaking();
++                            // An intro plays only at the start; a line starting later on is
++                            // the outro.
++                            let outro = playing_outro.filter(|_| {
++                                speaking
++                                    && !was_speaking
++                                    && result
++                                        .as_ref()
++                                        .is_some_and(|(position, _)| position.position_ms > 0)
++                            });
+                             if let Some((ref packet_position, ref packet)) = result {
+                                 let new_stream_position_ms = packet_position.position_ms;
+                                 let expected_position_ms = std::mem::replace(
+@@ -1791,9 +1879,16 @@ impl Future for PlayerInternal {
+                                             // Only notify if we're skipped some packets *or* we are behind.
+                                             // If we're ahead it's probably due to a buffer of the backend
+                                             // and we're actually in time.
++                                            // A DJ line holds the position still while time runs on.
++                                            // That isn't lag: the track's first moving packet
++                                            // corrects it once.
++                                            let held_still = new_stream_position_ms
++                                                == expected_position_ms
++                                                && !packet_position.skipped;
+                                             let notify_about_position =
+                                                 match *reported_nominal_start_time {
+                                                     None => true,
++                                                    Some(_) if held_still => false,
+                                                     Some(reported_nominal_start_time) => {
+                                                         let mut notify = false;
+ 
+@@ -1864,6 +1959,14 @@ impl Future for PlayerInternal {
+                                 }
+                             }
+ 
++                            if result.is_some() && speaking != self.dj_speaking {
++                                self.dj_speaking = speaking;
++                                self.note_spoken(outro);
++                                self.send_event(PlayerEvent::DjSpeaking {
++                                    play_request_id,
++                                    speaking,
++                                });
++                            }
+                             self.handle_packet(result, normalisation_factor);
+                         }
+                         Err(e) => {
+@@ -2205,20 +2308,28 @@ impl PlayerInternal {
+         loaded_track: PlayerLoadedTrackData,
+         start_playback: bool,
+     ) {
++        self.playing_narration = self.narrations.get(&track_id).cloned();
++        self.playing_outro = self
++            .playing_narration
++            .as_ref()
++            .and_then(|lines| narration::closing_line(&track_id, lines));
++        // Started from its beginning, the track opens with its line now.
++        if loaded_track.stream_position_ms == 0 {
++            let opening = self
++                .playing_narration
++                .as_ref()
++                .and_then(|lines| narration::opening_line(&track_id, lines));
++            self.note_spoken(opening);
++        }
++        // A new track starts quiet, so its intro reports anew.
++        self.dj_speaking = false;
+         let audio_item = Box::new(loaded_track.audio_item.clone());
+ 
+         self.send_event(PlayerEvent::TrackChanged { audio_item });
+ 
+         let position_ms = loaded_track.stream_position_ms;
+ 
+-        let mut config = self.config.clone();
+-        if config.normalisation_type == NormalisationType::Auto {
+-            if self.auto_normalise_as_album {
+-                config.normalisation_type = NormalisationType::Album;
+-            } else {
+-                config.normalisation_type = NormalisationType::Track;
+-            }
+-        };
++        let config = resolve_auto_normalisation(&self.config, self.auto_normalise_as_album);
+         let normalisation_factor =
+             NormalisationData::get_factor(&config, loaded_track.normalisation_data);
+         if let Some(report) = &config.normalisation_report {
+@@ -2275,6 +2386,22 @@ impl PlayerInternal {
+         }
+     }
+ 
++    /// Notes a line of the playing track as spoken, so it plays only this once.
++    fn note_spoken(&mut self, line: Option<narration::LineKey>) {
++        if let Some(key) = line {
++            // A session's lines are all new; the bound only caps a long one.
++            if self.spoken_lines.len() >= 256 {
++                self.spoken_lines.clear();
++            }
++            self.spoken_lines.insert(key);
++        }
++    }
++
++    /// Whether the current decoder speaks the lines `track_id` now has, so it can be reused.
++    fn speaks_current_lines(&self, track_id: &SpotifyUri) -> bool {
++        self.narrations.get(track_id) == self.playing_narration.as_ref()
++    }
++
+     fn handle_command_load(
+         &mut self,
+         track_id: SpotifyUri,
+@@ -2308,7 +2435,7 @@ impl PlayerInternal {
+             ..
+         } = &self.state
+         {
+-            if *previous_track_id == track_id {
++            if *previous_track_id == track_id && self.speaks_current_lines(&track_id) {
+                 let mut loaded_track = match mem::replace(&mut self.state, PlayerState::Invalid) {
+                     PlayerState::EndOfTrack { loaded_track, .. } => loaded_track,
+                     _ => {
+@@ -2336,6 +2463,7 @@ impl PlayerInternal {
+         }
+ 
+         // Check if we are already playing the track. If so, just do a seek and update our info.
++        let speaks_current_lines = self.speaks_current_lines(&track_id);
+         if let PlayerState::Playing {
+             track_id: ref current_track_id,
+             ref mut stream_position_ms,
+@@ -2349,7 +2477,7 @@ impl PlayerInternal {
+             ..
+         } = self.state
+         {
+-            if *current_track_id == track_id {
++            if *current_track_id == track_id && speaks_current_lines {
+                 // we can use the current decoder. Ensure it's at the correct position.
+                 if position_ms != *stream_position_ms {
+                     // This may be blocking.
+@@ -2491,6 +2619,7 @@ impl PlayerInternal {
+             session: self.session.clone(),
+             config: self.config.clone(),
+             local_file_lookup: self.local_file_lookup.clone(),
++            normalise_as_album: self.auto_normalise_as_album,
+         }
+     }
+ 
+@@ -2571,7 +2700,7 @@ impl PlayerInternal {
+             ..
+         } = &self.state
+         {
+-            if *current_track_id == track_id {
++            if *current_track_id == track_id && self.speaks_current_lines(&track_id) {
+                 // we already have the requested track loaded.
+                 preload_track = false;
+             }
+@@ -2740,6 +2869,37 @@ impl PlayerInternal {
+                 prev_tracks,
+             }),
+ 
++            PlayerCommand::SetNarration {
++                track_id,
++                narration,
++            } => {
++                // A line already spoken is left out when its track plays again.
++                let narration = narration
++                    .and_then(|narration| narration::unspoken(&track_id, narration, &self.spoken_lines));
++                // A track played twice gets new lines; a preload of it has the old ones.
++                let preloaded = match &self.preload {
++                    PlayerPreload::Loading { track_id: id, .. }
++                    | PlayerPreload::Ready { track_id: id, .. } => *id == track_id,
++                    PlayerPreload::None => false,
++                };
++                if preloaded && self.narrations.get(&track_id) != narration.as_ref() {
++                    self.preload = PlayerPreload::None;
++                }
++                match narration {
++                    Some(narration) => {
++                        // Only the playing and next tracks' lines matter, and those arrive
++                        // right before their loads, so a wholesale clear bounds the map.
++                        if self.narrations.len() >= 16 {
++                            self.narrations.clear();
++                        }
++                        self.narrations.insert(track_id, narration);
++                    }
++                    None => {
++                        self.narrations.remove(&track_id);
++                    }
++                }
++            }
++
+             PlayerCommand::EmitFilterExplicitContentChangedEvent(filter) => {
+                 self.send_event(PlayerEvent::FilterExplicitContentChanged { filter });
+ 
+@@ -2801,6 +2961,7 @@ impl PlayerInternal {
+             .expect(PREFETCHES_POISON_MSG)
+             .remove(&spotify_uri)
+             .map(Prefetch::into_prefetched);
++        let narration = self.narrations.get(&spotify_uri).cloned();
+ 
+         let (result_tx, result_rx) = oneshot::channel();
+ 
+@@ -2809,7 +2970,7 @@ impl PlayerInternal {
+ 
+         let load_handle = thread::spawn(move || {
+             let mut result_tx = result_tx;
+-            let load = loader.load_track(spotify_uri, position_ms, prefetched);
++            let load = loader.load_track(spotify_uri, position_ms, prefetched, narration);
+             if let Some(data) = handle.block_on(unless_abandoned(&mut result_tx, load)) {
+                 let _ = result_tx.send(data);
+             }
+@@ -2906,6 +3067,14 @@ impl fmt::Debug for PlayerCommand {
+                 .debug_tuple("SetAutoNormaliseAsAlbum")
+                 .field(&setting)
+                 .finish(),
++            PlayerCommand::SetNarration {
++                track_id,
++                narration,
++            } => f
++                .debug_struct("SetNarration")
++                .field("track_id", &track_id)
++                .field("narration", &narration.is_some())
++                .finish(),
+             PlayerCommand::EmitFilterExplicitContentChangedEvent(filter) => f
+                 .debug_tuple("EmitFilterExplicitContentChangedEvent")
+                 .field(&filter)
+diff --git a/protocol/build.rs b/protocol/build.rs
+index c4935a3..a3a3e4e 100644
+--- a/protocol/build.rs
++++ b/protocol/build.rs
+@@ -55,6 +55,8 @@ fn compile() {
+         proto_dir.join("play_origin.proto"),
+         proto_dir.join("suppressions.proto"),
+         proto_dir.join("instrumentation_params.proto"),
++        proto_dir.join("tts-resolve.proto"),
++        proto_dir.join("client-tts.proto"),
+         // TODO: remove these legacy protobufs when we are on the new API completely
+         proto_dir.join("authentication.proto"),
+         proto_dir.join("canvaz.proto"),

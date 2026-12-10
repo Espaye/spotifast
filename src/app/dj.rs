@@ -241,7 +241,9 @@ impl App {
         }
         if !self.dj_playing() {
             // Until the device tells of DJ, while its start is on its way.
-            return self.any_play_pending() || self.dj_direct.is_some() || self.dj_handoff.is_some();
+            return self.any_play_pending()
+                || self.dj_direct.is_some()
+                || self.dj_handoff.is_some();
         }
         if start.left_on.as_deref() == Some(now.uri.as_str()) {
             return start

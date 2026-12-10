@@ -49675,12 +49675,20 @@ mod tests {
         assert!(the_dj(&now));
         assert!(now.playing);
         // #and a state still naming the music before does not undo it
-        assert!(the_dj(&plays(&mut app, queued_song("spotify:track:other"), other)));
+        assert!(the_dj(&plays(
+            &mut app,
+            queued_song("spotify:track:other"),
+            other
+        )));
 
         // #and while it welcomes, plays the song it was left on, and goes
         // on to its next set, the DJ shows
         soloist_plays_dj(&mut app);
-        assert!(the_dj(&plays(&mut app, dj_line("spotify:media:welcome"), dj)));
+        assert!(the_dj(&plays(
+            &mut app,
+            dj_line("spotify:media:welcome"),
+            dj
+        )));
         assert!(the_dj(&plays(&mut app, queued_song(left), dj)));
         assert!(the_dj(&plays(&mut app, dj_line("spotify:media:next"), dj)));
 
@@ -52583,7 +52591,10 @@ mod tests {
         let drawn = drawn(&mut app);
 
         // #then Next up shows neither the DJ nor an empty queue
-        assert!(!drawn.iter().any(|text| text == crate::dj::TITLE), "{drawn:?}");
+        assert!(
+            !drawn.iter().any(|text| text == crate::dj::TITLE),
+            "{drawn:?}"
+        );
         assert!(!drawn.contains(&empty), "{drawn:?}");
         app.backend.shutdown();
     }
@@ -52600,22 +52611,36 @@ mod tests {
         });
         let view = app.remote_queue.as_mut().unwrap();
         view.queued.clear();
-        view.rows = ["spotify:media:line", "spotify:track:pick", "spotify:track:after"]
-            .map(|uri| (uri.to_string(), String::new()))
-            .to_vec();
+        view.rows = [
+            "spotify:media:line",
+            "spotify:track:pick",
+            "spotify:track:after",
+        ]
+        .map(|uri| (uri.to_string(), String::new()))
+        .to_vec();
         assert!(app.dj_playing());
 
         // #then the next song is the DJ's pick, past its line, while a
         // song plays and while the line plays
         let next = |app: &App, playing: &str| app.dj_next_song(playing);
-        assert_eq!(next(&app, "spotify:track:now").as_deref(), Some("spotify:track:pick"));
-        assert_eq!(next(&app, "spotify:media:line").as_deref(), Some("spotify:track:pick"));
+        assert_eq!(
+            next(&app, "spotify:track:now").as_deref(),
+            Some("spotify:track:pick")
+        );
+        assert_eq!(
+            next(&app, "spotify:media:line").as_deref(),
+            Some("spotify:track:pick")
+        );
 
         // #and a song queued by hand comes first
         let view = app.remote_queue.as_mut().unwrap();
-        view.rows.insert(0, ("spotify:track:a".into(), String::new()));
+        view.rows
+            .insert(0, ("spotify:track:a".into(), String::new()));
         view.queued = vec!["spotify:track:a".into()];
-        assert_eq!(next(&app, "spotify:track:now").as_deref(), Some("spotify:track:a"));
+        assert_eq!(
+            next(&app, "spotify:track:now").as_deref(),
+            Some("spotify:track:a")
+        );
         app.remote_queue.as_mut().unwrap().rows.remove(0);
         app.remote_queue.as_mut().unwrap().queued.clear();
 
@@ -52628,12 +52653,18 @@ mod tests {
         assert_eq!(app.dj_next_asked.as_deref(), Some("spotify:track:pick"));
         app.track_requests.remove("pick");
         app.prepare_next_song(&ctx);
-        assert!(!app.track_requests.contains("pick"), "a failed answer is not asked again");
+        assert!(
+            !app.track_requests.contains("pick"),
+            "a failed answer is not asked again"
+        );
 
         // #and without the device's own list, the Web API's queue names it
         app.remote_queue = None;
         app.queue = loaded_queue("spotify:track:now", &["spotify:media:x", "spotify:track:b"]);
-        assert_eq!(next(&app, "spotify:track:now").as_deref(), Some("spotify:track:b"));
+        assert_eq!(
+            next(&app, "spotify:track:now").as_deref(),
+            Some("spotify:track:b")
+        );
         app.backend.shutdown();
     }
 

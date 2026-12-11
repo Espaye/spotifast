@@ -61,6 +61,11 @@ const JUMP_WAIT: Duration = Duration::from_secs(5);
 /// How long a jump asked for while the DJ speaks waits for a song: the DJ
 /// takes the jump during a song only.
 const SONG_WAIT: Duration = Duration::from_secs(40);
+/// How long a jump waits for a cluster push to show the DJ on its device
+/// before it asks without one: a move there may still be landing, or the
+/// pushes stopped with a dropped connection while the Web API still shows
+/// the DJ playing there.
+const UNSEEN_WAIT: Duration = Duration::from_secs(3);
 /// The longest a jump takes to be answered: the wait for a song, then for
 /// the device to show the jump.
 pub(crate) const JUMP_ANSWER: Duration = Duration::from_secs(45);
@@ -320,6 +325,17 @@ impl Jump {
         })
     }
 
+    /// A jump asked of a device no push has shown playing the DJ: nothing
+    /// is known of its list, so any line or set's first song shows it made.
+    fn unseen() -> Self {
+        Self {
+            from: String::new(),
+            signal: false,
+            line: None,
+            song: None,
+        }
+    }
+
     /// The command that asks the device for the jump: the signal Spotify's
     /// apps send. A skip that names a row of the next set is no second
     /// way: sent while the DJ speaks, Spotify's own player finds nothing
@@ -350,23 +366,33 @@ impl Jump {
 /// own player, leave its set for the next one, as the DJ button of
 /// Spotify's apps does. The device takes the jump during a song only, so
 /// one asked for while the DJ speaks waits for the song the line leads
-/// into. Returns whether the jump was made.
+/// into. The app offers the jump only while the DJ plays, so a device no
+/// cluster push shows playing it is asked all the same. Returns whether
+/// the jump was made, or, when the device pushes nothing after the
+/// signal, whether Spotify took the signal: only a device that tells it
+/// plays on counts as no jump.
 pub(crate) async fn jump(engine: &crate::player::Engine, device: &str) -> bool {
     let asked = Instant::now();
     let jump = loop {
-        let Some(jump) = engine.dj_jump(device) else {
-            log::warn!("DJ jump: the device does not tell that it plays DJ");
-            return false;
-        };
-        if jump.signal {
-            break jump;
-        }
-        if asked.elapsed() > SONG_WAIT {
-            log::warn!("DJ jump: the device offers no jump: {jump:?}");
-            return false;
-        }
-        if asked.elapsed() < DIRECT_POLL {
-            log::info!("DJ jump: the DJ speaks; waiting for its song");
+        match engine.dj_jump(device) {
+            Some(jump) if jump.signal => break jump,
+            Some(jump) => {
+                if asked.elapsed() > SONG_WAIT {
+                    log::warn!("DJ jump: the device offers no jump: {jump:?}");
+                    return false;
+                }
+                if asked.elapsed() < DIRECT_POLL {
+                    log::info!("DJ jump: the DJ speaks; waiting for its song");
+                }
+            }
+            None if asked.elapsed() > UNSEEN_WAIT => {
+                log::warn!(
+                    "DJ jump: no push shows the DJ on {device}, asking all the same; {}",
+                    engine.last_push()
+                );
+                break Jump::unseen();
+            }
+            None => {}
         }
         tokio::time::sleep(DIRECT_POLL).await;
     };
@@ -385,6 +411,14 @@ pub(crate) async fn jump(engine: &crate::player::Engine, device: &str) -> bool {
             return true;
         }
         tokio::time::sleep(DIRECT_POLL).await;
+    }
+    if !engine.pushed_since(device, sent) {
+        log::warn!(
+            "DJ jump: Spotify took the signal, and the device pushed nothing in {} ms; {}",
+            sent.elapsed().as_millis(),
+            engine.last_push()
+        );
+        return true;
     }
     log::warn!(
         "DJ jump: the device shows no jump after {} ms",
@@ -631,6 +665,23 @@ mod tests {
         assert!(jump.landed(&state));
         // #and so is the line or first song of a set not listed before
         state.track = protobuf::MessageField::some(row("spotify:media:x", "lx", JUMP_PROVIDER));
+        assert!(jump.landed(&state));
+    }
+
+    /// A phone whose pushes this computer lost is asked without its list.
+    #[test]
+    fn a_jump_asked_without_a_push_is_made_by_any_line_or_set_start() {
+        let jump = Jump::unseen();
+
+        // #then a plain song shows no jump
+        let mut state = playing();
+        state.track = protobuf::MessageField::some(row("spotify:track:b", "ub", "context"));
+        assert!(!jump.landed(&state));
+
+        // #and a line into a set, or a set's first song, shows it made
+        state.track = protobuf::MessageField::some(row("spotify:media:d", "ld", JUMP_PROVIDER));
+        assert!(jump.landed(&state));
+        state.track = protobuf::MessageField::some(set_start("spotify:track:d", "ud"));
         assert!(jump.landed(&state));
     }
 

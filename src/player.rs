@@ -2110,6 +2110,33 @@ impl Engine {
             && queue.state.as_ref().is_some_and(|state| jump.landed(state))
     }
 
+    /// Whether `device` has pushed its state since `since`.
+    pub(crate) fn pushed_since(&self, device: &str, since: Instant) -> bool {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.device == device && queue.published_at.is_some_and(|at| at > since)
+    }
+
+    // DJ test build diagnostics
+    /// The last cluster push, for the log: the device that played what,
+    /// and how long ago it said so.
+    pub(crate) fn last_push(&self) -> String {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(at) = queue.published_at else {
+            return "no cluster push yet".to_owned();
+        };
+        let age = at.elapsed().as_secs();
+        match &queue.state {
+            Some(state) => format!(
+                "last cluster push {age} s ago: device {} context {} url {} track {}",
+                queue.device, state.context_uri, state.context_url, state.track.uri
+            ),
+            None => format!(
+                "last cluster push {age} s ago: device {} without a player state",
+                queue.device
+            ),
+        }
+    }
+
     /// The song a DJ start on `device` opens with, see
     /// [`crate::dj::opening`].
     pub(crate) fn dj_opening(&self, device: &str) -> Option<String> {

@@ -1043,7 +1043,11 @@ pub async fn station(session: &Session, station: &str) -> anyhow::Result<Vec<Tra
             Failure::Definitive(error) => anyhow::anyhow!("{error}"),
             Failure::Retry(error) => error,
         })?;
-    Ok(resolved_station(&uris, &found, station_songs(&context).len()))
+    Ok(resolved_station(
+        &uris,
+        &found,
+        station_songs(&context).len(),
+    ))
 }
 
 /// The station's songs, with its song seed first, or an error when Spotify

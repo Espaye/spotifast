@@ -109,8 +109,9 @@ pub(crate) fn line_for(song_uri: &str) -> String {
 /// streaming session, where the Web API can name only the empty playlist.
 /// Three plays are tried in turn, each waiting for Soloist to tell it plays
 /// the DJ: the session's address alone, then with the next set as a page to
-/// load, then with that set's songs in the play. Returns whether Soloist
-/// took one. Setting `cancelled` sends no further play.
+/// load, then with that set's songs in the play. A play followed by no
+/// cluster push at all is taken as playing, see [`direct_answer`]. Returns
+/// whether Soloist took one. Setting `cancelled` sends no further play.
 pub(crate) async fn play_on_soloist(
     engine: &crate::player::Engine,
     device: &str,
@@ -149,19 +150,59 @@ pub(crate) async fn play_on_soloist(
             log::warn!("DJ direct play {play}: not accepted: {error}");
             continue;
         }
-        if soloist_plays(engine, device, sent, cancelled).await {
-            log::info!(
-                "DJ direct play {play}: Soloist plays DJ after {} ms",
-                sent.elapsed().as_millis()
-            );
-            return true;
+        let plays = soloist_plays(engine, device, sent, cancelled).await;
+        if cancelled.load(Ordering::Relaxed) {
+            log::info!("DJ direct play: left for a newer play");
+            return false;
         }
-        log::warn!(
-            "DJ direct play {play}: Soloist does not play DJ after {} ms",
-            sent.elapsed().as_millis()
-        );
+        match direct_answer(plays, engine.heard_since(sent)) {
+            DirectAnswer::Plays => {
+                log::info!(
+                    "DJ direct play {play}: Soloist plays DJ after {} ms",
+                    sent.elapsed().as_millis()
+                );
+                return true;
+            }
+            DirectAnswer::Unheard => {
+                log::warn!(
+                    "DJ direct play {play}: Spotify took it and no cluster push came in {} ms, \
+                     so it is taken as playing; {}",
+                    sent.elapsed().as_millis(),
+                    engine.last_push()
+                );
+                return true;
+            }
+            DirectAnswer::Other => log::warn!(
+                "DJ direct play {play}: Soloist does not play DJ after {} ms",
+                sent.elapsed().as_millis()
+            ),
+        }
     }
     false
+}
+
+/// What a direct play came to once its wait ended.
+#[derive(Debug, PartialEq, Eq)]
+enum DirectAnswer {
+    /// Soloist told it plays the DJ.
+    Plays,
+    /// No cluster push came in at all, from any device.
+    Unheard,
+    /// Pushes came in, and none showed Soloist playing the DJ.
+    Other,
+}
+
+/// What a direct play Spotify took came to: `plays` when Soloist told it
+/// plays the DJ, `heard` when any cluster push came in since the play.
+/// Silence is not a refusal: this computer's pushes stop with a dropped
+/// connection while Soloist plays on, and another play would start the DJ
+/// over from its welcome on a Soloist that took the first.
+fn direct_answer(plays: bool, heard: bool) -> DirectAnswer {
+    match (plays, heard) {
+        (true, _) => DirectAnswer::Plays,
+        (false, false) => DirectAnswer::Unheard,
+        (false, true) => DirectAnswer::Other,
+    }
 }
 
 /// The context of direct play `play`, and what it holds in words for the log.
@@ -683,6 +724,17 @@ mod tests {
         assert!(jump.landed(&state));
         state.track = protobuf::MessageField::some(set_start("spotify:track:d", "ud"));
         assert!(jump.landed(&state));
+    }
+
+    /// Each play sent to Soloist starts the DJ over, so silence sends none.
+    #[test]
+    fn a_direct_play_followed_by_no_push_is_not_sent_again() {
+        // #then Soloist telling of the DJ is a start
+        assert_eq!(direct_answer(true, true), DirectAnswer::Plays);
+        // #and no push at all, from any device, is taken as one too
+        assert_eq!(direct_answer(false, false), DirectAnswer::Unheard);
+        // #and only pushes showing something else lead to the next play
+        assert_eq!(direct_answer(false, true), DirectAnswer::Other);
     }
 
     /// A Sonos lists the DJ's lines as plain rows, marks no set's first

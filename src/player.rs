@@ -1286,6 +1286,31 @@ impl ClusterPosition {
     }
 }
 
+// DJ test build diagnostics
+/// A push connection the dealer opened; its id is Spirc's business.
+fn connection_opened(_: Message) -> Result<(), librespot_core::Error> {
+    Ok(())
+}
+
+// DJ test build diagnostics
+/// Logs each push connection the dealer opens, and how long before it the
+/// last cluster push came in.
+async fn log_connections(mut connections: BoxedStreamResult<()>, queue: Arc<Mutex<RemoteQueue>>) {
+    use futures_util::StreamExt as _;
+    let mut opened = 0_u32;
+    while connections.next().await.is_some() {
+        opened += 1;
+        let last = queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .published_at
+            .map_or("no cluster push yet".to_owned(), |at| {
+                format!("last cluster push {} s before", at.elapsed().as_secs())
+            });
+        log::info!("Connect push connection {opened} opened; {last}");
+    }
+}
+
 /// Forwards cluster pushes that change another device's playback, so the
 /// interface shows them at once instead of on its next poll: a new volume
 /// as it is, a seek or anything else as a reason to poll. Spotify pushes no
@@ -1725,6 +1750,17 @@ impl Engine {
             }
             Err(error) => log::warn!("cluster updates unavailable: {error}"),
         }
+        // DJ test build diagnostics: each push connection the dealer opens,
+        // so a log shows whether pushes came back after it lost its peer.
+        match session
+            .dealer()
+            .listen_for("hm://pusher/v1/connections/", connection_opened)
+        {
+            Ok(opened) => {
+                tokio::spawn(log_connections(opened, Arc::clone(&remote_queue)));
+            }
+            Err(error) => log::warn!("push connection updates unavailable: {error}"),
+        }
 
         {
             let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -2114,6 +2150,12 @@ impl Engine {
     pub(crate) fn pushed_since(&self, device: &str, since: Instant) -> bool {
         let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
         queue.device == device && queue.published_at.is_some_and(|at| at > since)
+    }
+
+    /// Whether any cluster push has come in since `since`, from any device.
+    pub(crate) fn heard_since(&self, since: Instant) -> bool {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.published_at.is_some_and(|at| at > since)
     }
 
     // DJ test build diagnostics

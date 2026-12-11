@@ -52940,14 +52940,20 @@ mod tests {
         assert!(!song.repeat(), "no Repeat during DJ");
         let dj = song.get(DJ).expect("the DJ's button");
         let lyrics = song.get("Lyrics").expect("the Lyrics button");
-        assert!(dj.2 <= lyrics.1 && lyrics.1 - dj.2 < 12.0, "{dj:?} {lyrics:?}");
+        assert!(
+            dj.2 <= lyrics.1 && lyrics.1 - dj.2 < 12.0,
+            "{dj:?} {lyrics:?}"
+        );
         assert!(dj.3, "on during a song");
         assert!(song.asked);
 
         // #given the DJ speaks
         let line = bar(DJ_PLAYLIST, dj_line("spotify:media:4uLU6hMCjMI75M1A2tKUQC"));
         // #then its button shows but is off, and a press asks nothing
-        assert!(!line.get(DJ).expect("the DJ's button").3, "off while it speaks");
+        assert!(
+            !line.get(DJ).expect("the DJ's button").3,
+            "off while it speaks"
+        );
         assert!(!line.asked);
 
         // #given other music

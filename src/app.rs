@@ -3537,11 +3537,12 @@ impl App {
             return None;
         }
         // While another device's DJ speaks between songs, the Web API
-        // reports no item; the device's Connect push names the line.
+        // reports no item; the device's Connect push names the line, and
+        // then the song after it, a moment before the Web API does.
         let item = remote.state.item.as_ref();
         let uri = match item {
             Some(item) => item.uri().to_string(),
-            None => self.dj_line_elsewhere(remote)?,
+            None => self.dj_item_elsewhere(remote)?,
         };
         let duration_ms = item.map_or(0, PlayableItem::duration_ms);
         let device = remote.state.device.as_ref();
@@ -3645,15 +3646,18 @@ impl App {
         });
         Some(if crate::dj::is_dj_line(&now.uri) {
             self.dj_speaking(now)
+        } else if item.is_none() {
+            self.dj_song_pushed(now)
         } else {
             now
         })
     }
 
-    /// The DJ line another device is speaking while the playback poll
-    /// shows the DJ with no item, as that device's latest Connect push
-    /// names it.
-    fn dj_line_elsewhere(&self, remote: &RemoteSnapshot) -> Option<String> {
+    /// What another device's DJ plays while the playback poll shows the DJ
+    /// with no item, as that device's latest Connect push names it: the
+    /// line it speaks, or the song it went on to, which the push names
+    /// before the Web API does.
+    fn dj_item_elsewhere(&self, remote: &RemoteSnapshot) -> Option<String> {
         let context = remote.state.context.as_ref()?;
         let push = self.remote_previous.as_ref()?;
         // The Web API reports a Sonos without its device id.
@@ -3663,10 +3667,38 @@ impl App {
             .as_ref()
             .and_then(|device| device.id.as_deref());
         (crate::dj::is_dj_context(&context.uri)
-            && crate::dj::is_dj_line(&push.track)
+            && (crate::dj::is_dj_line(&push.track) || push.track.starts_with("spotify:track:"))
             && device.is_none_or(|id| id == push.device)
             && Some(push.device.as_str()) != self.local_device_id.as_deref())
         .then(|| push.track.clone())
+    }
+
+    /// The song another device's DJ went on to after a line, named by the
+    /// device's push before the Web API names it: shown from what is known
+    /// of it from its start, or, while nothing is, as the DJ still
+    /// speaking. Nothing else, such as the song played before, shows in
+    /// between.
+    fn dj_song_pushed(&self, now: NowPlaying) -> NowPlaying {
+        match self.cached_track_preview(&now.uri, 0) {
+            Some(song) => NowPlaying {
+                id: song.id,
+                title: song.title,
+                subtitle: song.subtitle,
+                artists: song.artists,
+                album_name: song.album_name,
+                album_id: song.album_id,
+                art_url: song.art_url,
+                art_small: song.art_small,
+                duration_ms: song.duration_ms,
+                position_ms: 0,
+                is_episode: false,
+                ..now
+            },
+            None => self.dj_speaking(NowPlaying {
+                uri: crate::dj::line_for(&now.uri),
+                ..now
+            }),
+        }
     }
 
     /// One of the DJ's spoken lines, shown as the DJ speaking under the
@@ -53700,8 +53732,8 @@ mod tests {
     /// While a speaker's DJ speaks between songs, the Web API reports the
     /// DJ with no item and the speaker without its id. The speaker's
     /// Connect push names the line, so the DJ shows under its cover rather
-    /// than nothing at all. A push of a song, another context, or another
-    /// device's push shows nothing, as before.
+    /// than nothing at all, and then the song after it. Another context,
+    /// or another device's push, shows nothing, as before.
     #[test]
     fn a_speakers_dj_line_shows_from_its_connect_push() {
         let mut app = headless_app();
@@ -53748,8 +53780,33 @@ mod tests {
         app.remote = Some(poll(DJ_PLAYLIST, Some("sonos")));
         assert_eq!(app.now_playing().map(|now| now.uri).as_deref(), Some(line));
 
+        // The song after the line, pushed before the Web API names it,
+        // shows from its start once its details are known, and until then
+        // the DJ still speaks: nothing else shows in between, such as the
+        // song played before.
+        app.resume_track = Some("spotify:track:before".into());
+        app.remote_previous = Some(push("sonos", "spotify:track:a"));
+        let now = app.now_playing().expect("the DJ is on show");
+        assert_eq!(now.title, "DJ");
+        assert!(crate::dj::is_dj_line(&now.uri));
+        app.track_cache.insert(
+            "a".into(),
+            crate::api::models::Track {
+                id: Some("a".into()),
+                uri: "spotify:track:a".into(),
+                name: "Song A".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        let now = app.now_playing().expect("the song is on show");
+        assert_eq!(now.uri, "spotify:track:a");
+        assert_eq!(now.title, "Song A");
+        assert_eq!((now.position_ms, now.duration_ms), (0, 200_000));
+        assert!(!now.is_episode && now.playing);
+        app.resume_track = None;
+
         for (poll, push) in [
-            (poll(DJ_PLAYLIST, None), push("sonos", "spotify:track:a")),
             (poll("spotify:playlist:other", None), push("sonos", line)),
             (poll(DJ_PLAYLIST, Some("phone")), push("sonos", line)),
             (poll(DJ_PLAYLIST, None), push("this-computer", line)),

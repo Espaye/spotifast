@@ -973,7 +973,13 @@ impl QueueEdit {
     /// What the edit does and the first rows it sends, for the log:
     /// positions, counts and song ids, no names.
     pub(crate) fn describe(&self, state: &PlayerState, built_in: bool) -> String {
-        let section = |into_manual: bool| if into_manual { "Next in queue" } else { "Next from" };
+        let section = |into_manual: bool| {
+            if into_manual {
+                "Next in queue"
+            } else {
+                "Next from"
+            }
+        };
         let what = match &self.operation {
             QueueEditOperation::Move {
                 from,
@@ -984,7 +990,11 @@ impl QueueEdit {
                 to,
                 into_manual,
                 added,
-            } => format!("insert {} at {to} in {}", added.len(), section(*into_manual)),
+            } => format!(
+                "insert {} at {to} in {}",
+                added.len(),
+                section(*into_manual)
+            ),
             QueueEditOperation::Remove { indexes } => format!("remove rows {indexes:?}"),
         };
         let sends = self

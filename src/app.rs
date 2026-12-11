@@ -1115,6 +1115,9 @@ pub struct App {
     /// When Play was last sent to resume DJ on one of its spoken lines,
     /// until the device answers (see `dj.rs`).
     dj_line_resume: Option<Instant>,
+    /// The Sonos that Play just resumed on a paused line of the DJ, to send
+    /// on to the song the line introduces once it answers (see `dj.rs`).
+    dj_line_skip: Option<(String, Instant)>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -1956,6 +1959,7 @@ impl App {
             dj_next_asked: None,
             dj_start: None,
             dj_line_resume: None,
+            dj_line_skip: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -14096,6 +14100,7 @@ impl App {
                     }
                     return;
                 }
+                let resumed = action == RemoteAction::Play && result.is_ok();
                 match result {
                     Ok(()) => {
                         if matches!(
@@ -14136,6 +14141,9 @@ impl App {
                         }
                     }
                     Err(error) => self.remote_failed(action, &error),
+                }
+                if action == RemoteAction::Play {
+                    self.skip_dj_line(resumed);
                 }
                 self.poll_remote_soon();
             }
@@ -16025,6 +16033,7 @@ impl App {
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
                     self.note_dj_line_resume();
+                    self.note_dj_line_skip(device_id.as_deref());
                     self.play_sent = device_id.clone().map(|device| PlaySent {
                         device,
                         request: None,
@@ -53993,6 +54002,85 @@ mod tests {
         push(&mut app, "phone");
         push(&mut app, "phone");
         assert_eq!(app.selected_device.as_deref(), Some("kitchen"));
+        app.backend.shutdown();
+    }
+
+    /// A Sonos takes Play on a paused line of the DJ but never plays on
+    /// from it, so DJ would stay silent there: once the Play is through,
+    /// DJ goes on to the song the line introduces. A line paused again
+    /// before the answer, or a device that is no Sonos, only resumes.
+    #[test]
+    fn play_on_a_paused_dj_line_on_a_sonos_goes_on_to_its_song() {
+        let ctx = egui::Context::default();
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        let paused_on_a_line = |app: &mut App, device: &str| {
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some(device.into()),
+                        name: "Kitchen".into(),
+                        ..Default::default()
+                    }),
+                    context: Some(crate::api::models::Context {
+                        uri: DJ_PLAYLIST.into(),
+                        ..Default::default()
+                    }),
+                    item: None,
+                    progress_ms: Some(1_097),
+                    is_playing: false,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.remote_previous = Some(RemotePrevious {
+                device: device.into(),
+                track: line.into(),
+                previous: Vec::new(),
+                stepped: None,
+            });
+            app.optimistic_playing = None;
+            app.actions.clear();
+        };
+        let resumed = || ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        };
+
+        // #given a Sonos paused on a line of the DJ
+        let mut app = idle_sonos_app();
+        know_the_dj(&mut app);
+        app.local_device_id = Some("this-computer".into());
+        paused_on_a_line(&mut app, "sonos");
+        assert!(app.dj_line_playing());
+
+        // #when Play resumes it
+        app.apply(Action::TogglePlay, &ctx);
+        app.actions.clear();
+        app.handle_api(resumed());
+
+        // #then DJ goes on to the song the line introduces
+        assert!(
+            matches!(app.actions.as_slice(), [Action::Next]),
+            "on to the song"
+        );
+        assert!(app.dj_line_skip.is_none());
+
+        // #and a line paused again before the Sonos answers stays paused
+        paused_on_a_line(&mut app, "sonos");
+        app.apply(Action::TogglePlay, &ctx);
+        app.apply(Action::TogglePlay, &ctx);
+        app.actions.clear();
+        app.handle_api(resumed());
+        assert!(app.actions.is_empty());
+
+        // #and a device that is no Sonos only resumes
+        app.selected_device = Some("phone".into());
+        paused_on_a_line(&mut app, "phone");
+        app.apply(Action::TogglePlay, &ctx);
+        assert!(app.dj_line_skip.is_none());
+        app.actions.clear();
+        app.handle_api(resumed());
+        assert!(app.actions.is_empty());
         app.backend.shutdown();
     }
 }

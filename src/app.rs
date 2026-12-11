@@ -12173,6 +12173,7 @@ impl App {
                         // A device other than the one reported before, and
                         // than the one a skip went to, plays now.
                         let device_changed = device_before
+                            .clone()
                             .zip(reported_device(self.remote.as_ref()))
                             .is_some_and(|(before, now)| {
                                 before != now && now != self.queue_skip_device

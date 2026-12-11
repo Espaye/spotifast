@@ -3099,7 +3099,13 @@ impl App {
         {
             return playing;
         }
-        self.now_playing().is_some_and(|now| now.playing)
+        // Not through `now_playing`: a DJ start's hold there asks whether
+        // DJ plays, which asks this, so the two called each other until the
+        // stack ran out. The hold keeps whether it plays as it is.
+        match &self.frame_now {
+            Some(now) => now.playing,
+            None => self.unheld_now_playing().is_some_and(|now| now.playing),
+        }
     }
 
     pub fn playing_context_shuffle(&self) -> bool {
@@ -3152,17 +3158,19 @@ impl App {
         if let Some(now) = &self.frame_now {
             return Some(now.clone());
         }
-        self.requested_track_preview()
-            .or_else(|| self.now_playing_live())
-            .or_else(|| self.resume_preview())
+        self.unheld_now_playing()
             .map(|now| self.held_for_dj_start(now))
     }
 
-    fn refresh_frame_now(&mut self) {
-        let now = self
-            .requested_track_preview()
+    /// What plays, before a DJ start shows the DJ in its place.
+    fn unheld_now_playing(&self) -> Option<NowPlaying> {
+        self.requested_track_preview()
             .or_else(|| self.now_playing_live())
-            .or_else(|| self.resume_preview());
+            .or_else(|| self.resume_preview())
+    }
+
+    fn refresh_frame_now(&mut self) {
+        let now = self.unheld_now_playing();
         let holding = self.dj_start.is_some();
         self.settle_dj_start(now.as_ref());
         self.frame_now = now.map(|now| self.held_for_dj_start(now));
@@ -49707,6 +49715,53 @@ mod tests {
             Instant::now().checked_sub(Duration::from_secs(16));
         assert_eq!(plays(&mut app, queued_song(left), dj).uri, left);
         assert!(app.dj_start.is_none());
+        app.backend.shutdown();
+    }
+
+    /// The DJ's first song can come more than 8 s after the start, when
+    /// the play's own holds have run out. What shows then must not ask
+    /// itself whether DJ plays: that recursed until the stack overflowed.
+    #[test]
+    fn a_dj_song_after_the_play_holds_shows_without_recursing() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        let pick = "spotify:track:pick";
+        let (_ctx, mut app) = dj_on_soloist("dj-start-late-song");
+        let device = app.devices[0].clone();
+
+        // #given DJ started 9 s ago
+        app.play_request(PlayRequest::context(dj), false);
+        assert!(app.dj_start.is_some());
+        let ago = Instant::now()
+            .checked_sub(Duration::from_secs(9))
+            .expect("an instant 9 s ago");
+        app.assumed_context = Some(AssumedContext {
+            uri: dj.into(),
+            shuffle: None,
+            at: ago,
+        });
+        app.optimistic_playing = Some((true, ago));
+
+        // #when the device plays a song of the DJ's own
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(device),
+                context: Some(crate::api::models::Context {
+                    uri: dj.into(),
+                    ..Default::default()
+                }),
+                item: Some(queued_song(pick)),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.frame_now = None;
+
+        // #then that song shows, playing
+        let now = app.now_playing().expect("the song shows");
+        assert_eq!(now.uri, pick);
+        assert!(now.playing);
+        assert!(app.believed_playing());
         app.backend.shutdown();
     }
 

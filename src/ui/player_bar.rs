@@ -1224,7 +1224,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
 fn dj_button(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let asked = app.dj_jump_pending();
-    let usable = asked || !app.dj_speaking();
+    let usable = asked || !app.dj_line_playing();
     let tooltip = gettext(app.locale, "DJ: play something else");
     let clicked = ui
         .add_enabled_ui(usable, |ui| {

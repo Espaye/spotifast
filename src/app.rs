@@ -47281,6 +47281,31 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// On Soloist a lone song is followed by its radio too, so the queue
+    /// shows what comes next from the start, not only once Spotify's
+    /// Autoplay picks songs at the song's end.
+    #[test]
+    fn a_lone_song_on_soloist_is_followed_by_its_radio() {
+        let mut app = radio_speaker_app();
+        // #given our own Soloist as the device playing
+        app.soloist_device_id = Some("speaker".into());
+        assert!(app.targets_own_soloist());
+        let song = "spotify:track:one";
+        // #when a lone song is played and its radio comes
+        app.play_request(one_song(song), false);
+        assert!(remote_plays(&app).is_empty(), "the song waits for its radio");
+        let generation = app.radio_pages[song].generation;
+        let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
+        app.receive_radio(song, generation, Ok(radio));
+        // #then the song plays first, with the radio after it
+        let plays = remote_plays(&app);
+        let [play] = plays.as_slice() else {
+            panic!("one play, not {plays:?}");
+        };
+        assert_eq!(play.uris, [song, "spotify:track:two"]);
+        app.backend.shutdown();
+    }
+
     /// A song still waiting for its radio at sign-out never plays for the
     /// account that left.
     #[test]

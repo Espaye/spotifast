@@ -14786,9 +14786,11 @@ impl App {
         if matches!(
             action,
             RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
-        ) && self.intent_track.as_ref().is_some_and(|intent| {
-            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
-        }) {
+        ) && self
+            .intent_track
+            .as_ref()
+            .is_some_and(|intent| matches!(intent.confirmation, TrackConfirmation::Remote { .. }))
+        {
             self.drop_failed_request();
             if self.drop_queue_skip() {
                 // A Next up click that went nowhere, or only partway: its
@@ -51671,7 +51673,9 @@ mod tests {
                 assert!(app.toasts.is_empty(), "{:?}", app.toasts[0].message);
                 assert_eq!(loads.len(), 1, "the play starts on this computer");
                 if resume {
-                    assert_eq!(loads[0].uris, ["spotify:track:saved"]);
+                    // A song on its own loads as its own context.
+                    let context = loads[0].context_uri.as_deref();
+                    assert_eq!(context, Some("spotify:track:saved"));
                 } else {
                     let context = loads[0].context_uri.as_deref();
                     assert_eq!(context, Some("spotify:playlist:pl0"));

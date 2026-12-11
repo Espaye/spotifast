@@ -180,6 +180,52 @@ impl App {
             .is_some_and(|asked| asked.elapsed() < DJ_JUMP_WAIT)
     }
 
+    /// Shows what Next brings while DJ plays the moment Next is pressed, as
+    /// in any list: the row after the one shown in the device's own list,
+    /// a song or the line that introduces one, whose cover and lyrics are
+    /// read ahead. Returns false where songs queued by hand come first, or
+    /// a Next up click's skip is on its way, for the queue's Next to show
+    /// them. A list that tells nothing of the item shown names nothing:
+    /// the device says what came on.
+    pub(super) fn show_dj_next(&mut self, target: &Target) -> bool {
+        if !self.dj_playing() || self.queue_skip_in_flight() {
+            return false;
+        }
+        if self
+            .queue
+            .get()
+            .is_some_and(|queue| self.queued_end(&queue.queue, self.queued_by_hand()) > 0)
+        {
+            return false;
+        }
+        let Some(current) = self.current_track_uri() else {
+            return true;
+        };
+        let next = self.dj_device_list().and_then(|view| {
+            let row = if view.track == current {
+                0
+            } else {
+                // Next pressed again before the device told of the last.
+                view.rows.iter().position(|(uri, _)| *uri == current)? + 1
+            };
+            view.rows.get(row).map(|(uri, _)| uri.clone())
+        });
+        let Some(next) =
+            next.filter(|uri| uri.starts_with("spotify:track:") || crate::dj::is_dj_line(uri))
+        else {
+            return true;
+        };
+        let next_from = (matches!(target, Target::Remote(_))
+            && current.starts_with("spotify:track:"))
+        .then(|| (target.clone(), current));
+        self.queue_start_pending = Some(target.clone());
+        self.expect_track_on(target, next, 0);
+        if let Some(intent) = &mut self.intent_track {
+            intent.next_from = next_from;
+        }
+        true
+    }
+
     /// Takes the answer to a jump asked of DJ.
     pub(super) fn receive_dj_jump(&mut self, jumped: bool) {
         if self.dj_jump.take().is_none() {

@@ -3064,7 +3064,13 @@ impl App {
             } = &mut intent.confirmation
             && poll > *after_poll
         {
-            arrived = !unanswered && (reported == Some(intent.uri.as_str()) || alternate);
+            // A device that goes past the DJ's line shown for Next to the
+            // song it introduces has come where Next went.
+            let past_line = reported.is_some_and(|uri| {
+                crate::dj::is_dj_line(&intent.uri) && crate::dj::line_for(uri) == intent.uri
+            });
+            arrived =
+                !unanswered && (reported == Some(intent.uri.as_str()) || past_line || alternate);
             let still_previous = intent.at.elapsed() < PLAYBACK_HOLD
                 && intent
                     .previous_remote
@@ -3579,12 +3585,39 @@ impl App {
     }
 
     fn cached_track_preview(&self, uri: &str, position_ms: u32) -> Option<NowPlaying> {
-        let track = self.track_cache.get(util::uri_id(uri)?)?;
-        Some(NowPlaying {
+        let blank = NowPlaying {
             local: true,
             device_name: None,
             device_kind: None,
             uri: uri.to_string(),
+            id: None,
+            title: String::new(),
+            subtitle: String::new(),
+            artists: Vec::new(),
+            album_name: String::new(),
+            album_id: None,
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            duration_ms: 0,
+            position_ms: 0,
+            playing: false,
+            loading: false,
+            shuffle: self.shuffle_wanted,
+            repeat: self.local_repeat(),
+            volume_percent: volume_to_percent(self.local.volume),
+            can_control: true,
+            can_set_volume: true,
+            is_episode: false,
+            resuming: true,
+        };
+        // A DJ line is named after the song it introduces, and shows
+        // nothing of it.
+        if crate::dj::is_dj_line(uri) {
+            return Some(self.dj_speaking(blank));
+        }
+        let track = self.track_cache.get(util::uri_id(uri)?)?;
+        Some(NowPlaying {
             id: track.id.clone(),
             title: track.name.clone(),
             subtitle: track.artist_names(),
@@ -3595,20 +3628,11 @@ impl App {
                 .map(|album| album.name.clone())
                 .unwrap_or_default(),
             album_id: track.album.as_ref().map(|album| album.id.clone()),
-            show_id: None,
             art_url: track.image(640).map(str::to_string),
             art_small: track.image(64).map(str::to_string),
             duration_ms: track.duration_ms,
             position_ms: position_ms.min(track.duration_ms),
-            playing: false,
-            loading: false,
-            shuffle: self.shuffle_wanted,
-            repeat: self.local_repeat(),
-            volume_percent: volume_to_percent(self.local.volume),
-            can_control: true,
-            can_set_volume: true,
-            is_episode: false,
-            resuming: true,
+            ..blank
         })
     }
 
@@ -10987,8 +11011,8 @@ impl App {
             return None;
         }
         // The DJ's next song is its own to choose, and on some devices the
-        // row after the playing song is a spoken line: Next names nothing
-        // until the device says what came on.
+        // row after the playing song is a spoken line: this queue names
+        // nothing, and `show_dj_next` names it from the device's own list.
         if self.dj_playing() && self.queued_end(&queue.queue, self.queued_by_hand()) == 0 {
             return None;
         }
@@ -11011,14 +11035,7 @@ impl App {
     /// list, the Web API's queue names it.
     fn dj_next_song(&self, playing: &str) -> Option<String> {
         let song = |uri: &&str| uri.starts_with("spotify:track:") && *uri != playing;
-        let view = if self.queue_locally_reorderable() {
-            self.local_queue
-                .as_ref()
-                .filter(|view| self.local_device_id.as_deref() == Some(view.device.as_str()))
-        } else {
-            self.remote_queue_seen()
-        };
-        let next = match view {
+        let next = match self.dj_device_list() {
             Some(view) => view.rows.iter().map(|(uri, _)| uri.as_str()).find(song),
             None => self
                 .queue
@@ -11029,6 +11046,19 @@ impl App {
                 .find(song),
         };
         next.map(str::to_string)
+    }
+
+    /// What comes next on the device playing, in its own words, lines of
+    /// the DJ's included: this computer's list while it plays, or the last
+    /// one the device playing elsewhere pushed.
+    fn dj_device_list(&self) -> Option<&crate::player::RemoteQueueView> {
+        if self.queue_locally_reorderable() {
+            self.local_queue
+                .as_ref()
+                .filter(|view| self.local_device_id.as_deref() == Some(view.device.as_str()))
+        } else {
+            self.remote_queue_seen()
+        }
     }
 
     /// Shows the song Next plays as playing before the engine confirms it.
@@ -18185,7 +18215,9 @@ impl App {
                 // pop when there is no active playback target.
                 let target = self.play_target();
                 let skipping = self.queue_skip_in_flight();
-                if !matches!(target, Target::Remote(None)) || self.remote_fresh().is_some() {
+                if (!matches!(target, Target::Remote(None)) || self.remote_fresh().is_some())
+                    && !self.show_dj_next(&target)
+                {
                     self.pop_queue_head(&target);
                 }
                 if skipping && let Some(intent) = &self.intent_track {
@@ -52941,6 +52973,78 @@ mod tests {
             next(&app, "spotify:track:now").as_deref(),
             Some("spotify:track:b")
         );
+        app.backend.shutdown();
+    }
+
+    /// Next while the DJ plays shows what comes on the moment it is
+    /// pressed, as in any playlist: from the device's own list, the line
+    /// that introduces the DJ's next song, showing nothing of that song,
+    /// then the song itself. A song queued by hand still comes first.
+    #[test]
+    fn next_shows_the_djs_next_item_at_once() {
+        let ctx = egui::Context::default();
+        let dj_app = |queued: &[&str]| {
+            let mut app = app_with_connect_edit_rows();
+            app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
+                uri: DJ_PLAYLIST.into(),
+                ..Default::default()
+            });
+            let view = app.remote_queue.as_mut().unwrap();
+            view.queued = queued.iter().map(|uri| uri.to_string()).collect();
+            view.rows = queued
+                .iter()
+                .copied()
+                .chain([
+                    "spotify:media:pick",
+                    "spotify:track:pick",
+                    "spotify:track:after",
+                ])
+                .map(|uri| (uri.to_string(), String::new()))
+                .collect();
+            app.track_cache.insert(
+                "pick".into(),
+                crate::api::models::Track {
+                    id: Some("pick".into()),
+                    uri: "spotify:track:pick".into(),
+                    name: "Pick".into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                },
+            );
+            assert!(app.dj_playing());
+            app
+        };
+        let next = |app: &mut App| {
+            app.apply(Action::Next, &ctx);
+            app.refresh_frame_now();
+            app.now_playing().expect("something shows")
+        };
+
+        // #then the DJ's line shows at once, with nothing of the song
+        let mut app = dj_app(&[]);
+        let now = next(&mut app);
+        assert_eq!(now.uri, "spotify:media:pick");
+        assert_eq!(now.title, crate::dj::TITLE);
+        assert!(now.artists.is_empty());
+        assert_eq!(now.id, None);
+
+        // #and Next again shows the song it introduces
+        let now = next(&mut app);
+        assert_eq!(now.uri, "spotify:track:pick");
+        assert_eq!(now.title, "Pick");
+        app.backend.shutdown();
+
+        // #and a device that skips the line settles on its song at once
+        let mut app = dj_app(&[]);
+        next(&mut app);
+        let poll = app.remote_poll_seq + 1;
+        app.reconcile_remote_track_intent(poll, Some("spotify:track:pick"));
+        assert!(app.intent_track.is_none());
+        app.backend.shutdown();
+
+        // #and a song queued by hand comes first
+        let mut app = dj_app(&["spotify:track:a"]);
+        assert_eq!(next(&mut app).uri, "spotify:track:a");
         app.backend.shutdown();
     }
 

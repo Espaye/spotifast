@@ -1286,6 +1286,31 @@ impl ClusterPosition {
     }
 }
 
+// DJ test build diagnostics
+/// A push connection the dealer opened; its id is Spirc's business.
+fn connection_opened(_: Message) -> Result<(), librespot_core::Error> {
+    Ok(())
+}
+
+// DJ test build diagnostics
+/// Logs each push connection the dealer opens, and how long before it the
+/// last cluster push came in.
+async fn log_connections(mut connections: BoxedStreamResult<()>, queue: Arc<Mutex<RemoteQueue>>) {
+    use futures_util::StreamExt as _;
+    let mut opened = 0_u32;
+    while connections.next().await.is_some() {
+        opened += 1;
+        let last = queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .published_at
+            .map_or("no cluster push yet".to_owned(), |at| {
+                format!("last cluster push {} s before", at.elapsed().as_secs())
+            });
+        log::info!("Connect push connection {opened} opened; {last}");
+    }
+}
+
 /// Forwards cluster pushes that change another device's playback, so the
 /// interface shows them at once instead of on its next poll: a new volume
 /// as it is, a seek or anything else as a reason to poll. Spotify pushes no
@@ -1725,6 +1750,17 @@ impl Engine {
             }
             Err(error) => log::warn!("cluster updates unavailable: {error}"),
         }
+        // DJ test build diagnostics: each push connection the dealer opens,
+        // so a log shows whether pushes came back after it lost its peer.
+        match session
+            .dealer()
+            .listen_for("hm://pusher/v1/connections/", connection_opened)
+        {
+            Ok(opened) => {
+                tokio::spawn(log_connections(opened, Arc::clone(&remote_queue)));
+            }
+            Err(error) => log::warn!("push connection updates unavailable: {error}"),
+        }
 
         {
             let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -2110,6 +2146,39 @@ impl Engine {
             && queue.state.as_ref().is_some_and(|state| jump.landed(state))
     }
 
+    /// Whether `device` has pushed its state since `since`.
+    pub(crate) fn pushed_since(&self, device: &str, since: Instant) -> bool {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.device == device && queue.published_at.is_some_and(|at| at > since)
+    }
+
+    /// Whether any cluster push has come in since `since`, from any device.
+    pub(crate) fn heard_since(&self, since: Instant) -> bool {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.published_at.is_some_and(|at| at > since)
+    }
+
+    // DJ test build diagnostics
+    /// The last cluster push, for the log: the device that played what,
+    /// and how long ago it said so.
+    pub(crate) fn last_push(&self) -> String {
+        let queue = self.remote_queue.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(at) = queue.published_at else {
+            return "no cluster push yet".to_owned();
+        };
+        let age = at.elapsed().as_secs();
+        match &queue.state {
+            Some(state) => format!(
+                "last cluster push {age} s ago: device {} context {} url {} track {}",
+                queue.device, state.context_uri, state.context_url, state.track.uri
+            ),
+            None => format!(
+                "last cluster push {age} s ago: device {} without a player state",
+                queue.device
+            ),
+        }
+    }
+
     /// The song a DJ start on `device` opens with, see
     /// [`crate::dj::opening`].
     pub(crate) fn dj_opening(&self, device: &str) -> Option<String> {
@@ -2353,7 +2422,16 @@ impl Engine {
                 }
                 spirc.next()?;
             }
-            PlayerCommand::Previous => spirc.prev()?,
+            PlayerCommand::Previous => {
+                let state = spirc.watch_player_state();
+                if Option::as_ref(&*state.borrow()).is_some_and(at_first_song) {
+                    // librespot stops when it has no song to go back to;
+                    // Spotify's own players restart the song and play on.
+                    spirc.set_position_ms(0)?;
+                } else {
+                    spirc.prev()?;
+                }
+            }
             PlayerCommand::ClearQueue => spirc.clear_queue()?,
             PlayerCommand::AddToQueue(uri) => spirc.add_to_queue(SpotifyUri::from_uri(&uri)?)?,
             PlayerCommand::RemoveNextTrack { index, uri } => {
@@ -2692,6 +2770,16 @@ fn session_ended(state: &mut LocalState, shut_down: bool, load_known: bool) {
         state.loading = false;
         state.loading_uri = None;
         state.position_at = None;
+    }
+}
+
+/// Whether librespot's Previous has no song to go back to. Like librespot,
+/// it steps over the delimiter that marks where the context's songs ended.
+fn at_first_song(state: &PlayerState) -> bool {
+    let mut before = state.prev_tracks.iter().rev();
+    match before.next() {
+        Some(last) if last.uid.starts_with("delimiter") => before.next().is_none(),
+        last => last.is_none(),
     }
 }
 
@@ -5189,6 +5277,33 @@ mod tests {
             &playing,
             &PlayerCommand::Seek(10)
         ));
+    }
+
+    /// librespot stops when Previous finds no song before the current one,
+    /// so the engine restarts the song instead, as Spotify's players do. A
+    /// delimiter alone is not a song: librespot steps over it.
+    #[test]
+    fn previous_restarts_the_first_song_rather_than_stopping() {
+        use librespot_protocol::player::ProvidedTrack;
+        let state = |before: &[(&str, &str)]| {
+            let mut state = PlayerState::new();
+            state.prev_tracks = before
+                .iter()
+                .map(|(uri, uid)| ProvidedTrack {
+                    uri: (*uri).into(),
+                    uid: (*uid).into(),
+                    ..Default::default()
+                })
+                .collect();
+            state
+        };
+
+        let song = ("spotify:track:a", "a");
+        let delimiter = ("spotify:delimiter", "delimiter0");
+        assert!(at_first_song(&state(&[])), "the playlist's first song");
+        assert!(at_first_song(&state(&[delimiter])));
+        assert!(!at_first_song(&state(&[song])));
+        assert!(!at_first_song(&state(&[song, delimiter])));
     }
 
     /// Spotify making this Connect device inactive must not be mistaken for

@@ -905,9 +905,24 @@ impl QueueEdit {
             };
         }
         let shown = self.shown_rows(&wanted);
+        // With no row left on show, as after clearing Next in queue, only
+        // the removed rows' absence proves the edit, and a device that
+        // goes on to the rows it did not list before publishes no rows to
+        // compare. That proof needs every removed row to carry a UID.
+        let removed: Vec<_> = before
+            .next_tracks
+            .iter()
+            .filter(|row| {
+                !wanted
+                    .iter()
+                    .any(|kept| kept.uid == row.uid && kept.uri == row.uri)
+            })
+            .collect();
+        let provable = shown > 0
+            || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
         if rows_match(&wanted, before, current, Uids::New, None) {
             QueueConfirmation::Exact
-        } else if shown > 0 && rows_match(&wanted, before, current, Uids::New, Some(shown)) {
+        } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown)) {
             QueueConfirmation::ShownRows
         } else {
             QueueConfirmation::No
@@ -4580,6 +4595,63 @@ mod tests {
         assert!(edit.confirmed_state(&state, &confirmed));
         confirmed.next_tracks[0].uri = "unrelated".into();
         assert!(!edit.confirmed_state(&state, &confirmed));
+    }
+
+    /// Clearing a Next in queue that filled every row the device lists:
+    /// the device goes on to its collection's songs, which it did not list
+    /// before. The queued rows being gone confirms the edit; one of them
+    /// still there, or rows without a UID to tell them by, do not.
+    #[test]
+    fn clearing_every_listed_row_confirms_once_the_rows_are_gone() {
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "q101", "queue"),
+                provided("b", "q102", "queue"),
+                provided("c", "q103", "queue"),
+            ],
+        );
+        state.queue_revision = "r0".into();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["a".into(), "b".into(), "c".into()],
+            manual: 3,
+            operation: super::QueueEditOperation::Remove {
+                indexes: vec![0, 1, 2],
+            },
+        };
+        let mut cleared = state.clone();
+        cleared.queue_revision = "r1".into();
+        cleared.next_tracks = vec![
+            provided("d", "7e2475", "context"),
+            provided("e", "aebf1a", "context"),
+        ];
+        assert_eq!(
+            edit.confirmation(&state, &cleared, false),
+            super::QueueConfirmation::ShownRows
+        );
+        let mut kept = cleared.clone();
+        kept.next_tracks.insert(0, provided("b", "q102", "queue"));
+        assert_eq!(
+            edit.confirmation(&state, &kept, false),
+            super::QueueConfirmation::No,
+            "a removed row is still there"
+        );
+        let mut unnamed = state.clone();
+        for row in &mut unnamed.next_tracks {
+            row.uid.clear();
+        }
+        assert_eq!(
+            edit.confirmation(&unnamed, &cleared, false),
+            super::QueueConfirmation::No,
+            "rows without a UID cannot be told gone"
+        );
+        let mut same_revision = cleared;
+        same_revision.queue_revision = "r0".into();
+        assert_eq!(
+            edit.confirmation(&state, &same_revision, false),
+            super::QueueConfirmation::No
+        );
     }
 
     /// A device starting a listening session loads later songs of the

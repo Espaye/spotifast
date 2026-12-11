@@ -3555,7 +3555,7 @@ impl App {
             Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => {
                 if playing {
                     let elapsed = at.elapsed().as_millis() as u32;
-                    let limit = item.duration_ms().max(position);
+                    let limit = duration_ms.max(position);
                     position.saturating_add(elapsed).min(limit)
                 } else {
                     position

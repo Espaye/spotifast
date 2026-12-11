@@ -260,12 +260,48 @@ impl App {
             return false;
         }
         self.optimistic_playing = None;
+        self.dj_line_skip = None;
         self.actions.push(Action::PlayContext {
             uri: crate::made_for_you::UNSUPPORTED_DJ_URI.to_owned(),
             offset_uri: None,
             offset_index: None,
         });
         true
+    }
+
+    /// Notes a Play sent to resume DJ on one of its lines on a Sonos. The
+    /// Sonos takes the Play but never plays on from where the line was
+    /// paused, so DJ would stay silent there: once the Play is through, DJ
+    /// goes on to the song the line introduces (`skip_dj_line`).
+    pub(super) fn note_dj_line_skip(&mut self, device_id: Option<&str>) {
+        // The Web API reports a Sonos without its id; its push names it.
+        let device = device_id
+            .map(str::to_owned)
+            .or_else(|| self.remote_previous.as_ref().map(|push| push.device.clone()));
+        self.dj_line_skip = device
+            .filter(|device| self.dj_line_resume.is_some() && self.is_discovered_sonos(device))
+            .map(|device| (device, Instant::now()));
+    }
+
+    /// Takes the answer to a Play: one that `resumed` a Sonos on a line of
+    /// the DJ goes on to the song the line introduces, as Next does, unless
+    /// the line was paused again or playback moved meanwhile.
+    pub(super) fn skip_dj_line(&mut self, resumed: bool) {
+        let Some((device, asked)) = self.dj_line_skip.take() else {
+            return;
+        };
+        let on_the_line = self
+            .now_playing()
+            .is_some_and(|now| now.playing && crate::dj::is_dj_line(&now.uri));
+        let same_device = match self.play_target() {
+            Target::Remote(Some(id)) => id == device,
+            Target::Remote(None) => true,
+            Target::Local => false,
+        };
+        if resumed && on_the_line && same_device && asked.elapsed() < DJ_LINE_RESUME_WAIT {
+            log::info!("a Sonos does not play on from a paused DJ line: on to its song");
+            self.actions.push(Action::Next);
+        }
     }
 
     /// Remembers the song DJ plays. A later start that opens with the same

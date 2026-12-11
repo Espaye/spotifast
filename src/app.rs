@@ -1115,6 +1115,9 @@ pub struct App {
     /// When Play was last sent to resume DJ on one of its spoken lines,
     /// until the device answers (see `dj.rs`).
     dj_line_resume: Option<Instant>,
+    /// The Sonos that Play just resumed on a paused line of the DJ, to send
+    /// on to the song the line introduces once it answers (see `dj.rs`).
+    dj_line_skip: Option<(String, Instant)>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -1956,6 +1959,7 @@ impl App {
             dj_next_asked: None,
             dj_start: None,
             dj_line_resume: None,
+            dj_line_skip: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -3537,11 +3541,12 @@ impl App {
             return None;
         }
         // While another device's DJ speaks between songs, the Web API
-        // reports no item; the device's Connect push names the line.
+        // reports no item; the device's Connect push names the line, and
+        // then the song after it, a moment before the Web API does.
         let item = remote.state.item.as_ref();
         let uri = match item {
             Some(item) => item.uri().to_string(),
-            None => self.dj_line_elsewhere(remote)?,
+            None => self.dj_item_elsewhere(remote)?,
         };
         let duration_ms = item.map_or(0, PlayableItem::duration_ms);
         let device = remote.state.device.as_ref();
@@ -3645,15 +3650,18 @@ impl App {
         });
         Some(if crate::dj::is_dj_line(&now.uri) {
             self.dj_speaking(now)
+        } else if item.is_none() {
+            self.dj_song_pushed(now)
         } else {
             now
         })
     }
 
-    /// The DJ line another device is speaking while the playback poll
-    /// shows the DJ with no item, as that device's latest Connect push
-    /// names it.
-    fn dj_line_elsewhere(&self, remote: &RemoteSnapshot) -> Option<String> {
+    /// What another device's DJ plays while the playback poll shows the DJ
+    /// with no item, as that device's latest Connect push names it: the
+    /// line it speaks, or the song it went on to, which the push names
+    /// before the Web API does.
+    fn dj_item_elsewhere(&self, remote: &RemoteSnapshot) -> Option<String> {
         let context = remote.state.context.as_ref()?;
         let push = self.remote_previous.as_ref()?;
         // The Web API reports a Sonos without its device id.
@@ -3663,10 +3671,38 @@ impl App {
             .as_ref()
             .and_then(|device| device.id.as_deref());
         (crate::dj::is_dj_context(&context.uri)
-            && crate::dj::is_dj_line(&push.track)
+            && (crate::dj::is_dj_line(&push.track) || push.track.starts_with("spotify:track:"))
             && device.is_none_or(|id| id == push.device)
             && Some(push.device.as_str()) != self.local_device_id.as_deref())
         .then(|| push.track.clone())
+    }
+
+    /// The song another device's DJ went on to after a line, named by the
+    /// device's push before the Web API names it: shown from what is known
+    /// of it from its start, or, while nothing is, as the DJ still
+    /// speaking. Nothing else, such as the song played before, shows in
+    /// between.
+    fn dj_song_pushed(&self, now: NowPlaying) -> NowPlaying {
+        match self.cached_track_preview(&now.uri, 0) {
+            Some(song) => NowPlaying {
+                id: song.id,
+                title: song.title,
+                subtitle: song.subtitle,
+                artists: song.artists,
+                album_name: song.album_name,
+                album_id: song.album_id,
+                art_url: song.art_url,
+                art_small: song.art_small,
+                duration_ms: song.duration_ms,
+                position_ms: 0,
+                is_episode: false,
+                ..now
+            },
+            None => self.dj_speaking(NowPlaying {
+                uri: crate::dj::line_for(&now.uri),
+                ..now
+            }),
+        }
     }
 
     /// One of the DJ's spoken lines, shown as the DJ speaking under the
@@ -12228,6 +12264,15 @@ impl App {
                             // Another device plays now: a skip sent to the
                             // one before is not coming.
                             self.drop_queue_skip();
+                            let playing_on = self
+                                .remote
+                                .as_ref()
+                                .filter(|remote| remote.state.is_playing)
+                                .and_then(|remote| remote.state.device.as_ref())
+                                .and_then(|device| device.id.clone());
+                            if let (Some(Some(from)), Some(device)) = (&device_before, playing_on) {
+                                self.follow_takeover(from, &device);
+                            }
                         }
                         // Songs another device passes on its way back to the
                         // song a Previous went to settle nothing.
@@ -14055,6 +14100,7 @@ impl App {
                     }
                     return;
                 }
+                let resumed = action == RemoteAction::Play && result.is_ok();
                 match result {
                     Ok(()) => {
                         if matches!(
@@ -14095,6 +14141,9 @@ impl App {
                         }
                     }
                     Err(error) => self.remote_failed(action, &error),
+                }
+                if action == RemoteAction::Play {
+                    self.skip_dj_line(resumed);
                 }
                 self.poll_remote_soon();
             }
@@ -14786,9 +14835,11 @@ impl App {
         if matches!(
             action,
             RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
-        ) && self.intent_track.as_ref().is_some_and(|intent| {
-            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
-        }) {
+        ) && self
+            .intent_track
+            .as_ref()
+            .is_some_and(|intent| matches!(intent.confirmation, TrackConfirmation::Remote { .. }))
+        {
             self.drop_failed_request();
             if self.drop_queue_skip() {
                 // A Next up click that went nowhere, or only partway: its
@@ -15982,6 +16033,7 @@ impl App {
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
                     self.note_dj_line_resume();
+                    self.note_dj_line_skip(device_id.as_deref());
                     self.play_sent = device_id.clone().map(|device| PlaySent {
                         device,
                         request: None,
@@ -16443,6 +16495,22 @@ impl App {
         Some((push.previous[at].clone(), Some(at)))
     }
 
+    /// Whether `device` is Soloist on the first song of what it plays: its
+    /// latest push names the song shown and nothing before it. Previous
+    /// there starts the song again, unless Repeat goes round to the last
+    /// song. Spotify's own player always publishes the songs before; a
+    /// speaker may publish none, so an empty list says nothing there.
+    fn soloist_at_first_song(&self, device: &str) -> bool {
+        let Some(push) = &self.remote_previous else {
+            return false;
+        };
+        self.soloist_device_id.as_deref() == Some(device)
+            && push.device == device
+            && push.previous.is_empty()
+            && self.current_track_uri().as_deref() == Some(push.track.as_str())
+            && self.playback_repeat(self.now_playing().as_ref()) != RepeatMode::Context
+    }
+
     /// The song before the one shown on this computer's player, from the
     /// songs its engine last published before the one it plays.
     fn local_song_before(&self) -> Option<String> {
@@ -16464,6 +16532,9 @@ impl App {
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
         self.remote_pushed_at.get_or_insert_with(Instant::now);
+        if let Some(from) = self.remote_previous.as_ref().map(|push| push.device.clone()) {
+            self.follow_takeover(&from, &device);
+        }
         self.preview_remote_previous_push(&device, &track);
         // The copy a quick Previous showed keeps its place while the push
         // still lists it: the same history, or the history up to a song the
@@ -16735,6 +16806,44 @@ impl App {
                 .selected_device
                 .as_deref()
                 .is_some_and(|id| Some(id) != self.local_device_id.as_deref())
+    }
+
+    /// Another device took playback over from the device chosen here, by
+    /// itself, from its own app: the controls, a DJ start among them, go to
+    /// it from now on. The device chosen here stays chosen while a move or
+    /// a play of this app's own is on its way, as the device that played
+    /// until then still reports in meanwhile, and when it played nothing
+    /// to take over.
+    fn follow_takeover(&mut self, from: &str, device: &str) {
+        let Some(selected) = self.selected_device.as_deref() else {
+            return;
+        };
+        if device.is_empty()
+            || selected != from
+            || selected == device
+            || Some(device) == self.local_device_id.as_deref()
+            || (self.local_ready && self.local.is_active())
+            || self
+                .transfer_away
+                .as_ref()
+                .is_some_and(|away| away.at.elapsed() < self.transfer_hold(away))
+            || self.queued_play.is_some()
+            || self.activating_receiver.is_some()
+            || self.pending_transfer_to.is_some()
+            || self.dj_handoff.is_some()
+            || self.dj_direct.is_some()
+            || self.dj_start.is_some()
+            || self.any_play_pending()
+            || self.remote_start_shown()
+        {
+            return;
+        }
+        log::info!("another device took playback over by itself: the controls follow it");
+        self.selected_device = Some(device.to_owned());
+        if self.queue_target.is_some() {
+            self.bind_playback_queue();
+        }
+        self.recheck_visible_queue();
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
@@ -18404,11 +18513,17 @@ impl App {
                     Target::Remote(_) if steps_back => self.remote_song_before(),
                     _ => None,
                 };
+                // Soloist on its first song, with nothing before it, starts
+                // that song again, as late in a song: so does the app, at
+                // once, rather than wait for Soloist to name a song.
+                let restarts = !steps_back
+                    || (before.is_none()
+                        && matches!(&target, Target::Remote(Some(id)) if self.soloist_at_first_song(id)));
                 // A song shown ahead of its player stays shown when Previous
                 // restarts it, or while another device has yet to name the
                 // song it went back to.
                 let keep_shown =
-                    !steps_back || (matches!(target, Target::Remote(_)) && before.is_none());
+                    restarts || (matches!(target, Target::Remote(_)) && before.is_none());
                 let held = self
                     .intent_track
                     .as_ref()
@@ -18426,7 +18541,7 @@ impl App {
                             *after_poll = poll;
                             *mismatches = 0;
                         }
-                        if !steps_back {
+                        if restarts {
                             intent.position_ms = 0;
                         }
                     }
@@ -18445,9 +18560,14 @@ impl App {
                     // for every player alike: a Connect device given a bare
                     // Previous applies a rule of its own, and a Sonos always
                     // steps back.
-                    _ if !steps_back => {
+                    _ if restarts => {
                         if matches!(target, Target::Remote(_)) {
-                            log::info!("Connect Previous at {position} ms: restart current track");
+                            let why = if steps_back {
+                                "first song, restart it"
+                            } else {
+                                "restart current track"
+                            };
+                            log::info!("Connect Previous at {position} ms: {why}");
                         }
                         self.seek(0);
                     }
@@ -36270,6 +36390,11 @@ mod tests {
         app.bind_soloist_device();
         assert!(app.queued_play.is_none());
         assert_eq!(app.selected_device.as_deref(), Some("own"));
+        // With Autoplay on, the lone song then waits a moment for its radio.
+        let song = "spotify:track:held";
+        let generation = app.radio_pages[song].generation;
+        let radio = vec![radio_song("held", "Radio"), radio_song("next", "Radio")];
+        app.receive_radio(song, generation, Ok(radio));
         assert_eq!(app.backend.take_remote_play_requests().len(), 1);
         app.backend.shutdown();
     }
@@ -47543,7 +47668,10 @@ mod tests {
         let song = "spotify:track:one";
         // #when a lone song is played and its radio comes
         app.play_request(one_song(song), false);
-        assert!(remote_plays(&app).is_empty(), "the song waits for its radio");
+        assert!(
+            remote_plays(&app).is_empty(),
+            "the song waits for its radio"
+        );
         let generation = app.radio_pages[song].generation;
         let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
         app.receive_radio(song, generation, Ok(radio));
@@ -51663,7 +51791,9 @@ mod tests {
                 assert!(app.toasts.is_empty(), "{:?}", app.toasts[0].message);
                 assert_eq!(loads.len(), 1, "the play starts on this computer");
                 if resume {
-                    assert_eq!(loads[0].uris, ["spotify:track:saved"]);
+                    // A song on its own loads as its own context.
+                    let context = loads[0].context_uri.as_deref();
+                    assert_eq!(context, Some("spotify:track:saved"));
                 } else {
                     let context = loads[0].context_uri.as_deref();
                     assert_eq!(context, Some("spotify:playlist:pl0"));
@@ -53688,8 +53818,8 @@ mod tests {
     /// While a speaker's DJ speaks between songs, the Web API reports the
     /// DJ with no item and the speaker without its id. The speaker's
     /// Connect push names the line, so the DJ shows under its cover rather
-    /// than nothing at all. A push of a song, another context, or another
-    /// device's push shows nothing, as before.
+    /// than nothing at all, and then the song after it. Another context,
+    /// or another device's push, shows nothing, as before.
     #[test]
     fn a_speakers_dj_line_shows_from_its_connect_push() {
         let mut app = headless_app();
@@ -53736,8 +53866,33 @@ mod tests {
         app.remote = Some(poll(DJ_PLAYLIST, Some("sonos")));
         assert_eq!(app.now_playing().map(|now| now.uri).as_deref(), Some(line));
 
+        // The song after the line, pushed before the Web API names it,
+        // shows from its start once its details are known, and until then
+        // the DJ still speaks: nothing else shows in between, such as the
+        // song played before.
+        app.resume_track = Some("spotify:track:before".into());
+        app.remote_previous = Some(push("sonos", "spotify:track:a"));
+        let now = app.now_playing().expect("the DJ is on show");
+        assert_eq!(now.title, "DJ");
+        assert!(crate::dj::is_dj_line(&now.uri));
+        app.track_cache.insert(
+            "a".into(),
+            crate::api::models::Track {
+                id: Some("a".into()),
+                uri: "spotify:track:a".into(),
+                name: "Song A".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        let now = app.now_playing().expect("the song is on show");
+        assert_eq!(now.uri, "spotify:track:a");
+        assert_eq!(now.title, "Song A");
+        assert_eq!((now.position_ms, now.duration_ms), (0, 200_000));
+        assert!(!now.is_episode && now.playing);
+        app.resume_track = None;
+
         for (poll, push) in [
-            (poll(DJ_PLAYLIST, None), push("sonos", "spotify:track:a")),
             (poll("spotify:playlist:other", None), push("sonos", line)),
             (poll(DJ_PLAYLIST, Some("phone")), push("sonos", line)),
             (poll(DJ_PLAYLIST, None), push("this-computer", line)),
@@ -53746,6 +53901,186 @@ mod tests {
             app.remote_previous = Some(push);
             assert!(app.now_playing().is_none());
         }
+        app.backend.shutdown();
+    }
+
+    /// Previous on Soloist's first song, with nothing before it, starts the
+    /// song again at once, as Soloist does: no wait for Soloist to name the
+    /// song, and so no spinner. A speaker that names no songs before still
+    /// waits for its answer.
+    #[test]
+    fn previous_on_soloists_first_song_restarts_it_at_once() {
+        let ctx = egui::Context::default();
+        let first = "spotify:track:first";
+        let playing_on = |app: &mut App, device: &str| {
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some(device.into()),
+                        ..Default::default()
+                    }),
+                    item: Some(queued_song(first)),
+                    progress_ms: Some(1_891),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.remote_previous = Some(RemotePrevious {
+                device: device.into(),
+                track: first.into(),
+                previous: Vec::new(),
+                stepped: None,
+            });
+            app.selected_device = Some(device.into());
+            app.intent_track = None;
+            app.pending_remote_previous = None;
+        };
+
+        // #given Soloist on its first song
+        let mut app = headless_app();
+        app.local_device_id = Some("this-computer".into());
+        app.soloist_device_id = Some("soloist".into());
+        playing_on(&mut app, "soloist");
+
+        // #when Previous is pressed early in it
+        app.apply(Action::Previous, &ctx);
+
+        // #then the song starts again at once, with nothing to wait for
+        assert!(app.pending_remote_previous.is_none());
+        assert!(!app.any_play_pending());
+        let now = app.now_playing().expect("the song is on show");
+        assert_eq!(now.uri, first);
+        assert!(!now.loading, "no spinner");
+
+        // #and another device that names no songs before waits for its answer
+        playing_on(&mut app, "phone");
+        app.apply(Action::Previous, &ctx);
+        assert!(app.pending_remote_previous.is_some());
+        app.backend.shutdown();
+    }
+
+    /// A device that takes playback over by itself, from its own app, is
+    /// where the controls go from then on, a DJ start among them: not the
+    /// device chosen here before. The device a move of this app's own goes
+    /// to keeps the controls while the one before still reports in.
+    #[test]
+    fn the_controls_follow_a_device_that_took_over_by_itself() {
+        let mut app = headless_app();
+        app.local_device_id = Some("this-computer".into());
+        app.soloist_device_id = Some("soloist".into());
+
+        let push = |app: &mut App, device: &str| {
+            app.note_remote_push(device.into(), "spotify:track:a".into(), Vec::new());
+        };
+
+        // #given Soloist chosen here and playing
+        app.selected_device = Some("soloist".into());
+        push(&mut app, "soloist");
+
+        // #when the phone takes playback over from its own app
+        push(&mut app, "phone");
+
+        // #then the controls go to the phone
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        assert!(matches!(app.target(), Target::Remote(Some(id)) if id == "phone"));
+
+        // #and a move to Soloist keeps Soloist while the phone reports in
+        app.transfer_remote("soloist".into(), true);
+        push(&mut app, "soloist");
+        push(&mut app, "phone");
+        assert_eq!(app.selected_device.as_deref(), Some("soloist"));
+
+        // #and this computer reporting in takes nothing
+        app.transfer_away = None;
+        push(&mut app, "soloist");
+        push(&mut app, "this-computer");
+        assert_eq!(app.selected_device.as_deref(), Some("soloist"));
+
+        // #and a device chosen while another plays keeps the controls
+        app.selected_device = Some("kitchen".into());
+        push(&mut app, "phone");
+        push(&mut app, "phone");
+        assert_eq!(app.selected_device.as_deref(), Some("kitchen"));
+        app.backend.shutdown();
+    }
+
+    /// A Sonos takes Play on a paused line of the DJ but never plays on
+    /// from it, so DJ would stay silent there: once the Play is through,
+    /// DJ goes on to the song the line introduces. A line paused again
+    /// before the answer, or a device that is no Sonos, only resumes.
+    #[test]
+    fn play_on_a_paused_dj_line_on_a_sonos_goes_on_to_its_song() {
+        let ctx = egui::Context::default();
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        let paused_on_a_line = |app: &mut App, device: &str| {
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some(device.into()),
+                        name: "Kitchen".into(),
+                        ..Default::default()
+                    }),
+                    context: Some(crate::api::models::Context {
+                        uri: DJ_PLAYLIST.into(),
+                        ..Default::default()
+                    }),
+                    item: None,
+                    progress_ms: Some(1_097),
+                    is_playing: false,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.remote_previous = Some(RemotePrevious {
+                device: device.into(),
+                track: line.into(),
+                previous: Vec::new(),
+                stepped: None,
+            });
+            app.optimistic_playing = None;
+            app.actions.clear();
+        };
+        let resumed = || ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        };
+
+        // #given a Sonos paused on a line of the DJ
+        let mut app = idle_sonos_app();
+        know_the_dj(&mut app);
+        app.local_device_id = Some("this-computer".into());
+        paused_on_a_line(&mut app, "sonos");
+        assert!(app.dj_line_playing());
+
+        // #when Play resumes it
+        app.apply(Action::TogglePlay, &ctx);
+        app.actions.clear();
+        app.handle_api(resumed());
+
+        // #then DJ goes on to the song the line introduces
+        assert!(
+            matches!(app.actions.as_slice(), [Action::Next]),
+            "on to the song"
+        );
+        assert!(app.dj_line_skip.is_none());
+
+        // #and a line paused again before the Sonos answers stays paused
+        paused_on_a_line(&mut app, "sonos");
+        app.apply(Action::TogglePlay, &ctx);
+        app.apply(Action::TogglePlay, &ctx);
+        app.actions.clear();
+        app.handle_api(resumed());
+        assert!(app.actions.is_empty());
+
+        // #and a device that is no Sonos only resumes
+        app.selected_device = Some("phone".into());
+        paused_on_a_line(&mut app, "phone");
+        app.apply(Action::TogglePlay, &ctx);
+        assert!(app.dj_line_skip.is_none());
+        app.actions.clear();
+        app.handle_api(resumed());
+        assert!(app.actions.is_empty());
         app.backend.shutdown();
     }
 }

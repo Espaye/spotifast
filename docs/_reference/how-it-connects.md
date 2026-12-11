@@ -991,6 +991,16 @@ push shows (played, playing, coming up) at the device's position, playing or
 paused as it is, and queues the songs queued by hand again. Loading takes
 playback over the same way.
 
+A device chosen in the picker stays the target while Spotifast runs, also
+while it waits in the tray, until a device list no longer has it. When the Web
+API answers 404 to Play for a device named by id, Spotifast reads the device
+list once before saying so, because Spotify also sends that 404 now and then
+for a device that is still there. A device gone from the list (a Sonos on the
+network excepted) is forgotten and the play starts where playback goes
+without it: this computer when its player is ready. A device still listed
+keeps the choice and the play fails with Spotify's message. The play shows as
+asked while the list loads, and a new play or Play press replaces it.
+
 The engine prepares the next two songs of the queue while one plays, so Next
 starts the following song without waiting for it to load. For each, it reads
 the song's metadata and fetches the first 128 KB of its file from Spotify's

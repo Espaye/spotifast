@@ -234,6 +234,20 @@ struct PushedVolume {
     poll_seq: u64,
 }
 
+/// A play sent to another device by its id, kept until Spotify answers.
+struct PlaySent {
+    device: String,
+    /// The play to start, or `None` for Play resuming what the device holds.
+    request: Option<PlayRequest>,
+}
+
+/// A play Spotify refused with 404, held while its device list says whether
+/// the device is still there.
+struct GoneDeviceCheck {
+    play: PlaySent,
+    error: crate::api::ApiError,
+}
+
 /// A context shown as playing before Spotify confirms it.
 struct AssumedContext {
     uri: String,
@@ -1023,6 +1037,10 @@ pub struct App {
     /// A play request made while the local engine was still connecting; it
     /// starts the moment the engine reports ready.
     queued_play: Option<PlayRequest>,
+    /// The last play sent to another device by its id, until it is answered.
+    play_sent: Option<PlaySent>,
+    /// A play Spotify answered 404 for, waiting for the device list.
+    gone_device_check: Option<GoneDeviceCheck>,
     /// A Liked Songs play for Soloist made before any Liked Songs were
     /// loaded, and whether it shuffles first; it starts once they arrive
     /// (see `wait_for_liked_songs`).
@@ -1878,6 +1896,8 @@ impl App {
             pending_play_keys: Vec::new(),
             pending_play_at: None,
             queued_play: None,
+            play_sent: None,
+            gone_device_check: None,
             liked_play_wait: None,
             dj_handoff: None,
             dj_direct: None,
@@ -4690,6 +4710,8 @@ impl App {
                 self.intent_track = None;
                 self.optimistic_playing = None;
                 self.clear_play_pending();
+                self.play_sent = None;
+                self.gone_device_check = None;
                 self.rootlist.clear();
                 self.rootlist_cache = None;
                 self.device_history = Default::default();
@@ -11876,33 +11898,35 @@ impl App {
                                 self.devices_fetched_at = None;
                             }
                         }
-                        if let Some(selected) = &self.selected_device
-                            && !self.receivers.iter().any(|receiver| {
-                                crate::sonos::is_sonos(receiver)
-                                    && receiver.device_id.as_deref() == Some(selected.as_str())
-                            })
-                            && !self
-                                .devices
-                                .iter()
-                                .any(|device| device.id.as_deref() == Some(selected.as_str()))
+                        if self
+                            .selected_device
+                            .as_deref()
+                            .is_some_and(|selected| !self.device_offered(selected))
                         {
                             self.selected_device = None;
                         }
-                    }
-                    // A rest on the button asked, not the listener, so its
-                    // failure stays quiet and the click asks again.
-                    Err(_) if warm && !self.show_devices => {
-                        self.devices_warmed_at = None;
+                        if let Some(check) = self.gone_device_check.take() {
+                            self.settle_gone_device_check(check);
+                        }
                     }
                     // A failed read is not a fresh list, so the next opening
                     // asks again.
                     Err(error) => {
                         self.devices_warmed_at = None;
-                        self.toast_error(
-                            // Translators: {error} is an error message.
-                            gettext(self.locale, "Couldn't list devices: {error}")
-                                .replace("{error}", &error.to_string()),
-                        );
+                        if let Some(check) = self.gone_device_check.take() {
+                            // A play waiting on this list fails with its
+                            // own error, which now carries the list's hint.
+                            self.play_failed(check.error);
+                        } else if !warm || self.show_devices {
+                            // A rest on the button asked, not the listener:
+                            // that failure stays quiet, and the click asks
+                            // again.
+                            self.toast_error(
+                                // Translators: {error} is an error message.
+                                gettext(self.locale, "Couldn't list devices: {error}")
+                                    .replace("{error}", &error.to_string()),
+                            );
+                        }
                     }
                 }
             }
@@ -13800,6 +13824,33 @@ impl App {
                 ),
             },
             ApiResponse::Remote { action, result } => {
+                if action == RemoteAction::Play {
+                    let sent = self.play_sent.take();
+                    if let Err(error) = &result
+                        && error.status() == Some(404)
+                    {
+                        if self.gone_device_check.is_some() {
+                            // The device list on its way answers for this
+                            // play too.
+                            return;
+                        }
+                        if let Some(play) = sent
+                            && self.is_connected()
+                        {
+                            // Spotify answers 404 for a device it has dropped,
+                            // and now and then for one still there. Its device
+                            // list tells which before anything moves, and the
+                            // play shows as asked meanwhile.
+                            self.gone_device_check = Some(GoneDeviceCheck {
+                                play,
+                                error: error.clone(),
+                            });
+                            self.devices_fetched_at = None;
+                            self.refresh_devices();
+                            return;
+                        }
+                    }
+                }
                 if let RemoteAction::Volume { request } = action {
                     let Some(pending) = &mut self.pending_remote_volume else {
                         return;
@@ -13884,60 +13935,7 @@ impl App {
                             }
                         }
                     }
-                    Err(error) => {
-                        self.optimistic_playing = None;
-                        self.pending_remote_position = None;
-                        if action == RemoteAction::Previous {
-                            self.pending_remote_previous = None;
-                        }
-                        // A new poll replaces the mode the device refused.
-                        if matches!(action, RemoteAction::Repeat { .. }) {
-                            self.remote_recheck_at = Some(Instant::now());
-                        }
-                        // A newer choice is not this command's to drop.
-                        if let RemoteAction::Repeat { request } = action
-                            && self
-                                .pending_repeat
-                                .as_ref()
-                                .is_some_and(|pending| pending.request == request)
-                        {
-                            self.pending_repeat = None;
-                        }
-                        if matches!(action, RemoteAction::Volume { .. }) {
-                            self.pending_remote_volume = None;
-                            self.settled_remote_volume = None;
-                        }
-                        if matches!(
-                            action,
-                            RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
-                        ) && self.intent_track.as_ref().is_some_and(|intent| {
-                            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
-                        }) {
-                            self.drop_failed_request();
-                            if self.drop_queue_skip() {
-                                // A Next up click that went nowhere, or
-                                // only partway: its spinner goes, a song
-                                // it got to is the one playing, and its
-                                // rows come back. The click took that
-                                // song's row out already, so no later
-                                // copy of it leaves the queue.
-                                self.queue_start_pending = Some(self.target());
-                                self.on_now_playing_changed();
-                                self.queue_start_pending = None;
-                                self.refresh_queue(true);
-                            }
-                        }
-                        let hint = remote_error_hint(
-                            error.status(),
-                            self.devices_failure,
-                            self.devices_failed_at,
-                            self.locale,
-                        );
-                        self.toast_error(format!(
-                            "{}: {error}.{hint}",
-                            remote_action_label(self.locale, action)
-                        ));
-                    }
+                    Err(error) => self.remote_failed(action, &error),
                 }
                 self.poll_remote_soon();
             }
@@ -14602,6 +14600,104 @@ impl App {
 
     // ---- playback --------------------------------------------------------------
 
+    /// Undoes what a refused remote action showed and says why.
+    fn remote_failed(&mut self, action: RemoteAction, error: &crate::api::ApiError) {
+        self.optimistic_playing = None;
+        self.pending_remote_position = None;
+        if action == RemoteAction::Previous {
+            self.pending_remote_previous = None;
+        }
+        // A new poll replaces the mode the device refused.
+        if matches!(action, RemoteAction::Repeat { .. }) {
+            self.remote_recheck_at = Some(Instant::now());
+        }
+        // A newer choice is not this command's to drop.
+        if let RemoteAction::Repeat { request } = action
+            && self
+                .pending_repeat
+                .as_ref()
+                .is_some_and(|pending| pending.request == request)
+        {
+            self.pending_repeat = None;
+        }
+        if matches!(action, RemoteAction::Volume { .. }) {
+            self.pending_remote_volume = None;
+            self.settled_remote_volume = None;
+        }
+        if matches!(
+            action,
+            RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
+        ) && self.intent_track.as_ref().is_some_and(|intent| {
+            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+        }) {
+            self.drop_failed_request();
+            if self.drop_queue_skip() {
+                // A Next up click that went nowhere, or only partway: its
+                // spinner goes, a song it got to is the one playing, and
+                // its rows come back. The click took that song's row out
+                // already, so no later copy of it leaves the queue.
+                self.queue_start_pending = Some(self.target());
+                self.on_now_playing_changed();
+                self.queue_start_pending = None;
+                self.refresh_queue(true);
+            }
+        }
+        let hint = remote_error_hint(
+            error.status(),
+            self.devices_failure,
+            self.devices_failed_at,
+            self.locale,
+        );
+        self.toast_error(format!(
+            "{}: {error}.{hint}",
+            remote_action_label(self.locale, action)
+        ));
+    }
+
+    /// A play held for the device list fails after all.
+    fn play_failed(&mut self, error: crate::api::ApiError) {
+        self.clear_play_pending();
+        self.remote_failed(RemoteAction::Play, &error);
+        self.poll_remote_soon();
+    }
+
+    /// Whether a device can still take commands: Spotify lists it, or it is
+    /// a Sonos on the network, which Spotify leaves off its list while idle.
+    fn device_offered(&self, id: &str) -> bool {
+        let listed = self
+            .devices
+            .iter()
+            .any(|device| device.id.as_deref() == Some(id));
+        let sonos = self.receivers.iter().any(|receiver| {
+            crate::sonos::is_sonos(receiver) && receiver.device_id.as_deref() == Some(id)
+        });
+        listed || sonos
+    }
+
+    /// Settles a play Spotify answered 404 for, now that its device list is
+    /// in. A device still listed keeps the listener's choice, and the play
+    /// fails as Spotify said. A device gone from the list is forgotten, and
+    /// the play starts where playback goes now: this computer when its
+    /// player is ready, as after a fresh start.
+    fn settle_gone_device_check(&mut self, check: GoneDeviceCheck) {
+        let GoneDeviceCheck { play, error } = check;
+        // Spotify's playback state may still name it: the play would only
+        // go there again.
+        let still_target = self.play_target() == Target::Remote(Some(play.device.clone()));
+        if still_target || self.device_offered(&play.device) {
+            self.play_failed(error);
+            return;
+        }
+        log::info!("Play: the chosen device left Spotify's list; playing here");
+        self.clear_play_pending();
+        // The resume decides afresh from what is really playing.
+        self.optimistic_playing = None;
+        match play.request {
+            Some(request) => self.start_play(request, false),
+            None => self.toggle_play(),
+        }
+    }
+
     fn remote(&mut self, action: RemoteAction, device_id: Option<String>) {
         if device_id.is_none() && self.remote_fresh().is_none() {
             // Spotify would only answer "no active device found".
@@ -15061,8 +15157,10 @@ impl App {
         // Next up row waiting for a move of playback.
         self.song_radio = None;
         self.held_queue_skip = None;
-        // Whatever starts now replaces a play still waiting for Liked Songs.
+        // Whatever starts now replaces a play still waiting for Liked Songs,
+        // or for the device list after a 404.
         self.liked_play_wait = None;
+        self.gone_device_check = None;
         // Or DJ still loading here on its way to Soloist, or a DJ start
         // Soloist has not answered.
         self.dj_handoff = None;
@@ -15285,6 +15383,10 @@ impl App {
     }
 
     fn send_remote_play(&mut self, device_id: Option<String>, play: PlayRequest, shuffle: bool) {
+        self.play_sent = device_id.clone().map(|device| PlaySent {
+            device,
+            request: Some(play.clone()),
+        });
         if shuffle {
             self.backend
                 .api(ApiRequest::ShufflePlay { device_id, play });
@@ -15644,6 +15746,8 @@ impl App {
     }
 
     fn toggle_play(&mut self) {
+        // A press now replaces a play waiting for the device list.
+        self.gone_device_check = None;
         let playing = self.now_playing().map(|now| now.playing);
         match self.play_target() {
             Target::Local => {
@@ -15719,6 +15823,10 @@ impl App {
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
                     self.note_dj_line_resume();
+                    self.play_sent = device_id.clone().map(|device| PlaySent {
+                        device,
+                        request: None,
+                    });
                     self.remote(RemoteAction::Play, device_id);
                 }
             }
@@ -51132,6 +51240,95 @@ mod tests {
         app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
         assert_eq!(app.selected_device, None);
         app.backend.shutdown();
+    }
+
+    /// A device chosen hours ago may have left Spotify while the app sat in
+    /// the tray. Spotify's 404 for a play there is checked against its
+    /// device list first: a device gone from it is forgotten and the play
+    /// starts on this computer with no error, while one still listed keeps
+    /// the choice and the play fails as Spotify said.
+    #[test]
+    fn a_play_refused_for_a_departed_device_plays_here() {
+        use crate::api::models::Device;
+        for (resume, still_listed) in [(false, false), (true, false), (false, true)] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            app.remote = None;
+            app.local = LocalState {
+                connected: true,
+                ..Default::default()
+            };
+            app.local_ready = true;
+            app.shuffle_wanted = false;
+            app.devices_loading = false;
+            app.selected_device = Some("departed-phone".into());
+            app.resume_context = None;
+            app.resume_track = Some("spotify:track:saved".into());
+            app.toasts.clear();
+            assert_eq!(app.target(), Target::Remote(Some("departed-phone".into())));
+            if resume {
+                app.toggle_play();
+            } else {
+                app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+            }
+            assert!(matches!(
+                app.backend.take_remote_play_requests().as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Play,
+                    device_id: Some(device),
+                    ..
+                }] if device == "departed-phone"
+            ));
+            app.backend.take_player_commands();
+
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            assert!(app.toasts.is_empty(), "no error before the list");
+            assert!(app.devices_loading, "the 404 asks for the device list");
+
+            let listed = if still_listed {
+                vec![Device {
+                    id: Some("departed-phone".into()),
+                    name: "Phone".into(),
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+            app.handle_api(ApiResponse::Devices(Ok(listed)));
+            let loads: Vec<_> = app
+                .backend
+                .take_player_commands()
+                .into_iter()
+                .filter_map(|command| match command {
+                    PlayerCommand::Load(spec) => Some(spec),
+                    _ => None,
+                })
+                .collect();
+            if still_listed {
+                assert_eq!(app.selected_device.as_deref(), Some("departed-phone"));
+                assert!(loads.is_empty(), "a listed device keeps the play");
+                assert_eq!(app.toasts.len(), 1, "the play fails as Spotify said");
+                assert!(app.toasts[0].message.contains("Device not found"));
+            } else {
+                assert_eq!(app.selected_device, None);
+                assert!(app.toasts.is_empty(), "{:?}", app.toasts[0].message);
+                assert_eq!(loads.len(), 1, "the play starts on this computer");
+                if resume {
+                    assert_eq!(loads[0].uris, ["spotify:track:saved"]);
+                } else {
+                    let context = loads[0].context_uri.as_deref();
+                    assert_eq!(context, Some("spotify:playlist:pl0"));
+                }
+                assert!(app.backend.take_remote_play_requests().is_empty());
+            }
+            app.backend.shutdown();
+        }
     }
 
     #[test]

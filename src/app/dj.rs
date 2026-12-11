@@ -154,7 +154,7 @@ impl App {
     /// Spotify's DJ button: asks DJ to leave the set it plays for its
     /// next, on the device that plays it.
     pub(super) fn jump_dj(&mut self) {
-        if !self.dj_playing() || self.dj_jump_pending() || self.dj_speaking() {
+        if !self.dj_playing() || self.dj_jump_pending() || self.dj_line_playing() {
             return;
         }
         let device_id = match self.play_target() {
@@ -169,7 +169,7 @@ impl App {
     /// only during a song (a device's `jump` signal), so the DJ button
     /// waits for the song the DJ introduces: a press during a line, held
     /// until then, cut that song off as soon as it began.
-    pub fn dj_speaking(&self) -> bool {
+    pub fn dj_line_playing(&self) -> bool {
         self.now_playing()
             .is_some_and(|now| crate::dj::is_dj_line(&now.uri))
     }

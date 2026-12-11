@@ -12260,6 +12260,15 @@ impl App {
                             // Another device plays now: a skip sent to the
                             // one before is not coming.
                             self.drop_queue_skip();
+                            let playing_on = self
+                                .remote
+                                .as_ref()
+                                .filter(|remote| remote.state.is_playing)
+                                .and_then(|remote| remote.state.device.as_ref())
+                                .and_then(|device| device.id.clone());
+                            if let (Some(Some(from)), Some(device)) = (&device_before, playing_on) {
+                                self.follow_takeover(from, &device);
+                            }
                         }
                         // Songs another device passes on its way back to the
                         // song a Previous went to settle nothing.
@@ -16514,6 +16523,9 @@ impl App {
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
         self.remote_pushed_at.get_or_insert_with(Instant::now);
+        if let Some(from) = self.remote_previous.as_ref().map(|push| push.device.clone()) {
+            self.follow_takeover(&from, &device);
+        }
         self.preview_remote_previous_push(&device, &track);
         // The copy a quick Previous showed keeps its place while the push
         // still lists it: the same history, or the history up to a song the
@@ -16785,6 +16797,44 @@ impl App {
                 .selected_device
                 .as_deref()
                 .is_some_and(|id| Some(id) != self.local_device_id.as_deref())
+    }
+
+    /// Another device took playback over from the device chosen here, by
+    /// itself, from its own app: the controls, a DJ start among them, go to
+    /// it from now on. The device chosen here stays chosen while a move or
+    /// a play of this app's own is on its way, as the device that played
+    /// until then still reports in meanwhile, and when it played nothing
+    /// to take over.
+    fn follow_takeover(&mut self, from: &str, device: &str) {
+        let Some(selected) = self.selected_device.as_deref() else {
+            return;
+        };
+        if device.is_empty()
+            || selected != from
+            || selected == device
+            || Some(device) == self.local_device_id.as_deref()
+            || (self.local_ready && self.local.is_active())
+            || self
+                .transfer_away
+                .as_ref()
+                .is_some_and(|away| away.at.elapsed() < self.transfer_hold(away))
+            || self.queued_play.is_some()
+            || self.activating_receiver.is_some()
+            || self.pending_transfer_to.is_some()
+            || self.dj_handoff.is_some()
+            || self.dj_direct.is_some()
+            || self.dj_start.is_some()
+            || self.any_play_pending()
+            || self.remote_start_shown()
+        {
+            return;
+        }
+        log::info!("another device took playback over by itself: the controls follow it");
+        self.selected_device = Some(device.to_owned());
+        if self.queue_target.is_some() {
+            self.bind_playback_queue();
+        }
+        self.recheck_visible_queue();
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
@@ -53898,6 +53948,51 @@ mod tests {
         playing_on(&mut app, "phone");
         app.apply(Action::Previous, &ctx);
         assert!(app.pending_remote_previous.is_some());
+        app.backend.shutdown();
+    }
+
+    /// A device that takes playback over by itself, from its own app, is
+    /// where the controls go from then on, a DJ start among them: not the
+    /// device chosen here before. The device a move of this app's own goes
+    /// to keeps the controls while the one before still reports in.
+    #[test]
+    fn the_controls_follow_a_device_that_took_over_by_itself() {
+        let mut app = headless_app();
+        app.local_device_id = Some("this-computer".into());
+        app.soloist_device_id = Some("soloist".into());
+
+        let push = |app: &mut App, device: &str| {
+            app.note_remote_push(device.into(), "spotify:track:a".into(), Vec::new());
+        };
+
+        // #given Soloist chosen here and playing
+        app.selected_device = Some("soloist".into());
+        push(&mut app, "soloist");
+
+        // #when the phone takes playback over from its own app
+        push(&mut app, "phone");
+
+        // #then the controls go to the phone
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        assert!(matches!(app.target(), Target::Remote(Some(id)) if id == "phone"));
+
+        // #and a move to Soloist keeps Soloist while the phone reports in
+        app.transfer_remote("soloist".into(), true);
+        push(&mut app, "soloist");
+        push(&mut app, "phone");
+        assert_eq!(app.selected_device.as_deref(), Some("soloist"));
+
+        // #and this computer reporting in takes nothing
+        app.transfer_away = None;
+        push(&mut app, "soloist");
+        push(&mut app, "this-computer");
+        assert_eq!(app.selected_device.as_deref(), Some("soloist"));
+
+        // #and a device chosen while another plays keeps the controls
+        app.selected_device = Some("kitchen".into());
+        push(&mut app, "phone");
+        push(&mut app, "phone");
+        assert_eq!(app.selected_device.as_deref(), Some("kitchen"));
         app.backend.shutdown();
     }
 }

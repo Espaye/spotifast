@@ -7419,6 +7419,12 @@ where
             message: "The device's queue changed or does not allow this edit".into(),
         });
     };
+    log::info!(
+        "Queue edit on {device}: {}; from {}, published {} ms before",
+        edit.describe(&state, built_in),
+        crate::player::queue_brief(&state),
+        published_at.elapsed().as_millis()
+    );
     let timeout = || ApiError::Status {
         status: 504,
         message: "The device did not confirm the queue edit".into(),
@@ -7475,7 +7481,8 @@ where
     }
     let Some(body) = edit.command(&fresh, built_in) else {
         log::warn!(
-            "Queue edit on {device} not sent again: its queue no longer holds the order the edit was made on"
+            "Queue edit on {device} not sent again: its queue no longer holds the order the edit was made on: {}",
+            crate::player::queue_brief(&fresh)
         );
         return Err(timeout());
     };
@@ -7542,12 +7549,17 @@ where
     // A successful command response does not yet supply the receiver's next
     // revision. Read its published queue before sending another rewrite.
     let (state, mut last_seen) = baseline;
+    let asked = Instant::now();
     tokio::time::timeout(QUEUE_EDIT_WAIT, async {
         send(body).await?;
         loop {
             if let Some((current, published_at)) = read(Some(last_seen)) {
                 last_seen = published_at;
+                let after = asked.elapsed().as_millis();
                 if current.track.uri != state.track.uri || current.track.uid != state.track.uid {
+                    log::info!(
+                        "Queue edit on {device}: another song plays {after} ms after asking"
+                    );
                     return Err(queue_changed());
                 }
                 let mut view =
@@ -7555,12 +7567,22 @@ where
                 if let Some(confirmation) = confirm(state, &current, &view) {
                     if confirmation == crate::player::QueueConfirmation::ShownRows {
                         log::info!(
-                            "Queue edit on {device} confirmed by the rows on show; the device changed the rows after them"
+                            "Queue edit on {device} confirmed by the rows on show {after} ms after asking; the device changed the rows after them: {}",
+                            crate::player::queue_brief(&current)
+                        );
+                    } else {
+                        log::info!(
+                            "Queue edit on {device} confirmed {after} ms after asking, revision {:?}",
+                            current.queue_revision
                         );
                     }
                     view.published_at = Some(published_at);
                     return Ok(view);
                 }
+                log::info!(
+                    "Queue edit on {device}: {after} ms after asking the device published {}, not the edit",
+                    crate::player::queue_brief(&current)
+                );
                 *last = Some((current, published_at));
             }
             tokio::time::sleep(Duration::from_millis(80)).await;

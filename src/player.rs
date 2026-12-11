@@ -970,6 +970,33 @@ impl QueueEdit {
         )
     }
 
+    /// What the edit does and the first rows it sends, for the log:
+    /// positions, counts and song ids, no names.
+    pub(crate) fn describe(&self, state: &PlayerState, built_in: bool) -> String {
+        let section = |into_manual: bool| if into_manual { "Next in queue" } else { "Next from" };
+        let what = match &self.operation {
+            QueueEditOperation::Move {
+                from,
+                to,
+                into_manual,
+            } => format!("move row {from} to {to} in {}", section(*into_manual)),
+            QueueEditOperation::Insert {
+                to,
+                into_manual,
+                added,
+            } => format!("insert {} at {to} in {}", added.len(), section(*into_manual)),
+            QueueEditOperation::Remove { indexes } => format!("remove rows {indexes:?}"),
+        };
+        let sends = self
+            .tracks(state, built_in)
+            .map_or_else(|| "nothing".into(), |rows| first_rows(&rows));
+        format!(
+            "{what} ({} on show, {} queued by hand); sends [{sends}]",
+            self.before.len(),
+            self.manual
+        )
+    }
+
     pub fn confirmed(&self, view: &RemoteQueueView, expected: &[String], manual: usize) -> bool {
         let prefix = manual.min(expected.len());
         view.track == self.playing
@@ -1474,6 +1501,37 @@ pub struct Engine {
 }
 
 pub(crate) type QueueSnapshot = (PlayerState, Instant);
+
+/// The first rows of a queue as song id and provider, for the log.
+fn first_rows(rows: &[ProvidedTrack]) -> String {
+    rows.iter()
+        .take(3)
+        .map(|row| {
+            let id = row.uri.rsplit(':').next().unwrap_or_default();
+            let uid = row.uid.get(..6).unwrap_or(row.uid.as_str());
+            format!("{id}/{}/{uid}", row.provider)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A published queue in brief, for the log: its revision, row counts, the
+/// first rows, the context's kind and shuffle.
+pub(crate) fn queue_brief(state: &PlayerState) -> String {
+    let queued = state
+        .next_tracks
+        .iter()
+        .filter(|row| row.provider == QUEUE_PROVIDER)
+        .count();
+    format!(
+        "revision {:?}, {} rows, {queued} queued by hand, first [{}]; context {}, shuffle {}",
+        state.queue_revision,
+        state.next_tracks.len(),
+        first_rows(&state.next_tracks),
+        state.context_uri.split(':').nth(1).unwrap_or("none"),
+        state.options.shuffling_context,
+    )
+}
 
 /// Where a queue skip lands, named as `row_key` names the row.
 #[derive(Clone)]

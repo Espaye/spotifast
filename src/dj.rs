@@ -276,18 +276,31 @@ impl Jump {
                 && track.metadata.contains_key(SET_START)
                 && opened.as_deref() != Some(track.uri.as_str())
         };
-        let song = next.iter().position(starts_set).or_else(|| {
-            // No song is marked: the one the first line into another set
-            // is named after.
-            let line = next
-                .iter()
-                .position(|track| track.provider == JUMP_PROVIDER)?;
-            let song = song_of(&next[line].uri)?;
-            let after = next[line + 1..]
-                .iter()
-                .position(|track| track.uri == song)?;
-            Some(line + 1 + after)
-        });
+        let song = next
+            .iter()
+            .position(starts_set)
+            .or_else(|| {
+                // No song is marked: the one the first line into another
+                // set is named after.
+                let line = next
+                    .iter()
+                    .position(|track| track.provider == JUMP_PROVIDER)?;
+                let song = song_of(&next[line].uri)?;
+                let after = next[line + 1..]
+                    .iter()
+                    .position(|track| track.uri == song)?;
+                Some(line + 1 + after)
+            })
+            .or_else(|| {
+                // A Sonos marks no song and names no line's kind, and its
+                // lines are named after no song: the first song after the
+                // first line.
+                let line = next.iter().position(|track| is_dj_line(&track.uri))?;
+                let after = next[line + 1..]
+                    .iter()
+                    .position(|track| track.uri.starts_with(SONG_PREFIX))?;
+                Some(line + 1 + after)
+            });
         // The line that leads into that song is named after it: the one
         // for a jump where there is one, else the one that introduces it.
         let line = song.and_then(|at| {
@@ -316,13 +329,17 @@ impl Jump {
     }
 
     /// Whether `state` shows the jump made: the device plays another item,
-    /// and it is a line into another set or a set's first song.
+    /// and it is a line into another set or a set's first song. The jump
+    /// is asked during a song, so any line that follows is the one into
+    /// the next set: a Sonos names its lines' kind nowhere, and gives each
+    /// line a new id as it plays it.
     pub(crate) fn landed(&self, state: &PlayerState) -> bool {
         let track = &state.track;
         let named =
             |row: &Option<(String, String)>| row.as_ref().is_some_and(|(uri, _)| *uri == track.uri);
         track.uid != self.from
             && (track.provider == JUMP_PROVIDER
+                || is_dj_line(&track.uri)
                 || track.metadata.contains_key(SET_START)
                 || named(&self.line)
                 || named(&self.song))
@@ -614,6 +631,37 @@ mod tests {
         assert!(jump.landed(&state));
         // #and so is the line or first song of a set not listed before
         state.track = protobuf::MessageField::some(row("spotify:media:x", "lx", JUMP_PROVIDER));
+        assert!(jump.landed(&state));
+    }
+
+    /// A Sonos lists the DJ's lines as plain rows, marks no set's first
+    /// song, and plays the line into the next set under a new id.
+    #[test]
+    fn a_jump_on_a_sonos_is_made_once_it_speaks_the_line_into_the_next_set() {
+        // #given the DJ on a song on a Sonos
+        let mut state = playing();
+        state.track = protobuf::MessageField::some(row("spotify:track:a", "ua", "context"));
+        state.next_tracks = vec![
+            row("spotify:track:b", "ub", "context"),
+            row("spotify:media:j", "lj", "context"),
+            row("spotify:media:k", "lk", "context"),
+            row("spotify:track:d", "ud", "context"),
+            row("spotify:track:e", "ue", "context"),
+        ];
+        let jump = Jump::of(&state).expect("the DJ plays");
+
+        // #then the next set opens with the first song after its lines
+        assert_eq!(jump.song, Some(("spotify:track:d".into(), "ud".into())));
+
+        // #and the set's next song is no jump
+        state.track = protobuf::MessageField::some(row("spotify:track:b", "ub", "context"));
+        assert!(!jump.landed(&state), "a plain Next");
+
+        // #but a line spoken under an id it did not list is
+        state.track = protobuf::MessageField::some(row("spotify:media:n", "ln", "context"));
+        assert!(jump.landed(&state));
+        // #and so is the next set's first song
+        state.track = protobuf::MessageField::some(row("spotify:track:d", "ud", "context"));
         assert!(jump.landed(&state));
     }
 

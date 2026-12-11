@@ -918,8 +918,8 @@ impl QueueEdit {
                     .any(|kept| kept.uid == row.uid && kept.uri == row.uri)
             })
             .collect();
-        let provable = shown > 0
-            || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
+        let provable =
+            shown > 0 || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
         if rows_match(&wanted, before, current, Uids::New, None) {
             QueueConfirmation::Exact
         } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown)) {

@@ -52848,6 +52848,117 @@ mod tests {
         );
     }
 
+    /// While the DJ plays, Shuffle and Repeat give way and the DJ's button
+    /// stands left of Lyrics. Spotify takes a switch to the next set only
+    /// during a song, so while the DJ speaks the button is off and a press
+    /// asks nothing; it comes on with the song.
+    #[test]
+    fn the_dj_button_stands_beside_lyrics_and_waits_while_the_dj_speaks() {
+        struct Bar {
+            /// Each named control: its left and right edges, and whether
+            /// it is enabled.
+            controls: Vec<(String, f64, f64, bool)>,
+            /// Whether a press of the DJ's button asked DJ to switch.
+            asked: bool,
+        }
+        impl Bar {
+            fn get(&self, name: &str) -> Option<&(String, f64, f64, bool)> {
+                self.controls.iter().find(|control| control.0 == name)
+            }
+            /// Whether a control is named Repeat, by what a click does or
+            /// by what repeats now.
+            fn repeat(&self) -> bool {
+                self.controls
+                    .iter()
+                    .any(|control| control.0.starts_with("Repeat"))
+            }
+        }
+        fn bar(context: &str, item: PlayableItem) -> Bar {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut app = headless_app();
+            app.attach(&ctx);
+            app.soloist_device_id = Some("soloist".into());
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some("soloist".into()),
+                        ..Default::default()
+                    }),
+                    context: Some(crate::api::models::Context {
+                        uri: context.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(item),
+                    progress_ms: Some(1_200),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            let mut tree = None;
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| crate::ui::player_bar::show(&mut app, ui),
+                );
+                output.textures_delta.clear();
+                tree = output.platform_output.accesskit_update;
+            }
+            app.apply(Action::DjJump, &ctx);
+            let asked = app.dj_jump.is_some();
+            app.backend.shutdown();
+            let tree = tree.expect("the bar's accessibility tree");
+            let controls = tree
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| {
+                    let bounds = node.bounds()?;
+                    Some((
+                        node.label()?.to_string(),
+                        bounds.x0,
+                        bounds.x1,
+                        !node.is_disabled(),
+                    ))
+                })
+                .collect();
+            Bar { controls, asked }
+        }
+        const DJ: &str = "DJ: play something else";
+
+        // #given the DJ plays a song
+        let song = bar(DJ_PLAYLIST, queued_song("spotify:track:song"));
+        // #then neither Shuffle nor Repeat shows, and the DJ's button
+        // stands left of Lyrics, on, and asks DJ to switch
+        assert!(song.get("Shuffle").is_none(), "no Shuffle during DJ");
+        assert!(!song.repeat(), "no Repeat during DJ");
+        let dj = song.get(DJ).expect("the DJ's button");
+        let lyrics = song.get("Lyrics").expect("the Lyrics button");
+        assert!(dj.2 <= lyrics.1 && lyrics.1 - dj.2 < 12.0, "{dj:?} {lyrics:?}");
+        assert!(dj.3, "on during a song");
+        assert!(song.asked);
+
+        // #given the DJ speaks
+        let line = bar(DJ_PLAYLIST, dj_line("spotify:media:4uLU6hMCjMI75M1A2tKUQC"));
+        // #then its button shows but is off, and a press asks nothing
+        assert!(!line.get(DJ).expect("the DJ's button").3, "off while it speaks");
+        assert!(!line.asked);
+
+        // #given other music
+        let other = bar("spotify:playlist:other", queued_song("spotify:track:song"));
+        // #then Shuffle and Repeat are back and the DJ's button is gone
+        assert!(other.get("Shuffle").is_some());
+        assert!(other.repeat());
+        assert!(other.get(DJ).is_none());
+        assert!(!other.asked);
+    }
+
     /// While the DJ speaks, the player bar shows the DJ's own cover when
     /// Home has loaded the DJ playlist, and no cover when it has not.
     #[test]

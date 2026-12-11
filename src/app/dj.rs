@@ -275,9 +275,11 @@ impl App {
     /// goes on to the song the line introduces (`skip_dj_line`).
     pub(super) fn note_dj_line_skip(&mut self, device_id: Option<&str>) {
         // The Web API reports a Sonos without its id; its push names it.
-        let device = device_id
-            .map(str::to_owned)
-            .or_else(|| self.remote_previous.as_ref().map(|push| push.device.clone()));
+        let device = device_id.map(str::to_owned).or_else(|| {
+            self.remote_previous
+                .as_ref()
+                .map(|push| push.device.clone())
+        });
         self.dj_line_skip = device
             .filter(|device| self.dj_line_resume.is_some() && self.is_discovered_sonos(device))
             .map(|device| (device, Instant::now()));

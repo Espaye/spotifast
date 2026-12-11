@@ -16533,7 +16533,11 @@ impl App {
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
         self.remote_pushed_at.get_or_insert_with(Instant::now);
-        if let Some(from) = self.remote_previous.as_ref().map(|push| push.device.clone()) {
+        if let Some(from) = self
+            .remote_previous
+            .as_ref()
+            .map(|push| push.device.clone())
+        {
             self.follow_takeover(&from, &device);
         }
         self.preview_remote_previous_push(&device, &track);

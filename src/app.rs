@@ -36270,6 +36270,11 @@ mod tests {
         app.bind_soloist_device();
         assert!(app.queued_play.is_none());
         assert_eq!(app.selected_device.as_deref(), Some("own"));
+        // With Autoplay on, the lone song then waits a moment for its radio.
+        let song = "spotify:track:held";
+        let generation = app.radio_pages[song].generation;
+        let radio = vec![radio_song("held", "Radio"), radio_song("next", "Radio")];
+        app.receive_radio(song, generation, Ok(radio));
         assert_eq!(app.backend.take_remote_play_requests().len(), 1);
         app.backend.shutdown();
     }
@@ -47543,7 +47548,10 @@ mod tests {
         let song = "spotify:track:one";
         // #when a lone song is played and its radio comes
         app.play_request(one_song(song), false);
-        assert!(remote_plays(&app).is_empty(), "the song waits for its radio");
+        assert!(
+            remote_plays(&app).is_empty(),
+            "the song waits for its radio"
+        );
         let generation = app.radio_pages[song].generation;
         let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
         app.receive_radio(song, generation, Ok(radio));

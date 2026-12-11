@@ -354,6 +354,17 @@ impl App {
                 direct.asked.elapsed().as_millis()
             );
             self.optimistic_playing = Some((true, Instant::now()));
+            // No Web API answer comes to end the start's spinner, which
+            // would otherwise turn over a playing DJ until it times out. A
+            // request made since, such as Pause, keeps its own.
+            if direct
+                .request
+                .context_uri
+                .as_ref()
+                .is_some_and(|uri| self.pending_play_keys.contains(uri))
+            {
+                self.clear_play_pending();
+            }
             // Soloist tells of DJ before Spotify's state does: an answer
             // still naming the music before is stale.
             self.assumed_context = Some(AssumedContext {

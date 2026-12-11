@@ -49498,6 +49498,7 @@ mod tests {
         let cancelled = std::sync::Arc::clone(&direct.cancelled);
         assert!(!cancelled.load(std::sync::atomic::Ordering::Relaxed));
         assert!(app.believed_playing(), "DJ shows starting at once");
+        assert!(app.any_play_pending(), "the play button spins meanwhile");
         assert!(app.send_dj_handoff_when_due().is_some());
         assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
         assert!(app.backend.take_remote_play_requests().is_empty());
@@ -49519,6 +49520,30 @@ mod tests {
         assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
         assert!(app.backend.take_transfer_requests().is_empty());
         assert!(app.believed_playing());
+        // #and the play button shows DJ playing, not still loading
+        assert!(!app.any_play_pending());
+        app.backend.shutdown();
+    }
+
+    /// A Pause pressed while Soloist is asked for DJ keeps its spinner
+    /// when Soloist's answer to the start comes.
+    #[test]
+    fn soloist_playing_dj_leaves_a_newer_spinner() {
+        // #given a DJ start Soloist has not answered, and a Pause since
+        let (_ctx, mut app) = dj_on_soloist("soloist-dj-direct-pause");
+        app.play_request(
+            PlayRequest::context(crate::made_for_you::UNSUPPORTED_DJ_URI),
+            false,
+        );
+        let cancelled =
+            std::sync::Arc::clone(&app.dj_direct.as_ref().expect("a DJ start").cancelled);
+        app.set_play_pending(vec!["::toggle".into()]);
+
+        // #when Soloist plays it
+        app.receive_dj_direct(&cancelled, true);
+
+        // #then the Pause still spins
+        assert!(app.any_play_pending());
         app.backend.shutdown();
     }
 
@@ -49573,7 +49598,6 @@ mod tests {
         let direct = app.dj_direct.as_ref().expect("a DJ start sent to Soloist");
         let cancelled = std::sync::Arc::clone(&direct.cancelled);
         app.receive_dj_direct(&cancelled, true);
-        app.clear_play_pending();
         // The next click is no double click.
         app.dj_clicked = None;
     }

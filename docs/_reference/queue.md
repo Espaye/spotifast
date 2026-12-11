@@ -235,7 +235,10 @@ counts once, and the notification reports only the rows actually added.
     latest confirmed queue revision. **Clear queue** is hidden until they
     are confirmed.
     Confirmation requires a new revision with the edited occurrences in
-    place; an addition appended meanwhile can stay. If playback advances or another app
+    place; an addition appended meanwhile can stay. A removal that leaves
+    no row on show, such as clearing a Next in queue that filled the
+    device's list, is confirmed by the removed rows being gone, whatever
+    rows of the collection the device lists after them. If playback advances or another app
     changes the affected rows, pick up the song again from the updated list.
     On the built-in player, the queue refreshes when a song starts, so you
     can reorder while it plays or while it is paused.

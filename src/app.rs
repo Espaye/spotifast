@@ -844,6 +844,8 @@ pub struct App {
     /// which a manual refresh clears before the new read arrives.
     devices_failed_at: Option<Instant>,
     pub selected_device: Option<String>,
+    /// A reported switch that still needs a fresh playing poll after a local action.
+    deferred_takeover: Option<(String, String)>,
     /// The device the listener last chose to play on. A transfer answer for
     /// any other device is stale; a device list that briefly leaves the
     /// chosen one out does not make its answer stale.
@@ -1804,6 +1806,7 @@ impl App {
             devices_failure: None,
             devices_failed_at: None,
             selected_device: None,
+            deferred_takeover: None,
             transfer_choice: None,
             transfer_unanswered: false,
             queue: match &session.last_track {
@@ -5222,6 +5225,8 @@ impl App {
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
         self.cancel_dj_work();
+        self.deferred_takeover = None;
+        self.play_sent = None;
         self.dj_song = None;
         self.dj_next_asked = None;
         self.dj_clicked = None;
@@ -12313,6 +12318,9 @@ impl App {
                                 self.follow_takeover(from, &device);
                             }
                         }
+                        if !device_changed {
+                            self.confirm_deferred_takeover();
+                        }
                         // Songs another device passes on its way back to the
                         // song a Previous went to settle nothing.
                         let waiting = self
@@ -14069,6 +14077,15 @@ impl App {
                 ),
             },
             ApiResponse::Remote { action, result } => {
+                // An earlier song's answer neither settles nor drops the
+                // song asked for since; only its error is told.
+                if !self.answers_the_shown_song(action) {
+                    if let Err(error) = result {
+                        let label = remote_action_label(self.locale, action);
+                        self.toast_error(format!("{label}: {error}."));
+                    }
+                    return;
+                }
                 if action == RemoteAction::Play {
                     let sent = self.play_sent.take();
                     if let Err(error) = &result
@@ -14112,15 +14129,6 @@ impl App {
                     } else {
                         self.queued_remote_volume = None;
                     }
-                }
-                // An earlier song's answer neither settles nor drops the
-                // song asked for since; only its error is told.
-                if !self.answers_the_shown_song(action) {
-                    if let Err(error) = result {
-                        let label = remote_action_label(self.locale, action);
-                        self.toast_error(format!("{label}: {error}."));
-                    }
-                    return;
                 }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
                     self.clear_play_pending();
@@ -15422,6 +15430,8 @@ impl App {
         // or for the device list after a 404.
         self.liked_play_wait = None;
         self.gone_device_check = None;
+        self.play_sent = None;
+        self.deferred_takeover = None;
         // Or DJ still loading here on its way to Soloist, or a DJ start
         // Soloist has not answered.
         self.cancel_dj_work();
@@ -16590,6 +16600,9 @@ impl App {
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
         self.remote_pushed_at.get_or_insert_with(Instant::now);
+        if self.deferred_takeover.as_ref().is_some_and(|(_, candidate)| candidate != &device) {
+            self.deferred_takeover = None;
+        }
         if let Some(from) = self
             .remote_previous
             .as_ref()
@@ -16804,6 +16817,9 @@ impl App {
         self.drop_queue_skip();
         // A device chosen now outranks DJ on its way to Soloist.
         self.cancel_dj_work();
+        self.deferred_takeover = None;
+        self.gone_device_check = None;
+        self.play_sent = None;
         self.transfer_choice = Some(device_id.clone());
         if self
             .pending_remote_volume
@@ -16878,11 +16894,11 @@ impl App {
         let Some(selected) = self.selected_device.as_deref() else {
             return;
         };
-        if device.is_empty()
-            || selected != from
-            || selected == device
-            || Some(device) == self.local_device_id.as_deref()
-            || (self.local_ready && self.local.is_active())
+        if device.is_empty() || selected != from || selected == device
+            || Some(device) == self.local_device_id.as_deref() {
+            return;
+        }
+        if (self.local_ready && self.local.is_active())
             || self
                 .transfer_away
                 .as_ref()
@@ -16896,8 +16912,11 @@ impl App {
             || self.any_play_pending()
             || self.remote_start_shown()
         {
+            self.deferred_takeover = Some((from.to_owned(), device.to_owned()));
             return;
         }
+        self.deferred_takeover = None;
+        self.cancel_dj_work();
         log::info!("another device took playback over by itself: the controls follow it");
         self.selected_device = Some(device.to_owned());
         if self.queue_target.is_some() {
@@ -16906,7 +16925,18 @@ impl App {
         self.recheck_visible_queue();
     }
 
+    fn confirm_deferred_takeover(&mut self) {
+        let Some((from, device)) = self.deferred_takeover.take() else {
+            return;
+        };
+        if self.remote.as_ref().is_some_and(|remote| remote.state.is_playing
+            && remote.state.device.as_ref().and_then(|d| d.id.as_deref()) == Some(device.as_str())) {
+            self.follow_takeover(&from, &device);
+        }
+    }
+
     fn transfer_remote(&mut self, device_id: String, play: bool) {
+        self.deferred_takeover = None;
         self.queue_seq += 1;
         self.queue_moved_at = Some(Instant::now());
         self.drop_queue_skip();
@@ -42485,11 +42515,13 @@ mod tests {
                 .is_some_and(|intent| intent.uri.ends_with(":d") && intent.awaits_command())
         };
 
+        app.play_sent = Some(PlaySent { device: "sonos".into(), request: None });
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Play,
             result: Ok(()),
         });
         assert!(waiting(&app), "b went through");
+        assert!(app.play_sent.is_some(), "the latest play still owns recovery");
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Play,
             result: Err(crate::api::ApiError::RateLimited),
@@ -54122,6 +54154,22 @@ mod tests {
         // #then the controls go to the phone
         assert_eq!(app.selected_device.as_deref(), Some("phone"));
         assert!(matches!(app.target(), Target::Remote(Some(id)) if id == "phone"));
+
+        // A temporary playback guard must not lose a genuine change.
+        app.set_play_pending(vec!["::toggle".into()]);
+        push(&mut app, "office");
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        app.clear_play_pending();
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                device: Some(crate::api::models::Device { id: Some("office".into()), ..Default::default() }),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.confirm_deferred_takeover();
+        assert_eq!(app.selected_device.as_deref(), Some("office"));
 
         // #and a move to Soloist keeps Soloist while the phone reports in
         app.transfer_remote("soloist".into(), true);

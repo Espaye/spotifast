@@ -12995,6 +12995,18 @@ impl App {
                     if let Some(image) = pick_image(&playlist.images, 64) {
                         self.tint_for(Some(image));
                     }
+                    // A new playlist's cover is Spotify's mosaic of its first
+                    // songs, made once they are in. The library list, which
+                    // had none to show at its creation, takes it too.
+                    if !playlist.images.is_empty()
+                        && let Some(playlists) = self.library.playlists.get_mut()
+                        && let Some(listed) = playlists
+                            .iter_mut()
+                            .find(|listed| listed.id == id && listed.images.is_empty())
+                    {
+                        listed.images = playlist.images.clone();
+                        self.store_library_cache();
+                    }
                 }
                 let mut refresh_rows = false;
                 if let Some(page) = self.playlist_pages.get_mut(&id) {
@@ -13188,7 +13200,31 @@ impl App {
                         }
                         self.open(Page::Playlist(playlist.id.clone()));
                         if let Some((uris, selected)) = creation {
-                            if !uris.is_empty() {
+                            let known = (!uris.is_empty())
+                                .then(|| self.known_rows(&uris))
+                                .flatten();
+                            if let Some(items) = known {
+                                // The songs show as its rows at once, as songs
+                                // added to any playlist do, rather than once
+                                // Spotify's reads have caught up with the add.
+                                if let Some(page) = self.playlist_pages.get_mut(&playlist.id) {
+                                    page.playlist = Loadable::Loaded(playlist.clone());
+                                    let rows = &mut page.items;
+                                    rows.items.clear();
+                                    rows.base_offset = 0;
+                                    rows.total = Some(0);
+                                    rows.next_offset = None;
+                                    rows.error = None;
+                                    rows.loading = false;
+                                    rows.loaded_once = true;
+                                }
+                                self.add_to_playlist_now(
+                                    playlist.id.clone(),
+                                    playlist.name.clone(),
+                                    items,
+                                    None,
+                                );
+                            } else if !uris.is_empty() {
                                 // Opening just asked for the empty playlist. Discard those
                                 // reads and load its songs after the initial write settles.
                                 self.prepare_playlist_mutation(&playlist.id);
@@ -18269,6 +18305,25 @@ impl App {
         }
         self.pending_pastes.push(paste);
         self.finish_pastes();
+    }
+
+    /// The songs at `uris` with their details, from the playing song and
+    /// the queue or what else this app has shown; None when any is unknown.
+    fn known_rows(&mut self, uris: &[String]) -> Option<Vec<PlayableItem>> {
+        let queued: Vec<PlayableItem> = self
+            .visible_queue_items()
+            .cloned()
+            .chain(self.now_playing_item())
+            .collect();
+        uris.iter()
+            .map(|uri| {
+                queued
+                    .iter()
+                    .find(|item| item.uri() == uri)
+                    .cloned()
+                    .or_else(|| self.known_song(uri))
+            })
+            .collect()
     }
 
     /// A song this app has already shown, by its URI.
@@ -27262,6 +27317,63 @@ mod tests {
         assert_eq!(shown(&app, "pl2"), ["https://i.scdn.co/image/own"]);
     }
 
+    /// A new playlist's library row takes the cover Spotify makes from
+    /// its first songs as soon as a read of the playlist brings it, not
+    /// only after a restart. A cover the row already shows stays.
+    #[test]
+    fn the_library_row_takes_a_new_playlists_first_cover() {
+        let cover = |url: &str| {
+            vec![Image {
+                url: url.into(),
+                width: Some(640),
+                height: Some(640),
+            }]
+        };
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.library.playlists = Loadable::Loaded(vec![
+            Playlist {
+                id: "fresh".into(),
+                ..Playlist::default()
+            },
+            Playlist {
+                id: "old".into(),
+                images: cover("https://mosaic.scdn.co/640/old"),
+                ..Playlist::default()
+            },
+        ]);
+        for id in ["fresh", "old"] {
+            app.playlist_pages.insert(
+                id.into(),
+                PlaylistPage {
+                    generation: 1,
+                    ..Default::default()
+                },
+            );
+        }
+        let header = |id: &str, url: &str| ApiResponse::Playlist {
+            id: id.into(),
+            generation: 1,
+            result: Ok(Playlist {
+                id: id.into(),
+                images: cover(url),
+                ..Playlist::default()
+            }),
+        };
+        app.handle_api(header("fresh", "https://mosaic.scdn.co/640/fresh"));
+        app.handle_api(header("old", "https://mosaic.scdn.co/640/new"));
+        let listed = |app: &App, id: &str| {
+            app.library_entry(id)
+                .unwrap()
+                .images
+                .iter()
+                .map(|image| image.url.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&app, "fresh"), ["https://mosaic.scdn.co/640/fresh"]);
+        assert_eq!(listed(&app, "old"), ["https://mosaic.scdn.co/640/old"]);
+    }
+
     #[test]
     fn volume_conversions_round_trip() {
         assert_eq!(volume_to_percent(u16::MAX), 100);
@@ -35695,6 +35807,73 @@ mod tests {
         let page = &app.playlist_pages["fresh"];
         assert_ne!(page.generation, generation);
         assert!(!page.refresh_after_write);
+        app.backend.shutdown();
+    }
+
+    /// Songs saved as a new playlist, as the queue is, show as its rows
+    /// the moment it opens, and stay when Spotify confirms the write,
+    /// even while its reads still lag behind it.
+    #[test]
+    fn a_new_playlist_shows_its_songs_at_once() {
+        let mut app = test_app("new-playlist-rows-at-once");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        for id in ["a", "b"] {
+            app.track_cache.insert(
+                id.into(),
+                Track {
+                    id: Some(id.into()),
+                    uri: format!("spotify:track:{id}"),
+                    name: id.to_uppercase(),
+                    ..Default::default()
+                },
+            );
+        }
+        let songs = ["spotify:track:a", "spotify:track:b"];
+        app.creating_playlist = Some((songs.map(String::from).to_vec(), None));
+        let playlist = Playlist {
+            id: "fresh".into(),
+            uri: "spotify:playlist:fresh".into(),
+            ..Default::default()
+        };
+        let rows = |app: &App| {
+            app.playlist_pages["fresh"]
+                .items
+                .items
+                .iter()
+                .filter_map(|row| row.playable().map(|item| item.uri().to_string()))
+                .collect::<Vec<_>>()
+        };
+        // #when the playlist is created
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(playlist.clone())));
+        // #then its songs are its rows at once
+        assert_eq!(rows(&app), songs);
+        let page = &app.playlist_pages["fresh"];
+        assert!(!page.items.loading, "nothing to wait for");
+        assert_eq!(page.items.total, Some(2));
+        assert!(!page.refresh_after_write);
+        // #and they stay through Spotify's answers, a lagging one included
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: "fresh".into(),
+            message: String::new(),
+            result: Ok(Some("written".into())),
+        });
+        let header = |snapshot: &str, generation: u64| ApiResponse::Playlist {
+            id: "fresh".into(),
+            generation,
+            result: Ok(Playlist {
+                snapshot_id: Some(snapshot.into()),
+                items_count: Some(crate::api::models::TrackCount { total: 2 }),
+                ..playlist.clone()
+            }),
+        };
+        app.handle_api(header("before", app.playlist_pages["fresh"].generation));
+        assert_eq!(rows(&app), songs);
+        app.handle_api(header("written", app.playlist_pages["fresh"].generation));
+        assert_eq!(rows(&app), songs);
+        assert_eq!(app.playlist_pages["fresh"].items.total, Some(2));
         app.backend.shutdown();
     }
 

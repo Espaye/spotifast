@@ -1934,8 +1934,15 @@ impl Backend {
 
     /// Asks DJ to leave its set for the next one, on `device_id` or on
     /// the device playing when none is named.
-    pub(crate) fn dj_jump(&self, device_id: Option<String>, cancelled: Arc<std::sync::atomic::AtomicBool>) {
-        self.send(Command::DjJump { device_id, cancelled });
+    pub(crate) fn dj_jump(
+        &self,
+        device_id: Option<String>,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        self.send(Command::DjJump {
+            device_id,
+            cancelled,
+        });
     }
 
     #[cfg(test)]
@@ -3185,8 +3192,13 @@ impl Worker {
                 Command::DjDirectDone { cancelled, played } => {
                     self.emit(Event::DjDirect { cancelled, played });
                 }
-                Command::DjJump { device_id, cancelled } => self.start_dj_jump(device_id, cancelled),
-                Command::DjJumpDone { jumped, cancelled } => self.emit(Event::DjJump { jumped, cancelled }),
+                Command::DjJump {
+                    device_id,
+                    cancelled,
+                } => self.start_dj_jump(device_id, cancelled),
+                Command::DjJumpDone { jumped, cancelled } => {
+                    self.emit(Event::DjJump { jumped, cancelled })
+                }
                 Command::AudiobookShows(uris) => {
                     self.audiobook_lookup.extend(uris);
                     self.start_audiobook_lookup();
@@ -4884,7 +4896,10 @@ impl Worker {
         let commands = self.commands.clone();
         tokio::spawn(async move {
             let played = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
-            let _ = commands.send(Command::DjDirectDone { cancelled: cancelled.clone(), played });
+            let _ = commands.send(Command::DjDirectDone {
+                cancelled: cancelled.clone(),
+                played,
+            });
             // DJ opening with the song it was left on would introduce it
             // a second time: it goes on to its next set. The Next that
             // passes over the introduction goes the way the Next button's
@@ -4914,9 +4929,16 @@ impl Worker {
     /// did. This computer's own player skips to the next set's first
     /// song; another device is asked over the streaming session. Without
     /// a session there is no jump.
-    fn start_dj_jump(&mut self, device_id: Option<String>, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+    fn start_dj_jump(
+        &mut self,
+        device_id: Option<String>,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) {
         let Some(engine) = self.engine.clone() else {
-            self.emit(Event::DjJump { jumped: false, cancelled });
+            self.emit(Event::DjJump {
+                jumped: false,
+                cancelled,
+            });
             return;
         };
         let commands = self.commands.clone();
@@ -7659,7 +7681,10 @@ async fn soloist_named_skip(
             Err(error)
         }
     };
-    Some(ApiResponse::Remote { action: RemoteAction::Next, result })
+    Some(ApiResponse::Remote {
+        action: RemoteAction::Next,
+        result,
+    })
 }
 
 /// The device, song and copy of a Next up click that [`soloist_named_skip`]

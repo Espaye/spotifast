@@ -130,7 +130,11 @@ impl Client {
         self.dispatch_tracked(request, None).await
     }
 
-    pub async fn dispatch_tracked(&self, request: &ApiRequest, tracking: Option<&crate::player::Engine>) -> Option<ApiResponse> {
+    pub async fn dispatch_tracked(
+        &self,
+        request: &ApiRequest,
+        tracking: Option<&crate::player::Engine>,
+    ) -> Option<ApiResponse> {
         let (port, device, active) = {
             let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
             (state.port?, state.device.clone()?, state.active)

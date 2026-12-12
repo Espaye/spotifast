@@ -119,7 +119,8 @@ pub(super) fn dj_only(request: &mut PlayRequest) {
 
 impl App {
     fn cancel_dj_requests(&mut self) {
-        self.dj_work.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.dj_work
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.dj_work = Default::default();
         self.dj_jump = None;
     }
@@ -160,7 +161,11 @@ impl App {
     /// Spotify's DJ button: asks DJ to leave the set it plays for its
     /// next, on the device that plays it.
     pub(super) fn jump_dj(&mut self) {
-        if !self.dj_playing() || self.dj_jump_pending() || self.dj_line_playing() || self.dj_direct.is_some() {
+        if !self.dj_playing()
+            || self.dj_jump_pending()
+            || self.dj_line_playing()
+            || self.dj_direct.is_some()
+        {
             return;
         }
         let device_id = match self.play_target() {
@@ -209,11 +214,15 @@ impl App {
             return true;
         };
         let next = self.dj_device_list().and_then(|view| {
-            let previous = self.intent_track.as_ref()
+            let previous = self
+                .intent_track
+                .as_ref()
                 .filter(|intent| intent.uri == current)
                 .and_then(|intent| intent.dj_row)
-                .filter(|(at, row)| *at == view.published_at
-                    && view.rows.get(*row).is_some_and(|(uri, _)| *uri == current));
+                .filter(|(at, row)| {
+                    *at == view.published_at
+                        && view.rows.get(*row).is_some_and(|(uri, _)| *uri == current)
+                });
             let row = if let Some((_, row)) = previous {
                 row + 1
             } else if view.track == current {
@@ -221,7 +230,9 @@ impl App {
             } else {
                 view.rows.iter().position(|(uri, _)| *uri == current)? + 1
             };
-            view.rows.get(row).map(|(uri, _)| (uri.clone(), (view.published_at, row)))
+            view.rows
+                .get(row)
+                .map(|(uri, _)| (uri.clone(), (view.published_at, row)))
         });
         let Some((next, cursor)) =
             next.filter(|(uri, _)| uri.starts_with("spotify:track:") || crate::dj::is_dj_line(uri))
@@ -270,7 +281,9 @@ impl App {
             .dj_line_resume
             .take()
             .is_some_and(|asked| asked.elapsed() < DJ_LINE_RESUME_WAIT);
-        if !resumed || !matches!(error, Some(crate::api::ApiError::Network(message)) if message.contains("Unsupported uri kind: media")) {
+        if !resumed
+            || !matches!(error, Some(crate::api::ApiError::Network(message)) if message.contains("Unsupported uri kind: media"))
+        {
             return false;
         }
         self.optimistic_playing = None;
@@ -330,7 +343,9 @@ impl App {
             && self.dj_direct.is_none()
             && !self.any_play_pending()
             && self.dj_playing()
-            && !self.dj_device_list().is_some_and(|view| view.track == uri && view.playing_queued)
+            && !self
+                .dj_device_list()
+                .is_some_and(|view| view.track == uri && view.playing_queued)
         {
             self.dj_song = Some(uri.to_owned());
         }

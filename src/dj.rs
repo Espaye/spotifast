@@ -410,7 +410,12 @@ impl Jump {
 /// the jump was made, or, when the device pushes nothing after the
 /// signal, whether Spotify took the signal: only a device that tells it
 /// plays on counts as no jump.
-pub(crate) async fn jump(engine: &crate::player::Engine, device: &str, cancelled: &AtomicBool, automatic: bool) -> bool {
+pub(crate) async fn jump(
+    engine: &crate::player::Engine,
+    device: &str,
+    cancelled: &AtomicBool,
+    automatic: bool,
+) -> bool {
     let wait = if automatic { SONG_WAIT } else { UNSEEN_WAIT };
     let asked = Instant::now();
     let jump = loop {
@@ -481,7 +486,9 @@ pub(crate) fn next_set(state: &PlayerState) -> Option<(String, usize)> {
         .iter()
         .enumerate()
         .find(|(_, track)| {
-            track.provider != "queue" && track.uri.starts_with(SONG_PREFIX) && track.metadata.contains_key(SET_START)
+            track.provider != "queue"
+                && track.uri.starts_with(SONG_PREFIX)
+                && track.metadata.contains_key(SET_START)
         })
         .map(|(index, track)| (track.uri.clone(), index + 1))
 }

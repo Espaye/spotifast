@@ -657,7 +657,11 @@ fn skip_refused(error: &librespot_core::Error) -> bool {
         Some(HttpClientError::StatusCode(status)) if matches!(status.as_u16(), 400 | 403 | 404 | 405 | 422 | 501))
 }
 
-pub(crate) async fn named_skip(session: &Session, to: &str, body: &Value) -> Result<bool, crate::api::client::ApiError> {
+pub(crate) async fn named_skip(
+    session: &Session,
+    to: &str,
+    body: &Value,
+) -> Result<bool, crate::api::client::ApiError> {
     match send_command(session, to, body).await {
         Ok(()) => Ok(true),
         Err(error) if skip_refused(&error) => Ok(false),
@@ -911,7 +915,8 @@ mod tests {
     #[test]
     fn only_a_definitive_skip_rejection_allows_plain_nexts() {
         for status in [400, 403, 404, 408, 429, 500, 502, 504] {
-            let error = HttpClientError::StatusCode(http::StatusCode::from_u16(status).unwrap()).into();
+            let error =
+                HttpClientError::StatusCode(http::StatusCode::from_u16(status).unwrap()).into();
             assert_eq!(skip_refused(&error), matches!(status, 400 | 403 | 404));
         }
         assert!(!skip_refused(&librespot_core::Error::not_found("no reply")));

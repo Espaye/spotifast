@@ -1817,7 +1817,11 @@ impl App {
                     // plays; then the live queue takes over. One saved by
                     // an earlier version may still hold Spotify's padding.
                     let mut rows = session.last_queue_rows.clone();
-                    if session.last_context.as_deref().is_some_and(crate::dj::is_dj_context) {
+                    if session
+                        .last_context
+                        .as_deref()
+                        .is_some_and(crate::dj::is_dj_context)
+                    {
                         rows.truncate(Self::end_of_queued_rows(&rows, &session.last_added_queue));
                     }
                     rows.retain(|row| !crate::dj::is_dj_line(row.uri()));
@@ -3310,11 +3314,14 @@ impl App {
             // A push can identify the DJ song before the poll has any
             // position for it. Zero is a placeholder until that poll arrives.
             let pushed_song = self.remote.as_ref().is_some_and(|remote| {
-                remote.state.item.is_none() && now.uri.starts_with("spotify:track:")
+                remote.state.item.is_none()
+                    && now.uri.starts_with("spotify:track:")
                     && self.dj_item_elsewhere(remote).as_deref() == Some(now.uri.as_str())
             });
             let eased = if pushed_song {
-                clock.position_ms.saturating_add(at.saturating_duration_since(clock.at).as_millis() as u32)
+                clock
+                    .position_ms
+                    .saturating_add(at.saturating_duration_since(clock.at).as_millis() as u32)
             } else {
                 eased_position(clock, now.position_ms, at)
             };
@@ -6397,8 +6404,13 @@ impl App {
             return;
         };
         if reading
-            && (self.intent_track.is_some() || self.dj_playing() || crate::dj::is_dj_line(&now.uri)
-                || self.lyrics_uri.as_deref().is_some_and(crate::dj::is_dj_line))
+            && (self.intent_track.is_some()
+                || self.dj_playing()
+                || crate::dj::is_dj_line(&now.uri)
+                || self
+                    .lyrics_uri
+                    .as_deref()
+                    .is_some_and(crate::dj::is_dj_line))
             && self.lyrics_uri.as_deref() != Some(now.uri.as_str())
         {
             self.request_lyrics();
@@ -11164,7 +11176,9 @@ impl App {
     /// The rows a listener can see and save. DJ's private list and spoken
     /// lines must not become playlist tracks or return after a restart.
     fn visible_queue_items(&self) -> impl Iterator<Item = &PlayableItem> {
-        self.queue.get().into_iter()
+        self.queue
+            .get()
+            .into_iter()
             .flat_map(|queue| queue.queue.iter())
             .take(self.shown_queue_len())
             .filter(|item| !crate::dj::is_dj_line(item.uri()))
@@ -11174,7 +11188,10 @@ impl App {
     pub fn queue_playlist_uris(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut uris = Vec::new();
-        let rows = self.now_playing().map(|now| now.uri).into_iter()
+        let rows = self
+            .now_playing()
+            .map(|now| now.uri)
+            .into_iter()
             .filter(|uri| !crate::dj::is_dj_line(uri))
             .chain(self.visible_queue_items().map(|item| item.uri().to_owned()));
         for uri in rows {
@@ -12283,7 +12300,11 @@ impl App {
                                 .map(|remote| remote.state.shuffle_state),
                         ) && previous != current
                             && !self.dj_playing()
-                            && !self.remote.as_ref().and_then(|r| r.state.context.as_ref()).is_some_and(|context| crate::dj::is_dj_context(&context.uri))
+                            && !self
+                                .remote
+                                .as_ref()
+                                .and_then(|r| r.state.context.as_ref())
+                                .is_some_and(|context| crate::dj::is_dj_context(&context.uri))
                             && self
                                 .shuffle_set_at
                                 .is_none_or(|at| at.elapsed() > Duration::from_secs(5))
@@ -16027,7 +16048,11 @@ impl App {
         // A press now replaces a play waiting for the device list.
         self.gone_device_check = None;
         let starting = self.dj_direct.is_some() || self.dj_handoff.is_some();
-        let playing = if starting { Some(true) } else { self.now_playing().map(|now| now.playing) };
+        let playing = if starting {
+            Some(true)
+        } else {
+            self.now_playing().map(|now| now.playing)
+        };
         if playing == Some(true) {
             self.cancel_dj_work();
             if starting {
@@ -16609,7 +16634,11 @@ impl App {
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
         self.remote_pushed_at.get_or_insert_with(Instant::now);
-        if self.deferred_takeover.as_ref().is_some_and(|(_, candidate)| candidate != &device) {
+        if self
+            .deferred_takeover
+            .as_ref()
+            .is_some_and(|(_, candidate)| candidate != &device)
+        {
             self.deferred_takeover = None;
         }
         if let Some(from) = self
@@ -16903,8 +16932,11 @@ impl App {
         let Some(selected) = self.selected_device.as_deref() else {
             return;
         };
-        if device.is_empty() || selected != from || selected == device
-            || Some(device) == self.local_device_id.as_deref() {
+        if device.is_empty()
+            || selected != from
+            || selected == device
+            || Some(device) == self.local_device_id.as_deref()
+        {
             return;
         }
         if (self.local_ready && self.local.is_active())
@@ -16938,8 +16970,11 @@ impl App {
         let Some((from, device)) = self.deferred_takeover.take() else {
             return;
         };
-        if self.remote.as_ref().is_some_and(|remote| remote.state.is_playing
-            && remote.state.device.as_ref().and_then(|d| d.id.as_deref()) == Some(device.as_str())) {
+        if self.remote.as_ref().is_some_and(|remote| {
+            remote.state.is_playing
+                && remote.state.device.as_ref().and_then(|d| d.id.as_deref())
+                    == Some(device.as_str())
+        }) {
             self.follow_takeover(&from, &device);
         }
     }
@@ -18215,8 +18250,14 @@ impl App {
         };
         // Keyboard, media keys and IPC follow the same limits as the player bar.
         match &action {
-            Action::ToggleShuffle | Action::SetShuffle(_) | Action::CycleRepeat | Action::SetRepeat(_)
-                if self.dj_playing() => return,
+            Action::ToggleShuffle
+            | Action::SetShuffle(_)
+            | Action::CycleRepeat
+            | Action::SetRepeat(_)
+                if self.dj_playing() =>
+            {
+                return;
+            }
             Action::Seek(_) | Action::SeekBy(_) if self.dj_line_playing() => return,
             _ => {}
         }
@@ -35267,6 +35308,10 @@ mod tests {
     #[test]
     fn a_new_playlist_reads_its_rows_after_the_initial_add() {
         let mut app = test_app("new-playlist-rows");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
         app.creating_playlist = Some((vec!["spotify:track:a".into()], None));
         let playlist = Playlist {
             id: "fresh".into(),
@@ -35286,7 +35331,10 @@ mod tests {
         app.handle_api(ApiResponse::Playlist {
             id: "fresh".into(),
             generation,
-            result: Ok(Playlist { snapshot_id: Some("written".into()), ..playlist }),
+            result: Ok(Playlist {
+                snapshot_id: Some("written".into()),
+                ..playlist
+            }),
         });
         let page = &app.playlist_pages["fresh"];
         assert_ne!(page.generation, generation);
@@ -42524,13 +42572,19 @@ mod tests {
                 .is_some_and(|intent| intent.uri.ends_with(":d") && intent.awaits_command())
         };
 
-        app.play_sent = Some(PlaySent { device: "sonos".into(), request: None });
+        app.play_sent = Some(PlaySent {
+            device: "sonos".into(),
+            request: None,
+        });
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Play,
             result: Ok(()),
         });
         assert!(waiting(&app), "b went through");
-        assert!(app.play_sent.is_some(), "the latest play still owns recovery");
+        assert!(
+            app.play_sent.is_some(),
+            "the latest play still owns recovery"
+        );
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Play,
             result: Err(crate::api::ApiError::RateLimited),
@@ -53394,7 +53448,10 @@ mod tests {
             });
             assert!(app.dj_playing(), "{context}");
             assert_eq!(app.shown_queue_len(), 1, "only the song queued by hand");
-            assert_eq!(app.queue_playlist_uris(), ["spotify:track:now", "spotify:track:a"]);
+            assert_eq!(
+                app.queue_playlist_uris(),
+                ["spotify:track:now", "spotify:track:a"]
+            );
             assert_eq!(app.visible_queue_items().count(), 1);
             let queue = app.queue.get().unwrap();
             assert_eq!(app.next_queue_row(queue), Some(0));
@@ -53486,8 +53543,12 @@ mod tests {
             queue: vec![queued_song("spotify:track:4uLU6hMCjMI75M1A2tKUQC")],
         });
         assert!(app.dj_playing());
-        assert!(app.queue_playlist_uris().is_empty(), "nothing to save during the line");
         let drawn = drawn(&mut app);
+        assert!(app.dj_line_playing());
+        assert!(
+            app.queue_playlist_uris().is_empty(),
+            "nothing to save during the line"
+        );
 
         // #then Next up shows neither the DJ nor an empty queue
         assert!(
@@ -54082,7 +54143,10 @@ mod tests {
         app.ease_remote_clock(&mut shown);
         app.shown_clock.as_mut().unwrap().at -= Duration::from_secs(4);
         app.ease_remote_clock(&mut shown);
-        assert!(shown.position_ms >= 4000, "no position report is not a seek to zero");
+        assert!(
+            shown.position_ms >= 4000,
+            "no position report is not a seek to zero"
+        );
         app.resume_track = None;
 
         for (poll, push) in [
@@ -54186,7 +54250,10 @@ mod tests {
         app.remote = Some(RemoteSnapshot {
             state: PlaybackState {
                 is_playing: true,
-                device: Some(crate::api::models::Device { id: Some("office".into()), ..Default::default() }),
+                device: Some(crate::api::models::Device {
+                    id: Some("office".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             received_at: Instant::now(),

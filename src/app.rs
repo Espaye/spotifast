@@ -14023,7 +14023,9 @@ impl App {
                 ..
             } => {
                 self.receive_collection_queue(request, offset, result, |rows| {
-                    rows.into_iter().filter_map(|row| row.item.or(row.track)).collect()
+                    rows.into_iter()
+                        .filter_map(|row| row.item.or(row.track))
+                        .collect()
                 });
             }
             ApiResponse::Show { id, result } => {
@@ -17082,7 +17084,12 @@ impl App {
             && let Some(page) = self.playlist_pages.get(&id)
             && page.items.is_complete()
         {
-            let items = page.items.items.iter().filter_map(|row| row.playable().cloned()).collect();
+            let items = page
+                .items
+                .items
+                .iter()
+                .filter_map(|row| row.playable().cloned())
+                .collect();
             self.queue_collection_items(items, label, Some(&uri));
             return;
         }
@@ -17123,8 +17130,8 @@ impl App {
             return;
         }
         let mut pending = self.pending_collection_queues.remove(&request).unwrap();
-        let playlist = (util::uri_kind(&pending.uri) == Some("playlist"))
-            .then_some(pending.uri.as_str());
+        let playlist =
+            (util::uri_kind(&pending.uri) == Some("playlist")).then_some(pending.uri.as_str());
         if pending.target != self.playback_queue_target() {
             if playlist.is_some() {
                 self.collection_queue_error(&pending.label, &gettext(self.locale, "Try again"));
@@ -17144,7 +17151,8 @@ impl App {
             }
         };
         let next = page.next_offset();
-        if page.offset != offset || (page.next.is_some() && next.is_none_or(|next| next <= offset)) {
+        if page.offset != offset || (page.next.is_some() && next.is_none_or(|next| next <= offset))
+        {
             if playlist.is_some() {
                 self.collection_queue_error(&pending.label, &gettext(self.locale, "Try again"));
             } else {
@@ -17215,7 +17223,10 @@ impl App {
             if playlist.is_some() {
                 self.toast_error(gettext(self.locale, "No playable songs in this view"));
             } else {
-                self.toast_error(gettext(self.locale, "This album has no playable songs to queue"));
+                self.toast_error(gettext(
+                    self.locale,
+                    "This album has no playable songs to queue",
+                ));
             }
             return;
         }
@@ -32870,7 +32881,11 @@ mod tests {
                 next: None,
             }),
         });
-        let expected = ["spotify:track:first", "spotify:track:first", "spotify:track:last"];
+        let expected = [
+            "spotify:track:first",
+            "spotify:track:first",
+            "spotify:track:last",
+        ];
         assert_eq!(app.manual_queue, expected);
         assert!(matches!(
             app.backend.take_queue_requests().as_slice(),

@@ -348,9 +348,10 @@ fn entry_card(app: &mut App, ui: &mut egui::Ui, entry: &ProfileEntry) {
         fastframe_ui::Menu::new()
             .id(ui.make_persistent_id(("profile-playlist-menu", id)))
             .show_context(&card.response, |ui| {
-                let owned = app.known_playlist(id).filter(|playlist| {
-                    app.user_id().is_some_and(|id| playlist.owned_by(id))
-                }).cloned();
+                let owned = app
+                    .known_playlist(id)
+                    .filter(|playlist| app.user_id().is_some_and(|id| playlist.owned_by(id)))
+                    .cloned();
                 widgets::context_menu_items(ui, app, &uri, &entry.name, owned.as_ref());
             });
     }

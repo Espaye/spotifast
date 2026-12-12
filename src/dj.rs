@@ -216,7 +216,7 @@ async fn direct_context(
 ) -> Result<(Value, String), String> {
     let mut context = json!({ "uri": CONTEXT_URI, "url": address, "metadata": metadata });
     if play == 1 {
-        return Ok((context, format!("url {address}, no pages")));
+        return Ok((context, "no pages".to_string()));
     }
     // The session holds every set since it began; the address after the
     // last one asks for a new set.
@@ -232,7 +232,7 @@ async fn direct_context(
         .ok_or("the session names no next set")?;
     if play == 2 {
         context["pages"] = json!([{ "page_url": next_set }]);
-        return Ok((context, format!("url {address}, page_url {next_set}")));
+        return Ok((context, "next page reference".to_string()));
     }
     let page = session
         .spclient()
@@ -253,11 +253,7 @@ async fn direct_context(
     if tracks.is_empty() {
         return Err("the next set is empty".into());
     }
-    let told = format!(
-        "url {address}, {} items in the play, next_page_url {}",
-        tracks.len(),
-        page.next_page_url.as_deref().unwrap_or("none")
-    );
+    let told = format!("{} items in the play", tracks.len());
     let mut set = json!({ "tracks": tracks, "metadata": page.metadata });
     if let Some(next) = &page.next_page_url {
         set["next_page_url"] = json!(next);
@@ -423,9 +419,9 @@ pub(crate) async fn jump(engine: &crate::player::Engine, device: &str, cancelled
         }
         match engine.dj_jump(device) {
             Some(jump) if jump.signal => break jump,
-            Some(jump) => {
+            Some(_) => {
                 if asked.elapsed() > wait {
-                    log::warn!("DJ jump: the device offers no jump: {jump:?}");
+                    log::warn!("DJ jump: the device offers no jump");
                     return false;
                 }
                 if asked.elapsed() < DIRECT_POLL {
@@ -434,7 +430,7 @@ pub(crate) async fn jump(engine: &crate::player::Engine, device: &str, cancelled
             }
             None if asked.elapsed() > UNSEEN_WAIT => {
                 log::warn!(
-                    "DJ jump: no push shows the DJ on {device}, asking all the same; {}",
+                    "DJ jump: no push shows the DJ on the device, asking all the same; {}",
                     engine.last_push()
                 );
                 break Jump::unseen();
@@ -444,7 +440,7 @@ pub(crate) async fn jump(engine: &crate::player::Engine, device: &str, cancelled
         tokio::time::sleep(DIRECT_POLL).await;
     };
     log::info!(
-        "DJ jump by the signal, {} ms after it was asked: {jump:?}",
+        "DJ jump by the signal, {} ms after it was asked",
         asked.elapsed().as_millis()
     );
     let sent = Instant::now();

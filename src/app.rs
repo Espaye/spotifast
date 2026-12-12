@@ -35308,6 +35308,10 @@ mod tests {
     #[test]
     fn a_new_playlist_reads_its_rows_after_the_initial_add() {
         let mut app = test_app("new-playlist-rows");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
         app.creating_playlist = Some((vec!["spotify:track:a".into()], None));
         let playlist = Playlist {
             id: "fresh".into(),
@@ -53539,11 +53543,12 @@ mod tests {
             queue: vec![queued_song("spotify:track:4uLU6hMCjMI75M1A2tKUQC")],
         });
         assert!(app.dj_playing());
+        let drawn = drawn(&mut app);
+        assert!(app.dj_line_playing());
         assert!(
             app.queue_playlist_uris().is_empty(),
             "nothing to save during the line"
         );
-        let drawn = drawn(&mut app);
 
         // #then Next up shows neither the DJ nor an empty queue
         assert!(

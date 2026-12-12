@@ -5778,7 +5778,13 @@ impl Worker {
                         );
                         match named.await {
                             Some(response) => Some(response),
-                            None => soloist.dispatch(&request).await,
+                            None => {
+                                let tracking = engine.as_deref().filter(|engine| {
+                                    matches!(&request, ApiRequest::SkipTo { .. })
+                                        && same_account(&engine.session().username(), account.as_ref())
+                                });
+                                soloist.dispatch_tracked(&request, tracking).await
+                            }
                         }
                     } else {
                         None
@@ -7645,16 +7651,15 @@ async fn soloist_named_skip(
     let uid = engine.remote_row(device, uri, occurrence)?;
     log::info!("queue skip to {uri} on Soloist over Connect, naming its row");
     let body = crate::sonos::skip_to_body(uri, Some(&uid));
-    match crate::sonos::command(engine.session(), device, &body).await {
-        Ok(()) => Some(ApiResponse::Remote {
-            action: RemoteAction::Next,
-            result: Ok(()),
-        }),
+    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
+        Ok(true) => Ok(()),
+        Ok(false) => return None,
         Err(error) => {
-            log::warn!("Soloist refused the queue skip over Connect ({error}); one skip per row");
-            None
+            engine.remote_step_failed();
+            Err(error)
         }
-    }
+    };
+    Some(ApiResponse::Remote { action: RemoteAction::Next, result })
 }
 
 /// The device, song and copy of a Next up click that [`soloist_named_skip`]

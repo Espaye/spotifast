@@ -2062,9 +2062,7 @@ pub fn context_menu_items_with_columns(
     {
         app.actions.push(Action::ShufflePlay(uri.to_string()));
     }
-    if (matches!(kind, "album" | "playlist") || liked)
-        && !crate::dj::is_dj_context(uri)
-    {
+    if (matches!(kind, "album" | "playlist") || liked) && !crate::dj::is_dj_context(uri) {
         collection_queue_menu_item(ui, app, uri, name);
     }
     let saved = app.is_saved(uri).unwrap_or(false);
@@ -2149,7 +2147,12 @@ pub fn context_menu_items_with_columns(
     }
 }
 
-pub(crate) fn collection_queue_menu_item(ui: &mut MenuUi<'_>, app: &mut App, uri: &str, name: &str) {
+pub(crate) fn collection_queue_menu_item(
+    ui: &mut MenuUi<'_>,
+    app: &mut App,
+    uri: &str,
+    name: &str,
+) {
     if menu_item(
         ui,
         &app.palette,

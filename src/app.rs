@@ -974,6 +974,9 @@ pub struct App {
     pub radio_pages: HashMap<String, RadioPage>,
     /// A lone song for a remote device, held a moment for its radio.
     song_radio: Option<radio::SongRadio>,
+    /// The single that went to Soloist as its song and its radio: it still
+    /// shows as playing, but Next up holds nothing more of it.
+    radio_follows: Option<String>,
     /// Songs the account hid in Spotify's playlists, by playlist URI, as
     /// Spotify's apps hide them with "Hide in this playlist" (#779).
     pub hidden_songs: HashMap<String, HashSet<String>>,
@@ -1916,6 +1919,7 @@ impl App {
             show_pages: HashMap::new(),
             radio_pages: HashMap::new(),
             song_radio: None,
+            radio_follows: None,
             hidden_songs: HashMap::new(),
             hidden_songs_revision: 0,
             hidden_songs_generation: 0,
@@ -5308,6 +5312,7 @@ impl App {
         self.queue_start_pending = None;
         // A song held for its radio was asked by the signed-out account.
         self.song_radio = None;
+        self.radio_follows = None;
         self.queue_skip = None;
         self.queue_skip_passed = None;
         self.queue_skip_unanswered = 0;
@@ -5704,8 +5709,13 @@ impl App {
     /// playlist, album, artist, or podcast with its page, Liked Songs, or
     /// a song radio as plain text because a station has no page. A context
     /// whose name has not loaded is still named by kind so it can open.
+    /// None once the songs to come are Autoplay's rather than the
+    /// context's: they are then Next up, as in Spotify's apps.
     pub fn playing_from(&self) -> Option<PlayingFrom> {
         let context = self.playing_context_uri()?;
+        if self.context_ran_out(&context) {
+            return None;
+        }
         if context.ends_with(":collection") {
             return Some(PlayingFrom {
                 name: gettext(self.locale, "Liked Songs").into_owned(),
@@ -5799,6 +5809,20 @@ impl App {
             // DJ has no page to open.
             page: Some(page).filter(|page| !crate::dj::is_dj_page(page)),
         })
+    }
+
+    /// Whether Next up holds nothing more of `context`: Spotify's Autoplay
+    /// follows it with its picks, or a single went with its radio. A radio
+    /// is Autoplay's own context, and DJ picks its own songs, so both keep
+    /// their name.
+    fn context_ran_out(&self, context: &str) -> bool {
+        if context.starts_with("spotify:station:") || crate::dj::is_dj_context(context) {
+            return false;
+        }
+        self.radio_follows.as_deref() == Some(context)
+            || self
+                .queue_player_view()
+                .is_some_and(|view| view.autoplay_next)
     }
 
     /// "<Name> Radio" for a station whose seed's name is known.
@@ -15517,6 +15541,7 @@ impl App {
         // A newer play outranks a song still waiting for its radio, or a
         // Next up row waiting for a move of playback.
         self.song_radio = None;
+        self.radio_follows = None;
         self.held_queue_skip = None;
         // Whatever starts now replaces a play still waiting for Liked Songs,
         // or for the device list after a 404.
@@ -48233,6 +48258,109 @@ mod tests {
             panic!("one play, not {plays:?}");
         };
         assert_eq!(play.uris, [song, "spotify:track:two"]);
+        app.backend.shutdown();
+    }
+
+    /// Soloist asks Autoplay for songs only once a single has ended, so a
+    /// single goes there as its song and its radio, which the queue shows
+    /// from the start as Next up. The single still shows as playing. An
+    /// album of more songs plays as it is.
+    #[test]
+    fn a_single_on_soloist_is_followed_by_its_radio_as_next_up() {
+        let mut app = radio_speaker_app();
+        app.soloist_device_id = Some("speaker".into());
+        let album = |id: &str, songs: &[&str]| AlbumPage {
+            album: Loadable::Loaded(crate::api::models::Album {
+                id: id.into(),
+                uri: format!("spotify:album:{id}"),
+                name: "Single".into(),
+                total_tracks: Some(songs.len() as u32),
+                ..Default::default()
+            }),
+            tracks: PagedList {
+                items: songs
+                    .iter()
+                    .map(|uri| crate::api::models::Track {
+                        uri: (*uri).into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                total: Some(songs.len() as u32),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let song = "spotify:track:one";
+        app.album_pages.insert("single".into(), album("single", &[song]));
+        app.album_pages.insert(
+            "album".into(),
+            album("album", &[song, "spotify:track:other"]),
+        );
+        // #given an album of two songs, which plays as it is
+        app.play_request(PlayRequest::context("spotify:album:album"), false);
+        let plays = remote_plays(&app);
+        assert_eq!(plays.len(), 1);
+        assert_eq!(plays[0].context_uri.as_deref(), Some("spotify:album:album"));
+        // #when a single is played and its radio comes
+        app.play_request(PlayRequest::context("spotify:album:single"), false);
+        assert!(remote_plays(&app).is_empty(), "the song waits for its radio");
+        let generation = app.radio_pages[song].generation;
+        let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
+        app.receive_radio(song, generation, Ok(radio));
+        // #then the song plays first, with the radio after it as Next up
+        let plays = remote_plays(&app);
+        let [play] = plays.as_slice() else {
+            panic!("one play, not {plays:?}");
+        };
+        assert_eq!(play.context_uri, None);
+        assert_eq!(play.uris, [song, "spotify:track:two"]);
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:album:single"),
+            "the single still shows as playing"
+        );
+        assert_eq!(app.playing_from(), None);
+        // A newer play names its own context again.
+        app.play_request(PlayRequest::context("spotify:album:album"), false);
+        assert!(app.playing_from().is_some());
+        app.backend.shutdown();
+    }
+
+    /// Once Autoplay's picks are what comes next, the queue's heading is
+    /// Next up, not the finished playlist's name. A radio keeps its name.
+    #[test]
+    fn autoplay_after_a_playlist_shows_as_next_up() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        let now = "spotify:track:now";
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing(now),
+            received_at: Instant::now(),
+        });
+        let view = |autoplay_next| crate::player::RemoteQueueView {
+            device: "sonos".into(),
+            track: now.into(),
+            rows: vec![("spotify:track:next".into(), String::new())],
+            autoplay_next,
+            ..Default::default()
+        };
+        let assume = |app: &mut App, uri: &str| {
+            app.assumed_context = Some(AssumedContext {
+                uri: uri.into(),
+                shuffle: None,
+                at: Instant::now(),
+            });
+        };
+        // #given a playlist playing, its own songs next
+        assume(&mut app, "spotify:playlist:pl0");
+        app.remote_queue = Some(view(false));
+        assert!(app.playing_from().is_some());
+        // #when Autoplay's picks are next
+        app.remote_queue = Some(view(true));
+        // #then the heading is Next up
+        assert_eq!(app.playing_from(), None);
+        assume(&mut app, "spotify:station:track:xyz");
+        assert!(app.playing_from().is_some(), "a radio keeps its name");
         app.backend.shutdown();
     }
 

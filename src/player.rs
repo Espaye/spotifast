@@ -460,6 +460,9 @@ impl ClusterView {
 
 /// The provider Connect marks a next track queued by hand with.
 const QUEUE_PROVIDER: &str = "queue";
+/// The provider Connect marks Autoplay's picks with, the songs Spotify
+/// follows a finished collection with.
+const AUTOPLAY_PROVIDER: &str = "autoplay";
 
 /// What the playing device has queued by hand, as a cluster push lists
 /// it, and which queue edits the device takes. The Web API's queue does
@@ -474,6 +477,9 @@ pub struct RemoteQueueView {
     pub track: String,
     /// Whether this song came from the listener's manual queue.
     pub playing_queued: bool,
+    /// Whether the rows after those queued by hand are Autoplay's picks,
+    /// not the collection's: it has ended, or ends with this song.
+    pub autoplay_next: bool,
     /// Its next tracks queued by hand, in play order.
     pub queued: Vec<String>,
     /// Their titles, empty where the push names none.
@@ -519,6 +525,9 @@ impl RemoteQueueView {
             published_at: None,
             track: state.track.uri.clone(),
             playing_queued: state.track.provider == QUEUE_PROVIDER,
+            autoplay_next: order
+                .get(queued)
+                .is_some_and(|&index| state.next_tracks[index].provider == AUTOPLAY_PROVIDER),
             queued: rows[..queued].iter().map(|(uri, _)| uri.clone()).collect(),
             titles: rows[..queued]
                 .iter()
@@ -4338,6 +4347,27 @@ mod tests {
             &["a".into(), "b".into(), "a".into()],
             0,
         ));
+    }
+
+    /// The queue tells Autoplay's picks from the collection's only by
+    /// their provider: they follow the songs queued by hand once the
+    /// collection has run out.
+    #[test]
+    fn the_queue_view_marks_autoplay_after_the_songs_queued_by_hand() {
+        let view = |next: Vec<ProvidedTrack>| {
+            let state = player_state(provided("now", "n", "context"), next);
+            super::RemoteQueueView::from_state("device".into(), &state).autoplay_next
+        };
+        assert!(view(vec![
+            provided("queued", "q", "queue"),
+            provided("pick", "p", "autoplay"),
+        ]));
+        assert!(!view(vec![
+            provided("next", "c", "context"),
+            provided("pick", "p", "autoplay"),
+        ]));
+        assert!(!view(vec![provided("queued", "q", "queue")]));
+        assert!(!view(Vec::new()));
     }
 
     #[test]

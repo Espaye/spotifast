@@ -210,7 +210,7 @@ impl App {
             return;
         };
         if let Some(followed) = self.with_radio(&seed, &request) {
-            self.send_remote_play(device_id, followed, shuffle);
+            self.send_with_radio(device_id, &request, followed, shuffle);
             return;
         }
         self.load_radio(&seed);
@@ -229,9 +229,16 @@ impl App {
         // A song can also be its own context, as a search match is; the
         // song its offset names, when it names one, is the one that plays.
         let uri = match (request.context_uri.as_deref(), request.uris.as_slice()) {
-            (None, [uri]) => uri.as_str(),
-            (Some(context), []) if util::uri_kind(context) == Some("track") => {
-                request.offset_uri.as_deref().unwrap_or(context)
+            (None, [uri]) => uri.clone(),
+            (Some(context), []) if util::uri_kind(context) == Some("track") => request
+                .offset_uri
+                .clone()
+                .unwrap_or_else(|| context.to_owned()),
+            // Soloist asks Autoplay for songs only once a single's one song
+            // has ended, so its queue shows nothing coming until then, where
+            // Spotify's apps and a Sonos show them from the start.
+            (Some(context), []) if self.targets_own_soloist() => {
+                self.single_song(context, request)?
             }
             _ => return None,
         };
@@ -239,9 +246,44 @@ impl App {
         (self.settings.autoplay
             && self.local_ready
             && repeat == RepeatMode::Off
-            && util::uri_kind(uri) == Some("track")
-            && util::station_uri(uri).is_some())
-        .then(|| uri.to_owned())
+            && util::uri_kind(&uri) == Some("track")
+            && util::station_uri(&uri).is_some())
+        .then_some(uri)
+    }
+
+    /// The song of `context` when it is a single, an album of one song.
+    fn single_song(&self, context: &str, request: &PlayRequest) -> Option<String> {
+        let id = context.strip_prefix("spotify:album:")?;
+        let page = self.album_pages.get(id);
+        let total = page
+            .and_then(|page| page.album.get())
+            .or_else(|| self.known_album(id))
+            .and_then(|album| album.total_tracks)
+            .or_else(|| page?.tracks.total)?;
+        if total != 1 {
+            return None;
+        }
+        request
+            .offset_uri
+            .clone()
+            .or_else(|| Some(page?.tracks.items.first()?.uri.clone()))
+            .filter(|uri| !uri.is_empty())
+    }
+
+    /// Sends the song followed by its radio. A single sent so still shows
+    /// as playing, but the queue shows the radio as Next up.
+    fn send_with_radio(
+        &mut self,
+        device_id: Option<String>,
+        asked: &PlayRequest,
+        followed: PlayRequest,
+        shuffle: bool,
+    ) {
+        self.radio_follows = asked
+            .context_uri
+            .clone()
+            .filter(|context| util::uri_kind(context) == Some("album"));
+        self.send_remote_play(device_id, followed, shuffle);
     }
 
     /// The song followed by its radio, once the radio has come.
@@ -278,10 +320,12 @@ impl App {
             *after_poll = self.remote_poll_seq;
             intent.at = Instant::now();
         }
-        let request = self
-            .with_radio(&wait.seed, &wait.request)
-            .unwrap_or(wait.request);
-        self.send_remote_play(wait.device_id, request, wait.shuffle);
+        match self.with_radio(&wait.seed, &wait.request) {
+            Some(followed) => {
+                self.send_with_radio(wait.device_id, &wait.request, followed, wait.shuffle);
+            }
+            None => self.send_remote_play(wait.device_id, wait.request, wait.shuffle),
+        }
     }
 
     /// Lets the held song go alone once its radio is late. Returns how long

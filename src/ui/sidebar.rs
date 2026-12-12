@@ -2089,19 +2089,24 @@ fn entry_menu(app: &mut App, response: &egui::Response, entry: &Entry, custom_or
             // stretches as wide as the window.
             ui.ui().set_min_width(200.0);
             ui.ui().set_max_width(300.0);
+            let Some(user) = &app.user else {
+                pin_menu(app, ui, entry.ordering_key());
+                return;
+            };
+            let uri = crate::link::liked_songs_uri(&user.id);
             if super::widgets::menu_item(
                 ui,
                 &app.palette,
                 Some(Icon::Play),
                 &gettext(app.locale, "Play"),
-            ) && let Some(user) = &app.user
-            {
+            ) {
                 app.actions.push(Action::PlayContext {
-                    uri: crate::link::liked_songs_uri(&user.id),
+                    uri: uri.clone(),
                     offset_uri: None,
                     offset_index: None,
                 });
             }
+            super::widgets::collection_queue_menu_item(ui, app, &uri, &entry.name);
             pin_menu(app, ui, entry.ordering_key());
         });
     }

@@ -2624,7 +2624,7 @@ fn next_sort(sort: Option<TableSort>, column: SortColumn) -> Option<TableSort> {
 /// The indices of `items` as a view presents them: filtered by `needle`
 /// (already lowercased), then ordered by `sort`. Sorting by plays reads
 /// `play_counts`; a song without a count sorts after every counted one.
-fn view_indices(
+pub(crate) fn view_indices(
     items: &[TableItem],
     play_counts: &HashMap<String, u64>,
     needle: &str,
@@ -2744,6 +2744,34 @@ fn total_duration(items: &[TableItem]) -> u64 {
         .sum()
 }
 
+pub(crate) fn playlist_row(
+    item: &crate::api::models::PlaylistItem,
+    owner_id: Option<&str>,
+    owner_name: &str,
+    names: &HashMap<String, Option<String>>,
+) -> Option<TableItem> {
+    let mut playable = item.playable()?.clone();
+    if let PlayableItem::Track(track) = &mut playable {
+        track.is_local |= item.is_local;
+    }
+    let adder = item
+        .added_by
+        .as_ref()
+        .and_then(|user| user.id.as_deref())
+        .map(|id| {
+            let name = if Some(id) == owner_id {
+                owner_name.to_string()
+            } else {
+                names
+                    .get(id)
+                    .and_then(|name| name.clone())
+                    .unwrap_or_else(|| id.to_string())
+            };
+            (id.to_string(), name)
+        });
+    Some((playable, item.added_at.clone(), adder))
+}
+
 fn playlist_rows(
     list: &[crate::api::models::PlaylistItem],
     start: usize,
@@ -2755,28 +2783,10 @@ fn playlist_rows(
     let mut positions = Vec::new();
     let mut duration_ms = 0;
     for (index, item) in list.iter().enumerate() {
-        if let Some(mut playable) = item.playable().cloned() {
-            if let PlayableItem::Track(track) = &mut playable {
-                track.is_local |= item.is_local;
-            }
-            duration_ms += playable.duration_ms() as u64;
-            let adder = item
-                .added_by
-                .as_ref()
-                .and_then(|user| user.id.as_deref())
-                .map(|id| {
-                    let name = if Some(id) == owner_id {
-                        owner_name.to_string()
-                    } else {
-                        names
-                            .get(id)
-                            .and_then(|name| name.clone())
-                            .unwrap_or_else(|| id.to_string())
-                    };
-                    (id.to_string(), name)
-                });
+        if let Some(row) = playlist_row(item, owner_id, owner_name, names) {
+            duration_ms += row.0.duration_ms() as u64;
             positions.push(start + index);
-            rows.push((playable, item.added_at.clone(), adder));
+            rows.push(row);
         }
     }
     (rows, positions, duration_ms)
@@ -3639,7 +3649,7 @@ fn album_hero(
     );
 }
 
-fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
+pub(crate) fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
     (
         PlayableItem::Track(saved.track.clone()),
         saved.added_at.clone(),

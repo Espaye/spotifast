@@ -332,6 +332,10 @@ pub enum ApiRequest {
         offset: u32,
         generation: u64,
     },
+    LikedQueueTracks {
+        offset: u32,
+        request: u64,
+    },
     SavedAlbums {
         offset: u32,
     },
@@ -634,6 +638,11 @@ pub enum ApiResponse {
         offset: u32,
         generation: u64,
         account_id: Option<String>,
+        result: ApiResult<Page<SavedTrack>>,
+    },
+    LikedQueueTracks {
+        offset: u32,
+        request: u64,
         result: ApiResult<Page<SavedTrack>>,
     },
     SavedAlbums {
@@ -1629,6 +1638,7 @@ impl Backend {
             request,
             ApiRequest::AlbumQueueTracks { .. }
                 | ApiRequest::PlaylistQueueItems { .. }
+                | ApiRequest::LikedQueueTracks { .. }
                 | ApiRequest::AddToQueue { .. }
                 | ApiRequest::AddManyToQueue { .. }
         ) {
@@ -5937,6 +5947,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         | ApiRequest::ProfileArtists(_)
         | ApiRequest::ProfileTracks(_)
         | ApiRequest::SavedTracks { .. }
+        | ApiRequest::LikedQueueTracks { .. }
         | ApiRequest::SavedAlbums { .. }
         | ApiRequest::FollowedArtists { .. }
         | ApiRequest::SavedShows { .. }
@@ -6786,6 +6797,11 @@ async fn handle(
             offset,
             generation,
             account_id: api.account().map(|account| account.as_str().to_string()),
+            result: routed!(saved_tracks(offset, 50)),
+        },
+        ApiRequest::LikedQueueTracks { offset, request } => ApiResponse::LikedQueueTracks {
+            offset,
+            request,
             result: routed!(saved_tracks(offset, 50)),
         },
         ApiRequest::SavedAlbums { offset } => ApiResponse::SavedAlbums {

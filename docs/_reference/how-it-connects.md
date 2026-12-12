@@ -599,6 +599,12 @@ removes only the unaccepted additions. Songs already accepted stay queued.
 Network failures and server errors are not retried automatically because an
 append might already have succeeded.
 
+Playlists read their items through the same session or Web API routes as the
+playlist view. Liked Songs uses the signed-in account's saved-tracks read.
+Both reuse complete rows already in memory when available. They apply the
+table sort selected when Add to queue was clicked, after all pages arrive,
+and send the resulting order through the same queue write paths as an album.
+
 ## Playlist cover uploads
 
 Since 0.9.0, **Edit details → Change cover** opens the native file

@@ -504,23 +504,27 @@ struct PendingCollectionQueue {
     label: String,
     target: (Target, Option<String>),
     offset: u32,
-    items: Vec<PlayableItem>,
+    sort: Option<TableSort>,
+    items: Vec<TableItem>,
 }
 
 impl PendingCollectionQueue {
     fn read_page(&self, request: u64) -> ApiRequest {
-        if util::uri_kind(&self.uri) == Some("playlist") {
-            ApiRequest::PlaylistQueueItems {
+        match util::uri_kind(&self.uri) {
+            Some("playlist") => ApiRequest::PlaylistQueueItems {
                 id: self.id.clone(),
                 offset: self.offset,
                 request,
-            }
-        } else {
-            ApiRequest::AlbumQueueTracks {
+            },
+            Some("user") => ApiRequest::LikedQueueTracks {
+                offset: self.offset,
+                request,
+            },
+            _ => ApiRequest::AlbumQueueTracks {
                 id: self.id.clone(),
                 offset: self.offset,
                 request,
-            }
+            },
         }
     }
 }
@@ -14012,8 +14016,11 @@ impl App {
                 offset,
                 result,
             } => {
-                self.receive_collection_queue(request, offset, result, |tracks| {
-                    tracks.into_iter().map(PlayableItem::Track).collect()
+                self.receive_collection_queue(request, offset, result, |_, _, tracks| {
+                    tracks
+                        .into_iter()
+                        .map(|track| (PlayableItem::Track(track), None, None))
+                        .collect()
                 });
             }
             ApiResponse::PlaylistQueueItems {
@@ -14022,10 +14029,17 @@ impl App {
                 result,
                 ..
             } => {
-                self.receive_collection_queue(request, offset, result, |rows| {
-                    rows.into_iter()
-                        .filter_map(|row| row.item.or(row.track))
-                        .collect()
+                self.receive_collection_queue(request, offset, result, |app, id, rows| {
+                    app.playlist_queue_rows(id, &rows)
+                });
+            }
+            ApiResponse::LikedQueueTracks {
+                request,
+                offset,
+                result,
+            } => {
+                self.receive_collection_queue(request, offset, result, |_, _, saved| {
+                    saved.iter().map(crate::ui::collection::liked_row).collect()
                 });
             }
             ApiResponse::Show { id, result } => {
@@ -17038,7 +17052,9 @@ impl App {
 
     /// Adds a row to Next up immediately, before the context's upcoming rows.
     fn add_to_queue(&mut self, uri: String, label: String) {
-        if matches!(util::uri_kind(&uri), Some("album" | "playlist")) {
+        if matches!(util::uri_kind(&uri), Some("album" | "playlist"))
+            || self.is_own_liked_songs(&uri)
+        {
             if !crate::dj::is_dj_context(&uri) {
                 self.queue_collection(uri, label);
             }
@@ -17048,6 +17064,13 @@ impl App {
             return;
         }
         self.queue_one(uri, label, true);
+    }
+
+    pub(crate) fn is_own_liked_songs(&self, uri: &str) -> bool {
+        uri.starts_with("spotify:user:")
+            && self
+                .user_id()
+                .is_some_and(|id| crate::link::liked_songs_uri(id) == uri)
     }
 
     /// Whether `uri` was queued so recently that asking again is the same
@@ -17079,21 +17102,32 @@ impl App {
             return;
         }
         self.last_collection_queue = Some((uri.clone(), Instant::now()));
-        let playlist = util::uri_kind(&uri) == Some("playlist");
-        if playlist
+        let kind = util::uri_kind(&uri);
+        let sort = match kind {
+            Some("playlist") => self.table_sorts.get(&Page::Playlist(id.clone())).copied(),
+            Some("user") => self.table_sorts.get(&Page::LikedSongs).copied(),
+            _ => None,
+        };
+        if kind == Some("playlist")
             && let Some(page) = self.playlist_pages.get(&id)
             && page.items.is_complete()
         {
-            let items: Vec<_> = page
-                .items
-                .items
-                .iter()
-                .filter_map(|row| row.playable().cloned())
-                .collect();
-            self.queue_collection_items(items, label, Some(&uri));
+            let rows = self.playlist_queue_rows(&id, &page.items.items);
+            self.queue_collection_rows(rows, sort, label, Some(&uri));
             return;
         }
-        if !playlist
+        if kind == Some("user") && self.library.liked.is_complete() {
+            let rows = self
+                .library
+                .liked
+                .items
+                .iter()
+                .map(crate::ui::collection::liked_row)
+                .collect();
+            self.queue_collection_rows(rows, sort, label, Some(&uri));
+            return;
+        }
+        if kind == Some("album")
             && let Some(page) = self.album_pages.get(&id)
             && page.tracks.is_complete()
         {
@@ -17108,6 +17142,7 @@ impl App {
             label: label.clone(),
             target,
             offset: 0,
+            sort,
             items: Vec::new(),
         };
         self.backend.api(pending.read_page(request));
@@ -17121,7 +17156,7 @@ impl App {
         request: u64,
         offset: u32,
         result: crate::api::client::Result<crate::api::models::Page<T>>,
-        items: impl FnOnce(Vec<T>) -> Vec<PlayableItem>,
+        rows: impl FnOnce(&Self, &str, Vec<T>) -> Vec<TableItem>,
     ) {
         let Some(pending) = self.pending_collection_queues.get(&request) else {
             return;
@@ -17130,10 +17165,12 @@ impl App {
             return;
         }
         let mut pending = self.pending_collection_queues.remove(&request).unwrap();
-        let playlist =
-            (util::uri_kind(&pending.uri) == Some("playlist")).then_some(pending.uri.as_str());
-        if pending.target != self.playback_queue_target() {
-            if playlist.is_some() {
+        let kind = util::uri_kind(&pending.uri);
+        let collection = (kind != Some("album")).then_some(pending.uri.as_str());
+        if pending.target != self.playback_queue_target()
+            || (kind == Some("user") && !self.is_own_liked_songs(&pending.uri))
+        {
+            if collection.is_some() {
                 self.collection_queue_error(&pending.label, &gettext(self.locale, "Try again"));
             } else {
                 self.toast_error(gettext(
@@ -17153,7 +17190,7 @@ impl App {
         let next = page.next_offset();
         if page.offset != offset || (page.next.is_some() && next.is_none_or(|next| next <= offset))
         {
-            if playlist.is_some() {
+            if collection.is_some() {
                 self.collection_queue_error(&pending.label, &gettext(self.locale, "Try again"));
             } else {
                 self.toast_error(gettext(
@@ -17163,13 +17200,54 @@ impl App {
             }
             return;
         }
-        pending.items.extend(items(page.items));
+        pending.items.extend(rows(self, &pending.id, page.items));
         if let Some(next) = next {
             pending.offset = next;
             self.backend.api(pending.read_page(request));
             self.pending_collection_queues.insert(request, pending);
         } else {
-            self.queue_collection_items(pending.items, pending.label, playlist);
+            self.queue_collection_rows(pending.items, pending.sort, pending.label, collection);
+        }
+    }
+
+    fn playlist_queue_rows(&self, id: &str, items: &[PlaylistItem]) -> Vec<TableItem> {
+        let playlist = self
+            .playlist_pages
+            .get(id)
+            .and_then(|page| page.playlist.get())
+            .or_else(|| self.known_playlist(id));
+        let owner_id = playlist.and_then(|list| list.owner.id.as_deref());
+        let owner_name = playlist.map_or("", Playlist::owner_name);
+        items
+            .iter()
+            .filter_map(|row| {
+                crate::ui::collection::playlist_row(row, owner_id, owner_name, &self.user_names)
+            })
+            .collect()
+    }
+
+    fn queue_collection_rows(
+        &mut self,
+        rows: Vec<TableItem>,
+        sort: Option<TableSort>,
+        label: String,
+        collection: Option<&str>,
+    ) {
+        if sort.is_some() {
+            let order = crate::ui::collection::view_indices(
+                &rows,
+                &self.play_counts,
+                "",
+                sort,
+                self.locale,
+            );
+            self.queue_collection_items(
+                order.into_iter().map(|index| rows[index].0.clone()),
+                label,
+                collection,
+            );
+        } else {
+            self.queue_collection_items(rows.into_iter().map(|row| row.0), label, collection);
         }
     }
 
@@ -32820,10 +32898,17 @@ mod tests {
     }
 
     #[test]
-    fn queue_playlist_waits_for_all_rows_and_appends_playable_occurrences_in_order() {
+    fn queue_playlist_waits_for_all_rows_and_appends_playable_occurrences_in_view_order() {
         let mut app = test_app("playlist-queue-pages");
         let uri = "spotify:playlist:list";
         app.queue = loaded_queue("spotify:track:current", &["spotify:track:context"]);
+        app.table_sorts.insert(
+            Page::Playlist("list".into()),
+            TableSort {
+                column: SortColumn::Index,
+                ascending: false,
+            },
+        );
         app.mark_hidden(uri, "spotify:track:hidden", true);
         app.apply(
             Action::AddToQueue {
@@ -32882,9 +32967,9 @@ mod tests {
             }),
         });
         let expected = [
-            "spotify:track:first",
-            "spotify:track:first",
             "spotify:track:last",
+            "spotify:track:first",
+            "spotify:track:first",
         ];
         assert_eq!(app.manual_queue, expected);
         assert!(matches!(
@@ -32892,6 +32977,92 @@ mod tests {
             [ApiRequest::AddManyToQueue { uris, .. }] if uris == &expected
         ));
         app.backend.shutdown();
+    }
+
+    #[test]
+    fn queue_liked_songs_appends_every_page_in_view_order() {
+        let current = "spotify:track:current";
+        let picked = "spotify:track:picked";
+        let newest = "spotify:track:newest";
+        let oldest = "spotify:track:oldest";
+        for cached in [false, true] {
+            let mut app = test_app(if cached {
+                "liked-queue-cached"
+            } else {
+                "liked-queue-pages"
+            });
+            let ctx = egui::Context::default();
+            app.user = Some(User {
+                id: "listener".into(),
+                ..Default::default()
+            });
+            app.queue = loaded_queue(current, &[picked]);
+            app.manual_queue.push(picked.into());
+            app.table_sorts.insert(
+                Page::LikedSongs,
+                TableSort {
+                    column: SortColumn::Added,
+                    ascending: true,
+                },
+            );
+            let saved = |uri, date: &str| SavedTrack {
+                added_at: Some(date.into()),
+                ..liked_rows(&[uri]).pop().unwrap()
+            };
+            let latest_page = crate::api::models::Page {
+                items: vec![saved(newest, "2026-12-12T00:00:00Z")],
+                offset: 0,
+                limit: 1,
+                total: 2,
+                next: Some("next".into()),
+            };
+            let older_page = crate::api::models::Page {
+                items: vec![saved(oldest, "2026-12-11T00:00:00Z")],
+                offset: 1,
+                limit: 1,
+                total: 2,
+                next: None,
+            };
+            if cached {
+                app.library.liked.absorb(0, latest_page.clone());
+                app.library.liked.absorb(1, older_page.clone());
+            }
+            app.apply(
+                Action::AddToQueue {
+                    uri: crate::link::liked_songs_uri("listener"),
+                    label: "Liked Songs".into(),
+                },
+                &ctx,
+            );
+            if !cached {
+                let request = app.queue_request_serial;
+                assert!(matches!(
+                    app.backend.take_queue_requests().as_slice(),
+                    [ApiRequest::LikedQueueTracks { offset: 0, .. }]
+                ));
+                app.handle_api(ApiResponse::LikedQueueTracks {
+                    request,
+                    offset: 0,
+                    result: Ok(latest_page),
+                });
+                assert_eq!(app.manual_queue, [picked]);
+                assert!(matches!(
+                    app.backend.take_queue_requests().as_slice(),
+                    [ApiRequest::LikedQueueTracks { offset: 1, .. }]
+                ));
+                app.handle_api(ApiResponse::LikedQueueTracks {
+                    request,
+                    offset: 1,
+                    result: Ok(older_page),
+                });
+            }
+            assert_eq!(app.manual_queue, [picked, oldest, newest]);
+            assert!(matches!(
+                app.backend.take_queue_requests().as_slice(),
+                [ApiRequest::AddManyToQueue { uris, .. }] if uris == &[oldest, newest]
+            ));
+            app.backend.shutdown();
+        }
     }
 
     #[test]

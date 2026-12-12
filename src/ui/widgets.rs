@@ -2044,6 +2044,7 @@ pub fn context_menu_items_with_columns(
     ui.ui().set_min_width(200.0);
     ui.ui().set_max_width(300.0);
     let kind = util::uri_kind(uri).unwrap_or("");
+    let liked = app.is_own_liked_songs(uri);
     if menu_item(ui, &palette, Some(Icon::Play), &gettext(locale, "Play")) {
         app.actions.push(Action::PlayContext {
             uri: uri.to_string(),
@@ -2061,19 +2062,10 @@ pub fn context_menu_items_with_columns(
     {
         app.actions.push(Action::ShufflePlay(uri.to_string()));
     }
-    if matches!(kind, "album" | "playlist")
+    if (matches!(kind, "album" | "playlist") || liked)
         && !crate::dj::is_dj_context(uri)
-        && menu_item(
-            ui,
-            &palette,
-            Some(Icon::ListEnd),
-            &gettext(locale, "Add to queue"),
-        )
     {
-        app.actions.push(Action::AddToQueue {
-            uri: uri.to_string(),
-            label: name.to_string(),
-        });
+        collection_queue_menu_item(ui, app, uri, name);
     }
     let saved = app.is_saved(uri).unwrap_or(false);
     let (icon, text) = match (kind, saved) {
@@ -2082,7 +2074,7 @@ pub fn context_menu_items_with_columns(
         (_, true) => (Icon::CircleX, gettext(locale, "Remove from Your Library")),
         (_, false) => (Icon::CirclePlus, gettext(locale, "Add to Your Library")),
     };
-    if owned_playlist.is_none() && menu_item(ui, &palette, Some(icon), &text) {
+    if !liked && owned_playlist.is_none() && menu_item(ui, &palette, Some(icon), &text) {
         app.actions.push(Action::ToggleSaved(uri.to_string()));
     }
     if let Some(playlist) = owned_playlist
@@ -2154,6 +2146,20 @@ pub fn context_menu_items_with_columns(
         &gettext(locale, "Open in Spotify"),
     ) {
         app.actions.push(Action::OpenInSpotify(uri.to_string()));
+    }
+}
+
+pub(crate) fn collection_queue_menu_item(ui: &mut MenuUi<'_>, app: &mut App, uri: &str, name: &str) {
+    if menu_item(
+        ui,
+        &app.palette,
+        Some(Icon::ListEnd),
+        &gettext(app.locale, "Add to queue"),
+    ) {
+        app.actions.push(Action::AddToQueue {
+            uri: uri.to_string(),
+            label: name.to_string(),
+        });
     }
 }
 

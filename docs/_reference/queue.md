@@ -149,10 +149,11 @@ drawn again.
    devices that hide their ID from the Web API. Switching devices cancels
    the request so the album can be added on the new device.
 
-   A playlist's **Add to queue** works from its More menu and from playlist
-   context menus. It adds playable items in the playlist's original order,
-   including repeats. Hidden and unavailable entries are skipped. The
-   whole playlist is read before anything is queued, using the same
+   **Add to queue** works from the More and library context menus of playlists
+   and Liked Songs. It queues the full collection in its saved table sort,
+   or the collection's original order when no sort is set. A text filter
+   affects only the table. Repeats are kept and hidden and unavailable items
+   are skipped. All pages are read before any item is queued, using the same
    cancellation rules as for an album.
 
    On another device, a rate limit delays additions instead of dropping them.

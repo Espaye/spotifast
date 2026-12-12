@@ -1810,6 +1810,10 @@ impl App {
                     // plays; then the live queue takes over. One saved by
                     // an earlier version may still hold Spotify's padding.
                     let mut rows = session.last_queue_rows.clone();
+                    if session.last_context.as_deref().is_some_and(crate::dj::is_dj_context) {
+                        rows.truncate(Self::end_of_queued_rows(&rows, &session.last_added_queue));
+                    }
+                    rows.retain(|row| !crate::dj::is_dj_line(row.uri()));
                     if RepeatMode::from_api(&session.repeat) == RepeatMode::Off {
                         let queued = Self::end_of_queued_rows(&rows, &session.last_added_queue);
                         Self::drop_wraparound(&mut rows, queued, current);
@@ -11119,16 +11123,22 @@ impl App {
         self.toast(gettext(self.locale, "Queue cleared"));
     }
 
+    /// The rows a listener can see and save. DJ's private list and spoken
+    /// lines must not become playlist tracks or return after a restart.
+    fn visible_queue_items(&self) -> impl Iterator<Item = &PlayableItem> {
+        self.queue.get().into_iter()
+            .flat_map(|queue| queue.queue.iter())
+            .take(self.shown_queue_len())
+            .filter(|item| !crate::dj::is_dj_line(item.uri()))
+    }
+
     /// Current and upcoming track URIs, deduplicated in playback order.
     pub fn queue_playlist_uris(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut uris = Vec::new();
-        let queued = self.queue.get();
-        let rows = self.now_playing().map(|now| now.uri).into_iter().chain(
-            queued
-                .iter()
-                .flat_map(|queue| queue.queue.iter().map(|item| item.uri().to_string())),
-        );
+        let rows = self.now_playing().map(|now| now.uri).into_iter()
+            .filter(|uri| !crate::dj::is_dj_line(uri))
+            .chain(self.visible_queue_items().map(|item| item.uri().to_owned()));
         for uri in rows {
             if seen.insert(uri.clone()) {
                 uris.push(uri);
@@ -12214,6 +12224,8 @@ impl App {
                             .remote
                             .as_ref()
                             .and_then(|remote| remote.state.item.as_ref())
+                            // A Soloist introduction can share the song's ID.
+                            && !crate::dj::is_dj_line(&track.uri)
                             && let Some(id) = util::uri_id(&track.uri)
                             && (!self.track_cache.contains_key(id)
                                 || (track.recording_key().is_some()
@@ -13048,8 +13060,17 @@ impl App {
                         if matches!(self.dialog, Some(Dialog::CreatePlaylist { .. })) {
                             self.dialog = None;
                         }
+                        self.open(Page::Playlist(playlist.id.clone()));
                         if let Some((uris, selected)) = creation {
                             if !uris.is_empty() {
+                                // Opening just asked for the empty playlist. Discard those
+                                // reads and load its songs after the initial write settles.
+                                self.prepare_playlist_mutation(&playlist.id);
+                                if let Some(page) = self.playlist_pages.get_mut(&playlist.id) {
+                                    page.playlist = Loadable::Loaded(playlist.clone());
+                                    page.refresh_after_write = true;
+                                    page.items.loading = true;
+                                }
                                 self.membership
                                     .add(&playlist.id, uris.iter().map(String::as_str));
                                 self.backend.api(ApiRequest::AddToPlaylist {
@@ -13076,7 +13097,6 @@ impl App {
                                 });
                             }
                         }
-                        self.open(Page::Playlist(playlist.id));
                     }
                     Err(error) => {
                         self.toast_error(
@@ -21279,11 +21299,7 @@ impl App {
                     // Never resumed this session; the owed queue carries over.
                     self.resume_queue.clone()
                 },
-                last_queue_rows: self
-                    .queue
-                    .get()
-                    .map(|queue| queue.queue.iter().take(30).cloned().collect())
-                    .unwrap_or_default(),
+                last_queue_rows: self.visible_queue_items().take(30).cloned().collect(),
                 shuffle_on: self.shuffle_wanted,
                 repeat: self.local_repeat().api_name().into(),
                 sorts: self
@@ -35168,6 +35184,36 @@ mod tests {
     }
 
     #[test]
+    fn a_new_playlist_reads_its_rows_after_the_initial_add() {
+        let mut app = test_app("new-playlist-rows");
+        app.creating_playlist = Some((vec!["spotify:track:a".into()], None));
+        let playlist = Playlist {
+            id: "fresh".into(),
+            uri: "spotify:playlist:fresh".into(),
+            ..Default::default()
+        };
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(playlist.clone())));
+        let page = &app.playlist_pages["fresh"];
+        assert_eq!(page.pending_writes, 1);
+        assert!(page.refresh_after_write);
+        let generation = page.generation;
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: "fresh".into(),
+            message: String::new(),
+            result: Ok(Some("written".into())),
+        });
+        app.handle_api(ApiResponse::Playlist {
+            id: "fresh".into(),
+            generation,
+            result: Ok(Playlist { snapshot_id: Some("written".into()), ..playlist }),
+        });
+        let page = &app.playlist_pages["fresh"];
+        assert_ne!(page.generation, generation);
+        assert!(!page.refresh_after_write);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn signing_out_while_creating_lets_the_next_playlist_be_created() {
         let mut app = test_app("new-playlist-sign-out");
         let ctx = egui::Context::default();
@@ -39194,6 +39240,30 @@ mod tests {
             vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
             "the playing song leads and a repeat wrap adds nothing"
         );
+    }
+
+    #[test]
+    fn dj_save_during_speech_keeps_only_the_manual_songs() {
+        let mut app = app_with_connect_edit_rows();
+        let line = "spotify:media:pick";
+        app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
+            uri: DJ_PLAYLIST.into(),
+            ..Default::default()
+        });
+        app.remote.as_mut().unwrap().state.item = Some(dj_line(line));
+        app.remote_queue.as_mut().unwrap().track = line.into();
+        assert_eq!(app.queue_playlist_uris(), ["spotify:track:a"]);
+        app.save_queue_as_playlist();
+        assert!(matches!(app.actions.last(), Some(Action::ShowDialog(
+            Dialog::CreatePlaylist { add_uris, .. }
+        )) if add_uris == &["spotify:track:a"]));
+        app.remote_poll_seq += 1;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(app.remote.as_ref().unwrap().state.clone())),
+        });
+        assert!(!app.track_cache.contains_key("pick"));
+        app.backend.shutdown();
     }
 
     /// A saved song radio is named after its song; any other queue is
@@ -53228,6 +53298,8 @@ mod tests {
             });
             assert!(app.dj_playing(), "{context}");
             assert_eq!(app.shown_queue_len(), 1, "only the song queued by hand");
+            assert_eq!(app.queue_playlist_uris(), ["spotify:track:now", "spotify:track:a"]);
+            assert_eq!(app.visible_queue_items().count(), 1);
             let queue = app.queue.get().unwrap();
             assert_eq!(app.next_queue_row(queue), Some(0));
             app.remote_queue.as_mut().unwrap().queued.clear();
@@ -53318,6 +53390,7 @@ mod tests {
             queue: vec![queued_song("spotify:track:4uLU6hMCjMI75M1A2tKUQC")],
         });
         assert!(app.dj_playing());
+        assert!(app.queue_playlist_uris().is_empty(), "nothing to save during the line");
         let drawn = drawn(&mut app);
 
         // #then Next up shows neither the DJ nor an empty queue

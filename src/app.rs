@@ -13200,9 +13200,8 @@ impl App {
                         }
                         self.open(Page::Playlist(playlist.id.clone()));
                         if let Some((uris, selected)) = creation {
-                            let known = (!uris.is_empty())
-                                .then(|| self.known_rows(&uris))
-                                .flatten();
+                            let known =
+                                (!uris.is_empty()).then(|| self.known_rows(&uris)).flatten();
                             if let Some(items) = known {
                                 // The songs show as its rows at once, as songs
                                 // added to any playlist do, rather than once
@@ -48470,7 +48469,8 @@ mod tests {
             ..Default::default()
         };
         let song = "spotify:track:one";
-        app.album_pages.insert("single".into(), album("single", &[song]));
+        app.album_pages
+            .insert("single".into(), album("single", &[song]));
         app.album_pages.insert(
             "album".into(),
             album("album", &[song, "spotify:track:other"]),
@@ -48482,7 +48482,10 @@ mod tests {
         assert_eq!(plays[0].context_uri.as_deref(), Some("spotify:album:album"));
         // #when a single is played and its radio comes
         app.play_request(PlayRequest::context("spotify:album:single"), false);
-        assert!(remote_plays(&app).is_empty(), "the song waits for its radio");
+        assert!(
+            remote_plays(&app).is_empty(),
+            "the song waits for its radio"
+        );
         let generation = app.radio_pages[song].generation;
         let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
         app.receive_radio(song, generation, Ok(radio));

@@ -1046,9 +1046,11 @@ pub enum Command {
     /// device playing when none is named.
     DjJump {
         device_id: Option<String>,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
     },
     /// Internal: the jump asked of DJ ended, made or not.
     DjJumpDone {
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
         jumped: bool,
     },
     /// Internal: the DJ plays sent to Soloist ended, one taken or none.
@@ -1291,6 +1293,7 @@ pub enum Event {
     },
     /// Whether DJ left its set for the next one, as asked.
     DjJump {
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
         jumped: bool,
     },
     /// The header the streaming session read for a library playlist the
@@ -1931,8 +1934,8 @@ impl Backend {
 
     /// Asks DJ to leave its set for the next one, on `device_id` or on
     /// the device playing when none is named.
-    pub(crate) fn dj_jump(&self, device_id: Option<String>) {
-        self.send(Command::DjJump { device_id });
+    pub(crate) fn dj_jump(&self, device_id: Option<String>, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+        self.send(Command::DjJump { device_id, cancelled });
     }
 
     #[cfg(test)]
@@ -3182,8 +3185,8 @@ impl Worker {
                 Command::DjDirectDone { cancelled, played } => {
                     self.emit(Event::DjDirect { cancelled, played });
                 }
-                Command::DjJump { device_id } => self.start_dj_jump(device_id),
-                Command::DjJumpDone { jumped } => self.emit(Event::DjJump { jumped }),
+                Command::DjJump { device_id, cancelled } => self.start_dj_jump(device_id, cancelled),
+                Command::DjJumpDone { jumped, cancelled } => self.emit(Event::DjJump { jumped, cancelled }),
                 Command::AudiobookShows(uris) => {
                     self.audiobook_lookup.extend(uris);
                     self.start_audiobook_lookup();
@@ -4881,7 +4884,7 @@ impl Worker {
         let commands = self.commands.clone();
         tokio::spawn(async move {
             let played = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
-            let _ = commands.send(Command::DjDirectDone { cancelled, played });
+            let _ = commands.send(Command::DjDirectDone { cancelled: cancelled.clone(), played });
             // DJ opening with the song it was left on would introduce it
             // a second time: it goes on to its next set. The Next that
             // passes over the introduction goes the way the Next button's
@@ -4902,7 +4905,7 @@ impl Worker {
                         }));
                     }
                 };
-                crate::dj::skip_heard(&engine, &device_id, &heard, next).await;
+                crate::dj::skip_heard(&engine, &device_id, &heard, &cancelled, next).await;
             }
         });
     }
@@ -4911,42 +4914,31 @@ impl Worker {
     /// did. This computer's own player skips to the next set's first
     /// song; another device is asked over the streaming session. Without
     /// a session there is no jump.
-    fn start_dj_jump(&mut self, device_id: Option<String>) {
+    fn start_dj_jump(&mut self, device_id: Option<String>, cancelled: Arc<std::sync::atomic::AtomicBool>) {
         let Some(engine) = self.engine.clone() else {
-            self.emit(Event::DjJump { jumped: false });
+            self.emit(Event::DjJump { jumped: false, cancelled });
             return;
         };
         let commands = self.commands.clone();
         tokio::spawn(async move {
+            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             let jumped = match device_id.or_else(|| engine.active_device()) {
-                Some(device) if device == engine.device_id() => match engine.dj_next_set() {
-                    Some((uri, skips)) => {
-                        log::info!("DJ jump here: {skips} rows down to the next set");
-                        let skip = PlayerCommand::SkipTo {
-                            uri,
-                            occurrence: 0,
-                            skips,
-                        };
-                        match engine.command(skip) {
-                            Ok(()) => true,
-                            Err(error) => {
-                                log::warn!("DJ jump here: the skip failed: {error}");
-                                false
-                            }
-                        }
-                    }
-                    None => {
-                        log::warn!("DJ jump here: the list names no next set");
+                Some(device) if device == engine.device_id() => match engine.jump_dj() {
+                    Ok(()) => true,
+                    Err(error) => {
+                        log::warn!("DJ jump here: the skip failed: {error}");
                         false
                     }
                 },
-                Some(device) => crate::dj::jump(&engine, &device).await,
+                Some(device) => crate::dj::jump(&engine, &device, &cancelled, false).await,
                 None => {
                     log::warn!("DJ jump: no device plays");
                     false
                 }
             };
-            let _ = commands.send(Command::DjJumpDone { jumped });
+            let _ = commands.send(Command::DjJumpDone { jumped, cancelled });
         });
     }
 
@@ -5786,7 +5778,13 @@ impl Worker {
                         );
                         match named.await {
                             Some(response) => Some(response),
-                            None => soloist.dispatch(&request).await,
+                            None => {
+                                let tracking = engine.as_deref().filter(|engine| {
+                                    matches!(&request, ApiRequest::SkipTo { .. })
+                                        && same_account(&engine.session().username(), account.as_ref())
+                                });
+                                soloist.dispatch_tracked(&request, tracking).await
+                            }
                         }
                     } else {
                         None
@@ -7653,16 +7651,15 @@ async fn soloist_named_skip(
     let uid = engine.remote_row(device, uri, occurrence)?;
     log::info!("queue skip to {uri} on Soloist over Connect, naming its row");
     let body = crate::sonos::skip_to_body(uri, Some(&uid));
-    match crate::sonos::command(engine.session(), device, &body).await {
-        Ok(()) => Some(ApiResponse::Remote {
-            action: RemoteAction::Next,
-            result: Ok(()),
-        }),
+    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
+        Ok(true) => Ok(()),
+        Ok(false) => return None,
         Err(error) => {
-            log::warn!("Soloist refused the queue skip over Connect ({error}); one skip per row");
-            None
+            engine.remote_step_failed();
+            Err(error)
         }
-    }
+    };
+    Some(ApiResponse::Remote { action: RemoteAction::Next, result })
 }
 
 /// The device, song and copy of a Next up click that [`soloist_named_skip`]

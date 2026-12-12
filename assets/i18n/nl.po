@@ -5044,3 +5044,19 @@ msgstr "Spotify maakt deze ranglijst op basis van ongeveer een jaar luisteren. N
 #: src/ui/dialogs.rs
 msgid "A similar version is already in this playlist"
 msgstr "Er staat al een vergelijkbare versie in deze playlist"
+
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "DJ is aan het woord"
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ is niet gestart. Probeer het opnieuw."
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ is niet gewisseld. Probeer het opnieuw."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: speel iets anders"

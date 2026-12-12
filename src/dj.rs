@@ -66,9 +66,8 @@ const SONG_WAIT: Duration = Duration::from_secs(40);
 /// pushes stopped with a dropped connection while the Web API still shows
 /// the DJ playing there.
 const UNSEEN_WAIT: Duration = Duration::from_secs(3);
-/// The longest a jump takes to be answered: the wait for a song, then for
-/// the device to show the jump.
-pub(crate) const JUMP_ANSWER: Duration = Duration::from_secs(45);
+/// Manual presses are only enabled during music. Allow a short push delay.
+pub(crate) const JUMP_ANSWER: Duration = UNSEEN_WAIT.saturating_add(JUMP_WAIT);
 /// How long a start may take to list the song it opens with.
 const OPENING_WAIT: Duration = Duration::from_secs(2);
 /// How long a start that opens with the song the DJ was left on may take
@@ -143,6 +142,9 @@ pub(crate) async fn play_on_soloist(
                 continue;
             }
         };
+        if cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
         log::info!("DJ direct play {play} to Soloist: {told}");
         let sent = Instant::now();
         let body = crate::sonos::context_play(context);
@@ -214,7 +216,7 @@ async fn direct_context(
 ) -> Result<(Value, String), String> {
     let mut context = json!({ "uri": CONTEXT_URI, "url": address, "metadata": metadata });
     if play == 1 {
-        return Ok((context, format!("url {address}, no pages")));
+        return Ok((context, "no pages".to_string()));
     }
     // The session holds every set since it began; the address after the
     // last one asks for a new set.
@@ -230,7 +232,7 @@ async fn direct_context(
         .ok_or("the session names no next set")?;
     if play == 2 {
         context["pages"] = json!([{ "page_url": next_set }]);
-        return Ok((context, format!("url {address}, page_url {next_set}")));
+        return Ok((context, "next page reference".to_string()));
     }
     let page = session
         .spclient()
@@ -251,11 +253,7 @@ async fn direct_context(
     if tracks.is_empty() {
         return Err("the next set is empty".into());
     }
-    let told = format!(
-        "url {address}, {} items in the play, next_page_url {}",
-        tracks.len(),
-        page.next_page_url.as_deref().unwrap_or("none")
-    );
+    let told = format!("{} items in the play", tracks.len());
     let mut set = json!({ "tracks": tracks, "metadata": page.metadata });
     if let Some(next) = &page.next_page_url {
         set["next_page_url"] = json!(next);
@@ -412,14 +410,18 @@ impl Jump {
 /// the jump was made, or, when the device pushes nothing after the
 /// signal, whether Spotify took the signal: only a device that tells it
 /// plays on counts as no jump.
-pub(crate) async fn jump(engine: &crate::player::Engine, device: &str) -> bool {
+pub(crate) async fn jump(engine: &crate::player::Engine, device: &str, cancelled: &AtomicBool, automatic: bool) -> bool {
+    let wait = if automatic { SONG_WAIT } else { UNSEEN_WAIT };
     let asked = Instant::now();
     let jump = loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
         match engine.dj_jump(device) {
             Some(jump) if jump.signal => break jump,
-            Some(jump) => {
-                if asked.elapsed() > SONG_WAIT {
-                    log::warn!("DJ jump: the device offers no jump: {jump:?}");
+            Some(_) => {
+                if asked.elapsed() > wait {
+                    log::warn!("DJ jump: the device offers no jump");
                     return false;
                 }
                 if asked.elapsed() < DIRECT_POLL {
@@ -428,7 +430,7 @@ pub(crate) async fn jump(engine: &crate::player::Engine, device: &str) -> bool {
             }
             None if asked.elapsed() > UNSEEN_WAIT => {
                 log::warn!(
-                    "DJ jump: no push shows the DJ on {device}, asking all the same; {}",
+                    "DJ jump: no push shows the DJ on the device, asking all the same; {}",
                     engine.last_push()
                 );
                 break Jump::unseen();
@@ -438,10 +440,13 @@ pub(crate) async fn jump(engine: &crate::player::Engine, device: &str) -> bool {
         tokio::time::sleep(DIRECT_POLL).await;
     };
     log::info!(
-        "DJ jump by the signal, {} ms after it was asked: {jump:?}",
+        "DJ jump by the signal, {} ms after it was asked",
         asked.elapsed().as_millis()
     );
     let sent = Instant::now();
+    if cancelled.load(Ordering::Relaxed) {
+        return false;
+    }
     if let Err(error) = crate::sonos::command(engine.session(), device, &Jump::signal()).await {
         log::warn!("DJ jump: the signal was not accepted: {error}");
         return false;
@@ -476,7 +481,7 @@ pub(crate) fn next_set(state: &PlayerState) -> Option<(String, usize)> {
         .iter()
         .enumerate()
         .find(|(_, track)| {
-            track.uri.starts_with(SONG_PREFIX) && track.metadata.contains_key(SET_START)
+            track.provider != "queue" && track.uri.starts_with(SONG_PREFIX) && track.metadata.contains_key(SET_START)
         })
         .map(|(index, track)| (track.uri.clone(), index + 1))
 }
@@ -536,10 +541,14 @@ pub(crate) async fn skip_heard(
     engine: &crate::player::Engine,
     device: &str,
     heard: &str,
+    cancelled: &AtomicBool,
     next: impl FnOnce(),
 ) {
     let asked = Instant::now();
     loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
         match engine.dj_opening(device) {
             Some(song) if song == heard => break,
             Some(_) => {
@@ -555,6 +564,9 @@ pub(crate) async fn skip_heard(
     }
     log::info!("DJ start: opens with the song DJ was left on");
     loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
         match engine.dj_heard(device, heard) {
             Heard::Introduced => {
                 log::info!("DJ start: a Next passes over the introduction heard before");
@@ -575,7 +587,7 @@ pub(crate) async fn skip_heard(
             }
         }
     }
-    if !jump(engine, device).await {
+    if !jump(engine, device, cancelled, true).await {
         log::warn!("DJ start: no jump made; the song plays again");
     }
 }

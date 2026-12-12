@@ -55,7 +55,7 @@ jobs:
           "version=$($env:VCToolsVersion.Trim())" >> $env:GITHUB_OUTPUT
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-dj-v5-msvc-${{ steps.toolset.outputs.version }}
+          cache-generation: try-dj-v6-msvc-${{ steps.toolset.outputs.version }}
           save-on-protected-branch: true
       - name: Apply the focus repaint guard to the pinned winit checkout
         shell: pwsh
@@ -222,7 +222,7 @@ jobs:
           sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-dj-linux-v5
+          cache-generation: try-dj-linux-v6
           save-on-protected-branch: true
       - name: Apply the DJ patch to the pinned librespot checkout
         run: |

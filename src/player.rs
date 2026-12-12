@@ -395,11 +395,15 @@ const PREVIOUS_KEPT: usize = 20;
 /// Previous steps across a context delimiter before taking the song behind
 /// it. An episode or an unknown row still breaks the run.
 fn previous_tracks(state: &PlayerState) -> Vec<String> {
+    let dj = crate::dj::is_dj_context(&state.context_uri) || crate::dj::is_dj_context(&state.context_url);
     let mut previous = Vec::new();
     let mut crossed_delimiter = false;
     for track in state.prev_tracks.iter().rev() {
         if track.uri == "spotify:delimiter" && !crossed_delimiter {
             crossed_delimiter = true;
+            continue;
+        }
+        if dj && crate::dj::is_dj_line(&track.uri) {
             continue;
         }
         if !track.uri.starts_with("spotify:track:") {
@@ -467,6 +471,8 @@ pub struct RemoteQueueView {
     pub published_at: Option<Instant>,
     /// The song it plays.
     pub track: String,
+    /// Whether this song came from the listener's manual queue.
+    pub playing_queued: bool,
     /// Its next tracks queued by hand, in play order.
     pub queued: Vec<String>,
     /// Their titles, empty where the push names none.
@@ -511,6 +517,7 @@ impl RemoteQueueView {
             device,
             published_at: None,
             track: state.track.uri.clone(),
+            playing_queued: state.track.provider == QUEUE_PROVIDER,
             queued: rows[..queued].iter().map(|(uri, _)| uri.clone()).collect(),
             titles: rows[..queued]
                 .iter()
@@ -918,8 +925,8 @@ impl QueueEdit {
                     .any(|kept| kept.uid == row.uid && kept.uri == row.uri)
             })
             .collect();
-        let provable = shown > 0
-            || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
+        let provable =
+            shown > 0 || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
         if rows_match(&wanted, before, current, Uids::New, None) {
             QueueConfirmation::Exact
         } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown)) {
@@ -1344,22 +1351,10 @@ async fn watch_cluster(
     // Nothing to measure a seek from until a push has said where the song is.
     let mut position: Option<ClusterPosition> = None;
     let mut shown_queue = RemoteQueueView::default();
-    // DJ test build diagnostics: the last DJ push logged, without its
-    // position, so an unchanged push logs nothing.
-    let mut dj_logged: Option<String> = None;
     while let Some(update) = updates.next().await {
         let Some(cluster) = update.ok().and_then(|update| update.cluster.into_option()) else {
             continue;
         };
-        // DJ test build diagnostics
-        match dj_cluster_summary(&cluster) {
-            Some((key, line)) if dj_logged.as_deref() != Some(key.as_str()) => {
-                log::info!("DJ cluster: {line}");
-                dj_logged = Some(key);
-            }
-            Some(_) => {}
-            None => dj_logged = None,
-        }
         let mut queued = RemoteQueueView::of(&cluster);
         if (queued.can_reorder, queued.can_remove)
             != (shown_queue.can_reorder, shown_queue.can_remove)
@@ -1407,60 +1402,6 @@ async fn watch_cluster(
         shown = view;
         position = Some(now);
     }
-}
-
-// DJ test build diagnostics
-/// What a cluster push tells of a running DJ, for the log, or `None` when
-/// the DJ is not its context. The first string is the line without the
-/// position, which moves with every push: a new one is a change to log.
-fn dj_cluster_summary(cluster: &Cluster) -> Option<(String, String)> {
-    let state = &cluster.player_state;
-    if !crate::dj::is_dj_context(&state.context_uri)
-        && !crate::dj::is_dj_context(&state.context_url)
-    {
-        return None;
-    }
-    let track = &state.track;
-    let mut keys: Vec<&str> = track.metadata.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    let mut disallowed: Vec<&str> = state
-        .restrictions
-        .disallow_signals
-        .keys()
-        .map(String::as_str)
-        .collect();
-    disallowed.sort_unstable();
-    let next: Vec<String> = state
-        .next_tracks
-        .iter()
-        .take(8)
-        .map(|track| {
-            let intro = track
-                .metadata
-                .keys()
-                .any(|key| key.starts_with("narration.intro"));
-            format!("{}/{}/{}", track.uri, track.provider, intro)
-        })
-        .collect();
-    let head = format!(
-        "device {} track {} uid {} provider {} metadata keys [{}] duration {}",
-        cluster.active_device_id,
-        track.uri,
-        track.uid,
-        track.provider,
-        keys.join(", "),
-        state.duration,
-    );
-    let tail = format!(
-        "paused {} signals {:?} disallow_signals [{}] context_url {} next [{}]",
-        state.is_paused,
-        state.signals,
-        disallowed.join(", "),
-        state.context_url,
-        next.join(", "),
-    );
-    let line = format!("{head} position {} {tail}", state.position_as_of_timestamp);
-    Some((format!("{head} {tail}"), line))
 }
 
 pub type Notify = Arc<dyn Fn(EngineEvent) + Send + Sync>;
@@ -2182,16 +2123,7 @@ impl Engine {
             return "no cluster push yet".to_owned();
         };
         let age = at.elapsed().as_secs();
-        match &queue.state {
-            Some(state) => format!(
-                "last cluster push {age} s ago: device {} context {} url {} track {}",
-                queue.device, state.context_uri, state.context_url, state.track.uri
-            ),
-            None => format!(
-                "last cluster push {age} s ago: device {} without a player state",
-                queue.device
-            ),
-        }
+        format!("last cluster push {age} s ago, player state present: {}", queue.state.is_some())
     }
 
     /// The song a DJ start on `device` opens with, see
@@ -2218,11 +2150,24 @@ impl Engine {
             })
     }
 
-    /// Where this computer's own player, playing DJ, skips to for a jump
-    /// to the next set, see [`crate::dj::next_set`].
-    pub(crate) fn dj_next_set(&self) -> Option<(String, usize)> {
-        let (state, _) = self.queue_state(self.device_id(), None)?;
-        crate::dj::next_set(&state)
+    /// Change the DJ set without consuming the listener's queue. Resolve the
+    /// marker in the same snapshot as the removals, even for repeated songs.
+    pub(crate) fn jump_dj(&self) -> Result<()> {
+        let removals = {
+            let watch = self.spirc.watch_player_state();
+            let view = watch.borrow();
+            let state = view.as_ref().context("The queue is still updating")?;
+            dj_removals(state).context("No next DJ set")?.into_iter()
+                .map(|(index, uri)| Ok((index, SpotifyUri::from_uri(uri)?)))
+                .collect::<Result<Vec<_>>>()?
+        };
+        for (index, uri) in removals.into_iter().rev() {
+            self.spirc.remove_next_track(index, uri)?;
+        }
+        let result = self.command(PlayerCommand::Next);
+        // Next's prediction predates the removals.
+        *self.skip_target.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        result
     }
 
     /// The uid of the row that a skip to the `occurrence`th copy of `uri`
@@ -2740,6 +2685,20 @@ fn local_skip_rows<'a>(
         .enumerate()
         .filter(|(_, row)| next_stops_on(row))
         .map(|(index, row)| (index, row.uri.as_str()))
+}
+
+/// Local removal indices include manual and unavailable rows but exclude hidden rows.
+fn dj_removals(state: &PlayerState) -> Option<Vec<(usize, &str)>> {
+    if !crate::dj::is_dj_context(&state.context_uri) && !crate::dj::is_dj_context(&state.context_url) {
+        return None;
+    }
+    let (_, position) = crate::dj::next_set(state)?;
+    Some(state.next_tracks[..position - 1].iter()
+        .filter(|row| row.metadata.get("hidden").is_none_or(|value| value != "true"))
+        .enumerate()
+        .filter(|(_, row)| row.provider != QUEUE_PROVIDER && next_stops_on(row))
+        .map(|(index, row)| (index, row.uri.as_str()))
+        .collect())
 }
 
 /// Next passes queue delimiters, and songs found unavailable, without
@@ -4805,6 +4764,26 @@ mod tests {
             .disallow_removing_from_next_tracks_reasons
             .push("restricted".into());
         assert!(edit.command(&state, false).is_none());
+    }
+
+    #[test]
+    fn dj_history_crosses_speech_and_a_set_change_preserves_manual_copies() {
+        let mut marker = provided("spotify:track:a", "set", "context");
+        marker.metadata.insert("dj.jump_target".into(), "true".into());
+        let mut state = player_state(provided("spotify:track:b", "b", "context"), vec![
+            provided("spotify:track:a", "mine", "queue"),
+            provided("spotify:track:c", "c", "context"),
+            marker,
+        ]);
+        state.prev_tracks = vec![
+            provided("spotify:track:d", "d", "context"),
+            provided("spotify:media:b", "line", "narration"),
+        ];
+        assert!(super::dj_removals(&state).is_none());
+        assert!(super::previous_tracks(&state).is_empty());
+        state.context_uri = crate::made_for_you::UNSUPPORTED_DJ_URI.into();
+        assert_eq!(super::previous_tracks(&state), ["spotify:track:d"]);
+        assert_eq!(super::dj_removals(&state), Some(vec![(1, "spotify:track:c")]));
     }
 
     #[test]

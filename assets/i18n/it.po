@@ -5062,3 +5062,19 @@ msgstr "Ranked by Spotify from about a year of listening. New activity is includ
 #: src/ui/dialogs.rs
 msgid "A similar version is already in this playlist"
 msgstr "Una versione simile è già in questa playlist"
+
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "Il DJ sta parlando"
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ non si è avviato. Riprova."
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ non ha cambiato musica. Riprova."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: riproduci qualcos’altro"

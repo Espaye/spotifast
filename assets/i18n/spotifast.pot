@@ -4343,3 +4343,19 @@ msgstr ""
 
 #: src/ui/soloist.rs:1006
 msgid "Lossless"
+
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr ""
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr ""
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr ""
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr ""

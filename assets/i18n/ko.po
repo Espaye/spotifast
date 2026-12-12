@@ -4936,3 +4936,19 @@ msgstr "Ranked by Spotify from about a year of listening. New activity is includ
 #: src/ui/dialogs.rs
 msgid "A similar version is already in this playlist"
 msgstr "이 플레이리스트에 이미 비슷한 버전이 있습니다"
+
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "DJ가 말하고 있습니다"
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ를 시작하지 못했습니다. 다시 시도하세요."
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ가 음악을 바꾸지 못했습니다. 다시 시도하세요."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: 다른 음악 재생"

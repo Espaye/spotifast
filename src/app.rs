@@ -3721,11 +3721,17 @@ impl App {
                 is_episode: false,
                 ..now
             },
-            None => self.dj_speaking(NowPlaying {
+            None => self.dj_loading(NowPlaying {
                 uri: crate::dj::line_for(&now.uri),
                 ..now
             }),
         }
+    }
+
+    fn dj_loading(&self, now: NowPlaying) -> NowPlaying {
+        let mut shown = self.dj_speaking(now);
+        shown.subtitle = gettext(self.locale, "Loading…").into_owned();
+        shown
     }
 
     /// One of the DJ's spoken lines, shown as the DJ speaking under the
@@ -3746,7 +3752,7 @@ impl App {
             subtitle: gettext(
                 self.locale,
                 // Translators: Under "DJ" in the player bar while Spotify's DJ talks between songs.
-                "Introducing the next song",
+                "DJ is speaking",
             )
             .into_owned(),
             album_name: String::new(),
@@ -53685,7 +53691,7 @@ mod tests {
         let now = app.now_playing().expect("the DJ is on show");
         assert_eq!(now.uri, line);
         assert_eq!(now.title, "DJ");
-        assert_eq!(now.subtitle, "Introducing the next song");
+        assert_eq!(now.subtitle, "DJ is speaking");
         assert!(now.artists.is_empty());
         assert_eq!(now.id, None);
         assert_eq!(now.art_url, None);
@@ -53931,7 +53937,7 @@ mod tests {
         }]);
         let now = app.now_playing().expect("the DJ is on show");
         assert_eq!(now.title, "DJ");
-        assert_eq!(now.subtitle, "Introducing the next song");
+        assert_eq!(now.subtitle, "DJ is speaking");
         assert_eq!(
             now.art_url.as_deref(),
             Some("https://i.scdn.co/image/dj-large")
@@ -53981,7 +53987,7 @@ mod tests {
         let now = app.now_playing().expect("the DJ is on show");
         assert_eq!(now.uri, "spotify:media:4uLU6hMCjMI75M1A2tKUQC");
         assert_eq!(now.title, "DJ");
-        assert_eq!(now.subtitle, "Introducing the next song");
+        assert_eq!(now.subtitle, "DJ is speaking");
         assert_eq!(now.id, None);
         assert_eq!(
             now.art_url.as_deref(),

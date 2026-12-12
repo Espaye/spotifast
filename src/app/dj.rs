@@ -370,7 +370,7 @@ impl App {
             Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
             _ => now.playing,
         };
-        self.dj_speaking(NowPlaying {
+        self.dj_loading(NowPlaying {
             uri: crate::dj::line_for(&now.uri),
             playing,
             ..now

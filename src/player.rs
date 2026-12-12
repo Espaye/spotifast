@@ -395,11 +395,15 @@ const PREVIOUS_KEPT: usize = 20;
 /// Previous steps across a context delimiter before taking the song behind
 /// it. An episode or an unknown row still breaks the run.
 fn previous_tracks(state: &PlayerState) -> Vec<String> {
+    let dj = crate::dj::is_dj_context(&state.context_uri) || crate::dj::is_dj_context(&state.context_url);
     let mut previous = Vec::new();
     let mut crossed_delimiter = false;
     for track in state.prev_tracks.iter().rev() {
         if track.uri == "spotify:delimiter" && !crossed_delimiter {
             crossed_delimiter = true;
+            continue;
+        }
+        if dj && crate::dj::is_dj_line(&track.uri) {
             continue;
         }
         if !track.uri.starts_with("spotify:track:") {
@@ -2218,11 +2222,24 @@ impl Engine {
             })
     }
 
-    /// Where this computer's own player, playing DJ, skips to for a jump
-    /// to the next set, see [`crate::dj::next_set`].
-    pub(crate) fn dj_next_set(&self) -> Option<(String, usize)> {
-        let (state, _) = self.queue_state(self.device_id(), None)?;
-        crate::dj::next_set(&state)
+    /// Change the DJ set without consuming the listener's queue. Resolve the
+    /// marker in the same snapshot as the removals, even for repeated songs.
+    pub(crate) fn jump_dj(&self) -> Result<()> {
+        let removals = {
+            let watch = self.spirc.watch_player_state();
+            let view = watch.borrow();
+            let state = view.as_ref().context("The queue is still updating")?;
+            dj_removals(state).context("No next DJ set")?.into_iter()
+                .map(|(index, uri)| Ok((index, SpotifyUri::from_uri(uri)?)))
+                .collect::<Result<Vec<_>>>()?
+        };
+        for (index, uri) in removals.into_iter().rev() {
+            self.spirc.remove_next_track(index, uri)?;
+        }
+        let result = self.command(PlayerCommand::Next);
+        // Next's prediction predates the removals.
+        *self.skip_target.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        result
     }
 
     /// The uid of the row that a skip to the `occurrence`th copy of `uri`
@@ -2740,6 +2757,20 @@ fn local_skip_rows<'a>(
         .enumerate()
         .filter(|(_, row)| next_stops_on(row))
         .map(|(index, row)| (index, row.uri.as_str()))
+}
+
+/// Local removal indices include manual and unavailable rows but exclude hidden rows.
+fn dj_removals(state: &PlayerState) -> Option<Vec<(usize, &str)>> {
+    if !crate::dj::is_dj_context(&state.context_uri) && !crate::dj::is_dj_context(&state.context_url) {
+        return None;
+    }
+    let (_, position) = crate::dj::next_set(state)?;
+    Some(state.next_tracks[..position - 1].iter()
+        .filter(|row| row.metadata.get("hidden").is_none_or(|value| value != "true"))
+        .enumerate()
+        .filter(|(_, row)| row.provider != QUEUE_PROVIDER && next_stops_on(row))
+        .map(|(index, row)| (index, row.uri.as_str()))
+        .collect())
 }
 
 /// Next passes queue delimiters, and songs found unavailable, without
@@ -4805,6 +4836,26 @@ mod tests {
             .disallow_removing_from_next_tracks_reasons
             .push("restricted".into());
         assert!(edit.command(&state, false).is_none());
+    }
+
+    #[test]
+    fn dj_history_crosses_speech_and_a_set_change_preserves_manual_copies() {
+        let mut marker = provided("spotify:track:a", "set", "context");
+        marker.metadata.insert("dj.jump_target".into(), "true".into());
+        let mut state = player_state(provided("spotify:track:b", "b", "context"), vec![
+            provided("spotify:track:a", "mine", "queue"),
+            provided("spotify:track:c", "c", "context"),
+            marker,
+        ]);
+        state.prev_tracks = vec![
+            provided("spotify:track:d", "d", "context"),
+            provided("spotify:media:b", "line", "narration"),
+        ];
+        assert!(super::dj_removals(&state).is_none());
+        assert!(super::previous_tracks(&state).is_empty());
+        state.context_uri = crate::made_for_you::UNSUPPORTED_DJ_URI.into();
+        assert_eq!(super::previous_tracks(&state), ["spotify:track:d"]);
+        assert_eq!(super::dj_removals(&state), Some(vec![(1, "spotify:track:c")]));
     }
 
     #[test]

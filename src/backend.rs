@@ -4925,24 +4925,10 @@ impl Worker {
                 return;
             }
             let jumped = match device_id.or_else(|| engine.active_device()) {
-                Some(device) if device == engine.device_id() => match engine.dj_next_set() {
-                    Some((uri, skips)) => {
-                        log::info!("DJ jump here: {skips} rows down to the next set");
-                        let skip = PlayerCommand::SkipTo {
-                            uri,
-                            occurrence: 0,
-                            skips,
-                        };
-                        match engine.command(skip) {
-                            Ok(()) => true,
-                            Err(error) => {
-                                log::warn!("DJ jump here: the skip failed: {error}");
-                                false
-                            }
-                        }
-                    }
-                    None => {
-                        log::warn!("DJ jump here: the list names no next set");
+                Some(device) if device == engine.device_id() => match engine.jump_dj() {
+                    Ok(()) => true,
+                    Err(error) => {
+                        log::warn!("DJ jump here: the skip failed: {error}");
                         false
                     }
                 },

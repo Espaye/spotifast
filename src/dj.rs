@@ -485,7 +485,7 @@ pub(crate) fn next_set(state: &PlayerState) -> Option<(String, usize)> {
         .iter()
         .enumerate()
         .find(|(_, track)| {
-            track.uri.starts_with(SONG_PREFIX) && track.metadata.contains_key(SET_START)
+            track.provider != "queue" && track.uri.starts_with(SONG_PREFIX) && track.metadata.contains_key(SET_START)
         })
         .map(|(index, track)| (track.uri.clone(), index + 1))
 }

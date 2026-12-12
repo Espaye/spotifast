@@ -358,7 +358,7 @@ indicator marks the unfinished content. If the request fails, the known header
 stays above **Retry**. A direct link with no known details shows only the normal
 loading or error state.
 
-Each cover uses the smallest artwork URL already present in Spotify metadata
+By default, each cover uses the smallest artwork URL present in Spotify metadata
 with at least a quarter more pixels than the cover takes on the display.
 Spotify's 64-pixel thumbnail serves only covers of 32 pixels or less, so at
 100% scaling library rows, cards and page headers use the 300-pixel URL. Of
@@ -367,6 +367,12 @@ cards from 175% (to the whole percent, from 114% and 163%). Page tint
 extraction and softened loading previews use 64-pixel thumbnails. These URLs
 remain unchanged and follow the configured proxy and normal artwork cache.
 Choosing an artwork size and reusing known details add no Web API request.
+
+When the DJ playlist lists `DJ-Beta-CoverArt-300.jpg` on
+`lexicon-assets.spotifycdn.com`, the full-size cover during DJ introductions
+uses `DJ-Beta-CoverArt-640.jpg` from the same host through the normal artwork
+cache and proxy. The original image remains the thumbnail and serves as a
+fallback if the larger download fails.
 
 A cover whose colour could not be read, because its thumbnail did not
 download, did not decode or the read did not finish, is read again after five

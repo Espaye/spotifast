@@ -3773,7 +3773,18 @@ impl App {
         let cover = |target: u32| -> Option<String> {
             let id = crate::made_for_you::UNSUPPORTED_DJ_URI.strip_prefix("spotify:playlist:")?;
             let playlist = self.known_playlist(id)?;
-            crate::api::models::pick_image(&playlist.images, target).map(str::to_string)
+            let url = crate::api::models::pick_image(&playlist.images, target)?;
+            // The DJ playlist can list only the small beta cover, without
+            // dimensions. Spotify serves the same design at full size too.
+            const SMALL: &str = "https://lexicon-assets.spotifycdn.com/DJ-Beta-CoverArt-300.jpg";
+            const LARGE: &str = "https://lexicon-assets.spotifycdn.com/DJ-Beta-CoverArt-640.jpg";
+            if target == 640 && url == SMALL {
+                let art = self.backend.art();
+                if !art.is_settled(LARGE) || art.is_ready(LARGE) {
+                    return Some(LARGE.to_string());
+                }
+            }
+            Some(url.to_string())
         };
         NowPlaying {
             id: None,
@@ -54329,6 +54340,27 @@ mod tests {
             Some("https://i.scdn.co/image/dj-small")
         );
         assert_eq!(now.id, None);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_dj_line_uses_the_full_size_beta_cover_when_only_the_thumbnail_is_listed() {
+        let mut app = headless_app();
+        let small = "https://lexicon-assets.spotifycdn.com/DJ-Beta-CoverArt-300.jpg";
+        let large = "https://lexicon-assets.spotifycdn.com/DJ-Beta-CoverArt-640.jpg";
+        app.home.made_for_you = Loadable::Loaded(vec![Playlist {
+            id: "37i9dQZF1EYkqdzj48dyYq".into(),
+            uri: DJ_PLAYLIST.into(),
+            images: vec![crate::api::models::Image {
+                url: small.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }]);
+        let line = "spotify:media:4uLU6hMCjMI75M1A2tKUQC";
+        let now = app.cached_track_preview(line, 0).expect("a DJ line");
+        assert_eq!(now.art_url.as_deref(), Some(large));
+        assert_eq!(now.art_small.as_deref(), Some(small));
         app.backend.shutdown();
     }
 

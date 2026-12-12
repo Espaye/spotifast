@@ -471,6 +471,8 @@ pub struct RemoteQueueView {
     pub published_at: Option<Instant>,
     /// The song it plays.
     pub track: String,
+    /// Whether this song came from the listener's manual queue.
+    pub playing_queued: bool,
     /// Its next tracks queued by hand, in play order.
     pub queued: Vec<String>,
     /// Their titles, empty where the push names none.
@@ -515,6 +517,7 @@ impl RemoteQueueView {
             device,
             published_at: None,
             track: state.track.uri.clone(),
+            playing_queued: state.track.provider == QUEUE_PROVIDER,
             queued: rows[..queued].iter().map(|(uri, _)| uri.clone()).collect(),
             titles: rows[..queued]
                 .iter()

@@ -30,6 +30,8 @@ and the queue leaves out **Now playing**. **Save as a playlist** includes
 the current song and songs queued by hand, each once. During speech only
 the manually queued songs are saved. With nothing to save the button hides.
 Only manually queued songs return in the queue preview after a restart.
+On the built-in player a change of DJ set leaves those songs in order.
+They play before the new set. Previous skips spoken lines in song history.
 
 These are the rules the app follows. The queue tests in `src/app.rs`
 check every one of them.

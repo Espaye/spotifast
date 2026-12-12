@@ -209,16 +209,22 @@ impl App {
             return true;
         };
         let next = self.dj_device_list().and_then(|view| {
-            let row = if view.track == current {
+            let previous = self.intent_track.as_ref()
+                .filter(|intent| intent.uri == current)
+                .and_then(|intent| intent.dj_row)
+                .filter(|(at, row)| *at == view.published_at
+                    && view.rows.get(*row).is_some_and(|(uri, _)| *uri == current));
+            let row = if let Some((_, row)) = previous {
+                row + 1
+            } else if view.track == current {
                 0
             } else {
-                // Next pressed again before the device told of the last.
                 view.rows.iter().position(|(uri, _)| *uri == current)? + 1
             };
-            view.rows.get(row).map(|(uri, _)| uri.clone())
+            view.rows.get(row).map(|(uri, _)| (uri.clone(), (view.published_at, row)))
         });
-        let Some(next) =
-            next.filter(|uri| uri.starts_with("spotify:track:") || crate::dj::is_dj_line(uri))
+        let Some((next, cursor)) =
+            next.filter(|(uri, _)| uri.starts_with("spotify:track:") || crate::dj::is_dj_line(uri))
         else {
             return true;
         };
@@ -229,6 +235,7 @@ impl App {
         self.expect_track_on(target, next, 0);
         if let Some(intent) = &mut self.intent_track {
             intent.next_from = next_from;
+            intent.dj_row = Some(cursor);
         }
         true
     }
@@ -323,6 +330,7 @@ impl App {
             && self.dj_direct.is_none()
             && !self.any_play_pending()
             && self.dj_playing()
+            && !self.dj_device_list().is_some_and(|view| view.track == uri && view.playing_queued)
         {
             self.dj_song = Some(uri.to_owned());
         }

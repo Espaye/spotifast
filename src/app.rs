@@ -285,6 +285,8 @@ struct TrackIntent {
     earlier_commands: u32,
     /// Where a plain remote Next started, until the device reports where it landed.
     next_from: Option<(Target, String)>,
+    /// Row previewed in the same DJ snapshot, including repeated URIs.
+    dj_row: Option<(Option<Instant>, usize)>,
 }
 
 impl TrackIntent {
@@ -3007,6 +3009,7 @@ impl App {
             playlist_play: false,
             earlier_commands,
             next_from: None,
+            dj_row: None,
         });
     }
 
@@ -53616,6 +53619,15 @@ mod tests {
         assert_eq!(now.title, "Pick");
         app.backend.shutdown();
 
+        // Two adjacent lines with the same URI still lead to the song.
+        let mut app = dj_app(&[]);
+        let rows = &mut app.remote_queue.as_mut().unwrap().rows;
+        rows.insert(1, rows[0].clone());
+        assert_eq!(next(&mut app).uri, "spotify:media:pick");
+        assert_eq!(next(&mut app).uri, "spotify:media:pick");
+        assert_eq!(next(&mut app).uri, "spotify:track:pick");
+        app.backend.shutdown();
+
         // #and a device that skips the line settles on its song at once
         let mut app = dj_app(&[]);
         next(&mut app);
@@ -53627,6 +53639,11 @@ mod tests {
         // #and a song queued by hand comes first
         let mut app = dj_app(&["spotify:track:a"]);
         assert_eq!(next(&mut app).uri, "spotify:track:a");
+        let pushed = app.remote_queue.as_mut().unwrap();
+        pushed.track = "spotify:track:a".into();
+        pushed.playing_queued = true;
+        app.note_dj_song("spotify:track:a", true);
+        assert!(app.dj_song.is_none());
         app.backend.shutdown();
     }
 

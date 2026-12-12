@@ -3301,7 +3301,17 @@ impl App {
             && (seek_at.is_none() || seek_at == clock.seek_at)
             && (intent_at.is_none() || intent_at == clock.intent_at)
         {
-            let eased = eased_position(clock, now.position_ms, at);
+            // A push can identify the DJ song before the poll has any
+            // position for it. Zero is a placeholder until that poll arrives.
+            let pushed_song = self.remote.as_ref().is_some_and(|remote| {
+                remote.state.item.is_none() && now.uri.starts_with("spotify:track:")
+                    && self.dj_item_elsewhere(remote).as_deref() == Some(now.uri.as_str())
+            });
+            let eased = if pushed_song {
+                clock.position_ms.saturating_add(at.saturating_duration_since(clock.at).as_millis() as u32)
+            } else {
+                eased_position(clock, now.position_ms, at)
+            };
             now.position_ms = if now.duration_ms > 0 {
                 eased.min(now.duration_ms)
             } else {
@@ -5455,6 +5465,8 @@ impl App {
         }
         let reconnected = state.connected && !self.local.connected;
         if state.shuffle != self.local.shuffle
+            && !self.dj_playing()
+            && !state.dj_speaking
             && self
                 .shuffle_set_at
                 .is_none_or(|at| at.elapsed() > Duration::from_secs(5))
@@ -6371,7 +6383,8 @@ impl App {
             return;
         };
         if reading
-            && self.intent_track.is_some()
+            && (self.intent_track.is_some() || self.dj_playing() || crate::dj::is_dj_line(&now.uri)
+                || self.lyrics_uri.as_deref().is_some_and(crate::dj::is_dj_line))
             && self.lyrics_uri.as_deref() != Some(now.uri.as_str())
         {
             self.request_lyrics();
@@ -12255,6 +12268,8 @@ impl App {
                                 .as_ref()
                                 .map(|remote| remote.state.shuffle_state),
                         ) && previous != current
+                            && !self.dj_playing()
+                            && !self.remote.as_ref().and_then(|r| r.state.context.as_ref()).is_some_and(|context| crate::dj::is_dj_context(&context.uri))
                             && self
                                 .shuffle_set_at
                                 .is_none_or(|at| at.elapsed() > Duration::from_secs(5))
@@ -14545,7 +14560,11 @@ impl App {
         }
         if let Some(page) = Page::from_uri(&uri) {
             self.pending_link = None;
-            self.open(page);
+            if crate::dj::is_dj_page(&page) {
+                self.actions.push(Action::Open(page));
+            } else {
+                self.open(page);
+            }
             return;
         }
         let id = util::uri_id(&uri).unwrap_or_default().to_string();
@@ -18155,6 +18174,13 @@ impl App {
         } else {
             action
         };
+        // Keyboard, media keys and IPC follow the same limits as the player bar.
+        match &action {
+            Action::ToggleShuffle | Action::SetShuffle(_) | Action::CycleRepeat | Action::SetRepeat(_)
+                if self.dj_playing() => return,
+            Action::Seek(_) | Action::SeekBy(_) if self.dj_line_playing() => return,
+            _ => {}
+        }
         // Covers buttons, row double-clicks, keyboard/media shortcuts and IPC
         // before any optimistic state or queued request can change.
         let held = self.soloist_recovering()
@@ -50196,9 +50222,15 @@ mod tests {
         app.apply(Action::DjJump, &ctx);
         assert!(!app.dj_jump_pending());
 
-        // #when DJ plays and its button is used
-        app.play_request(PlayRequest::context(dj), false);
+        // Opening DJ from an external link uses the normal DJ controls.
+        app.pending_link = Some(dj.into());
+        app.open_pending_link();
+        let open = app.actions.pop().expect("a DJ link opens DJ");
+        app.apply(open, &ctx);
         soloist_plays_dj(&mut app);
+        let shuffle = app.shuffle_wanted;
+        app.apply(Action::SetShuffle(!shuffle), &ctx);
+        assert_eq!(app.shuffle_wanted, shuffle);
         app.apply(Action::DjJump, &ctx);
 
         // #then DJ is asked, and not again until it answers
@@ -53991,6 +54023,11 @@ mod tests {
         assert_eq!(now.title, "Song A");
         assert_eq!((now.position_ms, now.duration_ms), (0, 200_000));
         assert!(!now.is_episode && now.playing);
+        let mut shown = now;
+        app.ease_remote_clock(&mut shown);
+        app.shown_clock.as_mut().unwrap().at -= Duration::from_secs(4);
+        app.ease_remote_clock(&mut shown);
+        assert!(shown.position_ms >= 4000, "no position report is not a seek to zero");
         app.resume_track = None;
 
         for (poll, push) in [

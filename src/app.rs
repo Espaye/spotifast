@@ -1095,6 +1095,8 @@ pub struct App {
     /// DJ loading on the built-in player on its way to Soloist, which
     /// cannot start DJ itself (see `dj.rs`).
     dj_handoff: Option<dj::DjHandoff>,
+    /// Cancels pending DJ work, including a repeat skip after a successful start.
+    dj_work: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A DJ start sent straight to Soloist, waiting for whether it took
     /// it (see `dj.rs`).
     dj_direct: Option<dj::DjDirect>,
@@ -1956,6 +1958,7 @@ impl App {
             gone_device_check: None,
             liked_play_wait: None,
             dj_handoff: None,
+            dj_work: Default::default(),
             dj_direct: None,
             dj_jump: None,
             dj_clicked: None,
@@ -4488,7 +4491,11 @@ impl App {
                 Event::AudiobookShows(uris) => {
                     self.audiobook_shows.extend(uris);
                 }
-                Event::DjJump { jumped } => self.receive_dj_jump(jumped),
+                Event::DjJump { jumped, cancelled } => {
+                    if std::sync::Arc::ptr_eq(&self.dj_work, &cancelled) {
+                        self.receive_dj_jump(jumped);
+                    }
+                }
                 Event::DjDirect { cancelled, played } => {
                     self.receive_dj_direct(&cancelled, played);
                 }
@@ -5204,6 +5211,10 @@ impl App {
 
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
+        self.cancel_dj_work();
+        self.dj_song = None;
+        self.dj_next_asked = None;
+        self.dj_clicked = None;
         self.resume_queue.clear();
         self.pending_repeat = None;
         self.remote_previous = None;
@@ -14115,7 +14126,7 @@ impl App {
                 }
                 // A device does not resume the DJ on one of its spoken
                 // lines: the DJ starts again, and nothing failed.
-                if action == RemoteAction::Play && self.restart_dj_line(result.is_err()) {
+                if action == RemoteAction::Play && self.restart_dj_line(result.as_ref().err()) {
                     if let Err(error) = &result {
                         log::info!("the DJ's line does not resume ({error}); DJ starts again");
                     }
@@ -15394,9 +15405,7 @@ impl App {
         self.gone_device_check = None;
         // Or DJ still loading here on its way to Soloist, or a DJ start
         // Soloist has not answered.
-        self.dj_handoff = None;
-        self.dj_direct = None;
-        self.dj_start = None;
+        self.cancel_dj_work();
         // A newer play outranks a song still waiting for its radio.
         self.song_radio = None;
         if self.soloist_waiting() && !self.soloist_recovering() {
@@ -15979,8 +15988,17 @@ impl App {
     fn toggle_play(&mut self) {
         // A press now replaces a play waiting for the device list.
         self.gone_device_check = None;
-        let playing = self.now_playing().map(|now| now.playing);
+        let starting = self.dj_direct.is_some() || self.dj_handoff.is_some();
+        let playing = if starting { Some(true) } else { self.now_playing().map(|now| now.playing) };
+        if playing == Some(true) {
+            self.cancel_dj_work();
+            if starting {
+                self.clear_play_pending();
+                self.optimistic_playing = Some((false, Instant::now()));
+            }
+        }
         match self.play_target() {
+            Target::Local if starting && !self.local.is_active() => return,
             Target::Local => {
                 if self.local.is_active() {
                     self.backend.player(PlayerCommand::Toggle);
@@ -16039,7 +16057,7 @@ impl App {
                     // started there since is what Play resumes.
                     return;
                 }
-                if device_id.is_none() && self.remote_fresh().is_none() {
+                if !starting && device_id.is_none() && self.remote_fresh().is_none() {
                     // Nothing is known to be playing anywhere, which is how
                     // a fresh start looks before the local engine is ready:
                     // pick up where the last run left off, the way the
@@ -16766,9 +16784,7 @@ impl App {
         // A Next up click's skip went to the device playing until now.
         self.drop_queue_skip();
         // A device chosen now outranks DJ on its way to Soloist.
-        self.dj_handoff = None;
-        self.dj_direct = None;
-        self.dj_start = None;
+        self.cancel_dj_work();
         self.transfer_choice = Some(device_id.clone());
         if self
             .pending_remote_volume
@@ -50059,13 +50075,15 @@ mod tests {
         );
         let cancelled =
             std::sync::Arc::clone(&app.dj_direct.as_ref().expect("a DJ start").cancelled);
-        app.set_play_pending(vec!["::toggle".into()]);
+        app.toggle_play();
+        assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(app.send_dj_handoff_when_due().is_none());
 
-        // #when Soloist plays it
+        // A late answer may neither restart playback nor clear Pause.
         app.receive_dj_direct(&cancelled, true);
-
-        // #then the Pause still spins
         assert!(app.any_play_pending());
+        assert!(!app.believed_playing());
+        assert!(app.dj_handoff.is_none());
         app.backend.shutdown();
     }
 
@@ -50240,6 +50258,11 @@ mod tests {
             },
             received_at: Instant::now(),
         });
+
+        // A connection failure says nothing about support for spoken lines.
+        app.note_dj_line_resume();
+        let timeout = crate::api::ApiError::Network("timeout".into());
+        assert!(!app.restart_dj_line(Some(&timeout)));
 
         // #when Play is sent to resume it, and the device refuses
         app.note_dj_line_resume();

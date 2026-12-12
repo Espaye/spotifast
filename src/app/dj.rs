@@ -85,15 +85,6 @@ pub(super) struct DjDirect {
     pub(super) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl Drop for DjDirect {
-    /// A start let go, for a newer play or a device chosen, sends
-    /// Soloist no further play.
-    fn drop(&mut self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
 /// A DJ start for Soloist, loading on the built-in player first.
 pub(super) struct DjHandoff {
     /// Soloist's device, which takes playback once DJ has loaded.
@@ -127,6 +118,21 @@ pub(super) fn dj_only(request: &mut PlayRequest) {
 }
 
 impl App {
+    fn cancel_dj_requests(&mut self) {
+        self.dj_work.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.dj_work = Default::default();
+        self.dj_jump = None;
+    }
+
+    pub(super) fn cancel_dj_work(&mut self) {
+        self.cancel_dj_requests();
+        self.dj_direct = None;
+        self.dj_handoff = None;
+        self.dj_start = None;
+        self.dj_line_resume = None;
+        self.dj_line_skip = None;
+    }
+
     /// What a click on DJ does, which shows as a playlist but has no page
     /// to open: it starts DJ, or pauses and resumes it while DJ is what
     /// plays. `None` while a start is already under way, and for the
@@ -154,15 +160,16 @@ impl App {
     /// Spotify's DJ button: asks DJ to leave the set it plays for its
     /// next, on the device that plays it.
     pub(super) fn jump_dj(&mut self) {
-        if !self.dj_playing() || self.dj_jump_pending() || self.dj_line_playing() {
+        if !self.dj_playing() || self.dj_jump_pending() || self.dj_line_playing() || self.dj_direct.is_some() {
             return;
         }
         let device_id = match self.play_target() {
             Target::Local => self.local_device_id.clone(),
             Target::Remote(device_id) => device_id,
         };
+        self.cancel_dj_requests();
         self.dj_jump = Some(Instant::now());
-        self.backend.dj_jump(device_id);
+        self.backend.dj_jump(device_id, self.dj_work.clone());
     }
 
     /// Whether the DJ speaks now. Spotify offers a switch to the next set
@@ -248,15 +255,15 @@ impl App {
     }
 
     /// Takes the answer to a Play: where it was sent to resume DJ on one
-    /// of its spoken lines and `failed`, DJ starts again. A device plays
+    /// of its spoken lines and the device refuses media, DJ starts again. A device plays
     /// no line by itself, and Spotify's own player, stopped on one,
     /// answers "Unsupported uri kind: media". Returns whether DJ starts.
-    pub(super) fn restart_dj_line(&mut self, failed: bool) -> bool {
+    pub(super) fn restart_dj_line(&mut self, error: Option<&crate::api::ApiError>) -> bool {
         let resumed = self
             .dj_line_resume
             .take()
             .is_some_and(|asked| asked.elapsed() < DJ_LINE_RESUME_WAIT);
-        if !(resumed && failed) {
+        if !resumed || !matches!(error, Some(crate::api::ApiError::Network(message)) if message.contains("Unsupported uri kind: media")) {
             return false;
         }
         self.optimistic_playing = None;
@@ -397,7 +404,8 @@ impl App {
             return self.start_dj_for_soloist(device_id, request);
         }
         self.queued_play = None;
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.cancel_dj_requests();
+        let cancelled = self.dj_work.clone();
         self.dj_direct = Some(DjDirect {
             device_id: device_id.to_owned(),
             request: request.clone(),
@@ -459,6 +467,7 @@ impl App {
             self.poll_remote_soon();
             return;
         }
+        cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
         log::warn!("Soloist took no DJ play sent to it; DJ starts here to move there");
         if !self.start_dj_for_soloist(&direct.device_id, &direct.request) {
             self.dj_did_not_start();

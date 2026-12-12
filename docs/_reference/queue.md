@@ -26,9 +26,8 @@ apps do: the DJ chooses them as it goes and speaks between them, and some
 devices list its spoken lines as rows of their own. Only the songs queued
 by hand show, under **Next in queue**, and Next previews the next item when
 the device identifies it. While the DJ speaks, the player bar shows **DJ**
-and the queue leaves out **Now playing**. **Save as a playlist** includes
-the current song and songs queued by hand, each once. During speech only
-the manually queued songs are saved. With nothing to save the button hides.
+and the queue leaves out **Now playing**. **Save as a playlist** is hidden
+throughout the DJ session.
 Only manually queued songs return in the queue preview after a restart.
 On the built-in player a change of DJ set leaves those songs in order.
 They play before the new set. Previous skips spoken lines in song history.

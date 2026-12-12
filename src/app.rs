@@ -11173,8 +11173,8 @@ impl App {
         self.toast(gettext(self.locale, "Queue cleared"));
     }
 
-    /// The rows a listener can see and save. DJ's private list and spoken
-    /// lines must not become playlist tracks or return after a restart.
+    /// The queue rows a listener can see. DJ's private list and spoken
+    /// lines must not return after a restart.
     fn visible_queue_items(&self) -> impl Iterator<Item = &PlayableItem> {
         self.queue
             .get()
@@ -11184,8 +11184,12 @@ impl App {
             .filter(|item| !crate::dj::is_dj_line(item.uri()))
     }
 
-    /// Current and upcoming track URIs, deduplicated in playback order.
+    /// Current and upcoming track URIs for saving the queue, deduplicated
+    /// in playback order. Saving is unavailable during DJ sessions.
     pub fn queue_playlist_uris(&self) -> Vec<String> {
+        if self.dj_playing() {
+            return Vec::new();
+        }
         let mut seen = std::collections::HashSet::new();
         let mut uris = Vec::new();
         let rows = self
@@ -39372,26 +39376,35 @@ mod tests {
     }
 
     #[test]
-    fn dj_save_during_speech_keeps_only_the_manual_songs() {
+    fn saving_the_queue_is_unavailable_during_dj() {
         let mut app = app_with_connect_edit_rows();
         let line = "spotify:media:pick";
         app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
             uri: DJ_PLAYLIST.into(),
             ..Default::default()
         });
+        assert!(app.queue_playlist_uris().is_empty(), "during a song");
         app.remote.as_mut().unwrap().state.item = Some(dj_line(line));
         app.remote_queue.as_mut().unwrap().track = line.into();
-        assert_eq!(app.queue_playlist_uris(), ["spotify:track:a"]);
+        app.refresh_frame_now();
+        assert_eq!(app.queued_rows_len(), 1);
+        assert!(app.queue_playlist_uris().is_empty(), "during narration");
         app.save_queue_as_playlist();
-        assert!(matches!(app.actions.last(), Some(Action::ShowDialog(
-            Dialog::CreatePlaylist { add_uris, .. }
-        )) if add_uris == &["spotify:track:a"]));
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::ShowDialog(Dialog::CreatePlaylist { .. })))
+        );
         app.remote_poll_seq += 1;
         app.handle_api(ApiResponse::PlaybackState {
             seq: app.remote_poll_seq,
             result: Ok(Some(app.remote.as_ref().unwrap().state.clone())),
         });
         assert!(!app.track_cache.contains_key("pick"));
+
+        app.remote.as_mut().unwrap().state = sonos_playing("spotify:track:now");
+        app.refresh_frame_now();
+        assert!(!app.queue_playlist_uris().is_empty(), "after leaving DJ");
         app.backend.shutdown();
     }
 
@@ -53448,10 +53461,6 @@ mod tests {
             });
             assert!(app.dj_playing(), "{context}");
             assert_eq!(app.shown_queue_len(), 1, "only the song queued by hand");
-            assert_eq!(
-                app.queue_playlist_uris(),
-                ["spotify:track:now", "spotify:track:a"]
-            );
             assert_eq!(app.visible_queue_items().count(), 1);
             let queue = app.queue.get().unwrap();
             assert_eq!(app.next_queue_row(queue), Some(0));
@@ -53545,10 +53554,6 @@ mod tests {
         assert!(app.dj_playing());
         let drawn = drawn(&mut app);
         assert!(app.dj_line_playing());
-        assert!(
-            app.queue_playlist_uris().is_empty(),
-            "nothing to save during the line"
-        );
 
         // #then Next up shows neither the DJ nor an empty queue
         assert!(

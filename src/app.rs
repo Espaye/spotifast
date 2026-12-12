@@ -17084,7 +17084,7 @@ impl App {
             && let Some(page) = self.playlist_pages.get(&id)
             && page.items.is_complete()
         {
-            let items = page
+            let items: Vec<_> = page
                 .items
                 .items
                 .iter()

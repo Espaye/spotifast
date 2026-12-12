@@ -2061,7 +2061,8 @@ pub fn context_menu_items_with_columns(
     {
         app.actions.push(Action::ShufflePlay(uri.to_string()));
     }
-    if kind == "album"
+    if matches!(kind, "album" | "playlist")
+        && !crate::dj::is_dj_context(uri)
         && menu_item(
             ui,
             &palette,
@@ -4043,12 +4044,14 @@ pub(super) fn shelf_cards(
     add_contents: impl FnOnce(&mut Ui),
 ) {
     ui.add_space(4.0);
-    let page_key = egui::Id::unique(("shelf-page", id));
+    let shelf_id = ui.make_persistent_id(("shelf", id));
+    let page_key = shelf_id.with("page");
     let paged = ui.ctx().data_mut(|data| data.remove_temp::<f32>(page_key));
     let shelf = crate::autoscroll::show(
         ui,
         id,
         egui::ScrollArea::horizontal()
+            .auto_shrink([false, true])
             .scroll_source(egui::scroll_area::ScrollSource::ALL)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden),
         egui::Vec2b::new(true, false),
@@ -4063,7 +4066,10 @@ pub(super) fn shelf_cards(
             });
         },
     );
-    let view = shelf.inner_rect;
+    let mut view = shelf.inner_rect;
+    // The scroll area reports the room it was offered before laying out
+    // the cards. The arrows belong to the part the row actually fills.
+    view.max.y = view.bottom().min(view.top() + shelf.content_size.y);
     let end = shelf.content_size.x - view.width();
     if end > 1.0 && ui.rect_contains_pointer(view) {
         let offset = shelf.state.clamped_offset().x;
@@ -4102,7 +4108,7 @@ pub(super) fn shelf_cards(
             ui.painter().add(shadow.as_shape(rect, round));
             let clicked = theme::circle_button_in_cell(
                 ui,
-                egui::Id::unique(("shelf-arrow", id, index)),
+                shelf_id.with(("arrow", index)),
                 rect,
                 icon,
                 SHELF_ARROW,

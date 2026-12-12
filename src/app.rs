@@ -498,12 +498,31 @@ struct SkipPath {
     at: Instant,
 }
 
-struct PendingAlbumQueue {
+struct PendingCollectionQueue {
     id: String,
+    uri: String,
     label: String,
     target: (Target, Option<String>),
     offset: u32,
-    tracks: Vec<Track>,
+    items: Vec<PlayableItem>,
+}
+
+impl PendingCollectionQueue {
+    fn read_page(&self, request: u64) -> ApiRequest {
+        if util::uri_kind(&self.uri) == Some("playlist") {
+            ApiRequest::PlaylistQueueItems {
+                id: self.id.clone(),
+                offset: self.offset,
+                request,
+            }
+        } else {
+            ApiRequest::AlbumQueueTracks {
+                id: self.id.clone(),
+                offset: self.offset,
+                request,
+            }
+        }
+    }
 }
 
 struct PendingQueueAdd {
@@ -1330,14 +1349,14 @@ pub struct App {
     pub manual_queue: Vec<String>,
     /// Queue additions shown before Spotify confirms them, with request time.
     pending_queue_adds: Vec<PendingQueueAdd>,
-    pending_album_queues: HashMap<u64, PendingAlbumQueue>,
+    pending_collection_queues: HashMap<u64, PendingCollectionQueue>,
     pending_queue_batches: HashMap<u64, Target>,
-    album_queue_serial: u64,
+    queue_request_serial: u64,
     /// The latest `play-search` command. Its answer plays only while this
     /// still names it: a newer search or anything the user started since
     /// takes precedence over a search that finishes late.
     play_search_serial: u64,
-    last_album_queue: Option<(String, Instant)>,
+    last_collection_queue: Option<(String, Instant)>,
     /// The account's playlist tree from Spotify, folders and all; empty
     /// until the session answers.
     pub rootlist: Vec<crate::player::RootlistEntry>,
@@ -2076,11 +2095,11 @@ impl App {
             resume_queue: session.last_added_queue.clone(),
             manual_queue: Vec::new(),
             pending_queue_adds: Vec::new(),
-            pending_album_queues: HashMap::new(),
+            pending_collection_queues: HashMap::new(),
             pending_queue_batches: HashMap::new(),
-            album_queue_serial: 0,
+            queue_request_serial: 0,
             play_search_serial: 0,
-            last_album_queue: None,
+            last_collection_queue: None,
             rootlist: Vec::new(),
             rootlist_cache: session.rootlist.clone(),
             account_caches_generation: 0,
@@ -5278,9 +5297,9 @@ impl App {
         self.queue_skip_passed = None;
         self.queue_skip_unanswered = 0;
         self.next_answers_due = 0;
-        self.pending_album_queues.clear();
+        self.pending_collection_queues.clear();
         self.pending_queue_batches.clear();
-        self.last_album_queue = None;
+        self.last_collection_queue = None;
         self.cover_uploads.clear();
         self.uploaded_covers.clear();
         self.failed_covers.clear();
@@ -9754,8 +9773,8 @@ impl App {
         self.session_dirty = true;
         self.pending_queue_adds.clear();
         self.pending_queue_batches.clear();
-        self.pending_album_queues.clear();
-        self.last_album_queue = None;
+        self.pending_collection_queues.clear();
+        self.last_collection_queue = None;
         self.queue_edits.clear();
         self.clear_after_edit = false;
         self.local_appends_after_edit.clear();
@@ -10995,8 +11014,8 @@ impl App {
             })
             .unwrap_or_default();
         if self.remove_play_order_rows(&rows) {
-            self.pending_album_queues.clear();
-            self.last_album_queue = None;
+            self.pending_collection_queues.clear();
+            self.last_collection_queue = None;
             self.toast(gettext(self.locale, "Queue cleared"));
         }
     }
@@ -11125,8 +11144,8 @@ impl App {
         self.clear_after_edit = self.queue_edit_in_flight();
         self.local_appends_after_edit.clear();
         self.adopt_player_manual_queue();
-        self.pending_album_queues.clear();
-        self.last_album_queue = None;
+        self.pending_collection_queues.clear();
+        self.last_collection_queue = None;
         // `queue_one` writes every queued song to both lists, so they hold
         // the same wishes and adding their counts asks for twice the rows
         // Next up was given. The extra row taken is the context's own copy
@@ -13993,7 +14012,19 @@ impl App {
                 offset,
                 result,
             } => {
-                self.receive_album_queue(request, offset, result);
+                self.receive_collection_queue(request, offset, result, |tracks| {
+                    tracks.into_iter().map(PlayableItem::Track).collect()
+                });
+            }
+            ApiResponse::PlaylistQueueItems {
+                request,
+                offset,
+                result,
+                ..
+            } => {
+                self.receive_collection_queue(request, offset, result, |rows| {
+                    rows.into_iter().filter_map(|row| row.item.or(row.track)).collect()
+                });
             }
             ApiResponse::Show { id, result } => {
                 if let Ok(show) = &result
@@ -17005,8 +17036,10 @@ impl App {
 
     /// Adds a row to Next up immediately, before the context's upcoming rows.
     fn add_to_queue(&mut self, uri: String, label: String) {
-        if util::uri_kind(&uri) == Some("album") {
-            self.queue_album(uri, label);
+        if matches!(util::uri_kind(&uri), Some("album" | "playlist")) {
+            if !crate::dj::is_dj_context(&uri) {
+                self.queue_collection(uri, label);
+            }
             return;
         }
         if self.queued_moments_ago(&uri) {
@@ -17024,9 +17057,9 @@ impl App {
             .any(|pending| pending.item.uri() == uri && pending.at.elapsed() < QUEUE_ADD_DEBOUNCE)
     }
 
-    fn queue_album(&mut self, uri: String, label: String) {
+    fn queue_collection(&mut self, uri: String, label: String) {
         if self
-            .last_album_queue
+            .last_collection_queue
             .as_ref()
             .is_some_and(|(previous, at)| previous == &uri && at.elapsed() < QUEUE_ADD_DEBOUNCE)
         {
@@ -17043,133 +17076,154 @@ impl App {
             ));
             return;
         }
-        self.last_album_queue = Some((uri, Instant::now()));
-        if let Some(page) = self.album_pages.get(&id)
+        self.last_collection_queue = Some((uri.clone(), Instant::now()));
+        let playlist = util::uri_kind(&uri) == Some("playlist");
+        if playlist
+            && let Some(page) = self.playlist_pages.get(&id)
+            && page.items.is_complete()
+        {
+            let items = page.items.items.iter().filter_map(|row| row.playable().cloned()).collect();
+            self.queue_collection_items(items, label, Some(&uri));
+            return;
+        }
+        if !playlist
+            && let Some(page) = self.album_pages.get(&id)
             && page.tracks.is_complete()
         {
             self.queue_album_tracks(page.tracks.items.clone(), label);
             return;
         }
-        self.album_queue_serial = self.album_queue_serial.wrapping_add(1);
-        let request = self.album_queue_serial;
-        self.pending_album_queues.insert(
-            request,
-            PendingAlbumQueue {
-                id: id.clone(),
-                label: label.clone(),
-                target,
-                offset: 0,
-                tracks: Vec::new(),
-            },
-        );
-        self.backend.api(ApiRequest::AlbumQueueTracks {
+        self.queue_request_serial = self.queue_request_serial.wrapping_add(1);
+        let request = self.queue_request_serial;
+        let pending = PendingCollectionQueue {
             id,
+            uri,
+            label: label.clone(),
+            target,
             offset: 0,
-            request,
-        });
+            items: Vec::new(),
+        };
+        self.backend.api(pending.read_page(request));
+        self.pending_collection_queues.insert(request, pending);
         // Translators: {name} is an album name.
         self.toast(gettext(self.locale, "Loading {name} to queue…").replace("{name}", &label));
     }
 
-    fn receive_album_queue(
+    fn receive_collection_queue<T>(
         &mut self,
         request: u64,
         offset: u32,
-        result: crate::api::client::Result<crate::api::models::Page<Track>>,
+        result: crate::api::client::Result<crate::api::models::Page<T>>,
+        items: impl FnOnce(Vec<T>) -> Vec<PlayableItem>,
     ) {
-        let Some(pending) = self.pending_album_queues.get(&request) else {
+        let Some(pending) = self.pending_collection_queues.get(&request) else {
             return;
         };
         if pending.offset != offset {
             return;
         }
-        let mut pending = self.pending_album_queues.remove(&request).unwrap();
+        let mut pending = self.pending_collection_queues.remove(&request).unwrap();
+        let playlist = (util::uri_kind(&pending.uri) == Some("playlist"))
+            .then_some(pending.uri.as_str());
         if pending.target != self.playback_queue_target() {
-            self.toast_error(gettext(
-                self.locale,
-                "Playback device changed. Add the album to queue again",
-            ));
+            if playlist.is_some() {
+                self.collection_queue_error(&pending.label, &gettext(self.locale, "Try again"));
+            } else {
+                self.toast_error(gettext(
+                    self.locale,
+                    "Playback device changed. Add the album to queue again",
+                ));
+            }
             return;
         }
         let page = match result {
-            Ok(page) if page.offset == offset => page,
-            Ok(_) => {
-                self.toast_error(gettext(
-                    self.locale,
-                    "Couldn't load the album's songs in order. Try again",
-                ));
-                return;
-            }
+            Ok(page) => page,
             Err(error) => {
-                self.toast_error(
-                    // Translators: {name} is an album name and {error} is an error message.
-                    gettext(self.locale, "Couldn't add {name} to queue: {error}")
-                        .replace("{name}", &pending.label)
-                        .replace("{error}", &error.to_string()),
-                );
+                self.collection_queue_error(&pending.label, &error.to_string());
                 return;
             }
         };
         let next = page.next_offset();
-        if page.next.is_some() && next.is_none() {
-            self.toast_error(gettext(
-                self.locale,
-                "Couldn't load the album's songs in order. Try again",
-            ));
-            return;
-        }
-        pending.tracks.extend(page.items);
-        if let Some(next) = next {
-            if next <= offset {
+        if page.offset != offset || (page.next.is_some() && next.is_none_or(|next| next <= offset)) {
+            if playlist.is_some() {
+                self.collection_queue_error(&pending.label, &gettext(self.locale, "Try again"));
+            } else {
                 self.toast_error(gettext(
                     self.locale,
                     "Couldn't load the album's songs in order. Try again",
                 ));
-                return;
             }
+            return;
+        }
+        pending.items.extend(items(page.items));
+        if let Some(next) = next {
             pending.offset = next;
-            self.backend.api(ApiRequest::AlbumQueueTracks {
-                id: pending.id.clone(),
-                offset: next,
-                request,
-            });
-            self.pending_album_queues.insert(request, pending);
+            self.backend.api(pending.read_page(request));
+            self.pending_collection_queues.insert(request, pending);
         } else {
-            self.queue_album_tracks(pending.tracks, pending.label);
+            self.queue_collection_items(pending.items, pending.label, playlist);
         }
     }
 
+    fn collection_queue_error(&mut self, label: &str, error: &str) {
+        self.toast_error(
+            // Translators: {name} is a collection name and {error} is an error message.
+            gettext(self.locale, "Couldn't add {name} to queue: {error}")
+                .replace("{name}", label)
+                .replace("{error}", error),
+        );
+    }
+
     fn queue_album_tracks(&mut self, tracks: Vec<Track>, label: String) {
+        self.queue_collection_items(tracks.into_iter().map(PlayableItem::Track), label, None);
+    }
+
+    fn queue_collection_items(
+        &mut self,
+        items: impl IntoIterator<Item = PlayableItem>,
+        label: String,
+        playlist: Option<&str>,
+    ) {
         let pending_start = self.pending_queue_adds.len();
         let mut uris = Vec::new();
-        for track in tracks {
-            if track.is_local
-                || track.is_playable == Some(false)
-                || util::uri_kind(&track.uri) != Some("track")
-            {
+        for item in items {
+            let uri = item.uri();
+            let local = uri.starts_with(LOCAL_URI_PREFIX);
+            if !engine_queues(uri) || util::uri_id(uri).is_none() {
                 continue;
             }
-            let uri = track.uri.clone();
-            let name = track.name.clone();
-            if let Some(id) = util::uri_id(&uri) {
-                self.remember_track_recording(&track);
-                self.track_cache.insert(id.to_string(), track);
+            if let Some(playlist) = playlist {
+                if self.hidden_in(playlist, uri) || !self.can_queue(uri) {
+                    continue;
+                }
+            } else if local {
+                continue;
             }
-            self.show_queued_song(&uri, &name);
-            uris.push(uri);
+            if let PlayableItem::Track(track) = &item {
+                if !local && (track.is_local || track.is_playable == Some(false)) {
+                    continue;
+                }
+                if let Some(id) = util::uri_id(uri) {
+                    self.remember_track_recording(track);
+                    self.track_cache.insert(id.to_string(), track.clone());
+                }
+            }
+            uris.push(uri.to_string());
+            self.show_queued_item(item);
         }
         if uris.is_empty() {
-            self.toast_error(gettext(
-                self.locale,
-                "This album has no playable songs to queue",
-            ));
+            if playlist.is_some() {
+                self.toast_error(gettext(self.locale, "No playable songs in this view"));
+            } else {
+                self.toast_error(gettext(self.locale, "This album has no playable songs to queue"));
+            }
             return;
         }
         let count = uris.len();
         self.toast(
             ngettext(
                 self.locale,
-                // Translators: {count} is a number of songs and {name} is an album name.
+                // Translators: {count} is a number of songs and {name} is a collection name.
                 "{count} song from {name} added to queue",
                 "{count} songs from {name} added to queue",
                 count as u32,
@@ -17295,9 +17349,14 @@ impl App {
     }
 
     fn show_queued_song(&mut self, uri: &str, label: &str) {
-        self.adopt_player_manual_queue();
-        let required_count = self.queue_add_required_count(uri);
         let item = self.optimistic_queue_item(uri, label);
+        self.show_queued_item(item);
+    }
+
+    fn show_queued_item(&mut self, item: PlayableItem) {
+        self.adopt_player_manual_queue();
+        let uri = item.uri().to_string();
+        let required_count = self.queue_add_required_count(&uri);
         self.pending_queue_adds.push(PendingQueueAdd {
             item: item.clone(),
             at: Instant::now(),
@@ -17311,14 +17370,14 @@ impl App {
                 queue.queue.insert(at, item);
             }
         }
-        self.manual_queue.push(uri.to_string());
+        self.manual_queue.push(uri);
         self.session_dirty = true;
     }
 
     fn write_queue_adds(&mut self, uris: Vec<String>, pending_start: usize) {
         let (target, device_id) = self.playback_queue_target();
-        self.album_queue_serial = self.album_queue_serial.wrapping_add(1);
-        let request = self.album_queue_serial;
+        self.queue_request_serial = self.queue_request_serial.wrapping_add(1);
+        let request = self.queue_request_serial;
         for (index, addition) in self.pending_queue_adds[pending_start..]
             .iter_mut()
             .enumerate()
@@ -28542,7 +28601,7 @@ mod tests {
         let edit = app.queue_edits.front().unwrap().request;
         app.show_queued_song(d, "D");
         app.write_queue_adds(vec![d.into()], 0);
-        let write = app.album_queue_serial;
+        let write = app.queue_request_serial;
         assert_eq!(queue_uris(&app).1, [a, b, d, c]);
         app.handle_api(ApiResponse::QueueEdited {
             request: edit,
@@ -31727,7 +31786,7 @@ mod tests {
         let shown = ["spotify:track:x", "spotify:track:d", "spotify:track:e"];
         assert_eq!(queue_uris(&app).1, shown);
         app.handle_api(ApiResponse::QueueBatchAdded {
-            request: app.album_queue_serial,
+            request: app.queue_request_serial,
             added: 1,
             result: Ok(()),
         });
@@ -32678,7 +32737,7 @@ mod tests {
                     matches!(&requests[0], ApiRequest::AddManyToQueue { uris, .. } if uris == &expected)
                 );
             }
-            assert!(app.pending_album_queues.is_empty());
+            assert!(app.pending_collection_queues.is_empty());
             app.add_to_queue("spotify:track:after".into(), "After".into());
             let (_, queued) = queue_uris(&app);
             assert_eq!(
@@ -32695,7 +32754,7 @@ mod tests {
         let mut app = test_app("album-queue-pages");
         app.queue = loaded_queue("spotify:track:current", &["spotify:track:context"]);
         app.add_to_queue("spotify:album:album".into(), "Album".into());
-        let request = app.album_queue_serial;
+        let request = app.queue_request_serial;
         let requests = app.backend.take_queue_requests();
         assert!(matches!(
             &requests[..],
@@ -32745,7 +32804,78 @@ mod tests {
                 "spotify:track:context"
             ]
         );
-        assert!(app.pending_album_queues.is_empty());
+        assert!(app.pending_collection_queues.is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn queue_playlist_waits_for_all_rows_and_appends_playable_occurrences_in_order() {
+        let mut app = test_app("playlist-queue-pages");
+        let uri = "spotify:playlist:list";
+        app.queue = loaded_queue("spotify:track:current", &["spotify:track:context"]);
+        app.mark_hidden(uri, "spotify:track:hidden", true);
+        app.apply(
+            Action::AddToQueue {
+                uri: uri.into(),
+                label: "Playlist".into(),
+            },
+            &egui::Context::default(),
+        );
+        let request = app.queue_request_serial;
+        assert!(matches!(
+            app.backend.take_queue_requests().as_slice(),
+            [ApiRequest::PlaylistQueueItems { id, offset: 0, .. }] if id == "list"
+        ));
+
+        let row = |id| PlaylistItem {
+            item: Some(PlayableItem::Track(album_queue_track(id))),
+            ..Default::default()
+        };
+        let mut unavailable = album_queue_track("unavailable");
+        unavailable.is_playable = Some(false);
+        app.handle_api(ApiResponse::PlaylistQueueItems {
+            id: "list".into(),
+            offset: 0,
+            request,
+            result: Ok(crate::api::models::Page {
+                items: vec![
+                    row("first"),
+                    row("hidden"),
+                    PlaylistItem::default(),
+                    PlaylistItem {
+                        track: Some(PlayableItem::Track(unavailable)),
+                        ..Default::default()
+                    },
+                ],
+                offset: 0,
+                limit: 4,
+                total: 6,
+                next: Some("next".into()),
+            }),
+        });
+        assert_eq!(queue_uris(&app).1, ["spotify:track:context"]);
+        assert!(matches!(
+            app.backend.take_queue_requests().as_slice(),
+            [ApiRequest::PlaylistQueueItems { id, offset: 4, .. }] if id == "list"
+        ));
+        app.handle_api(ApiResponse::PlaylistQueueItems {
+            id: "list".into(),
+            offset: 4,
+            request,
+            result: Ok(crate::api::models::Page {
+                items: vec![row("first"), row("last")],
+                offset: 4,
+                limit: 4,
+                total: 6,
+                next: None,
+            }),
+        });
+        let expected = ["spotify:track:first", "spotify:track:first", "spotify:track:last"];
+        assert_eq!(app.manual_queue, expected);
+        assert!(matches!(
+            app.backend.take_queue_requests().as_slice(),
+            [ApiRequest::AddManyToQueue { uris, .. }] if uris == &expected
+        ));
         app.backend.shutdown();
     }
 
@@ -32762,7 +32892,7 @@ mod tests {
             ],
             "Album".into(),
         );
-        let request = app.album_queue_serial;
+        let request = app.queue_request_serial;
         for addition in &mut app.pending_queue_adds {
             addition.at = Instant::now() - Duration::from_secs(60);
         }
@@ -32822,10 +32952,10 @@ mod tests {
             ],
             "Album".into(),
         );
-        let album = app.album_queue_serial;
+        let album = app.queue_request_serial;
         // Bypass click debounce: this is a separately selected occurrence.
         app.queue_one("spotify:track:a".into(), "Later A".into(), false);
-        let later = app.album_queue_serial;
+        let later = app.queue_request_serial;
         app.handle_api(ApiResponse::QueueBatchAdded {
             request: album,
             added: 1,
@@ -32872,7 +33002,7 @@ mod tests {
             },
         );
         app.add_to_queue(track.uri.clone(), track.name.clone());
-        let request = app.album_queue_serial;
+        let request = app.queue_request_serial;
         app.album_pages.clear();
         app.track_cache.clear();
         app.pending_queue_adds[0].at = Instant::now() - Duration::from_secs(90);
@@ -32936,8 +33066,8 @@ mod tests {
         });
         app.bind_playback_queue();
         app.add_to_queue("spotify:album:album".into(), "Album".into());
-        let request = app.album_queue_serial;
-        assert!(app.pending_album_queues.contains_key(&request));
+        let request = app.queue_request_serial;
+        assert!(app.pending_collection_queues.contains_key(&request));
         app.backend.take_queue_requests();
 
         app.note_remote_queue(crate::player::RemoteQueueView {
@@ -33142,7 +33272,7 @@ mod tests {
             app.local_ready = true;
             app.queue = loaded_queue("spotify:track:current", &["spotify:track:context"]);
             app.add_to_queue("spotify:album:album".into(), "Album".into());
-            let request = app.album_queue_serial;
+            let request = app.queue_request_serial;
             app.backend.take_queue_requests();
             match cancel {
                 "clear" => app.clear_queue(),
@@ -33164,7 +33294,7 @@ mod tests {
                 }),
             });
             assert!(app.manual_queue.is_empty());
-            assert!(app.pending_album_queues.is_empty());
+            assert!(app.pending_collection_queues.is_empty());
             assert!(app.backend.take_queue_requests().is_empty());
             assert!(app.backend.take_queued_tracks().is_empty());
             app.backend.shutdown();

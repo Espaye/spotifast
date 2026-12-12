@@ -69,8 +69,8 @@ list, greyed out, and is skipped when the playlist plays; **Show in this
 playlist** brings it back. Spotify keeps the choice, so it carries over to
 its other apps. This needs local playback.
 
-A horizontal shelf, such as Made for you or Recently played on Home, a
-profile's playlists, or Search's albums, has no scroll bar. Point at it and
+All horizontal shelves work the same on Home, in Search, and on artist and
+listener profiles, including your monthly rankings. Point at a shelf and
 a round arrow appears over each edge with more cards beyond it; click it to
 glide the shelf a page that way. You can also drag the cards sideways, swipe
 on a trackpad, or hold `Shift` while turning the mouse wheel. The shelf
@@ -182,6 +182,10 @@ To hear a song immediately after the current one, right-click it and choose
 the songs already queued. This works while playing or paused on this computer;
 the option is disabled when controlling another device. **Add to queue** puts
 songs after those already queued. See [The Queue's Rules](/queue/).
+
+To queue a whole playlist, choose **Add to queue** in its **More** menu or
+right-click its card or Library entry. Its playable items are added in the
+playlist's original order.
 
 The **Shuffle** button beside **Play** selects the playback order without
 starting the playlist. Select Shuffle first, then press **Play**.

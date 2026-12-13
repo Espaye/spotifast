@@ -1182,6 +1182,10 @@ pub struct App {
     /// The mode to return the window to when the app closed in
     /// fullscreen lyrics.
     session_lyrics_fullscreen_from: Option<crate::settings::WindowMode>,
+    /// A new main window's mode, left to its first pass that knows whether
+    /// eframe restored it full screen (`settle_window_mode`): `Some` until
+    /// then, holding the mode fullscreen lyrics came from, if any.
+    pending_window_mode: Option<Option<crate::settings::WindowMode>>,
     /// Where the open dialog drew itself, so its own layout can be held
     /// to the window it has to fit inside.
     pub dialog_rect: Option<egui::Rect>,
@@ -2040,6 +2044,7 @@ impl App {
                 maximized: session.window_maximized,
             },
             session_lyrics_fullscreen_from: session.lyrics_fullscreen_from,
+            pending_window_mode: None,
             dialog_rect: None,
             milkdrop_pos: session.milkdrop_pos,
             #[cfg(feature = "milkdrop")]
@@ -2231,6 +2236,7 @@ impl App {
         // come back with no title bar and nothing in the app to leave it
         // (#1127).
         let lyrics_left = self.session_lyrics_fullscreen_from.take();
+        self.pending_window_mode = None;
         if self.settings.winamp_window {
             // The mini player sizes itself; the big window's geometry
             // waits here for its return. eframe may have restored the big
@@ -2245,7 +2251,23 @@ impl App {
             }
             return;
         }
-        let restored_full_screen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
+        // eframe calls the app creator, and so this, before it gives egui
+        // the window's state, so whether it restored the window full screen
+        // is known only from the first pass.
+        self.pending_window_mode = Some(lyrics_left);
+    }
+
+    /// Leaves the full screen eframe restored a new main window in, once a
+    /// pass reports it (see `attach`), and only then: from there on the
+    /// window's full screen is the listener's.
+    fn settle_window_mode(&mut self, ctx: &egui::Context) {
+        let Some(lyrics_left) = self.pending_window_mode else {
+            return;
+        };
+        let Some(restored_full_screen) = ctx.input(|input| input.viewport().fullscreen) else {
+            return;
+        };
+        self.pending_window_mode = None;
         let lyrics_left = lyrics_left.or_else(|| {
             (STARTS_WINDOWED && restored_full_screen).then(crate::settings::WindowMode::default)
         });
@@ -6644,6 +6666,9 @@ impl App {
             ctx.request_repaint_after(wait);
         }
         let now = Instant::now();
+        if !self.window_hidden {
+            self.settle_window_mode(ctx);
+        }
         if self.winamp_level_reassert > 0 {
             self.winamp_level_reassert -= 1;
             self.push_winamp_level(ctx);
@@ -27866,10 +27891,37 @@ mod tests {
     /// Closing the app in fullscreen lyrics leaves eframe to restore the
     /// window full screen without them, and on Windows nothing else could
     /// leave it. The next start returns it to the mode the lyrics came from.
+    /// As in eframe, the window attaches before any pass, when egui does not
+    /// know yet whether it is full screen; the first pass that knows settles
+    /// it, once, so a later full screen stays.
     #[test]
     fn a_window_closed_in_fullscreen_lyrics_returns_to_its_previous_mode() {
         use crate::settings::WindowMode;
         use egui::ViewportCommand::{Fullscreen, InnerSize, Maximized};
+        fn pass(
+            ctx: &egui::Context,
+            app: &mut App,
+            fullscreen: Option<bool>,
+        ) -> Vec<egui::ViewportCommand> {
+            let mut raw_input = egui::RawInput::default();
+            raw_input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .fullscreen = fullscreen;
+            let mut output = ctx.run_ui(raw_input, |_ui| app.tick(ctx));
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone()
+        }
+        let modes = |commands: &[egui::ViewportCommand]| -> Vec<egui::ViewportCommand> {
+            commands
+                .iter()
+                .filter(|command| matches!(command, Fullscreen(_) | Maximized(_)))
+                .cloned()
+                .collect()
+        };
         let ordinary = WindowMode::default();
         let maximized = WindowMode {
             maximized: true,
@@ -27898,28 +27950,20 @@ mod tests {
             app.session_lyrics_fullscreen_from = left;
 
             let ctx = egui::Context::default();
-            let mut raw_input = egui::RawInput::default();
-            raw_input
-                .viewports
-                .entry(egui::ViewportId::ROOT)
-                .or_default()
-                .fullscreen = Some(true);
-            let mut output = ctx.run_ui(raw_input, |_ui| app.attach(&ctx));
-            output.textures_delta.clear();
-            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
-            let modes: Vec<_> = commands
-                .iter()
-                .filter(|command| matches!(command, Fullscreen(_) | Maximized(_)))
-                .cloned()
-                .collect();
-            assert_eq!(modes, expected, "{left:?}");
+            app.attach(&ctx);
+            assert_eq!(app.session_lyrics_fullscreen_from, None);
+            let unknown = pass(&ctx, &mut app, None);
+            assert!(modes(&unknown).is_empty(), "{left:?}: not known yet");
+            let commands = pass(&ctx, &mut app, Some(true));
+            assert_eq!(modes(&commands), expected, "{left:?}");
             assert!(
                 !commands
                     .iter()
                     .any(|command| matches!(command, InnerSize(_))),
                 "{left:?}: the size was the builder's, before the window existed"
             );
-            assert_eq!(app.session_lyrics_fullscreen_from, None);
+            let later = pass(&ctx, &mut app, Some(true));
+            assert!(modes(&later).is_empty(), "{left:?}: settled once");
             app.backend.shutdown();
         }
     }

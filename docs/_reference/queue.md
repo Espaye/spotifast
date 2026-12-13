@@ -156,6 +156,14 @@ drawn again.
    are skipped. All pages are read before any item is queued, using the same
    cancellation rules as for an album.
 
+   On a device that takes Connect's `set_queue`, such as Soloist, a playlist,
+   Liked Songs or an album goes in as one rewrite of Next in queue, however
+   many songs it holds. Such a device publishes at most 80 upcoming rows, so
+   Next up then shows the first of the added songs, and the rest come into
+   view as songs play. Elsewhere songs are added one request at a time,
+   spaced out, and further apart once Spotify asks to wait, so a long
+   playlist stays under Spotify's rate limit.
+
    On another device, a rate limit delays additions instead of dropping them.
    Spotifast retries automatically after Spotify's requested wait and keeps
    later songs behind the album. Pending rows retain their known titles and

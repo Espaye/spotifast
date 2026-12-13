@@ -892,7 +892,8 @@ impl QueueEdit {
 
     /// How `current` confirms the rewrite of `before`: every row, duplicate
     /// identities and the tail included, or, under a new revision, the rows
-    /// on show with more or fewer rows after them than were sent.
+    /// on show with more or fewer rows after them than were sent, or only
+    /// the first rows of a long insert into Next in queue.
     pub(crate) fn confirmation(
         &self,
         before: &PlayerState,
@@ -941,6 +942,15 @@ impl QueueEdit {
             QueueConfirmation::Exact
         } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown)) {
             QueueConfirmation::ShownRows
+        } else if matches!(
+            self.operation,
+            QueueEditOperation::Insert {
+                into_manual: true,
+                ..
+            }
+        ) && lists_start(&wanted, before, current)
+        {
+            QueueConfirmation::FirstRows
         } else {
             QueueConfirmation::No
         }
@@ -1056,6 +1066,24 @@ impl QueueEdit {
                 .map(|(uri, _)| uri)
                 .eq(expected[prefix..].iter())
     }
+
+    /// [`Self::confirmed`] for a device that lists only the first rows of a
+    /// long insert into Next in queue: every row it lists is queued by hand,
+    /// and they are the first of the `manual` queued rows expected.
+    pub fn confirmed_start(
+        &self,
+        view: &RemoteQueueView,
+        expected: &[String],
+        manual: usize,
+    ) -> bool {
+        let listed = view.queued.len();
+        view.track == self.playing
+            && listed > 0
+            && view.rows.len() == listed
+            && listed < manual
+            && manual <= expected.len()
+            && view.queued.iter().eq(expected[..listed].iter())
+    }
 }
 
 /// How a published queue confirms a rewrite.
@@ -1068,6 +1096,11 @@ pub(crate) enum QueueConfirmation {
     /// rows after them: the device loaded or dropped later songs of the
     /// context meanwhile, as one does while a listening session starts.
     ShownRows,
+    /// Under a new revision, only the first rows sent, every one queued by
+    /// hand: a device lists so many next tracks at most (Spotify's own
+    /// players 80), so after a long insert into Next in queue it lists the
+    /// songs queued before and the first of those added.
+    FirstRows,
 }
 
 /// The UIDs a published row must carry to be the row sent.
@@ -1146,6 +1179,33 @@ fn rows_match(
                         Uids::SentOutsideQueue => wanted.provider == QUEUE_PROVIDER,
                         Uids::New => !original_uids.contains(actual.uid.as_str()),
                     })
+        })
+}
+
+/// Whether `current` lists only the first rows of `wanted`, as a device that
+/// publishes a limited number of next tracks does after a long insert into
+/// Next in queue: every row it lists is queued by hand, more than `before`
+/// queued and fewer than `wanted` queues, and they are `wanted`'s first rows.
+fn lists_start(wanted: &[ProvidedTrack], before: &PlayerState, current: &PlayerState) -> bool {
+    let queued = |rows: &[ProvidedTrack]| {
+        rows.iter()
+            .filter(|row| row.provider == QUEUE_PROVIDER)
+            .count()
+    };
+    let listed = &current.next_tracks;
+    let original_uids: std::collections::HashSet<_> = before
+        .next_tracks
+        .iter()
+        .filter(|row| !row.uid.is_empty())
+        .map(|row| row.uid.as_str())
+        .collect();
+    queued(listed) == listed.len()
+        && listed.len() > queued(&before.next_tracks)
+        && listed.len() < queued(wanted)
+        && wanted.iter().zip(listed).all(|(wanted, listed)| {
+            wanted.uri == listed.uri
+                && wanted.provider == listed.provider
+                && (wanted.uid == listed.uid || !original_uids.contains(listed.uid.as_str()))
         })
 }
 
@@ -4458,6 +4518,80 @@ mod tests {
         );
         confirmed.next_tracks[0].uri = "unrelated".into();
         assert!(!edit.confirmed_state(&state, &confirmed));
+    }
+
+    /// A device lists 80 next tracks at most, so a long insert into Next in
+    /// queue shows only its first songs, with no row after them.
+    #[test]
+    fn a_long_insert_confirms_by_the_first_rows_the_device_lists() {
+        // #given one song queued by hand, a context row, and five songs
+        // added after the queued one
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "manual", "queue"),
+                provided("b", "first", "context"),
+            ],
+        );
+        state.queue_revision = "r0".into();
+        let added: Vec<String> = (1..=5).map(|i| format!("add{i}")).collect();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["a".into(), "b".into()],
+            manual: 1,
+            operation: super::QueueEditOperation::Insert {
+                to: 1,
+                into_manual: true,
+                added: added.clone(),
+            },
+        };
+        // #when the device lists the queued song and the first three added
+        let mut listed = state.clone();
+        listed.queue_revision = "r1".into();
+        listed.next_tracks = std::iter::once(provided("a", "manual", "queue"))
+            .chain(
+                added[..3]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, uri)| provided(uri, &format!("new-{i}"), "queue")),
+            )
+            .collect();
+        // #then that confirms the insert
+        assert_eq!(
+            edit.confirmation(&state, &listed, false),
+            super::QueueConfirmation::FirstRows
+        );
+        let view = super::RemoteQueueView::from_state("device".into(), &listed);
+        let expected: Vec<String> = std::iter::once("a".to_string())
+            .chain(added.iter().cloned())
+            .chain(std::iter::once("b".to_string()))
+            .collect();
+        assert!(edit.confirmed_start(&view, &expected, 6));
+        assert!(!edit.confirmed(&view, &expected, 6));
+
+        // A list that goes on into the context, skips an added song, or
+        // holds only the song queued before does not.
+        let mut context_after = listed.clone();
+        context_after
+            .next_tracks
+            .push(provided("b", "first", "context"));
+        let mut skipped = listed.clone();
+        skipped.next_tracks.remove(1);
+        let mut unchanged = listed.clone();
+        unchanged.next_tracks.truncate(1);
+        for refused in [&context_after, &skipped, &unchanged] {
+            assert_eq!(
+                edit.confirmation(&state, refused, false),
+                super::QueueConfirmation::No
+            );
+        }
+        // Nor does the same list under the revision before.
+        let mut same_revision = listed.clone();
+        same_revision.queue_revision = "r0".into();
+        assert_eq!(
+            edit.confirmation(&state, &same_revision, false),
+            super::QueueConfirmation::No
+        );
     }
 
     #[test]

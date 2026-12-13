@@ -7522,9 +7522,14 @@ where
                    current: &librespot_protocol::player::PlayerState,
                    view: &crate::player::RemoteQueueView| {
         let confirmation = edit.confirmation(before, current, built_in);
-        (confirmation != crate::player::QueueConfirmation::No
-            && edit.confirmed(view, expected, manual))
-        .then_some(confirmation)
+        let shown = match confirmation {
+            crate::player::QueueConfirmation::No => false,
+            crate::player::QueueConfirmation::FirstRows => {
+                edit.confirmed_start(view, expected, manual)
+            }
+            _ => edit.confirmed(view, expected, manual),
+        };
+        shown.then_some(confirmation)
     };
     let describe = |before: &librespot_protocol::player::PlayerState,
                     last: &Option<crate::player::QueueSnapshot>| {
@@ -7658,6 +7663,11 @@ where
                         log::info!(
                             "Queue edit on {device} confirmed by the rows on show {after} ms after asking; the device changed the rows after them: {}",
                             crate::player::queue_brief(&current)
+                        );
+                    } else if confirmation == crate::player::QueueConfirmation::FirstRows {
+                        log::info!(
+                            "Queue edit on {device} confirmed {after} ms after asking by the first {} rows, all the device lists",
+                            current.next_tracks.len()
                         );
                     } else {
                         log::info!(

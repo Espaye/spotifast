@@ -599,8 +599,13 @@ its songs before sending playback commands. A complete album already loaded
 in the app needs no catalogue request. Otherwise, the existing album-track
 endpoint is read in pages of 50, with the normal personal/shared app routing
 and rate limits. The album URI itself is never sent to Spotify's song queue.
-Local playback queues the resolved songs through librespot. On another device,
-Web API queue writes run one at a time in album order. A later song waits for
+Local playback queues the resolved songs through librespot. A device
+elsewhere whose latest cluster push allows an insert into its queue gets the
+album, playlist or Liked Songs as one Connect `set_queue` command that adds
+every song after Next in queue (see the queue edits below). On another device,
+Web API queue writes run one at a time in album order, 0.3 s apart, twice as
+far apart after each write that met a `Retry-After`, up to 2 s, so a long
+playlist stays under the rate limit. A later song waits for
 the album's writes, and partial queue reads cannot remove the shown album
 while those writes are pending. A rate-limited queue write waits for the full
 `Retry-After` delay and retries automatically, keeping its place ahead of later
@@ -780,6 +785,9 @@ Each edit appears immediately. Spotifast sends a
 sending the next edit with its revision. A new revision with the edited
 occurrences and manual rows in place confirms the edit. The player can
 change later rows independently, as Sonos does early in a listening session.
+A device publishes at most 80 next tracks, so after an insert that runs past
+them it lists the songs queued before and the first of those added, and no row
+after them: that start, under a new revision, confirms the insert.
 A built-in move that only changes which section owns a row can confirm at
 the same revision, since librespot calculates it from the upcoming URIs.
 Spotifast compares each published queue once while it waits for confirmation.

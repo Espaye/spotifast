@@ -17483,8 +17483,7 @@ impl App {
         label: String,
         playlist: Option<&str>,
     ) {
-        let pending_start = self.pending_queue_adds.len();
-        let mut uris = Vec::new();
+        let mut chosen = Vec::new();
         for item in items {
             let uri = item.uri();
             let local = uri.starts_with(LOCAL_URI_PREFIX);
@@ -17507,10 +17506,9 @@ impl App {
                     self.track_cache.insert(id.to_string(), track.clone());
                 }
             }
-            uris.push(uri.to_string());
-            self.show_queued_item(item);
+            chosen.push(item);
         }
-        if uris.is_empty() {
+        if chosen.is_empty() {
             if playlist.is_some() {
                 self.toast_error(gettext(self.locale, "No playable songs in this view"));
             } else {
@@ -17521,7 +17519,7 @@ impl App {
             }
             return;
         }
-        let count = uris.len();
+        let count = chosen.len();
         self.toast(
             ngettext(
                 self.locale,
@@ -17533,11 +17531,66 @@ impl App {
             .replace("{count}", &count.to_string())
             .replace("{name}", &label),
         );
+        // A device elsewhere that takes Connect's set_queue gets the whole
+        // collection in one rewrite. One request per song reaches Spotify's
+        // rate limit within seconds on a long playlist.
+        if let Some((origin, device)) = self.collection_insert_origin() {
+            self.insert_after_queued(origin, device, chosen);
+            return;
+        }
+        let pending_start = self.pending_queue_adds.len();
+        let uris: Vec<String> = chosen.iter().map(|item| item.uri().to_string()).collect();
+        for item in chosen {
+            self.show_queued_item(item);
+        }
         if self.queue_locally_reorderable() {
             self.append_local_queue(uris);
         } else {
             self.write_queue_adds(uris, pending_start);
         }
+    }
+
+    /// Where a collection goes in one Connect rewrite: a device elsewhere
+    /// that takes an insert into its queue now, with the queue on show.
+    fn collection_insert_origin(&self) -> Option<(QueueOrigin, String)> {
+        if self.queue_locally_reorderable()
+            || !matches!(self.queue, Loadable::Loaded(_))
+            || !self.can_insert_in_play_order()
+        {
+            return None;
+        }
+        let origin = self.queue_origin()?;
+        let device = origin.device.clone()?;
+        (origin.manual <= origin.rows.len()).then_some((origin, device))
+    }
+
+    /// Adds songs after those queued by hand on a device elsewhere in one
+    /// Connect rewrite, as a drop at the end of Next in queue does.
+    fn insert_after_queued(
+        &mut self,
+        origin: QueueOrigin,
+        device: String,
+        items: Vec<PlayableItem>,
+    ) {
+        let slot = origin.manual;
+        let end = (slot + 1).min(origin.rows.len());
+        let count = items.len();
+        let edit = crate::player::QueueEdit {
+            playing: origin.playing,
+            before: origin.rows[..end].to_vec(),
+            manual: origin.manual,
+            operation: crate::player::QueueEditOperation::Insert {
+                to: slot,
+                into_manual: true,
+                added: items.iter().map(|item| item.uri().to_string()).collect(),
+            },
+        };
+        let Loadable::Loaded(queue) = &mut self.queue else {
+            return;
+        };
+        let before = queue.queue.clone();
+        queue.queue.splice(slot..slot, items);
+        self.submit_queue_edit(device, edit, before, slot + count, end + count);
     }
 
     fn append_local_queue(&mut self, uris: impl IntoIterator<Item = String>) {
@@ -28897,6 +28950,48 @@ mod tests {
             "Op dit apparaat kan Spotifast geen nummers in de wachtrij invoegen"
         );
         assert!(app.pending_queue_adds.is_empty());
+        app.backend.shutdown();
+    }
+
+    /// A long playlist reaches a device that takes set_queue in one rewrite,
+    /// not one request per song, which Spotify rate limits.
+    #[test]
+    fn a_collection_reaches_a_set_queue_device_in_one_edit() {
+        let songs: Vec<String> = (0..300)
+            .map(|i| format!("spotify:track:song{i}"))
+            .collect();
+        let add = |app: &mut App| {
+            app.queue_collection_items(
+                songs.iter().map(|uri| queued_song(uri)),
+                "Mix".into(),
+                Some("spotify:playlist:mix"),
+            );
+        };
+        let mut app = app_with_connect_edit_rows();
+        add(&mut app);
+        assert_eq!(app.queue_edits.len(), 1);
+        assert!(matches!(
+            &app.queue_edits[0].edit.operation,
+            crate::player::QueueEditOperation::Insert { to: 1, into_manual: true, added }
+                if *added == songs
+        ));
+        assert!(app.pending_queue_adds.is_empty());
+        assert!(app.pending_queue_batches.is_empty(), "no request per song");
+        let shown = queue_uris(&app).1;
+        assert_eq!(shown.len(), 303);
+        assert_eq!(shown[0], "spotify:track:a");
+        assert_eq!(shown[1..301], songs[..]);
+        assert_eq!(shown[301..], ["spotify:track:b", "spotify:track:c"]);
+        assert_eq!(app.manual_queue.len(), 301);
+        app.backend.shutdown();
+
+        // A device that cannot insert now gets one request per song.
+        let mut app = app_with_connect_edit_rows();
+        app.remote_queue.as_mut().unwrap().can_insert = false;
+        add(&mut app);
+        assert!(app.queue_edits.is_empty());
+        assert_eq!(app.pending_queue_adds.len(), 300);
+        assert_eq!(app.pending_queue_batches.len(), 1);
         app.backend.shutdown();
     }
 

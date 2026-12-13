@@ -31,6 +31,10 @@ const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// The pause between the songs of a batch added one request at a time.
+const QUEUE_BATCH_GAP: Duration = Duration::from_millis(300);
+/// The longest pause a batch slows to after Spotify limits it.
+const QUEUE_BATCH_MAX_GAP: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Error)]
 pub enum ApiError {
@@ -897,15 +901,26 @@ impl ApiClient {
 
     /// Spotify appends one song per request. Await each write to keep an
     /// album's order, including repeated tracks, and stop on the first error.
+    /// Writes are spaced out, and further after one that met a
+    /// `Retry-After`: at full speed a long playlist reaches Spotify's rate
+    /// limit within seconds, and every other request then waits behind it.
     pub async fn add_many_to_queue(
         &self,
         uris: &[String],
         device_id: Option<&str>,
     ) -> (usize, Result<()>) {
         let _write = self.queue_writes.lock().await;
+        let mut gap = QUEUE_BATCH_GAP;
         for (added, uri) in uris.iter().enumerate() {
+            if added > 0 {
+                tokio::time::sleep(gap).await;
+            }
+            let limited_until = *self.cooldown_until.lock().await;
             if let Err(error) = self.append_to_queue(uri, device_id).await {
                 return (added, Err(error));
+            }
+            if *self.cooldown_until.lock().await > limited_until {
+                gap = (gap * 2).min(QUEUE_BATCH_MAX_GAP);
             }
         }
         (uris.len(), Ok(()))

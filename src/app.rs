@@ -23505,7 +23505,7 @@ mod tests {
                     "paged-test-shelf",
                     "Shelf",
                     |ui| {
-                        content = ui.allocate_space(egui::vec2(1600.0, 100.0)).1;
+                        content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
                     },
                 );
                 ui.allocate_space(egui::vec2(100.0, 1200.0));
@@ -23535,8 +23535,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
-        // The arrows sit 8 points inside the shelf's edges, 32 across, level
-        // with the middle of a row shorter than a card.
+        // A full card includes its captions. Its centre sits below the
+        // cover's centre by more than the radius of the arrow.
         let y = start.center().y;
         let left = egui::pos2(page.left() + 24.0, y);
         let right = egui::pos2(page.right() - 24.0, y);

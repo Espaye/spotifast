@@ -4041,8 +4041,7 @@ const SHELF_ARROW: f32 = 32.0;
 const SHELF_ARROW_INSET: f32 = 8.0;
 
 /// A shelf's cards in one row that scrolls sideways. It draws no scroll bar:
-/// the card its edge cuts says there is more, and while the pointer is over
-/// the shelf a round arrow over each edge with more beyond it glides the
+/// a round arrow over each edge with more beyond it glides the
 /// shelf a page that way. The cards also scroll when dragged, as on a touch
 /// screen, and with a sideways wheel, a trackpad, or Shift and the wheel.
 pub(super) fn shelf_cards(
@@ -4080,11 +4079,10 @@ pub(super) fn shelf_cards(
     // the cards. The arrows belong to the part the row actually fills.
     view.max.y = view.bottom().min(view.top() + shelf.content_size.y);
     let end = shelf.content_size.x - view.width();
-    if end > 1.0 && ui.rect_contains_pointer(view) {
+    if end > 1.0 && ui.is_rect_visible(view) {
         let offset = shelf.state.clamped_offset().x;
-        // Level with the middle of the covers, which sit inset in their
-        // cards as far from the top as from the sides, or of a shorter row.
-        let y = (view.top() + CARD_WIDTH / 2.0).min(view.center().y);
+        // Centre on the complete card, including its title and subtitle.
+        let y = view.center().y;
         let reach = SHELF_ARROW_INSET + SHELF_ARROW / 2.0;
         let arrows = [
             (

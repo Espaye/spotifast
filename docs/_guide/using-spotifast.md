@@ -70,8 +70,8 @@ playlist** brings it back. Spotify keeps the choice, so it carries over to
 its other apps. This needs local playback.
 
 All horizontal shelves work the same on Home, in Search, and on artist and
-listener profiles, including your monthly rankings. Point at a shelf and
-a round arrow appears over each edge with more cards beyond it; click it to
+listener profiles, including your monthly rankings. Each edge with more
+cards beyond it shows a round arrow centred on the row. Click it to
 glide the shelf a page that way. You can also drag the cards sideways, swipe
 on a trackpad, or hold `Shift` while turning the mouse wheel. The shelf
 moves while the surrounding page stays put. Release `Shift` to scroll the

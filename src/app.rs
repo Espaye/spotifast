@@ -27612,7 +27612,8 @@ mod tests {
         };
         let planned = |app: &App| app.playlist_pages["fresh"].cover_read_at.is_some();
         // As the frame that sends the planned read does.
-        let send = |app: &mut App| app.playlist_pages.get_mut("fresh").unwrap().cover_read_at = None;
+        let send =
+            |app: &mut App| app.playlist_pages.get_mut("fresh").unwrap().cover_read_at = None;
 
         // Someone else's playlist, or an empty one of one's own, has no
         // mosaic to wait for.
@@ -28957,9 +28958,7 @@ mod tests {
     /// not one request per song, which Spotify rate limits.
     #[test]
     fn a_collection_reaches_a_set_queue_device_in_one_edit() {
-        let songs: Vec<String> = (0..300)
-            .map(|i| format!("spotify:track:song{i}"))
-            .collect();
+        let songs: Vec<String> = (0..300).map(|i| format!("spotify:track:song{i}")).collect();
         let add = |app: &mut App| {
             app.queue_collection_items(
                 songs.iter().map(|uri| queued_song(uri)),
@@ -49304,8 +49303,9 @@ mod tests {
             past_volume_pace(&mut app);
             let sent = app.remote_volume_request;
             app.set_volume(23 + u8::try_from(step).unwrap(), false);
-            if app.remote_volume_request != sent {
-                answer_remote_volume(&mut app, app.remote_volume_request, Ok(()));
+            let request = app.remote_volume_request;
+            if request != sent {
+                answer_remote_volume(&mut app, request, Ok(()));
             }
         }
         let drag_writes = app.remote_volume_request - start;
@@ -49315,7 +49315,8 @@ mod tests {
         app.set_volume(90, true);
         assert_eq!(app.remote_volume_request, start + drag_writes + 1);
         assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 90);
-        answer_remote_volume(&mut app, app.remote_volume_request, Ok(()));
+        let release = app.remote_volume_request;
+        answer_remote_volume(&mut app, release, Ok(()));
 
         // Half a minute on, a drag writes again.
         for sent in &mut app.remote_volume_writes {
@@ -49327,17 +49328,17 @@ mod tests {
 
         // A refused write stops the drag's writes for a while, not the
         // release.
-        answer_remote_volume(
-            &mut app,
-            app.remote_volume_request,
-            Err(crate::api::ApiError::RateLimited),
-        );
+        let refused = app.remote_volume_request;
+        answer_remote_volume(&mut app, refused, Err(crate::api::ApiError::RateLimited));
         past_volume_pace(&mut app);
         app.set_volume(60, false);
         assert_eq!(app.remote_volume_request, start + drag_writes + 2);
         assert!(app.queued_remote_volume.is_none());
         app.set_volume(55, true);
-        assert_eq!(app.queued_remote_volume.as_ref().map(|queued| queued.0), Some(55));
+        assert_eq!(
+            app.queued_remote_volume.as_ref().map(|queued| queued.0),
+            Some(55)
+        );
         app.remote_volume_sent_at = Some(Instant::now() - REMOTE_VOLUME_WAIT);
         app.send_queued_remote_volume();
         assert_eq!(app.remote_volume_request, start + drag_writes + 3);

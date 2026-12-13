@@ -6350,7 +6350,16 @@ fn log_dj_poll(state: Option<&PlaybackState>) {
         .is_some_and(|context| crate::dj::is_dj_context(&context.uri));
     let mut logged = DJ_POLL_LOGGED.lock().unwrap_or_else(|p| p.into_inner());
     let Some(state) = state.filter(|_| dj) else {
-        *logged = None;
+        // The first poll after the DJ names what the device moved on to.
+        if logged.take().is_some() {
+            log::info!(
+                "DJ poll: left the DJ for {} progress {}",
+                state
+                    .and_then(|state| state.item.as_ref())
+                    .map_or("none", PlayableItem::uri),
+                state.and_then(|state| state.progress_ms).unwrap_or(0)
+            );
+        }
         return;
     };
     let kind = match &state.item {

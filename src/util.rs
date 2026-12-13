@@ -114,6 +114,31 @@ pub fn is_relative_date(iso: &str, now: jiff::Timestamp) -> bool {
     (0..RELATIVE_DATE_LIMIT_SECONDS).contains(&seconds)
 }
 
+/// How long until [`format_relative_date`] gives `iso` another label after
+/// `now`, plus a moment so the pass then finds it changed: the next whole
+/// second in its first minute, the next whole minute in its first hour, and
+/// so on, up to the end of the relative window, where a date takes over.
+/// `None` for a timestamp already shown as a date.
+pub fn relative_date_changes_in(iso: &str, now: jiff::Timestamp) -> Option<std::time::Duration> {
+    let added = iso.parse::<jiff::Timestamp>().ok()?;
+    let millis = (added.duration_until(now).as_secs_f64() * 1000.0).floor() as i64;
+    let limit = RELATIVE_DATE_LIMIT_SECONDS * 1000;
+    if !(0..limit).contains(&millis) {
+        return None;
+    }
+    let unit_seconds = match millis / 1000 {
+        seconds if seconds < 60 => 1,
+        seconds if seconds < 60 * 60 => 60,
+        seconds if seconds < 24 * 60 * 60 => 60 * 60,
+        seconds if seconds < 7 * 24 * 60 * 60 => 24 * 60 * 60,
+        _ => 7 * 24 * 60 * 60,
+    };
+    let unit = unit_seconds * 1000;
+    let next = ((millis / unit + 1) * unit).min(limit);
+    let wait = u64::try_from(next - millis).ok()?;
+    Some(std::time::Duration::from_millis(wait + 30))
+}
+
 /// `5 minutes ago` for recent ISO-8601 timestamps, otherwise the usual date.
 ///
 /// Dates are shown relatively for their first 30 days, matching the playlist
@@ -650,6 +675,34 @@ mod tests {
             format_relative_date(Locale::English, "not-a-date", now),
             "not-a-date"
         );
+    }
+
+    #[test]
+    fn a_relative_date_asks_for_a_pass_only_when_its_label_changes() {
+        use std::time::Duration;
+        let now: jiff::Timestamp = "2026-08-31T12:00:00.250Z".parse().unwrap();
+        let changes = |added| relative_date_changes_in(added, now);
+        let after = |millis| Some(Duration::from_millis(millis + 30));
+        // "30 seconds ago" turns to 31 at the next whole second.
+        assert_eq!(changes("2026-08-31T11:59:30Z"), after(750));
+        // "5 minutes ago" waits for the sixth minute, not a second.
+        assert_eq!(changes("2026-08-31T11:55:00Z"), after(59_750));
+        // "59 seconds ago" turns into "1 minute ago".
+        assert_eq!(changes("2026-08-31T11:59:01Z"), after(750));
+        assert_eq!(changes("2026-08-31T10:00:00Z"), after(3_599_750));
+        assert_eq!(changes("2026-08-30T12:00:00Z"), after(86_399_750));
+        // "4 weeks ago" becomes a date at 30 days, before a fifth week.
+        assert_eq!(changes("2026-08-01T12:00:01Z"), after(750));
+        for date in ["2026-08-01T12:00:00Z", "2026-09-01T12:00:00Z", "not-a-date"] {
+            assert_eq!(changes(date), None, "{date} shows a date and never changes");
+        }
+        // The pass it asks for finds the new label.
+        let label = |millis| {
+            let at = now + jiff::SignedDuration::from_millis(millis);
+            format_relative_date(Locale::English, "2026-08-31T11:55:00Z", at)
+        };
+        assert_eq!(label(59_749), "5 minutes ago");
+        assert_eq!(label(59_780), "6 minutes ago");
     }
 
     #[test]

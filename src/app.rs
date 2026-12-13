@@ -15517,13 +15517,21 @@ impl App {
             && self.soloist_status_at.elapsed() < SOLOIST_PAIRING_GRACE
     }
 
+    /// How long until a playing song at `position_ms` shows its next second,
+    /// plus `PASS_SLACK`. Each pass draws the whole window again, so a song
+    /// that plays asks for one a second, when its time changes, rather than
+    /// four: the progress bar then moves in steps of a second.
+    fn until_next_second(position_ms: u32) -> Duration {
+        Duration::from_millis(u64::from(1000 - position_ms % 1000)) + PASS_SLACK
+    }
+
     /// The soonest that playback, a pending play or polling needs the logic
     /// to run again, if any of them does.
     fn next_pass(&self) -> Option<Duration> {
         let playing = self
             .now_playing()
-            .is_some_and(|now| now.playing)
-            .then_some(Duration::from_millis(250));
+            .filter(|now| now.playing)
+            .map(|now| Self::until_next_second(now.position_ms));
         let pending = self
             .any_play_pending()
             .then_some(Duration::from_millis(120));
@@ -15824,8 +15832,8 @@ impl App {
     /// How soon the window asks for another frame while signed in.
     ///
     /// API polling already uses 20s during local playback. This only changes
-    /// the UI deadline. While a track is playing, the 250ms progress refresh
-    /// still wins, so the saving is idle-local frames: 4s -> 20s, 80% fewer
+    /// the UI deadline. While a track is playing, the progress refresh once a
+    /// second still wins, so the saving is idle-local frames: 4s -> 20s, 80% fewer
     /// wakeups when paused on this device.
     ///
     /// With nobody able to see the window and nothing playing anywhere, the
@@ -26968,7 +26976,11 @@ mod tests {
             ..Default::default()
         });
         app.local.playback = Playback::Playing;
-        assert_eq!(app.next_pass(), Some(Duration::from_millis(250)));
+        let wait = app.next_pass().expect("a playing song asks for a pass");
+        assert!(
+            wait > PASS_SLACK && wait <= Duration::from_secs(1) + PASS_SLACK,
+            "the next second of the song: {wait:?}"
+        );
         assert_eq!(app.headless_wait(), Headless::Wait);
 
         app.settings.milkdrop_open = true;
@@ -30698,9 +30710,10 @@ mod tests {
 
         let soonest = delays.lock().unwrap().iter().copied().min();
         assert!(
-            soonest
-                .is_some_and(|delay| delay > Duration::ZERO && delay <= Duration::from_millis(250)),
-            "a hidden window's logic must wake again within 250 ms while playing, \
+            soonest.is_some_and(|delay| {
+                delay > Duration::ZERO && delay <= Duration::from_secs(1) + PASS_SLACK
+            }),
+            "a hidden window's logic must wake again within a second while playing, \
              without spinning; asked for {soonest:?}"
         );
     }

@@ -753,6 +753,7 @@ pub(crate) fn run() -> eframe::Result<()> {
                 drag: demo_drag,
                 stalls: fastframe_shell::StallWatch::default(),
                 screen_asked: None,
+                frame_stats: FrameStats::default(),
             }))
         }));
         fastframe_graphics::Graphics::new("Spotifast")
@@ -1353,6 +1354,159 @@ struct Shell {
     /// Where the window was when it last asked its monitor's refresh rate,
     /// and when.
     screen_asked: Option<(Option<egui::Rect>, std::time::Instant)>,
+    /// Pass counts for the performance study, logged with
+    /// `SPOTIFAST_FRAME_STATS` set.
+    frame_stats: FrameStats,
+}
+
+/// Temporary measurement for the whole-app performance study, not for
+/// upstream: with `SPOTIFAST_FRAME_STATS` set, logs every ten seconds how
+/// many passes ran, how far apart, how long logic and drawing took, and
+/// which calls asked for them. A "quick" pass came at most 80 ms after the
+/// last one with no input, so something asked for it.
+#[derive(Default)]
+struct FrameStats {
+    on: Option<bool>,
+    since: Option<std::time::Instant>,
+    last: Option<std::time::Instant>,
+    passes: u32,
+    drawn: u32,
+    input: u32,
+    quick: u32,
+    minimized: u32,
+    unfocused: u32,
+    gaps: [u32; 6],
+    logic_us: Vec<u32>,
+    ui_us: Vec<u32>,
+    causes: std::collections::HashMap<String, u32>,
+    quick_causes: std::collections::HashMap<String, u32>,
+}
+
+impl FrameStats {
+    fn enabled(&mut self) -> bool {
+        *self
+            .on
+            .get_or_insert_with(|| std::env::var_os("SPOTIFAST_FRAME_STATS").is_some())
+    }
+
+    fn ui(&mut self, took: std::time::Duration) {
+        if self.enabled() {
+            self.drawn += 1;
+            self.ui_us.push(stat_micros(took));
+        }
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, took: std::time::Duration) {
+        if !self.enabled() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let since = *self.since.get_or_insert(now);
+        let gap_ms = self.last.map(|last| now.duration_since(last).as_millis());
+        self.last = Some(now);
+        self.passes += 1;
+        self.logic_us.push(stat_micros(took));
+        let (input, minimized, focused) = ctx.input(|i| {
+            (
+                !i.events.is_empty() || i.pointer.is_moving(),
+                i.viewport().minimized.unwrap_or(false),
+                i.viewport().focused.unwrap_or(true),
+            )
+        });
+        self.input += u32::from(input);
+        self.minimized += u32::from(minimized);
+        self.unfocused += u32::from(!focused);
+        if let Some(gap) = gap_ms {
+            let bucket = match gap {
+                0..=12 => 0,
+                13..=20 => 1,
+                21..=40 => 2,
+                41..=80 => 3,
+                81..=300 => 4,
+                _ => 5,
+            };
+            self.gaps[bucket] += 1;
+        }
+        let quick = !input && gap_ms.is_some_and(|gap| gap <= 80);
+        self.quick += u32::from(quick);
+        for cause in ctx.repaint_causes() {
+            let key = format!("{}:{}", stat_short_path(cause.file), cause.line);
+            if quick {
+                *self.quick_causes.entry(key.clone()).or_default() += 1;
+            }
+            *self.causes.entry(key).or_default() += 1;
+        }
+        let span = now.duration_since(since);
+        if span < std::time::Duration::from_secs(10) {
+            return;
+        }
+        let secs = span.as_secs_f64();
+        log::info!(
+            "frame stats: {secs:.1}s passes {} ({:.1}/s) drawn {} input {} quick {} minimized {} unfocused {} gaps<=12/20/40/80/300/more ms {:?} logic {} ui {} causes [{}] quick causes [{}]",
+            self.passes,
+            f64::from(self.passes) / secs,
+            self.drawn,
+            self.input,
+            self.quick,
+            self.minimized,
+            self.unfocused,
+            self.gaps,
+            stat_spread(&mut self.logic_us),
+            stat_spread(&mut self.ui_us),
+            stat_top(&self.causes),
+            stat_top(&self.quick_causes),
+        );
+        let on = self.on;
+        *self = Self {
+            on,
+            since: Some(now),
+            last: Some(now),
+            ..Self::default()
+        };
+    }
+}
+
+fn stat_micros(took: std::time::Duration) -> u32 {
+    u32::try_from(took.as_micros()).unwrap_or(u32::MAX)
+}
+
+/// Median and p95 in microseconds, and the total in milliseconds.
+fn stat_spread(values: &mut [u32]) -> String {
+    if values.is_empty() {
+        return "-".into();
+    }
+    values.sort_unstable();
+    let p95 = values[(values.len() * 95).div_ceil(100).saturating_sub(1)];
+    let total: u64 = values.iter().map(|&v| u64::from(v)).sum();
+    format!(
+        "median {}us p95 {}us total {}ms",
+        values[values.len() / 2],
+        p95,
+        total / 1000
+    )
+}
+
+fn stat_top(counts: &std::collections::HashMap<String, u32>) -> String {
+    let mut list: Vec<(&String, &u32)> = counts.iter().collect();
+    list.sort_unstable_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    list.iter()
+        .take(12)
+        .map(|(key, count)| format!("{key} x{count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The last three parts of a source path, so a dependency's call site reads
+/// as `egui/src/context.rs` rather than a runner's checkout path.
+fn stat_short_path(file: &str) -> &str {
+    let mut cut = file.len();
+    for _ in 0..3 {
+        match file[..cut].rfind(|c: char| c == '/' || c == '\\') {
+            Some(at) => cut = at,
+            None => return file,
+        }
+    }
+    &file[cut + 1..]
 }
 
 impl Shell {
@@ -1553,16 +1707,20 @@ impl eframe::App for Shell {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let started = std::time::Instant::now();
         // Taken out for the pass, so the logic can borrow the whole shell.
         let mut stalls = std::mem::take(&mut self.stalls);
         stalls.logic(|| self.run_logic(ctx, frame));
         self.stalls = stalls;
+        self.frame_stats.logic(ctx, started.elapsed());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let started = std::time::Instant::now();
         let mut stalls = std::mem::take(&mut self.stalls);
         stalls.ui(|| self.draw(ui));
         self.stalls = stalls;
+        self.frame_stats.ui(started.elapsed());
     }
 
     /// The mini player's window is see-through where the skin leaves it

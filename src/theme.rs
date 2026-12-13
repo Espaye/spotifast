@@ -1031,6 +1031,7 @@ fn soft_button_inner(
 /// Asks for the next frame `interval` from now, for animations that mean to
 /// run slower than the display. Since 0.37 egui keeps the whole delay
 /// instead of taking one predicted frame off it.
+#[track_caller]
 pub fn repaint_after(ctx: &egui::Context, interval: std::time::Duration) {
     ctx.request_repaint_after(interval);
 }
@@ -1038,6 +1039,7 @@ pub fn repaint_after(ctx: &egui::Context, interval: std::time::Duration) {
 /// Asks for a moving visualiser's next frame at `rate` frames a second, from
 /// [`crate::power::visualiser_fps`]: 0 is the display's own rate, and `None`
 /// asks for nothing, since nobody can see it.
+#[track_caller]
 pub fn visualiser_frame(ctx: &egui::Context, rate: Option<u32>) {
     let Some(rate) = rate else {
         return;

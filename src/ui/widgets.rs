@@ -4075,9 +4075,10 @@ pub(super) fn shelf_cards(
         },
     );
     let mut view = shelf.inner_rect;
-    // The scroll area reports the room it was offered before laying out
-    // the cards. The arrows belong to the part the row actually fills.
-    view.max.y = view.bottom().min(view.top() + shelf.content_size.y);
+    // The available height can be taller than a card or shrink to almost
+    // nothing at the foot of the page. Clip the arrows with the cards
+    // without moving them as the page scrolls.
+    view.max.y = view.top() + shelf.content_size.y;
     let end = shelf.content_size.x - view.width();
     if end > 1.0 && ui.is_rect_visible(view) {
         let offset = shelf.state.clamped_offset().x;

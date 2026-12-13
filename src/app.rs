@@ -23594,7 +23594,9 @@ mod tests {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(200.0);
                 let id = "partly-visible";
-                arrow = ui.make_persistent_id(("shelf", id)).with(("arrow", 1_usize));
+                arrow = ui
+                    .make_persistent_id(("shelf", id))
+                    .with(("arrow", 1_usize));
                 crate::ui::widgets::shelf(ui, &app.palette, app.locale, id, "Shelf", |ui| {
                     content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
                 });

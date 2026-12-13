@@ -10247,6 +10247,10 @@ impl App {
                     at: Instant::now(),
                 });
                 self.queue_skip_device = device_id.clone();
+                // DJ test build diagnostics
+                if self.dj_playing() {
+                    log::info!("DJ skip to {uri} ({skips} skip(s)) sent for device {device_id:?}");
+                }
                 self.next_answers_due += 1;
                 self.queue_skip_unanswered = if occurrence > 0 || replays {
                     self.next_answers_due
@@ -14404,6 +14408,16 @@ impl App {
                 ),
             },
             ApiResponse::Remote { action, result } => {
+                // DJ test build diagnostics
+                if self.dj_playing() && matches!(action, RemoteAction::Next | RemoteAction::Previous) {
+                    log::info!(
+                        "DJ {action:?} answered: {}",
+                        match &result {
+                            Ok(()) => "accepted".to_string(),
+                            Err(error) => format!("refused: {error}"),
+                        }
+                    );
+                }
                 // An earlier song's answer neither settles nor drops the
                 // song asked for since; only its error is told.
                 if !self.answers_the_shown_song(action) {
@@ -15310,6 +15324,10 @@ impl App {
         }
         if action == RemoteAction::Next {
             self.next_answers_due += 1;
+        }
+        // DJ test build diagnostics
+        if self.dj_playing() && matches!(action, RemoteAction::Next | RemoteAction::Previous) {
+            log::info!("DJ {action:?} sent for device {device_id:?}");
         }
         self.backend.api(ApiRequest::Remote {
             action,

@@ -11,8 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: shelves-before
-            ref: f2c2d40a2a9b91ccfce9f9a0b11937ed7f1cee17
           - name: shelves-after
             ref: c55cebcb8643be8635054436cce9b1a82687f79a
     steps:
@@ -49,8 +47,8 @@ jobs:
           export DISPLAY=:77
           Xvfb :77 -screen 0 1920x1200x24 &
           sleep 2
-          for size in 960x850 1280x850; do
-            for theme in light dark; do
+          for size in 960x850; do
+            for theme in dark; do
               home=$(mktemp -d)
               options=()
               if [ "$theme" = light ]; then options=(--demo-show light); fi
@@ -64,9 +62,9 @@ jobs:
                 ffmpeg -loglevel error -y -f x11grab -framerate 30 -video_size "$size" -i :77 -t 6 -c:v libx264 -pix_fmt yuv420p -crf 18 shots/paging.mp4 &
                 video=$!
                 sleep 1
-                xdotool mousemove 650 575 keydown Shift click --repeat 6 --delay 120 5 keyup Shift
+                xdotool mousemove 912 559 sleep 0.4 click 1 sleep 0.8 click 1
                 sleep 1
-                xdotool mousemove 650 575 keydown Shift click --repeat 6 --delay 120 4 keyup Shift
+                xdotool mousemove 298 559 sleep 0.4 click 1 sleep 0.8 click 1
                 wait "$video"
               fi
               kill "$pid" || true
@@ -78,22 +76,31 @@ jobs:
         with:
           name: shots-${{ matrix.name }}
           path: shots
-  translations:
-    permissions:
-      contents: read
+  check-catalogs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: c55cebcb8643be8635054436cce9b1a82687f79a
-      - name: Refresh and check translation files
-        run: |
+      - run: |
           export PATH="$(brew --prefix gettext)/bin:$PATH"
-          bash .github/scripts/update-translations.sh
           bash .github/scripts/update-translations.sh --check
-          git diff --stat
-          git diff -- assets/i18n > "$RUNNER_TEMP/catalogs.patch"
-      - uses: actions/upload-artifact@v4
+  docs:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        branch: [shared-shelf-arrows, previous-restarts-first-song]
+    steps:
+      - uses: actions/checkout@v7
         with:
-          name: updated-translations
-          path: ${{ runner.temp }}/catalogs.patch
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+          working-directory: docs
+      - working-directory: docs
+        env:
+          JEKYLL_ENV: production
+        run: bundle exec jekyll-vitepress build --destination "$RUNNER_TEMP/spotifast-site"

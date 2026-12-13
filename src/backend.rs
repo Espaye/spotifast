@@ -5992,7 +5992,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             Operation::PlaylistSearch
         }
         ApiRequest::PlaySearch { .. } | ApiRequest::SearchMore { .. } => Operation::CatalogSearch,
-        ApiRequest::PlaylistCover { from_library: true, .. } => Operation::PlaylistLibrary,
+        ApiRequest::PlaylistCover {
+            from_library: true, ..
+        } => Operation::PlaylistLibrary,
         ApiRequest::Playlist { id, .. } | ApiRequest::PlaylistCover { id, .. } => {
             Operation::PlaylistMetadata(api.playlist_access(id))
         }
@@ -6693,8 +6695,11 @@ async fn handle(
             // for a newly created playlist, without replacing the library.
             result: if from_library {
                 routed!(my_playlists(0, 50)).map(|page| {
-                    page.items.into_iter().find(|p| p.id == id)
-                        .map(|p| p.images).unwrap_or_default()
+                    page.items
+                        .into_iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.images)
+                        .unwrap_or_default()
                 })
             } else {
                 routed!(playlist_images(&id))
@@ -11437,7 +11442,10 @@ mod session_tests {
         // The session has no mosaic to give, so a cover read is the Web API's.
         for from_library in [false, true] {
             assert_eq!(
-                session_read(&ApiRequest::PlaylistCover { id: "pl1".into(), from_library }),
+                session_read(&ApiRequest::PlaylistCover {
+                    id: "pl1".into(),
+                    from_library
+                }),
                 None
             );
         }

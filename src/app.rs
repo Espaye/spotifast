@@ -12116,7 +12116,9 @@ impl App {
             }
         };
         if let Some(incoming) = &mut self.library.playlists_incoming
-            && let Some(row) = incoming.iter_mut().find(|p| p.id == id && p.images.is_empty())
+            && let Some(row) = incoming
+                .iter_mut()
+                .find(|p| p.id == id && p.images.is_empty())
         {
             row.images = images.clone();
         }
@@ -15069,7 +15071,10 @@ impl App {
 
         let mut protected_playlists = HashSet::new();
         for (id, page) in &self.playlist_pages {
-            if page.pending_writes > 0 || page.optimistic_snapshot.is_some() || page.cover_read_at.is_some() {
+            if page.pending_writes > 0
+                || page.optimistic_snapshot.is_some()
+                || page.cover_read_at.is_some()
+            {
                 protected_playlists.insert(id.clone());
             }
         }
@@ -27718,7 +27723,10 @@ mod tests {
         app.handle_api(stale);
         send(&mut app);
         app.receive_playlist_cover("fresh", Err(crate::api::ApiError::Network("late".into())));
-        assert!(planned(&app), "a transient failure still gets the library read");
+        assert!(
+            planned(&app),
+            "a transient failure still gets the library read"
+        );
         assert_eq!(app.playlist_pages["fresh"].cover_reads, 2);
         send(&mut app);
         let mosaic = "https://mosaic.scdn.co/640/fresh";
@@ -36241,7 +36249,10 @@ mod tests {
     fn a_new_playlist_shows_its_songs_at_once() {
         let mut app = test_app("new-playlist-rows-at-once");
         app.backend.set_offline(true);
-        app.user = Some(User { id: "listener".into(), ..Default::default() });
+        app.user = Some(User {
+            id: "listener".into(),
+            ..Default::default()
+        });
         app.library.playlists = Loadable::Loaded(Vec::new());
         app.auth = AuthStatus::Connected {
             username: "listener".into(),

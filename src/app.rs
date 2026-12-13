@@ -23574,6 +23574,38 @@ mod tests {
         }
     }
 
+    /// A row partly below the window still centres its arrow on the whole
+    /// card. Moving the pointer over the row should not be necessary.
+    #[test]
+    fn a_shelf_at_the_bottom_keeps_its_arrow_centred_on_the_row() {
+        let app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut content = egui::Rect::NOTHING;
+        let mut arrow = egui::Id::NULL;
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(200.0);
+                let id = "partly-visible";
+                arrow = ui.make_persistent_id(("shelf", id)).with(("arrow", 1_usize));
+                crate::ui::widgets::shelf(ui, &app.palette, app.locale, id, "Shelf", |ui| {
+                    content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
+                });
+            });
+        });
+        output.textures_delta.clear();
+        assert!(content.bottom() > 400.0 && content.center().y < 400.0);
+        let button = ctx.read_response(arrow).expect("arrow without hover");
+        assert!((button.rect.center().y - content.center().y).abs() < 1.0);
+    }
+
     /// A shelf draws no scroll bar: a round arrow over an edge with more
     /// beyond it glides the shelf a page that way, and there is none over
     /// an edge with nothing beyond it.

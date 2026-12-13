@@ -62,6 +62,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     added_by: None,
                                     show_added_by: false,
                                     show_plays,
+                                    show_released: false,
+                                    show_duration: true,
                                     compact: false,
                                     thin: app.settings.tracklist_compact,
                                     shift: 0.0,
@@ -69,6 +71,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     picked_songs: &[],
                                     picked_positions: &[],
                                     position: None,
+                                    show_saved_heart: true,
                                 },
                             );
                         }
@@ -191,6 +194,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                 if card.clicked {
                                     app.actions
                                         .push(Action::Open(Page::Album(album.id.clone())));
+                                } else if widgets::rested_on(ui, &card.response) {
+                                    app.actions.push(Action::PreloadAlbum(album.id.clone()));
                                 }
                                 fastframe_ui::Menu::new()
                                     .id(ui.make_persistent_id(("discography-menu", &album.uri)))
@@ -265,7 +270,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             {
                 let artist_label = gettext(locale, "Artist");
                 let title = gettext(locale, "Fans also like");
-                widgets::shelf(ui, &palette, "related", &title, |ui| {
+                widgets::shelf(ui, &palette, locale, "related", &title, |ui| {
                     for artist in related {
                         let context_here =
                             app.playing_context_uri().as_deref() == Some(artist.uri.as_str());
@@ -460,7 +465,7 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
             kind: gettext(locale, "Artist"),
             title: &artist.name,
             description: None,
-            byline,
+            byline: byline.into_iter().map(Into::into).collect(),
             byline_tooltip: None,
             avatar: None,
             round: true,

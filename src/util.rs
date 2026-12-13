@@ -114,32 +114,8 @@ pub fn is_relative_date(iso: &str, now: jiff::Timestamp) -> bool {
     (0..RELATIVE_DATE_LIMIT_SECONDS).contains(&seconds)
 }
 
-/// How long until [`format_relative_date`] gives `iso` another label after
-/// `now`, plus a moment so the pass then finds it changed: the next whole
-/// second in its first minute, the next whole minute in its first hour, and
-/// so on, up to the end of the relative window, where a date takes over.
-/// `None` for a timestamp already shown as a date.
-pub fn relative_date_changes_in(iso: &str, now: jiff::Timestamp) -> Option<std::time::Duration> {
-    let added = iso.parse::<jiff::Timestamp>().ok()?;
-    let millis = (added.duration_until(now).as_secs_f64() * 1000.0).floor() as i64;
-    let limit = RELATIVE_DATE_LIMIT_SECONDS * 1000;
-    if !(0..limit).contains(&millis) {
-        return None;
-    }
-    let unit_seconds = match millis / 1000 {
-        seconds if seconds < 60 => 1,
-        seconds if seconds < 60 * 60 => 60,
-        seconds if seconds < 24 * 60 * 60 => 60 * 60,
-        seconds if seconds < 7 * 24 * 60 * 60 => 24 * 60 * 60,
-        _ => 7 * 24 * 60 * 60,
-    };
-    let unit = unit_seconds * 1000;
-    let next = ((millis / unit + 1) * unit).min(limit);
-    let wait = u64::try_from(next - millis).ok()?;
-    Some(std::time::Duration::from_millis(wait + 30))
-}
-
-/// `5 minutes ago` for recent ISO-8601 timestamps, otherwise the usual date.
+/// `Just now` or `5 minutes ago` for recent ISO-8601 timestamps, otherwise
+/// the usual date.
 ///
 /// Dates are shown relatively for their first 30 days, matching the playlist
 /// table's compact, time-aware presentation. `now` is an argument so callers
@@ -153,17 +129,13 @@ pub fn format_relative_date(locale: Locale, iso: &str, now: jiff::Timestamp) -> 
         return format_date(locale, iso);
     }
 
-    let (count, text) = if seconds < 60 {
-        let count = seconds;
-        let text = ngettext(
-            locale,
-            // Translators: How long ago a song was added. Keep {count}.
-            "{count} second ago",
-            "{count} seconds ago",
-            count as u32,
-        );
-        (count, text)
-    } else if seconds < 60 * 60 {
+    // A count of seconds would tick up on screen until the minute: under a
+    // minute it all happened just now.
+    if seconds < 60 {
+        // Translators: When a song was added or played, less than a minute ago.
+        return gettext(locale, "Just now").into_owned();
+    }
+    let (count, text) = if seconds < 60 * 60 {
         let count = seconds / 60;
         let text = ngettext(
             locale,
@@ -560,7 +532,15 @@ mod tests {
         let now: jiff::Timestamp = "2026-08-31T12:00:00Z".parse().unwrap();
         assert_eq!(
             format_relative_date(Locale::English, "2026-08-31T11:59:30Z", now),
-            "30 seconds ago"
+            "Just now"
+        );
+        assert_eq!(
+            format_relative_date(Locale::English, "2026-08-31T12:00:00Z", now),
+            "Just now"
+        );
+        assert_eq!(
+            format_relative_date(Locale::English, "2026-08-31T11:59:01Z", now),
+            "Just now"
         );
         assert_eq!(
             format_relative_date(Locale::English, "2026-08-31T11:59:00Z", now),
@@ -604,7 +584,7 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Spanish, 7_980_000), "2 h 13 min");
         assert_eq!(format_episode_ms(Locale::Spanish, 2_280_000), "38 min");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "hace 1 segundo"),
+            ("2026-08-31T11:59:59Z", "Justo ahora"),
             ("2026-08-31T11:58:00Z", "hace 2 minutos"),
             ("2026-08-30T12:00:00Z", "hace 1 día"),
             ("2026-08-17T12:00:00Z", "hace 2 semanas"),
@@ -623,7 +603,7 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Turkish, 7_980_000), "2 sa 13 dk");
         assert_eq!(format_episode_ms(Locale::Turkish, 2_280_000), "38 dk");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "1 saniye önce"),
+            ("2026-08-31T11:59:59Z", "Az önce"),
             ("2026-08-31T11:58:00Z", "2 dakika önce"),
             ("2026-08-30T12:00:00Z", "1 gün önce"),
             ("2026-08-17T12:00:00Z", "2 hafta önce"),
@@ -638,7 +618,7 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Ukrainian, 7_980_000), "2 год 13 хв");
         assert_eq!(format_episode_ms(Locale::Ukrainian, 2_280_000), "38 хв");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "1 секунду тому"),
+            ("2026-08-31T11:59:59Z", "Щойно"),
             ("2026-08-31T11:58:00Z", "2 хвилини тому"),
             ("2026-08-31T07:00:00Z", "5 годин тому"),
             ("2026-08-30T12:00:00Z", "1 день тому"),
@@ -654,7 +634,7 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Korean, 7_980_000), "2시간 13분");
         assert_eq!(format_episode_ms(Locale::Korean, 2_280_000), "38분");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "1초 전"),
+            ("2026-08-31T11:59:59Z", "방금 전"),
             ("2026-08-31T11:58:00Z", "2분 전"),
             ("2026-08-31T07:00:00Z", "5시간 전"),
             ("2026-08-30T12:00:00Z", "1일 전"),
@@ -675,34 +655,6 @@ mod tests {
             format_relative_date(Locale::English, "not-a-date", now),
             "not-a-date"
         );
-    }
-
-    #[test]
-    fn a_relative_date_asks_for_a_pass_only_when_its_label_changes() {
-        use std::time::Duration;
-        let now: jiff::Timestamp = "2026-08-31T12:00:00.250Z".parse().unwrap();
-        let changes = |added| relative_date_changes_in(added, now);
-        let after = |millis| Some(Duration::from_millis(millis + 30));
-        // "30 seconds ago" turns to 31 at the next whole second.
-        assert_eq!(changes("2026-08-31T11:59:30Z"), after(750));
-        // "5 minutes ago" waits for the sixth minute, not a second.
-        assert_eq!(changes("2026-08-31T11:55:00Z"), after(59_750));
-        // "59 seconds ago" turns into "1 minute ago".
-        assert_eq!(changes("2026-08-31T11:59:01Z"), after(750));
-        assert_eq!(changes("2026-08-31T10:00:00Z"), after(3_599_750));
-        assert_eq!(changes("2026-08-30T12:00:00Z"), after(86_399_750));
-        // "4 weeks ago" becomes a date at 30 days, before a fifth week.
-        assert_eq!(changes("2026-08-01T12:00:01Z"), after(750));
-        for date in ["2026-08-01T12:00:00Z", "2026-09-01T12:00:00Z", "not-a-date"] {
-            assert_eq!(changes(date), None, "{date} shows a date and never changes");
-        }
-        // The pass it asks for finds the new label.
-        let label = |millis| {
-            let at = now + jiff::SignedDuration::from_millis(millis);
-            format_relative_date(Locale::English, "2026-08-31T11:55:00Z", at)
-        };
-        assert_eq!(label(59_749), "5 minutes ago");
-        assert_eq!(label(59_780), "6 minutes ago");
     }
 
     #[test]

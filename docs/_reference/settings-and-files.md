@@ -405,6 +405,7 @@ main fields are:
 | `sidebar_compact` | `false` | Names only in the library sidebar, no covers |
 | `sidebar_grid` | `false` | Library entries as responsive cover cards instead of rows |
 | `tracklist_compact` | `false` | One-line track rows without covers |
+| `track_columns` | `{"album": true, "added": true, "released": false, "duration": true}` | Which optional columns the song lists of playlists and Liked Songs show: Album, Date added, Release date and Duration. Right-click the column headings to choose |
 | `middle_click_autoscroll` | `false` | Linux only: middle-click a list to autoscroll it. Windows always autoscrolls and macOS never does |
 | `winamp_window` | `false` | The window is the Winamp mini player |
 | `winamp_show_taskbar` | `true` | Windows since 0.8.0, and Linux X11 sessions: show the Winamp window's taskbar button; the main window always keeps its button. Wayland and macOS ignore it |
@@ -497,7 +498,7 @@ a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
 playback-started outcomes of a collection Shuffle click. `update` shows a sample
 update badge for checking its layout. `update-aur`, `update-homebrew`,
-`update-apt`, `update-copr`, `update-nixos`, `update-deb`, `update-flatpak` and
+`update-copr`, `update-nixos`, `update-deb`, `update-rpm`, `update-flatpak` and
 `update-appimage` open the update window of a copy that can't update itself,
 installed that way. `update-ready` opens it with a download ready to install,
 and `settings-updates` filters Settings down to **Update automatically**. `personal-app` shows the introduction to

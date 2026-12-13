@@ -230,6 +230,11 @@ urlencoding = "2"
 jiff = "0.2"
 mdns-sd = "0.21"
 unicode-bidi = "0.3"
+# Locale-aware order for song tables and library names, which std lacks: ICU
+# collation with compiled data on all platforms, and the locale tag parser its
+# preferences take.
+icu_collator = "~2.3.0"
+icu_locale_core = "2.3"
 hmac = "0.12"
 pbkdf2 = "0.12"
 aes = "0.8"
@@ -259,10 +264,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", default-features = false }
-# Message loops, the taskbar thumbnail buttons and window styles, and DPAPI
-# for the sealed copies of the grants (src/credentials.rs). The job object
+# Message loops, the taskbar thumbnail buttons, window styles and who draws
+# the window frame (src/window.rs), and DPAPI for the sealed copies of the
+# grants (src/credentials.rs). The job object
 # ends the Soloist child with Spotifast however it exits (src/soloist/owned.rs).
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Routes only the owned Soloist player through EQ and visualizers. Already
@@ -349,21 +355,19 @@ opt-level = 0
 # reported as an error instead of a glutin panic (emilk/egui#8969, #1067),
 # a Wayland touchpad scrolls as far as GTK 4 does (emilk/egui#8985),
 # accessibility bookkeeping is skipped while AccessKit is off
-# (emilk/egui#9014), a scroll target lands on the frame that asks for it
-# (emilk/egui#9015), TextEdit no longer clips glyphs that overshoot their row
-# (emilk/egui#8812), and a long unbroken run no longer lays out in quadratic
-# time. Every egui crate comes from the same revision so they
+# (emilk/egui#9014), and a scroll target lands on the frame that asks for it
+# (emilk/egui#9015). Every egui crate comes from the same revision so they
 # share one emath and epaint. Drop this once egui releases these changes.
-ecolor = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-eframe = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-egui = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-egui-wgpu = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-emath = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-epaint = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "b6bb69b899a7dac61bda919a47aa95aa10def5c0" }
+ecolor = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+eframe = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui-wgpu = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui-winit = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui_extras = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui_glow = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+emath = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+epaint = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
 # crmne/winit apps-0.30, shared with the same apps: winit 0.30.13 plus Wayland
 # `Occluded` for the xdg-shell suspended state with commits on the app's behalf
 # while it isn't presenting (rust-windowing/winit#4709, #4710), macOS Quit

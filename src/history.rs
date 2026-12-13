@@ -44,11 +44,16 @@ pub struct History {
 impl History {
     /// Reads the history, or returns an empty history if the file is unreadable.
     pub fn load(path: &Path) -> Self {
-        let plays = std::fs::read_to_string(path)
+        let mut plays = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<PlayHistory>>(&text).ok())
             .unwrap_or_default();
+        // The DJ speaking between songs is no song played. Lines written
+        // down before that was so leave the file with the next save.
+        let read = plays.len();
+        plays.retain(|play| !crate::dj::is_dj_line(&play.track.uri));
         Self {
+            dirty: plays.len() != read,
             plays,
             ..Self::default()
         }
@@ -97,6 +102,10 @@ impl History {
 
     /// Writes down that `track` was played at `at`, newest first.
     pub fn record(&mut self, track: Track, at: jiff::Timestamp) {
+        // The DJ speaking between songs is no song played.
+        if crate::dj::is_dj_line(&track.uri) {
+            return;
+        }
         self.plays.insert(
             0,
             PlayHistory {
@@ -154,12 +163,6 @@ pub fn played_track(now: &crate::app::NowPlaying) -> Track {
 /// merged with each other: each is its own listen, however close together
 /// they start. Entries without a timestamp sort to the end.
 pub fn merged(local: &[PlayHistory], remote: &[PlayHistory]) -> Vec<PlayHistory> {
-    let time = |play: &PlayHistory| {
-        play.played_at
-            .as_deref()
-            .and_then(|at| at.parse::<jiff::Timestamp>().ok())
-            .map(|at| at.as_second())
-    };
     // The plays made here that no report from Spotify has matched yet.
     let mut unmatched: HashMap<&str, Vec<i64>> = HashMap::new();
     let mut out: Vec<(Option<i64>, PlayHistory)> = Vec::new();
@@ -203,6 +206,41 @@ pub fn merged(local: &[PlayHistory], remote: &[PlayHistory]) -> Vec<PlayHistory>
         (None, None) => std::cmp::Ordering::Equal,
     });
     out.into_iter().map(|(_, play)| play).collect()
+}
+
+/// When a play was made, in seconds.
+fn time(play: &PlayHistory) -> Option<i64> {
+    play.played_at
+        .as_deref()
+        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+        .map(|at| at.as_second())
+}
+
+/// The Recent tab's rows: both histories merged, led by the song playing
+/// now from the moment it starts, as the queue shows it, although the
+/// history records it only once it counts.
+///
+/// A song is never listed twice in a row: hearing it again straight
+/// away, or skipping away from it and back, adds no second row. Every play
+/// stays in the history, and a song played again after another one is
+/// listed again.
+pub fn recent_rows(
+    local: &[PlayHistory],
+    remote: &[PlayHistory],
+    playing: Option<&PlayHistory>,
+) -> Vec<PlayHistory> {
+    let mut rows = merged(local, remote);
+    if let Some(playing) = playing {
+        // Once the playing song counts, its own record stands for it.
+        let counted = rows
+            .iter()
+            .any(|row| row.track.uri == playing.track.uri && time(row) >= time(playing));
+        if !counted {
+            rows.insert(0, playing.clone());
+        }
+    }
+    rows.dedup_by(|older, newer| older.track.uri == newer.track.uri);
+    rows
 }
 
 #[cfg(test)]
@@ -345,6 +383,57 @@ mod tests {
         assert_eq!(merged(&remote, &reported).len(), 2, "each play once");
     }
 
+    /// A song heard again straight away is one row; heard again after
+    /// another song, it is listed again.
+    #[test]
+    fn a_song_is_never_listed_twice_in_a_row() {
+        let local = vec![
+            play("spotify:track:a", "2026-09-01T15:08:00Z"),
+            play("spotify:track:a", "2026-09-01T15:04:00Z"),
+            play("spotify:track:b", "2026-09-01T15:00:00Z"),
+        ];
+        let remote = vec![play("spotify:track:a", "2026-09-01T12:00:00Z")];
+        let rows = recent_rows(&local, &remote, None);
+        let uris: Vec<&str> = rows.iter().map(|play| play.track.uri.as_str()).collect();
+        assert_eq!(
+            uris,
+            ["spotify:track:a", "spotify:track:b", "spotify:track:a"]
+        );
+        assert_eq!(rows[0].played_at.as_deref(), Some("2026-09-01T15:08:00Z"));
+    }
+
+    /// The song playing now leads the list from its start, and its own
+    /// record replaces it once it counts.
+    #[test]
+    fn the_playing_song_leads_from_its_start() {
+        let local = vec![play("spotify:track:a", "2026-09-01T15:00:00Z")];
+        let playing = play("spotify:track:b", "2026-09-01T15:04:00Z");
+        let rows = recent_rows(&local, &[], Some(&playing));
+        let uris: Vec<&str> = rows.iter().map(|play| play.track.uri.as_str()).collect();
+        assert_eq!(uris, ["spotify:track:b", "spotify:track:a"]);
+
+        let counted = play("spotify:track:b", "2026-09-01T15:04:30Z");
+        let local = [vec![counted.clone()], local].concat();
+        let rows = recent_rows(&local, &[], Some(&playing));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].played_at, counted.played_at, "the record stands");
+
+        // A newer play on another device does not hide that record.
+        let elsewhere = [play("spotify:track:c", "2026-09-01T15:05:00Z")];
+        let rows = recent_rows(&local, &elsewhere, Some(&playing));
+        let uris: Vec<&str> = rows.iter().map(|play| play.track.uri.as_str()).collect();
+        assert_eq!(
+            uris,
+            ["spotify:track:c", "spotify:track:b", "spotify:track:a"]
+        );
+
+        // Heard again now, a song last played earlier shows the new play.
+        let playing = play("spotify:track:b", "2026-09-01T15:09:00Z");
+        let rows = recent_rows(&local, &[], Some(&playing));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].played_at, playing.played_at);
+    }
+
     /// A play without a timestamp sorts to the end.
     #[test]
     fn a_play_with_no_time_sinks_to_the_end() {
@@ -376,6 +465,48 @@ mod tests {
             format!("spotify:track:{}", KEPT + 9),
             "the newest is first"
         );
+    }
+
+    /// The DJ speaking between songs is never written down, and lines an
+    /// earlier build wrote down leave the history when it is read.
+    #[test]
+    fn a_dj_line_is_no_play() {
+        let dir =
+            std::env::temp_dir().join(format!("spotifast-history-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        let written = vec![
+            play("spotify:track:b", "2026-09-01T09:10:00Z"),
+            play("spotify:media:b", "2026-09-01T09:09:00Z"),
+            play("spotify:track:a", "2026-09-01T09:05:00Z"),
+        ];
+        std::fs::write(&path, serde_json::to_string(&written).unwrap()).unwrap();
+
+        // #when the history is read
+        let mut history = History::load(&path);
+
+        // #then only the songs are left, and the file is to be written again
+        let uris = |history: &History| -> Vec<String> {
+            history
+                .plays()
+                .iter()
+                .map(|play| play.track.uri.clone())
+                .collect()
+        };
+        assert_eq!(uris(&history), ["spotify:track:b", "spotify:track:a"]);
+        assert!(history.needs_save());
+
+        // #and a line the DJ speaks now is not written down either
+        let at: jiff::Timestamp = "2026-09-01T09:20:00Z".parse().unwrap();
+        history.record(
+            Track {
+                uri: "spotify:media:c".into(),
+                ..Track::default()
+            },
+            at,
+        );
+        assert_eq!(uris(&history), ["spotify:track:b", "spotify:track:a"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A save replaces the whole file and leaves no temporary behind, and a

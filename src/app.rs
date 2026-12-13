@@ -1654,6 +1654,15 @@ fn link_recording(
     recording_uris.entry(key).or_default().insert(uri);
 }
 
+// DJ test build diagnostics: when the last skip or play sent during DJ
+// left, so its answer can say how long it took.
+static DJ_COMMAND_SENT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+// DJ test build diagnostics
+fn note_dj_command_sent() {
+    *DJ_COMMAND_SENT.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+}
+
 impl App {
     pub fn new(waker: &Waker, dirs: AppDirs, mut settings: Settings, options: AppOptions) -> Self {
         let milkdrop_backdrop = settings.lyrics_milkdrop;
@@ -10250,6 +10259,7 @@ impl App {
                 // DJ test build diagnostics
                 if self.dj_playing() {
                     log::info!("DJ skip to {uri} ({skips} skip(s)) sent for device {device_id:?}");
+                    note_dj_command_sent();
                 }
                 self.next_answers_due += 1;
                 self.queue_skip_unanswered = if occurrence > 0 || replays {
@@ -14409,9 +14419,19 @@ impl App {
             },
             ApiResponse::Remote { action, result } => {
                 // DJ test build diagnostics
-                if self.dj_playing() && matches!(action, RemoteAction::Next | RemoteAction::Previous) {
+                let sent = DJ_COMMAND_SENT
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .take_if(|_| {
+                        matches!(
+                            action,
+                            RemoteAction::Next | RemoteAction::Previous | RemoteAction::Play
+                        )
+                    });
+                if let Some(sent) = sent {
                     log::info!(
-                        "DJ {action:?} answered: {}",
+                        "DJ {action:?} answered after {} ms: {}",
+                        sent.elapsed().as_millis(),
                         match &result {
                             Ok(()) => "accepted".to_string(),
                             Err(error) => format!("refused: {error}"),
@@ -15328,6 +15348,7 @@ impl App {
         // DJ test build diagnostics
         if self.dj_playing() && matches!(action, RemoteAction::Next | RemoteAction::Previous) {
             log::info!("DJ {action:?} sent for device {device_id:?}");
+            note_dj_command_sent();
         }
         self.backend.api(ApiRequest::Remote {
             action,
@@ -16002,6 +16023,18 @@ impl App {
     }
 
     fn send_remote_play(&mut self, device_id: Option<String>, play: PlayRequest, shuffle: bool) {
+        // DJ test build diagnostics
+        if self.dj_playing() {
+            log::info!(
+                "DJ play sent for device {device_id:?}: context {:?}, offset {:?} {:?}, {} uri(s), first {:?}",
+                play.context_uri,
+                play.offset_uri,
+                play.offset_position,
+                play.uris.len(),
+                play.uris.first()
+            );
+            note_dj_command_sent();
+        }
         self.play_sent = device_id.clone().map(|device| PlaySent {
             device,
             request: Some(play.clone()),

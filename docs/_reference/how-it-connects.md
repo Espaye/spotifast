@@ -473,7 +473,12 @@ Spotify's own among them, in one request per 500 playlists. The rootlist names
 each owner by ID only, so their display names are read from their profiles
 over the same session, four at a time, for at most five seconds; a name that
 does not arrive in time shows as the ID. A playlist without a cover of its
-own keeps the mosaic the earlier list showed for it. A list still waiting on
+own keeps the mosaic the earlier list showed for it. When the header of one
+of the account's own playlists has songs but no cover, as a new playlist's
+does until Spotify has made its mosaic, its cover alone is read from the Web
+API (`GET /playlists/{id}?fields=images`) 2 seconds later, then after 8 and
+30 more while there is still none; the page and the sidebar show it as soon
+as it arrives. A write to the playlist allows three more reads. A list still waiting on
 the shared app when local playback connects is read again this way, and so is
 a list read before it connected: a personal app answers that one without
 Spotify's own playlists, so those the sidebar already shows stay until the

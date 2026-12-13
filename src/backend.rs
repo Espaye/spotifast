@@ -261,6 +261,11 @@ pub enum ApiRequest {
         id: String,
         generation: u64,
     },
+    /// A playlist's cover from the Web API, which composes the mosaic the
+    /// session's header lacks.
+    PlaylistCover {
+        id: String,
+    },
     PlaylistItems {
         id: String,
         offset: u32,
@@ -582,6 +587,10 @@ pub enum ApiResponse {
         id: String,
         generation: u64,
         result: ApiResult<Playlist>,
+    },
+    PlaylistCover {
+        id: String,
+        result: ApiResult<Vec<crate::api::models::Image>>,
     },
     PlaylistItems {
         id: String,
@@ -5981,7 +5990,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             Operation::PlaylistSearch
         }
         ApiRequest::PlaySearch { .. } | ApiRequest::SearchMore { .. } => Operation::CatalogSearch,
-        ApiRequest::Playlist { id, .. } => Operation::PlaylistMetadata(api.playlist_access(id)),
+        ApiRequest::Playlist { id, .. } | ApiRequest::PlaylistCover { id } => {
+            Operation::PlaylistMetadata(api.playlist_access(id))
+        }
         ApiRequest::PlaylistItems { id, .. }
         | ApiRequest::PlaylistQueueItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
@@ -6672,6 +6683,10 @@ async fn handle(
             result: routed!(playlist(&id)),
             id,
             generation,
+        },
+        ApiRequest::PlaylistCover { id } => ApiResponse::PlaylistCover {
+            result: routed!(playlist_images(&id)),
+            id,
         },
         ApiRequest::PlaylistItems {
             id,
@@ -11396,6 +11411,11 @@ mod session_tests {
         };
         assert_eq!(session_read(&duplicates), None);
         assert_eq!(session_read(&ApiRequest::Me), None);
+        // The session has no mosaic to give, so a cover read is the Web API's.
+        assert_eq!(
+            session_read(&ApiRequest::PlaylistCover { id: "pl1".into() }),
+            None
+        );
     }
 
     /// A session answer reaches the app as the Web API's would: a value, a

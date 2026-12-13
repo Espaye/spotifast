@@ -70,7 +70,10 @@ clients. Spotifast uses its session for:
   own when there is no personal app, so they open without a Web API quota. Whether a
   playlist is public, the owner's name when the session gives none, and the
   mosaic of a playlist without a cover of its own, come from the Web API's
-  library list. These rows carry
+  library list. For one of the account's own playlists whose header has
+  songs but no cover, a new one among them, Spotifast asks the Web API for
+  that playlist's cover alone, again after 2, 8 and 30 seconds while
+  Spotify has not made the mosaic yet. These rows carry
   no per-market availability flag. A song the Web API had already greyed
   out, on an earlier page or in the cache of an earlier visit, stays greyed
   out when the session reads the rows. This knowledge belongs to the signed-in

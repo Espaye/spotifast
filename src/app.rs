@@ -49327,7 +49327,8 @@ mod tests {
         assert_eq!(app.remote_volume_request, start + drag_writes + 2);
 
         // A refused write stops the drag's writes for a while, not the
-        // release.
+        // release, which goes out at once: the refusal ended the write it
+        // would have waited behind.
         let refused = app.remote_volume_request;
         answer_remote_volume(&mut app, refused, Err(crate::api::ApiError::RateLimited));
         past_volume_pace(&mut app);
@@ -49335,13 +49336,8 @@ mod tests {
         assert_eq!(app.remote_volume_request, start + drag_writes + 2);
         assert!(app.queued_remote_volume.is_none());
         app.set_volume(55, true);
-        assert_eq!(
-            app.queued_remote_volume.as_ref().map(|queued| queued.0),
-            Some(55)
-        );
-        app.remote_volume_sent_at = Some(Instant::now() - REMOTE_VOLUME_WAIT);
-        app.send_queued_remote_volume();
         assert_eq!(app.remote_volume_request, start + drag_writes + 3);
+        assert!(app.queued_remote_volume.is_none());
         assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 55);
         app.backend.shutdown();
     }

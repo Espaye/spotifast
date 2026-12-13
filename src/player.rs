@@ -486,6 +486,11 @@ pub struct RemoteQueueView {
     pub titles: Vec<String>,
     /// Upcoming rows in play order, including the manual queue at the front.
     pub rows: Vec<(String, String)>,
+    /// Whether the push listed any next tracks at all, delimiters and
+    /// hidden rows included. One that did says nothing more plays than
+    /// `rows`: a finished list goes round again behind a delimiter, its
+    /// rows hidden with Repeat off. A push without any may only lack them.
+    pub listed: bool,
     /// Whether it takes a `set_queue` that reorders its next tracks.
     pub can_reorder: bool,
     pub can_insert: bool,
@@ -534,6 +539,7 @@ impl RemoteQueueView {
                 .map(|(_, title)| title.clone())
                 .collect(),
             rows,
+            listed: !state.next_tracks.is_empty(),
             can_reorder: set_queue
                 && restrictions
                     .disallow_reordering_in_next_tracks_reasons

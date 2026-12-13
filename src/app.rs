@@ -12654,6 +12654,7 @@ impl App {
                         if !self.align_queue_with_player(fetched) {
                             self.follow_remote_queue(fetched);
                             self.drop_queue_padding(fetched);
+                            self.drop_rows_the_device_hides(fetched);
                         }
                     } else if self.queue_confirmed_at.is_some_and(|confirmed| {
                         confirmed.elapsed() < PLAYBACK_HOLD
@@ -17940,6 +17941,26 @@ impl App {
         };
         let queued = self.queued_end(&fetched.queue, self.queued_by_hand());
         Self::drop_wraparound(&mut fetched.queue, queued, current.uri());
+    }
+
+    /// Keeps no more of the Web API's rows after the songs queued by hand
+    /// than the device playing elsewhere lists after its own. At a list's
+    /// last song Spotify's answer goes round the list again without
+    /// showing where it ends, while the device hides those rows behind a
+    /// delimiter. Its list is shown as it is unless something holds it
+    /// back, such as a song still being added, and then the rows that will
+    /// not play showed until the add was confirmed.
+    fn drop_rows_the_device_hides(&self, fetched: &mut Queue) {
+        let Some(view) = self.remote_queue_view() else {
+            return;
+        };
+        let playing = fetched.currently_playing.as_ref().map(PlayableItem::uri);
+        if !view.listed || playing != Some(view.track.as_str()) {
+            return;
+        }
+        let following = view.rows.len().saturating_sub(view.queued.len());
+        let queued = self.queued_end(&fetched.queue, self.queued_by_hand());
+        fetched.queue.truncate(queued + following);
     }
 
     /// Drops the rows after the first `queued` from where they come back
@@ -32952,6 +32973,66 @@ mod tests {
         });
         assert!(app.queue_edits.is_empty());
         assert_eq!(queue_uris(&app).1, [c, b]);
+        app.backend.shutdown();
+    }
+
+    /// At a list's last song, Spotify's queue goes round the list again
+    /// while a Sonos hides those rows behind a delimiter. A song added then
+    /// showed with the whole list under it until the add was confirmed.
+    #[test]
+    fn an_add_at_the_end_of_a_list_on_a_speaker_shows_only_the_added_song() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.offline = false;
+        app.local_ready = false;
+        let now = "spotify:track:now";
+        let added = "spotify:track:added";
+        let round = ["spotify:track:a", "spotify:track:b", "spotify:track:c"];
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing(now),
+            received_at: Instant::now(),
+        });
+        let view = |queued: &[&str], listed: bool| crate::player::RemoteQueueView {
+            device: "sonos".into(),
+            track: now.into(),
+            queued: queued.iter().map(|uri| uri.to_string()).collect(),
+            rows: queued
+                .iter()
+                .map(|uri| (uri.to_string(), String::new()))
+                .collect(),
+            listed,
+            ..Default::default()
+        };
+        let answer = |app: &mut App, rows: &[&str]| {
+            app.handle_api(ApiResponse::Queue {
+                seq: app.queue_seq,
+                result: Ok(loaded_queue(now, rows).get().unwrap().clone()),
+            });
+            queue_uris(app).1
+        };
+
+        // A push that lists nothing may only lack the list.
+        app.remote_queue = Some(view(&[], false));
+        assert_eq!(answer(&mut app, &round), round);
+
+        // #given a device whose list holds only hidden rows after its song
+        app.remote_queue = Some(view(&[], true));
+        assert!(answer(&mut app, &round).is_empty(), "the list has ended");
+
+        // #when a song is added and Spotify's answer still lacks it
+        app.queue_one(added.into(), "Added".into(), false);
+        app.handle_api(ApiResponse::QueueBatchAdded {
+            request: app.queue_request_serial,
+            added: 1,
+            result: Ok(()),
+        });
+        app.note_remote_queue(view(&[added], true));
+
+        // #then the rows going round never show
+        assert_eq!(answer(&mut app, &round), [added]);
+        let mut listing = vec![added];
+        listing.extend(round);
+        assert_eq!(answer(&mut app, &listing), [added]);
         app.backend.shutdown();
     }
 

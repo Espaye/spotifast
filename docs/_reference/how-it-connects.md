@@ -687,7 +687,12 @@ the Web API reports that device as restricted or without an id. One write is
 on its way at a time: the newest level waits for Spotify's answer to the write
 before it and goes next, so an older level never lands after a newer one, and
 the level at release goes last. A write left unanswered for two seconds stops
-holding up the next one. Other devices get their volume on release.
+holding up the next one. Spotify still limits how often this link changes the
+volume, so a drag writes at most every quarter second and at most 20 times in
+30 seconds, about five seconds of steady dragging, and writes nothing for 30
+seconds after Spotify refuses a write. Past that the slider keeps moving
+without writing, and the level at release is always sent. Other devices get
+their volume on release.
 
 Spotify does not always report a restricted device as such, for example a
 Sonos that another app is already steering when Spotifast starts. When the Web

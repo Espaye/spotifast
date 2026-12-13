@@ -368,7 +368,9 @@ dialogs and open menus keep Delete from acting on the list.
 
 Press and hold the player bar's volume slider to update local volume without
 moving the pointer. Spotifast's own Soloist and a Sonos follow a drag as you
-go; other remote volume is sent on release. Both keep your chosen
+go; other remote volume is sent on release. A Sonos stops following a drag
+held for more than about five seconds, so Spotify does not start refusing
+its volume changes, and takes the level you let go at. Both keep your chosen
 level while Spotify updates, including during rate limits. Fresh updates
 can confirm the level or show a change made on another device. Some speakers,
 Sonos among them, report the old level for a few seconds after a change, so

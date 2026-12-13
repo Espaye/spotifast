@@ -1223,6 +1223,11 @@ pub struct App {
     /// device, waiting for the write on its way: sent now, it could reach
     /// the speaker first and be undone by the older one.
     queued_remote_volume: Option<(u8, Option<String>)>,
+    /// When the recent volume writes to a device the Connect link drives
+    /// went out: Spotify limits that link, so a long drag stops writing.
+    remote_volume_writes: VecDeque<Instant>,
+    /// When Spotify last refused a volume write to such a device.
+    remote_volume_refused_at: Option<Instant>,
     remote_volume_request: u64,
     /// A volume Spotify pushed for the remote device. A poll already on
     /// its way may still carry the one before, so its response keeps the
@@ -1555,6 +1560,16 @@ const SOLOIST_VOLUME_PACE: Duration = Duration::from_millis(100);
 /// How long a volume write to another device may go unanswered before the
 /// next one stops waiting behind it.
 const REMOTE_VOLUME_WAIT: Duration = Duration::from_secs(2);
+/// Spotify limits volume writes over the Connect link, so a drag on a
+/// device driven that way (a Sonos, say) writes at most this often...
+const REMOTE_VOLUME_PACE: Duration = Duration::from_millis(250);
+/// ...and at most this many times in `REMOTE_VOLUME_WINDOW`, about five
+/// seconds of steady dragging. Past that the slider still moves and the
+/// release still sends the level it ends on.
+const REMOTE_VOLUME_BUDGET: usize = 20;
+const REMOTE_VOLUME_WINDOW: Duration = Duration::from_secs(30);
+/// How long a drag writes nothing after Spotify refused a volume write.
+const REMOTE_VOLUME_REFUSED_PAUSE: Duration = Duration::from_secs(30);
 
 /// The tray menu's Play or Pause entry, for what is playing.
 fn play_pause_label(playing: bool) -> &'static str {
@@ -2042,6 +2057,8 @@ impl App {
             settled_remote_volume: None,
             remote_volume_sent_at: None,
             queued_remote_volume: None,
+            remote_volume_writes: VecDeque::new(),
+            remote_volume_refused_at: None,
             remote_volume_request: 0,
             pushed_remote_volume: None,
             pending_local_volume: None,
@@ -14279,6 +14296,7 @@ impl App {
                         self.send_queued_remote_volume();
                     } else {
                         self.queued_remote_volume = None;
+                        self.remote_volume_refused_at = Some(Instant::now());
                     }
                 }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
@@ -16384,8 +16402,10 @@ impl App {
             {
                 // The level shows and holds at once, and goes out when
                 // Spotify answers the write before it, unless that write
-                // already carries it.
-                if let Some(pending) = &mut self.pending_remote_volume
+                // already carries it. A drag past its writes waits for the
+                // release.
+                if (settle || self.connect_volume_drag_writes())
+                    && let Some(pending) = &mut self.pending_remote_volume
                     && (self.queued_remote_volume.is_some() || pending.percent != percent)
                 {
                     pending.percent = percent;
@@ -16398,8 +16418,19 @@ impl App {
     }
 
     fn send_remote_volume(&mut self, percent: u8, device_id: Option<String>) {
+        let now = Instant::now();
         self.queued_remote_volume = None;
-        self.remote_volume_sent_at = Some(Instant::now());
+        self.remote_volume_sent_at = Some(now);
+        if self.remote_volume_over_connect() {
+            while self
+                .remote_volume_writes
+                .front()
+                .is_some_and(|sent| now.duration_since(*sent) >= REMOTE_VOLUME_WINDOW)
+            {
+                self.remote_volume_writes.pop_front();
+            }
+            self.remote_volume_writes.push_back(now);
+        }
         self.settled_remote_volume = None;
         self.remote_volume_request += 1;
         self.pending_remote_volume = Some(PendingRemoteVolume {
@@ -16449,7 +16480,7 @@ impl App {
     /// spends no request budget; the pace only keeps the commands in order.
     /// A device the Connect link drives (a Sonos, say) spends none either,
     /// and its writes go one at a time, so each new level goes out as soon
-    /// as Spotify has answered the one before.
+    /// as Spotify has answered the one before, within the link's limits.
     fn previews_remote_volume(&self, percent: u8) -> bool {
         if self.targets_own_soloist() {
             return self
@@ -16461,6 +16492,29 @@ impl App {
                 .pending_remote_volume
                 .as_ref()
                 .is_none_or(|pending| pending.percent != percent)
+            && self.connect_volume_drag_writes()
+    }
+
+    /// Whether a drag may write to a device the Connect link drives now.
+    /// Spotify limits that link, and a drag held for seconds would run into
+    /// it, so a drag writes at most every `REMOTE_VOLUME_PACE`, at most
+    /// `REMOTE_VOLUME_BUDGET` times in `REMOTE_VOLUME_WINDOW`, and not at
+    /// all for a while after a refusal. The slider keeps moving, and the
+    /// release always sends the level it ends on.
+    fn connect_volume_drag_writes(&self) -> bool {
+        let now = Instant::now();
+        let since = |at: Instant| now.saturating_duration_since(at);
+        self.remote_volume_refused_at
+            .is_none_or(|at| since(at) >= REMOTE_VOLUME_REFUSED_PAUSE)
+            && self
+                .remote_volume_sent_at
+                .is_none_or(|sent| since(sent) >= REMOTE_VOLUME_PACE)
+            && self
+                .remote_volume_writes
+                .iter()
+                .filter(|sent| since(**sent) < REMOTE_VOLUME_WINDOW)
+                .count()
+                < REMOTE_VOLUME_BUDGET
     }
 
     /// Whether the playing device takes volume over the playback session's
@@ -48871,6 +48925,14 @@ mod tests {
         });
     }
 
+    /// Moves the last volume write back by the drag's pace, as if the
+    /// pointer had taken that long.
+    fn past_volume_pace(app: &mut App) {
+        app.remote_volume_sent_at = app
+            .remote_volume_sent_at
+            .map(|sent| sent - REMOTE_VOLUME_PACE);
+    }
+
     #[test]
     fn a_volume_drag_reaches_a_sonos_one_write_at_a_time() {
         let mut app = connect_volume_app();
@@ -48881,6 +48943,7 @@ mod tests {
 
         // The drag moves on while that write is on its way: the newest level
         // shows at once and waits, and none sent before it can undo it.
+        past_volume_pace(&mut app);
         app.set_volume(45, false);
         app.set_volume(50, false);
         assert_eq!(app.remote_volume_request, first);
@@ -48916,6 +48979,7 @@ mod tests {
         device.id = None;
         let first = app.remote_volume_request + 1;
         app.set_volume(41, false);
+        past_volume_pace(&mut app);
         app.set_volume(45, false);
         assert_eq!(app.remote_volume_request, first);
         assert!(app.queued_remote_volume_due().unwrap() > Instant::now());
@@ -48930,6 +48994,7 @@ mod tests {
         assert_eq!((pending.percent, pending.written_at), (45, None));
 
         // A refused write drops the level waiting behind it.
+        past_volume_pace(&mut app);
         app.set_volume(60, false);
         assert!(app.queued_remote_volume.is_some());
         answer_remote_volume(
@@ -48939,6 +49004,73 @@ mod tests {
         );
         assert!(app.queued_remote_volume.is_none());
         assert_eq!(app.remote_volume_request, first + 1);
+        app.backend.shutdown();
+    }
+
+    /// Holding the volume slider on a Sonos never runs into Spotify's limit
+    /// on the Connect link: a drag writes at most every quarter second and
+    /// at most `REMOTE_VOLUME_BUDGET` times in half a minute, then only moves
+    /// the slider, and the release still sends the level it ends on.
+    #[test]
+    fn a_long_sonos_volume_drag_stops_writing_before_spotify_limits_it() {
+        let mut app = connect_volume_app();
+        let start = app.remote_volume_request;
+
+        // Within the pace a drag waits; once the pointer took that long the
+        // next level goes out.
+        app.set_volume(20, false);
+        answer_remote_volume(&mut app, start + 1, Ok(()));
+        app.set_volume(21, false);
+        assert_eq!(app.remote_volume_request, start + 1);
+        past_volume_pace(&mut app);
+        app.set_volume(22, false);
+        assert_eq!(app.remote_volume_request, start + 2);
+        answer_remote_volume(&mut app, start + 2, Ok(()));
+
+        // A drag held three times as long as the budget lasts, every write
+        // answered at once, sends only the budget.
+        for step in 0..REMOTE_VOLUME_BUDGET * 3 {
+            past_volume_pace(&mut app);
+            let sent = app.remote_volume_request;
+            app.set_volume(23 + u8::try_from(step).unwrap(), false);
+            if app.remote_volume_request != sent {
+                answer_remote_volume(&mut app, app.remote_volume_request, Ok(()));
+            }
+        }
+        let drag_writes = app.remote_volume_request - start;
+        assert_eq!(drag_writes, REMOTE_VOLUME_BUDGET as u64);
+
+        // The release is never held back.
+        app.set_volume(90, true);
+        assert_eq!(app.remote_volume_request, start + drag_writes + 1);
+        assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 90);
+        answer_remote_volume(&mut app, app.remote_volume_request, Ok(()));
+
+        // Half a minute on, a drag writes again.
+        for sent in &mut app.remote_volume_writes {
+            *sent -= REMOTE_VOLUME_WINDOW;
+        }
+        past_volume_pace(&mut app);
+        app.set_volume(70, false);
+        assert_eq!(app.remote_volume_request, start + drag_writes + 2);
+
+        // A refused write stops the drag's writes for a while, not the
+        // release.
+        answer_remote_volume(
+            &mut app,
+            app.remote_volume_request,
+            Err(crate::api::ApiError::RateLimited),
+        );
+        past_volume_pace(&mut app);
+        app.set_volume(60, false);
+        assert_eq!(app.remote_volume_request, start + drag_writes + 2);
+        assert!(app.queued_remote_volume.is_none());
+        app.set_volume(55, true);
+        assert_eq!(app.queued_remote_volume.as_ref().map(|queued| queued.0), Some(55));
+        app.remote_volume_sent_at = Some(Instant::now() - REMOTE_VOLUME_WAIT);
+        app.send_queued_remote_volume();
+        assert_eq!(app.remote_volume_request, start + drag_writes + 3);
+        assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 55);
         app.backend.shutdown();
     }
 

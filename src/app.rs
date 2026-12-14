@@ -1233,7 +1233,7 @@ pub struct App {
     /// The newest level for a device the Connect link drives, and that
     /// device, waiting for the write on its way: sent now, it could reach
     /// the speaker first and be undone by the older one.
-    queued_remote_volume: Option<(u8, Option<String>)>,
+    queued_remote_volume: Option<(u8, Option<String>, bool)>,
     /// When the recent volume writes to a device the Connect link drives
     /// went out: Spotify limits that link, so a long drag stops writing.
     remote_volume_writes: VecDeque<Instant>,
@@ -14509,8 +14509,15 @@ impl App {
                         // The level a drag reached meanwhile goes next.
                         self.send_queued_remote_volume();
                     } else {
-                        self.queued_remote_volume = None;
                         self.remote_volume_refused_at = Some(Instant::now());
+                        // A release may already be waiting behind the refused preview.
+                        if matches!(self.queued_remote_volume, Some((_, _, true))) {
+                            self.send_queued_remote_volume();
+                            if self.remote_volume_request != request {
+                                return;
+                            }
+                        }
+                        self.queued_remote_volume = None;
                     }
                 }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
@@ -16643,7 +16650,7 @@ impl App {
                     && (self.queued_remote_volume.is_some() || pending.percent != percent)
                 {
                     pending.percent = percent;
-                    self.queued_remote_volume = Some((percent, device_id));
+                    self.queued_remote_volume = Some((percent, device_id, settle));
                 }
             }
             Target::Remote(_) if !settle && !self.previews_remote_volume(percent) => {}
@@ -16691,7 +16698,7 @@ impl App {
     /// Sends the level a drag left waiting, if it is still for the device
     /// playing now.
     fn send_queued_remote_volume(&mut self) {
-        let Some((percent, device_id)) = self.queued_remote_volume.take() else {
+        let Some((percent, device_id, _)) = self.queued_remote_volume.take() else {
             return;
         };
         if self.target() == Target::Remote(device_id.clone()) && self.can_set_volume() {
@@ -49652,6 +49659,20 @@ mod tests {
         assert_eq!(app.remote_volume_request, start + drag_writes + 3);
         assert!(app.queued_remote_volume.is_none());
         assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 55);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_refused_preview_keeps_the_release_waiting_behind_it() {
+        let mut app = connect_volume_app();
+        app.set_volume(41, false);
+        let preview = app.remote_volume_request;
+        app.set_volume(55, true);
+        assert_eq!(app.remote_volume_request, preview);
+        answer_remote_volume(&mut app, preview, Err(crate::api::ApiError::RateLimited));
+        assert_eq!(app.remote_volume_request, preview + 1);
+        assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 55);
+        assert!(app.queued_remote_volume.is_none());
         app.backend.shutdown();
     }
 

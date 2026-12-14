@@ -15877,7 +15877,7 @@ impl App {
         self.liked_play_wait = None;
         self.gone_device_check = None;
         self.play_sent = None;
-        self.note_playback_choice();
+        self.note_playback_choice(None);
         // Or DJ still loading here on its way to Soloist, or a DJ start
         // Soloist has not answered.
         self.cancel_dj_work();
@@ -17344,7 +17344,7 @@ impl App {
         self.drop_queue_skip();
         // A device chosen now outranks DJ on its way to Soloist.
         self.cancel_dj_work();
-        self.note_playback_choice();
+        self.note_playback_choice(Some(&device_id));
         self.gone_device_check = None;
         self.play_sent = None;
         self.transfer_choice = Some(device_id.clone());
@@ -17462,9 +17462,14 @@ impl App {
 
     /// The listener chose where playback goes. A switch seen before that,
     /// or reported by a poll sent before it, must not undo the choice.
-    fn note_playback_choice(&mut self) {
+    fn note_playback_choice(&mut self, device: Option<&str>) {
         self.deferred_takeover = None;
         self.takeover_after_poll = Some(self.remote_poll_seq);
+        if let Some(device) = device {
+            // Playback goes there now: a later switch counts from it, even
+            // when the poll that would report it playing is skipped.
+            self.takeover_origin = Some(device.to_owned());
+        }
     }
 
     /// A paused report, common while another app starts a move, says
@@ -17493,7 +17498,7 @@ impl App {
     fn transfer_remote(&mut self, device_id: String, play: bool) {
         self.play_sent = None;
         self.gone_device_check = None;
-        self.note_playback_choice();
+        self.note_playback_choice(Some(&device_id));
         self.queue_seq += 1;
         self.queue_moved_at = Some(Instant::now());
         self.drop_queue_skip();
@@ -28009,11 +28014,10 @@ mod tests {
         });
         app.library.playlists = Loadable::Loaded(Vec::new());
         app.library.playlists_whole = true;
-        app.dialog = Some(Dialog::CreatePlaylist {
-            name: "Road trip".into(),
-            public: false,
-            add_uris: vec!["spotify:track:new".into()],
-        });
+        app.dialog = Some(Dialog::new_playlist(
+            "Road trip".into(),
+            vec!["spotify:track:new".into()],
+        ));
         let empty = Playlist {
             id: "road".into(),
             uri: "spotify:playlist:road".into(),
@@ -30342,6 +30346,45 @@ mod tests {
             result: Ok(Some(speaker)),
         });
         assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+    }
+
+    /// Another app moving playback on right after our own transfer: the
+    /// switch counts from the device chosen here, even though the poll
+    /// that reported it playing fell inside the hold.
+    #[test]
+    fn a_switch_right_after_a_transfer_counts_from_the_chosen_device() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        let playing = |device: &str| PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            is_playing: true,
+            ..Default::default()
+        };
+        app.selected_device = Some("phone".into());
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(playing("phone"))),
+        });
+        app.transfer_remote("speaker".into(), true);
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(playing("speaker"))),
+        });
+        app.transfer_away = None;
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(playing("tv"))),
+        });
+        assert_eq!(app.selected_device.as_deref(), Some("tv"));
         app.backend.shutdown();
     }
 

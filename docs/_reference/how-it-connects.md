@@ -475,18 +475,22 @@ over the same session, four at a time, for at most five seconds; a name that
 does not arrive in time shows as the ID. A playlist without a cover of its
 own keeps the mosaic the earlier list showed for it. For an owned playlist
 with songs but no cover, a confirmed write starts the cover checks even when
-the header still describes the empty playlist. Spotifast asks for the images
+the header still describes the empty playlist, and so does a confirmed add to
+a playlist just created, as Save as playlist does. Spotifast asks for the images
 (`GET /playlists/{id}?fields=images`) after 2 seconds. If still missing,
 it checks the first 50 entries of `GET /me/playlists` 8 seconds later, using
 only the matching cover, then tries the individual playlist once more after
 another 30 seconds. A rate limit or exhausted quota stops the retries.
-The page and the sidebar take the cover together. A list still waiting on
+The page and the sidebar take the cover together, also while the sidebar's
+list is being read again. A list still waiting on
 the shared app when local playback connects is read again this way, and so is
 a list read before it connected: a personal app answers that one without
 Spotify's own playlists, so those the sidebar already shows stay until the
 session's list arrives. If the
 session cannot read the list, the request waits for the shared grant, or
-goes to the personal app when there is none. None of these reads use Web API quota.
+goes to the personal app when there is none. The rootlist, owner and header
+reads over the session use no Web API quota; the cover checks above are Web API
+requests.
 
 Spotify can also explicitly refuse the key needed to decrypt a track. When
 that happens, Spotifast stops local playback and leaves the rest of the queue
@@ -690,8 +694,9 @@ as playing, which the session knows from the moment it connects.
 
 After choosing a song, Spotifast keeps it on screen during the existing
 six-second confirmation window while playback reads still report the song
-from before the click. A reply that confirms a matching release can keep
-the clicked album and cover while the controls follow the reported playback.
+from before the click, a song picked moments earlier, or no song. A reply
+that confirms a matching release can keep the clicked album and cover while
+the controls follow the reported playback.
 
 Volume writes over this route spend no Web API requests, so dragging the
 volume slider changes a restricted device's volume as the slider moves, while
@@ -1031,7 +1036,8 @@ for a device that is still there. A device gone from the list (a Sonos on the
 network excepted) is forgotten and the play starts where playback goes
 without it: this computer when its player is ready. A device still listed
 keeps the choice and the play fails with Spotify's message. The play shows as
-asked while the list loads, and a new play or Play press replaces it.
+asked while the list loads. A new play, a Play press, Next, Previous or
+another device chosen replaces it.
 
 The engine prepares the next two songs of the queue while one plays, so Next
 starts the following song without waiting for it to load. For each, it reads

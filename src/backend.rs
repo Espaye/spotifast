@@ -638,6 +638,9 @@ pub enum ApiResponse {
     PlaylistItemsChanged {
         id: String,
         message: String,
+        /// Whether the write added songs, so the playlist has some even
+        /// while every count read so far is from before.
+        added: bool,
         result: ApiResult<Option<String>>,
     },
     PlaylistFollowChanged {
@@ -5130,6 +5133,7 @@ impl Worker {
             Event::Api(Box::new(ApiResponse::PlaylistItemsChanged {
                 id,
                 message: "Removed from playlist".to_string(),
+                added: false,
                 result: result.map_err(|message| ApiError::Status { status: 0, message }),
             }))
         };
@@ -6797,6 +6801,7 @@ async fn handle(
             result: routed!(add_playlist_items(&playlist_id, &uris, position)),
             id: playlist_id,
             message: format!("Added to {playlist_name}"),
+            added: true,
         },
         ApiRequest::RemoveFromPlaylist {
             playlist_id,
@@ -6810,6 +6815,7 @@ async fn handle(
             )),
             id: playlist_id,
             message: "Removed from playlist".to_string(),
+            added: false,
         },
         ApiRequest::ReorderPlaylist {
             playlist_id,
@@ -6825,6 +6831,7 @@ async fn handle(
             )),
             id: playlist_id,
             message: String::new(),
+            added: false,
         },
         ApiRequest::FollowPlaylist { id, follow } => ApiResponse::PlaylistFollowChanged {
             result: if follow {

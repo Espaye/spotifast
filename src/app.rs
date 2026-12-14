@@ -146,7 +146,7 @@ const CLOCK_EASE_MIN: f64 = 0.05;
 const CLOCK_EASE_SPAN_MS: f64 = 3_000.0;
 /// A gap with the device's clock wider than this is real: the shown clock
 /// jumps to it rather than eases.
-const CLOCK_JUMP_MS: i64 = 2_000;
+const CLOCK_JUMP_MS: f64 = 2_000.0;
 /// Least time between polls that Spotify's pushes ask for. Turning another
 /// device's volume knob pushes several changes a second; this answers the
 /// first at once and folds the rest into one poll a second later.
@@ -376,7 +376,8 @@ struct PendingRepeat {
 #[derive(Clone, Debug, PartialEq)]
 struct ShownClock {
     uri: String,
-    position_ms: u32,
+    /// Kept to a fraction of a millisecond; the bar shows it rounded.
+    position_ms: f64,
     at: Instant,
     /// The seek and the song request this clock last saw. A new one moved
     /// playback on purpose, and the clock jumps with it.
@@ -389,18 +390,20 @@ struct ShownClock {
 /// a gap by running up to a quarter faster or slower, in about three
 /// seconds, so a late report never makes it freeze, leap ahead or step
 /// back. A gap over two seconds is real, and the clock jumps to it.
-fn eased_position(clock: &ShownClock, target_ms: u32, now: Instant) -> u32 {
-    let elapsed = now.saturating_duration_since(clock.at).as_millis() as i64;
-    let predicted = i64::from(clock.position_ms) + elapsed;
-    let gap = i64::from(target_ms) - predicted;
+/// Works in fractions of a millisecond: a frame lasts about 16 ms, and
+/// whole milliseconds would round each frame's step away.
+fn eased_position(clock: &ShownClock, target_ms: u32, now: Instant) -> f64 {
+    let elapsed = now.saturating_duration_since(clock.at).as_secs_f64() * 1_000.0;
+    let predicted = clock.position_ms + elapsed;
+    let gap = f64::from(target_ms) - predicted;
     if gap.abs() > CLOCK_JUMP_MS {
-        return target_ms;
+        return f64::from(target_ms);
     }
-    let span = gap.abs() as f64 / CLOCK_EASE_SPAN_MS;
+    let span = gap.abs() / CLOCK_EASE_SPAN_MS;
     let rate = span.clamp(CLOCK_EASE_MIN, CLOCK_EASE_MAX);
-    let step = ((elapsed as f64 * rate) as i64).min(gap.abs());
-    let shown = predicted + step * gap.signum();
-    shown.clamp(0, i64::from(u32::MAX)) as u32
+    let step = (elapsed * rate).min(gap.abs());
+    let shown = predicted + step.copysign(gap);
+    shown.clamp(0.0, f64::from(u32::MAX))
 }
 
 /// The row a song was started from, so a list holding that song more than
@@ -878,6 +881,13 @@ pub struct App {
     pub selected_device: Option<String>,
     /// A reported switch that still needs a fresh playing poll after a local action.
     deferred_takeover: Option<(String, String)>,
+    /// The device polls last reported playing. A takeover counts from it
+    /// even when the new device first reports paused.
+    takeover_origin: Option<String>,
+    /// The last poll sent before the listener's latest play or move
+    /// settled. Its answer may describe playback from before that choice,
+    /// so it never confirms a takeover.
+    takeover_after_poll: Option<u64>,
     /// The device the listener last chose to play on. A transfer answer for
     /// any other device is stale; a device list that briefly leaves the
     /// chosen one out does not make its answer stale.
@@ -1233,7 +1243,7 @@ pub struct App {
     /// The newest level for a device the Connect link drives, and that
     /// device, waiting for the write on its way: sent now, it could reach
     /// the speaker first and be undone by the older one.
-    queued_remote_volume: Option<(u8, Option<String>)>,
+    queued_remote_volume: Option<(u8, Option<String>, bool)>,
     /// When the recent volume writes to a device the Connect link drives
     /// went out: Spotify limits that link, so a long drag stops writing.
     remote_volume_writes: VecDeque<Instant>,
@@ -1870,6 +1880,8 @@ impl App {
             devices_failed_at: None,
             selected_device: None,
             deferred_takeover: None,
+            takeover_origin: None,
+            takeover_after_poll: None,
             transfer_choice: None,
             transfer_unanswered: false,
             queue: match &session.last_track {
@@ -3386,6 +3398,7 @@ impl App {
                     .remote_started_at
                     .is_some_and(|started| started >= intent.at)
         });
+        let mut position_ms = f64::from(now.position_ms);
         if now.playing
             && accepted
             && let Some(clock) = &self.shown_clock
@@ -3400,22 +3413,22 @@ impl App {
                     && now.uri.starts_with("spotify:track:")
                     && self.dj_item_elsewhere(remote).as_deref() == Some(now.uri.as_str())
             });
-            let eased = if pushed_song {
-                clock
-                    .position_ms
-                    .saturating_add(at.saturating_duration_since(clock.at).as_millis() as u32)
+            position_ms = if pushed_song {
+                let elapsed = at.saturating_duration_since(clock.at).as_secs_f64() * 1_000.0;
+                (clock.position_ms + elapsed).min(f64::from(u32::MAX))
             } else {
                 eased_position(clock, now.position_ms, at)
             };
-            now.position_ms = if now.duration_ms > 0 {
-                eased.min(now.duration_ms)
-            } else {
-                eased
-            };
+            if now.duration_ms > 0 {
+                position_ms = position_ms.min(f64::from(now.duration_ms));
+            }
+            // Only the bar rounds: the clock keeps the fraction, so short
+            // frames neither stall the easing nor fall behind real time.
+            now.position_ms = position_ms.round() as u32;
         }
         self.shown_clock = Some(ShownClock {
             uri: now.uri.clone(),
-            position_ms: now.position_ms,
+            position_ms,
             at,
             seek_at,
             intent_at,
@@ -5335,6 +5348,7 @@ impl App {
     fn reset_data(&mut self) {
         self.cancel_dj_work();
         self.deferred_takeover = None;
+        self.takeover_origin = None;
         self.play_sent = None;
         self.dj_song = None;
         self.dj_next_asked = None;
@@ -9837,6 +9851,9 @@ impl App {
         self.remote_poll_pending = true;
         self.remote_polled_at = Instant::now();
         self.remote_poll_seq += 1;
+        if self.takeover_held() {
+            self.takeover_after_poll = Some(self.remote_poll_seq);
+        }
         self.backend.api(ApiRequest::PlaybackState {
             seq: self.remote_poll_seq,
         });
@@ -12105,7 +12122,9 @@ impl App {
 
     /// A confirmed add can precede the new header by several reads. Start
     /// looking for the mosaic even if every one of those headers is stale.
-    fn cover_after_write(&mut self, id: &str) {
+    /// A write that `added` songs counts on its own: a new playlist gets its
+    /// first songs while every count read so far still says none.
+    fn cover_after_write(&mut self, id: &str, added: bool) {
         let page = self.playlist_pages.get(id);
         let header = page.and_then(|page| page.playlist.get());
         let listed = self.library_entry(id);
@@ -12121,13 +12140,43 @@ impl App {
             return;
         }
         // A saved queue can contain songs whose details are still loading.
-        if sources.any(|p| p.track_total() > 0)
+        if added
+            || sources.any(|p| p.track_total() > 0)
             || page.is_some_and(|p| p.refresh_after_write || p.items.total.unwrap_or(0) > 0)
         {
             let page = self.playlist_pages.entry(id.to_owned()).or_default();
             page.cover_reads = 0;
             page.cover_read_at = None;
             self.schedule_cover_read(id);
+        }
+    }
+
+    /// Gives a playlist's library rows a cover where they have none: the
+    /// list shown, a refresh still coming in and a pending addition, so a
+    /// finishing refresh does not put the bare row back.
+    fn fill_blank_library_cover(&mut self, id: &str, images: &[crate::api::models::Image]) {
+        if let Some(incoming) = &mut self.library.playlists_incoming
+            && let Some(row) = incoming
+                .iter_mut()
+                .find(|p| p.id == id && p.images.is_empty())
+        {
+            row.images = images.to_vec();
+        }
+        for edit in &mut self.library.playlists_edits {
+            if let Some(row) = &mut edit.added
+                && row.id == id
+                && row.images.is_empty()
+            {
+                row.images = images.to_vec();
+            }
+        }
+        if let Some(playlists) = self.library.playlists.get_mut()
+            && let Some(listed) = playlists
+                .iter_mut()
+                .find(|listed| listed.id == id && listed.images.is_empty())
+        {
+            listed.images = images.to_vec();
+            self.store_library_cache();
         }
     }
 
@@ -12150,21 +12199,6 @@ impl App {
                 return;
             }
         };
-        if let Some(incoming) = &mut self.library.playlists_incoming
-            && let Some(row) = incoming
-                .iter_mut()
-                .find(|p| p.id == id && p.images.is_empty())
-        {
-            row.images = images.clone();
-        }
-        for edit in &mut self.library.playlists_edits {
-            if let Some(row) = &mut edit.added
-                && row.id == id
-                && row.images.is_empty()
-            {
-                row.images = images.clone();
-            }
-        }
         if let Some(page) = self.playlist_pages.get_mut(id) {
             page.cover_read_at = None;
             if let Some(playlist) = page.playlist.get_mut()
@@ -12173,14 +12207,7 @@ impl App {
                 playlist.images = images.clone();
             }
         }
-        if let Some(playlists) = self.library.playlists.get_mut()
-            && let Some(listed) = playlists
-                .iter_mut()
-                .find(|listed| listed.id == id && listed.images.is_empty())
-        {
-            listed.images = images.clone();
-            self.store_library_cache();
-        }
+        self.fill_blank_library_cover(id, &images);
         if let Some(image) = pick_image(&images, 64) {
             self.tint_for(Some(image));
         }
@@ -12591,17 +12618,35 @@ impl App {
                             // Another device plays now: a skip sent to the
                             // one before is not coming.
                             self.drop_queue_skip();
-                            let playing_on = self
-                                .remote
-                                .as_ref()
-                                .filter(|remote| remote.state.is_playing)
-                                .and_then(|remote| remote.state.device.as_ref())
-                                .and_then(|device| device.id.clone());
-                            if let (Some(Some(from)), Some(device)) = (&device_before, playing_on) {
-                                self.follow_takeover(from, &device);
+                        }
+                        // The answer to a poll sent before the listener's
+                        // latest play or move, or while it settled, may
+                        // describe playback from before it: it confirms no
+                        // switch, the next poll does.
+                        let fresh = self.takeover_after_poll.is_none_or(|before| seq > before);
+                        // A takeover counts from the device last reported
+                        // playing: another app moving playback often has the
+                        // new device report paused first, which says nothing
+                        // about where playback went.
+                        if fresh && self.takeover_origin.is_none() {
+                            self.takeover_origin = device_before.clone().flatten();
+                        }
+                        let playing_on = self
+                            .remote
+                            .as_ref()
+                            .filter(|remote| fresh && remote.state.is_playing)
+                            .and_then(|remote| remote.state.device.as_ref())
+                            .and_then(|device| device.id.clone());
+                        if let Some(device) = playing_on {
+                            let from = self.takeover_origin.replace(device.clone());
+                            if let Some(from) = from
+                                && from != device
+                                && self.queue_skip_device.as_deref() != Some(device.as_str())
+                            {
+                                self.follow_takeover(&from, &device);
                             }
                         }
-                        if !device_changed {
+                        if fresh && !device_changed {
                             self.confirm_deferred_takeover();
                         }
                         // Songs another device passes on its way back to the
@@ -13189,15 +13234,10 @@ impl App {
                     }
                     // A new playlist's cover is Spotify's mosaic of its first
                     // songs, made once they are in. The library list, which
-                    // had none to show at its creation, takes it too.
-                    if !playlist.images.is_empty()
-                        && let Some(playlists) = self.library.playlists.get_mut()
-                        && let Some(listed) = playlists
-                            .iter_mut()
-                            .find(|listed| listed.id == id && listed.images.is_empty())
-                    {
-                        listed.images = playlist.images.clone();
-                        self.store_library_cache();
+                    // had none to show at its creation, takes it too, also in
+                    // a refresh still coming in.
+                    if !playlist.images.is_empty() {
+                        self.fill_blank_library_cover(&id, &playlist.images);
                     }
                     // The session's header never carries that mosaic, and
                     // Spotify makes it a moment after the songs are in, so a
@@ -13604,6 +13644,7 @@ impl App {
             ApiResponse::PlaylistItemsChanged {
                 id,
                 message,
+                added,
                 result,
             } => {
                 self.playlist_busy = false;
@@ -13636,7 +13677,7 @@ impl App {
                                 playlist.snapshot_id = snapshot.clone();
                             }
                         }
-                        self.cover_after_write(&id);
+                        self.cover_after_write(&id, added);
                         self.checkpoint_playlist_cache(&id);
                         // Reconcile metadata in the background. The mutation
                         // response and local rows are enough to keep the page;
@@ -14509,8 +14550,15 @@ impl App {
                         // The level a drag reached meanwhile goes next.
                         self.send_queued_remote_volume();
                     } else {
-                        self.queued_remote_volume = None;
                         self.remote_volume_refused_at = Some(Instant::now());
+                        // A release may already be waiting behind the refused preview.
+                        if matches!(self.queued_remote_volume, Some((_, _, true))) {
+                            self.send_queued_remote_volume();
+                            if self.remote_volume_request != request {
+                                return;
+                            }
+                        }
+                        self.queued_remote_volume = None;
                     }
                 }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
@@ -15329,6 +15377,13 @@ impl App {
         listed || sonos
     }
 
+    /// Forgets a play waiting for Spotify's answer or for the device list,
+    /// so it cannot start after the listener asked for something newer.
+    fn drop_held_play(&mut self) {
+        self.play_sent = None;
+        self.gone_device_check = None;
+    }
+
     /// Settles a play Spotify answered 404 for, now that its device list is
     /// in. A device still listed keeps the listener's choice, and the play
     /// fails as Spotify said. A device gone from the list is forgotten, and
@@ -15336,10 +15391,9 @@ impl App {
     /// player is ready, as after a fresh start.
     fn settle_gone_device_check(&mut self, check: GoneDeviceCheck) {
         let GoneDeviceCheck { play, error } = check;
-        // Spotify's playback state may still name it: the play would only
-        // go there again.
-        let still_target = self.play_target() == Target::Remote(Some(play.device.clone()));
-        if still_target || self.device_offered(&play.device) {
+        // Never send the failed play to a different remote device or
+        // loop back to one still named by Spotify's playback state.
+        if self.play_target() != Target::Local || self.device_offered(&play.device) {
             self.play_failed(error);
             return;
         }
@@ -15823,7 +15877,7 @@ impl App {
         self.liked_play_wait = None;
         self.gone_device_check = None;
         self.play_sent = None;
-        self.deferred_takeover = None;
+        self.note_playback_choice();
         // Or DJ still loading here on its way to Soloist, or a DJ start
         // Soloist has not answered.
         self.cancel_dj_work();
@@ -15915,12 +15969,22 @@ impl App {
             if let Some(context) = &request.context_uri {
                 self.cache_track_from_context(context, &uri);
             }
+            // A speaker still switching to an earlier pick reports no song
+            // yet; that pick is then the stale answer to hold out against.
+            let replaced = self
+                .intent_track
+                .as_ref()
+                .map(|intent| intent.uri.clone())
+                .filter(|earlier| *earlier != uri);
             self.expect_track_on(&target, uri, request.position_ms);
             if matches!(target, Target::Remote(_)) {
-                let previous = self.remote_fresh().and_then(|remote| {
-                    let item = remote.state.item.as_ref()?;
-                    Some((item.uri().to_owned(), remote.state.progress_ms))
-                });
+                let previous = self
+                    .remote_fresh()
+                    .and_then(|remote| {
+                        let item = remote.state.item.as_ref()?;
+                        Some((item.uri().to_owned(), remote.state.progress_ms))
+                    })
+                    .or(replaced.map(|earlier| (earlier, None)));
                 if let Some(intent) = &mut self.intent_track {
                     intent.previous_remote = previous;
                 }
@@ -16420,6 +16484,7 @@ impl App {
 
     fn toggle_play(&mut self) {
         // A press now replaces a play waiting for the device list.
+        self.play_sent = None;
         self.gone_device_check = None;
         let starting = self.dj_direct.is_some() || self.dj_handoff.is_some();
         let playing = if starting {
@@ -16637,13 +16702,14 @@ impl App {
                 // The level shows and holds at once, and goes out when
                 // Spotify answers the write before it, unless that write
                 // already carries it. A drag past its writes waits for the
-                // release.
+                // release. The release waits even at the level on its way,
+                // so it still goes out if Spotify refuses that write.
                 if (settle || self.connect_volume_drag_writes())
                     && let Some(pending) = &mut self.pending_remote_volume
-                    && (self.queued_remote_volume.is_some() || pending.percent != percent)
+                    && (settle || self.queued_remote_volume.is_some() || pending.percent != percent)
                 {
                     pending.percent = percent;
-                    self.queued_remote_volume = Some((percent, device_id));
+                    self.queued_remote_volume = Some((percent, device_id, settle));
                 }
             }
             Target::Remote(_) if !settle && !self.previews_remote_volume(percent) => {}
@@ -16691,7 +16757,7 @@ impl App {
     /// Sends the level a drag left waiting, if it is still for the device
     /// playing now.
     fn send_queued_remote_volume(&mut self) {
-        let Some((percent, device_id)) = self.queued_remote_volume.take() else {
+        let Some((percent, device_id, _)) = self.queued_remote_volume.take() else {
             return;
         };
         if self.target() == Target::Remote(device_id.clone()) && self.can_set_volume() {
@@ -17040,6 +17106,19 @@ impl App {
         Some(view.previous[at].clone())
     }
 
+    /// Whether the song shown is one an earlier Previous on this computer
+    /// stepped back to, from the engine's history, ahead of the engine.
+    fn previewing_local_previous(&self) -> bool {
+        let (Some(track), Some(shown)) = (&self.local.track, self.current_track_uri()) else {
+            return false;
+        };
+        track.uri != shown
+            && self
+                .local_queue
+                .as_ref()
+                .is_some_and(|view| view.track == track.uri && view.previous.contains(&shown))
+    }
+
     /// Keeps what a Connect push named on another device, and shows the song
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
@@ -17265,7 +17344,7 @@ impl App {
         self.drop_queue_skip();
         // A device chosen now outranks DJ on its way to Soloist.
         self.cancel_dj_work();
-        self.deferred_takeover = None;
+        self.note_playback_choice();
         self.gone_device_check = None;
         self.play_sent = None;
         self.transfer_choice = Some(device_id.clone());
@@ -17349,20 +17428,7 @@ impl App {
         {
             return;
         }
-        if (self.local_ready && self.local.is_active())
-            || self
-                .transfer_away
-                .as_ref()
-                .is_some_and(|away| away.at.elapsed() < self.transfer_hold(away))
-            || self.queued_play.is_some()
-            || self.activating_receiver.is_some()
-            || self.pending_transfer_to.is_some()
-            || self.dj_handoff.is_some()
-            || self.dj_direct.is_some()
-            || self.dj_start.is_some()
-            || self.any_play_pending()
-            || self.remote_start_shown()
-        {
+        if self.takeover_held() {
             self.deferred_takeover = Some((from.to_owned(), device.to_owned()));
             return;
         }
@@ -17376,7 +17442,42 @@ impl App {
         self.recheck_visible_queue();
     }
 
+    /// Whether a move or a play of this app's own is still on its way, so a
+    /// switch waits for a fresh report.
+    fn takeover_held(&self) -> bool {
+        (self.local_ready && self.local.is_active())
+            || self
+                .transfer_away
+                .as_ref()
+                .is_some_and(|away| away.at.elapsed() < self.transfer_hold(away))
+            || self.queued_play.is_some()
+            || self.activating_receiver.is_some()
+            || self.pending_transfer_to.is_some()
+            || self.dj_handoff.is_some()
+            || self.dj_direct.is_some()
+            || self.dj_start.is_some()
+            || self.any_play_pending()
+            || self.remote_start_shown()
+    }
+
+    /// The listener chose where playback goes. A switch seen before that,
+    /// or reported by a poll sent before it, must not undo the choice.
+    fn note_playback_choice(&mut self) {
+        self.deferred_takeover = None;
+        self.takeover_after_poll = Some(self.remote_poll_seq);
+    }
+
+    /// A paused report, common while another app starts a move, says
+    /// nothing about where playback went: it keeps the switch for the
+    /// report that the new device plays.
     fn confirm_deferred_takeover(&mut self) {
+        if self
+            .remote
+            .as_ref()
+            .is_none_or(|remote| !remote.state.is_playing)
+        {
+            return;
+        }
         let Some((from, device)) = self.deferred_takeover.take() else {
             return;
         };
@@ -17390,7 +17491,9 @@ impl App {
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
-        self.deferred_takeover = None;
+        self.play_sent = None;
+        self.gone_device_check = None;
+        self.note_playback_choice();
         self.queue_seq += 1;
         self.queue_moved_at = Some(Instant::now());
         self.drop_queue_skip();
@@ -19188,6 +19291,7 @@ impl App {
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
+                self.drop_held_play();
                 let stepped = self.step_resume(true);
                 if let Some(id) = self.sonos_play_target() {
                     if stepped {
@@ -19198,6 +19302,7 @@ impl App {
                 }
             }
             Action::Next => {
+                self.drop_held_play();
                 // During DJ a plain Next on another device goes on with the
                 // DJ's own songs and drops the song queued by hand. Next
                 // names that row instead, as a click on it in Next up does.
@@ -19242,6 +19347,7 @@ impl App {
             // Previous restarts after three seconds and otherwise steps back,
             // matching librespot.
             Action::Previous if self.resume_only() => {
+                self.drop_held_play();
                 let stepped = if self.resume_position_ms >= RESTART_BEFORE_PREVIOUS {
                     self.resume_position_ms = 0;
                     self.session_dirty = true;
@@ -19258,6 +19364,7 @@ impl App {
                 }
             }
             Action::Previous => {
+                self.drop_held_play();
                 self.resume_load = None;
                 let position = self.previous_position();
                 let steps_back = position < RESTART_BEFORE_PREVIOUS;
@@ -19277,10 +19384,15 @@ impl App {
                     || (before.is_none()
                         && matches!(&target, Target::Remote(Some(id)) if self.soloist_at_first_song(id)));
                 // A song shown ahead of its player stays shown when Previous
-                // restarts it, or while another device has yet to name the
-                // song it went back to.
-                let keep_shown =
-                    restarts || (matches!(target, Target::Remote(_)) && before.is_none());
+                // restarts it, while another device has yet to name the song
+                // it went back to, or when a press on this computer passes the
+                // oldest song its engine remembers.
+                let past_oldest = matches!(target, Target::Local)
+                    && before.is_none()
+                    && self.previewing_local_previous();
+                let keep_shown = restarts
+                    || (matches!(target, Target::Remote(_)) && before.is_none())
+                    || past_oldest;
                 let held = self
                     .intent_track
                     .as_ref()
@@ -19869,6 +19981,8 @@ impl App {
             Action::ActivateReceiver(receiver) => {
                 self.audio_key_banner = false;
                 if self.activating_receiver.is_none() {
+                    // The new choice replaces a play waiting for the old device.
+                    self.drop_held_play();
                     if let Some(key) = receiver.preference_key() {
                         self.remember_device_choice(&key);
                     }
@@ -27847,6 +27961,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "fresh".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("written".into())),
         });
         assert!(planned(&app), "no fresh header needed");
@@ -27879,6 +27994,106 @@ mod tests {
         let page = &app.playlist_pages["fresh"];
         assert_eq!(page.playlist.get().unwrap().images[0].url, mosaic);
         assert!(page.cover_read_at.is_none());
+    }
+
+    /// Save as playlist creates the playlist and then adds its songs. The
+    /// confirmed add is enough to look for the mosaic, even while every read
+    /// so far still describes the empty playlist.
+    #[test]
+    fn a_confirmed_add_to_a_new_playlist_looks_for_its_mosaic() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.user = Some(User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        app.library.playlists = Loadable::Loaded(Vec::new());
+        app.library.playlists_whole = true;
+        app.dialog = Some(Dialog::CreatePlaylist {
+            name: "Road trip".into(),
+            public: false,
+            add_uris: vec!["spotify:track:new".into()],
+        });
+        let empty = Playlist {
+            id: "road".into(),
+            uri: "spotify:playlist:road".into(),
+            name: "Road trip".into(),
+            owner: crate::api::models::Owner {
+                id: Some("alice".into()),
+                ..Default::default()
+            },
+            items_count: Some(crate::api::models::TrackCount { total: 0 }),
+            ..Playlist::default()
+        };
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(empty.clone())));
+        let generation = app
+            .playlist_pages
+            .entry("road".into())
+            .or_default()
+            .generation;
+        app.handle_api(ApiResponse::Playlist {
+            id: "road".into(),
+            generation,
+            result: Ok(empty),
+        });
+        assert!(app.playlist_pages["road"].cover_read_at.is_none());
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: "road".into(),
+            message: String::new(),
+            added: true,
+            result: Ok(Some("written".into())),
+        });
+        assert!(app.playlist_pages["road"].cover_read_at.is_some());
+        app.backend.shutdown();
+    }
+
+    /// A header that brings a new playlist's cover during a Library refresh
+    /// fills the row coming in too, so the finished refresh keeps the cover.
+    #[test]
+    fn a_cover_from_the_header_survives_a_library_refresh() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let blank = Playlist {
+            id: "fresh".into(),
+            uri: "spotify:playlist:fresh".into(),
+            name: "Fresh".into(),
+            ..Playlist::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
+        app.library.playlists_incoming = Some(vec![blank]);
+        app.playlist_pages.insert(
+            "fresh".into(),
+            PlaylistPage {
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        let mosaic = "https://mosaic.scdn.co/640/fresh";
+        app.handle_api(ApiResponse::Playlist {
+            id: "fresh".into(),
+            generation: 1,
+            result: Ok(Playlist {
+                id: "fresh".into(),
+                name: "Fresh".into(),
+                images: vec![Image {
+                    url: mosaic.into(),
+                    width: Some(640),
+                    height: Some(640),
+                }],
+                ..Playlist::default()
+            }),
+        });
+        app.handle_api(ApiResponse::MyPlaylists {
+            offset: 0,
+            generation: app.library.playlists_generation,
+            result: Ok(ApiPage {
+                items: Vec::new(),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(app.library.playlists_incoming, None);
+        assert_eq!(app.library_entry("fresh").unwrap().images[0].url, mosaic);
+        app.backend.shutdown();
     }
 
     #[test]
@@ -30050,6 +30265,86 @@ mod tests {
         );
     }
 
+    /// Another app moving playback to the speaker often reports the speaker
+    /// paused first. The controls still follow once it plays, and a switch
+    /// held during a play of this app's own outlives the paused report.
+    #[test]
+    fn a_paused_report_between_keeps_the_takeover() {
+        let state = |device: &str, playing| PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            is_playing: playing,
+            ..Default::default()
+        };
+        let poll = |app: &mut App, device: &str, playing: bool| {
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state(device, playing))),
+            });
+        };
+
+        let mut app = headless_app();
+        app.selected_device = Some("phone".into());
+        poll(&mut app, "phone", true);
+        poll(&mut app, "speaker", false);
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        poll(&mut app, "speaker", true);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+
+        let mut app = headless_app();
+        app.selected_device = Some("phone".into());
+        app.set_play_pending(vec!["::toggle".into()]);
+        app.follow_takeover("phone", "speaker");
+        assert!(app.deferred_takeover.is_some());
+        app.clear_play_pending();
+        poll(&mut app, "speaker", false);
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        poll(&mut app, "speaker", true);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+    }
+
+    /// A poll sent while our own move settles may describe playback from
+    /// before it. Answered after the hold, it does not confirm a switch
+    /// away from the chosen device; a poll sent after the hold does.
+    #[test]
+    fn a_poll_sent_during_a_transfer_does_not_confirm_a_switch() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        let speaker = PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some("speaker".into()),
+                ..Default::default()
+            }),
+            is_playing: true,
+            ..Default::default()
+        };
+        app.transfer_remote("phone".into(), true);
+        app.follow_takeover("phone", "speaker");
+        assert!(app.deferred_takeover.is_some());
+        app.poll_remote(true);
+        app.transfer_away = None;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(speaker.clone())),
+        });
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(speaker)),
+        });
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+    }
+
     /// Remote state is polled rather than pushed. Ignore a poll already in
     /// flight and one lagging answer, then accept a second report.
     #[test]
@@ -30117,6 +30412,53 @@ mod tests {
         }
     }
 
+    /// A second pick while the Sonos is still switching to the first, and
+    /// reports no song, holds out against those empty reports too.
+    #[test]
+    fn a_second_sonos_pick_while_the_speaker_reports_no_song_stays_shown() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let first = "spotify:track:first";
+        let second = "spotify:track:second";
+        let empty = || PlaybackState {
+            item: None,
+            ..sonos_playing(first)
+        };
+        let report = |app: &mut App, state: PlaybackState| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing("spotify:track:previous"),
+            received_at: Instant::now(),
+        });
+        let pick = |app: &mut App, uri: &str, index| {
+            app.apply(
+                Action::PlayFromRow {
+                    context: pl1_row(),
+                    uri: uri.into(),
+                    index,
+                },
+                &egui::Context::default(),
+            );
+        };
+        pick(&mut app, first, 0);
+        report(&mut app, empty());
+        assert_eq!(app.current_track_uri().as_deref(), Some(first));
+
+        pick(&mut app, second, 1);
+        for state in [empty(), empty(), sonos_playing(first), empty()] {
+            report(&mut app, state);
+            assert_eq!(app.current_track_uri().as_deref(), Some(second));
+            assert!(app.row_is_current(&pl1_row(), 1, second));
+        }
+        app.backend.shutdown();
+    }
+
     /// The shown clock eases onto another device's clock: slower while
     /// ahead and faster while behind, never backwards. It closes a small
     /// gap without overshooting and jumps over a real one.
@@ -30125,19 +30467,47 @@ mod tests {
         let start = Instant::now();
         let clock = ShownClock {
             uri: "spotify:track:a".into(),
-            position_ms: 10_000,
+            position_ms: 10_000.0,
             at: start,
             seek_at: None,
             intent_at: None,
         };
         let later = start + Duration::from_secs(1);
-        let ahead = eased_position(&clock, 10_400, later);
+        let shown = |target| eased_position(&clock, target, later).round() as u32;
+        let ahead = shown(10_400);
         assert!((10_750..11_000).contains(&ahead), "{ahead}");
-        let behind = eased_position(&clock, 11_600, later);
+        let behind = shown(11_600);
         assert!((11_001..=11_250).contains(&behind), "{behind}");
-        assert_eq!(eased_position(&clock, 11_020, later), 11_020);
-        assert_eq!(eased_position(&clock, 14_000, later), 14_000);
-        assert_eq!(eased_position(&clock, 5_000, later), 5_000);
+        assert_eq!(shown(11_020), 11_020);
+        assert_eq!(shown(14_000), 14_000);
+        assert_eq!(shown(5_000), 5_000);
+    }
+
+    /// At 60 frames a second each frame's correction is under a
+    /// millisecond. The shown clock still closes a gap with a device
+    /// 100 ms ahead within a few seconds, and never falls behind real time.
+    #[test]
+    fn the_shown_clock_closes_a_small_gap_at_sixty_frames_a_second() {
+        let start = Instant::now();
+        let mut clock = ShownClock {
+            uri: "spotify:track:a".into(),
+            position_ms: 10_000.0,
+            at: start,
+            seek_at: None,
+            intent_at: None,
+        };
+        let mut gap = f64::MAX;
+        for frame in 1..=240_u64 {
+            let now = start + Duration::from_micros(16_667 * frame);
+            let real = 10_000.0 + now.duration_since(start).as_secs_f64() * 1_000.0;
+            let device = (real + 100.0).round() as u32;
+            let shown = eased_position(&clock, device, now);
+            assert!(shown >= real - 1.0, "frame {frame}: {shown} < {real}");
+            gap = f64::from(device) - shown;
+            clock.position_ms = shown;
+            clock.at = now;
+        }
+        assert!(gap.abs() < 2.0, "after four seconds the gap is {gap} ms");
     }
 
     /// A song asked of another device stays at its start until the device
@@ -30886,6 +31256,14 @@ mod tests {
             app.now_playing().unwrap().uri,
             "spotify:track:a",
             "a second quick Previous steps back from the song shown"
+        );
+
+        app.apply(Action::Previous, &ctx);
+        app.refresh_frame_now();
+        assert_eq!(
+            app.now_playing().unwrap().uri,
+            "spotify:track:a",
+            "a press past the start of the history keeps the song shown"
         );
 
         app.intent_track = None;
@@ -36420,6 +36798,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "fresh".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("written".into())),
         });
         app.handle_api(ApiResponse::Playlist {
@@ -36493,6 +36872,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "fresh".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("written".into())),
         });
         let header = |snapshot: &str, generation: u64| ApiResponse::Playlist {
@@ -42965,6 +43345,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("first-write".into())),
         });
         let generation = app.playlist_pages["edited"].generation;
@@ -42992,6 +43373,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("second-write".into())),
         });
         app.handle_api(metadata("first-write"));
@@ -45169,6 +45551,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "changed".into(),
             message: "Added to Playlist".into(),
+            added: false,
             result: Ok(Some("new".into())),
         });
 
@@ -45355,6 +45738,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "best".into(),
             message: "Added to The best music ever".into(),
+            added: false,
             result: Ok(Some("new".into())),
         });
 
@@ -45430,6 +45814,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "best".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("new".into())),
         });
         assert_eq!(
@@ -45566,6 +45951,7 @@ mod tests {
             app.handle_api(ApiResponse::PlaylistItemsChanged {
                 id: "target".into(),
                 message: String::new(),
+                added: false,
                 result: Ok(Some("new-snapshot".into())),
             });
             assert_eq!(
@@ -45736,6 +46122,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "target".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("after-paste".into())),
         });
 
@@ -45907,6 +46294,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Err(crate::api::ApiError::Network("offline".into())),
         });
         let generation = app.playlist_pages["edited"].generation;
@@ -45981,6 +46369,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("first-write".into())),
         });
         app.handle_api(metadata("first-write", 2));
@@ -45989,6 +46378,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("second-write".into())),
         });
         app.handle_api(metadata("first-write", 2));
@@ -46259,6 +46649,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "best".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("after".into())),
         });
 
@@ -46839,6 +47230,7 @@ mod tests {
             app.handle_api(ApiResponse::PlaylistItemsChanged {
                 id: "mix".into(),
                 message: String::new(),
+                added: false,
                 result: Ok(Some(snapshot.into())),
             });
             assert_eq!(app.playlist_pages["mix"].cache_saved_through, saved);
@@ -49652,6 +50044,38 @@ mod tests {
         assert_eq!(app.remote_volume_request, start + drag_writes + 3);
         assert!(app.queued_remote_volume.is_none());
         assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 55);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_refused_preview_keeps_the_release_waiting_behind_it() {
+        let mut app = connect_volume_app();
+        app.set_volume(41, false);
+        let preview = app.remote_volume_request;
+        app.set_volume(55, true);
+        assert_eq!(app.remote_volume_request, preview);
+        answer_remote_volume(&mut app, preview, Err(crate::api::ApiError::RateLimited));
+        assert_eq!(app.remote_volume_request, preview + 1);
+        assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 55);
+        assert!(app.queued_remote_volume.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A release at the very level of the preview still on its way waits
+    /// behind it too, so a refusal of that preview still sends the level
+    /// the slider ended on.
+    #[test]
+    fn a_refused_preview_still_sends_a_release_at_the_same_level() {
+        let mut app = connect_volume_app();
+        app.set_volume(41, false);
+        let preview = app.remote_volume_request;
+        app.set_volume(41, true);
+        assert_eq!(app.remote_volume_request, preview);
+        answer_remote_volume(&mut app, preview, Err(crate::api::ApiError::RateLimited));
+        assert_eq!(app.remote_volume_request, preview + 1);
+        let pending = app.pending_remote_volume.as_ref().unwrap();
+        assert_eq!((pending.percent, pending.written_at), (41, None));
+        assert!(app.queued_remote_volume.is_none());
         app.backend.shutdown();
     }
 
@@ -53388,6 +53812,79 @@ mod tests {
                 }
                 assert!(app.backend.take_remote_play_requests().is_empty());
             }
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn transferring_cancels_the_departed_device_check() {
+        let mut app = headless_app();
+        app.gone_device_check = Some(GoneDeviceCheck {
+            play: PlaySent {
+                device: "phone".into(),
+                request: None,
+            },
+            error: crate::api::ApiError::Status {
+                status: 404,
+                message: "Device not found".into(),
+            },
+        });
+        app.transfer_remote("speaker".into(), false);
+        assert!(app.gone_device_check.is_none());
+        app.backend.shutdown();
+    }
+
+    /// Next, Previous or a network receiver chosen while a refused play
+    /// waits for the device list replaces that play: it never starts here
+    /// once the list shows the device gone.
+    #[test]
+    fn a_newer_choice_drops_the_play_waiting_for_the_device_list() {
+        for step in ["next", "previous", "receiver"] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            app.remote = None;
+            app.local = LocalState {
+                connected: true,
+                ..Default::default()
+            };
+            app.local_ready = true;
+            app.shuffle_wanted = false;
+            app.devices_loading = false;
+            app.selected_device = Some("departed-phone".into());
+            app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            assert!(app.gone_device_check.is_some(), "{step}");
+            app.backend.take_player_commands();
+
+            let ctx = egui::Context::default();
+            let action = match step {
+                "next" => Action::Next,
+                "previous" => Action::Previous,
+                _ => Action::ActivateReceiver(Box::new(crate::zeroconf::Receiver {
+                    name: "Room".into(),
+                    device_id: Some(crate::cast::device_id("Room")),
+                    address: "192.0.2.1".parse().unwrap(),
+                    port: 8009,
+                    path: "/".into(),
+                    cast: true,
+                })),
+            };
+            app.apply(action, &ctx);
+            app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+            let loads = app
+                .backend
+                .take_player_commands()
+                .into_iter()
+                .filter(|command| matches!(command, PlayerCommand::Load(_)))
+                .count();
+            assert_eq!(loads, 0, "{step}: the held play stays unplayed");
+            assert!(app.gone_device_check.is_none(), "{step}");
             app.backend.shutdown();
         }
     }

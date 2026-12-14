@@ -15931,12 +15931,22 @@ impl App {
             if let Some(context) = &request.context_uri {
                 self.cache_track_from_context(context, &uri);
             }
+            // A speaker still switching to an earlier pick reports no song
+            // yet; that pick is then the stale answer to hold out against.
+            let replaced = self
+                .intent_track
+                .as_ref()
+                .map(|intent| intent.uri.clone())
+                .filter(|earlier| *earlier != uri);
             self.expect_track_on(&target, uri, request.position_ms);
             if matches!(target, Target::Remote(_)) {
-                let previous = self.remote_fresh().and_then(|remote| {
-                    let item = remote.state.item.as_ref()?;
-                    Some((item.uri().to_owned(), remote.state.progress_ms))
-                });
+                let previous = self
+                    .remote_fresh()
+                    .and_then(|remote| {
+                        let item = remote.state.item.as_ref()?;
+                        Some((item.uri().to_owned(), remote.state.progress_ms))
+                    })
+                    .or(replaced.map(|earlier| (earlier, None)));
                 if let Some(intent) = &mut self.intent_track {
                     intent.previous_remote = previous;
                 }
@@ -30253,6 +30263,53 @@ mod tests {
             assert!(app.row_is_current(&pl1_row(), 0, selected));
             assert_eq!(app.intent_track.is_some(), reported != Some(selected));
         }
+    }
+
+    /// A second pick while the Sonos is still switching to the first, and
+    /// reports no song, holds out against those empty reports too.
+    #[test]
+    fn a_second_sonos_pick_while_the_speaker_reports_no_song_stays_shown() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let first = "spotify:track:first";
+        let second = "spotify:track:second";
+        let empty = || PlaybackState {
+            item: None,
+            ..sonos_playing(first)
+        };
+        let report = |app: &mut App, state: PlaybackState| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing("spotify:track:previous"),
+            received_at: Instant::now(),
+        });
+        let pick = |app: &mut App, uri: &str, index| {
+            app.apply(
+                Action::PlayFromRow {
+                    context: pl1_row(),
+                    uri: uri.into(),
+                    index,
+                },
+                &egui::Context::default(),
+            );
+        };
+        pick(&mut app, first, 0);
+        report(&mut app, empty());
+        assert_eq!(app.current_track_uri().as_deref(), Some(first));
+
+        pick(&mut app, second, 1);
+        for state in [empty(), empty(), sonos_playing(first), empty()] {
+            report(&mut app, state);
+            assert_eq!(app.current_track_uri().as_deref(), Some(second));
+            assert!(app.row_is_current(&pl1_row(), 1, second));
+        }
+        app.backend.shutdown();
     }
 
     /// The shown clock eases onto another device's clock: slower while

@@ -884,6 +884,10 @@ pub struct App {
     /// The device polls last reported playing. A takeover counts from it
     /// even when the new device first reports paused.
     takeover_origin: Option<String>,
+    /// The last poll sent before the listener's latest play or move
+    /// settled. Its answer may describe playback from before that choice,
+    /// so it never confirms a takeover.
+    takeover_after_poll: Option<u64>,
     /// The device the listener last chose to play on. A transfer answer for
     /// any other device is stale; a device list that briefly leaves the
     /// chosen one out does not make its answer stale.
@@ -1877,6 +1881,7 @@ impl App {
             selected_device: None,
             deferred_takeover: None,
             takeover_origin: None,
+            takeover_after_poll: None,
             transfer_choice: None,
             transfer_unanswered: false,
             queue: match &session.last_track {
@@ -9846,6 +9851,9 @@ impl App {
         self.remote_poll_pending = true;
         self.remote_polled_at = Instant::now();
         self.remote_poll_seq += 1;
+        if self.takeover_held() {
+            self.takeover_after_poll = Some(self.remote_poll_seq);
+        }
         self.backend.api(ApiRequest::PlaybackState {
             seq: self.remote_poll_seq,
         });
@@ -12611,17 +12619,22 @@ impl App {
                             // one before is not coming.
                             self.drop_queue_skip();
                         }
+                        // The answer to a poll sent before the listener's
+                        // latest play or move, or while it settled, may
+                        // describe playback from before it: it confirms no
+                        // switch, the next poll does.
+                        let fresh = self.takeover_after_poll.is_none_or(|before| seq > before);
                         // A takeover counts from the device last reported
                         // playing: another app moving playback often has the
                         // new device report paused first, which says nothing
                         // about where playback went.
-                        if self.takeover_origin.is_none() {
+                        if fresh && self.takeover_origin.is_none() {
                             self.takeover_origin = device_before.clone().flatten();
                         }
                         let playing_on = self
                             .remote
                             .as_ref()
-                            .filter(|remote| remote.state.is_playing)
+                            .filter(|remote| fresh && remote.state.is_playing)
                             .and_then(|remote| remote.state.device.as_ref())
                             .and_then(|device| device.id.clone());
                         if let Some(device) = playing_on {
@@ -12633,7 +12646,7 @@ impl App {
                                 self.follow_takeover(&from, &device);
                             }
                         }
-                        if !device_changed {
+                        if fresh && !device_changed {
                             self.confirm_deferred_takeover();
                         }
                         // Songs another device passes on its way back to the
@@ -15857,7 +15870,7 @@ impl App {
         self.liked_play_wait = None;
         self.gone_device_check = None;
         self.play_sent = None;
-        self.deferred_takeover = None;
+        self.note_playback_choice();
         // Or DJ still loading here on its way to Soloist, or a DJ start
         // Soloist has not answered.
         self.cancel_dj_work();
@@ -17324,7 +17337,7 @@ impl App {
         self.drop_queue_skip();
         // A device chosen now outranks DJ on its way to Soloist.
         self.cancel_dj_work();
-        self.deferred_takeover = None;
+        self.note_playback_choice();
         self.gone_device_check = None;
         self.play_sent = None;
         self.transfer_choice = Some(device_id.clone());
@@ -17408,7 +17421,24 @@ impl App {
         {
             return;
         }
-        if (self.local_ready && self.local.is_active())
+        if self.takeover_held() {
+            self.deferred_takeover = Some((from.to_owned(), device.to_owned()));
+            return;
+        }
+        self.deferred_takeover = None;
+        self.cancel_dj_work();
+        log::info!("another device took playback over by itself: the controls follow it");
+        self.selected_device = Some(device.to_owned());
+        if self.queue_target.is_some() {
+            self.bind_playback_queue();
+        }
+        self.recheck_visible_queue();
+    }
+
+    /// Whether a move or a play of this app's own is still on its way, so a
+    /// switch waits for a fresh report.
+    fn takeover_held(&self) -> bool {
+        (self.local_ready && self.local.is_active())
             || self
                 .transfer_away
                 .as_ref()
@@ -17421,18 +17451,13 @@ impl App {
             || self.dj_start.is_some()
             || self.any_play_pending()
             || self.remote_start_shown()
-        {
-            self.deferred_takeover = Some((from.to_owned(), device.to_owned()));
-            return;
-        }
+    }
+
+    /// The listener chose where playback goes. A switch seen before that,
+    /// or reported by a poll sent before it, must not undo the choice.
+    fn note_playback_choice(&mut self) {
         self.deferred_takeover = None;
-        self.cancel_dj_work();
-        log::info!("another device took playback over by itself: the controls follow it");
-        self.selected_device = Some(device.to_owned());
-        if self.queue_target.is_some() {
-            self.bind_playback_queue();
-        }
-        self.recheck_visible_queue();
+        self.takeover_after_poll = Some(self.remote_poll_seq);
     }
 
     /// A paused report, common while another app starts a move, says
@@ -17461,7 +17486,7 @@ impl App {
     fn transfer_remote(&mut self, device_id: String, play: bool) {
         self.play_sent = None;
         self.gone_device_check = None;
-        self.deferred_takeover = None;
+        self.note_playback_choice();
         self.queue_seq += 1;
         self.queue_moved_at = Some(Instant::now());
         self.drop_queue_skip();
@@ -30264,6 +30289,44 @@ mod tests {
         poll(&mut app, "speaker", false);
         assert_eq!(app.selected_device.as_deref(), Some("phone"));
         poll(&mut app, "speaker", true);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+    }
+
+    /// A poll sent while our own move settles may describe playback from
+    /// before it. Answered after the hold, it does not confirm a switch
+    /// away from the chosen device; a poll sent after the hold does.
+    #[test]
+    fn a_poll_sent_during_a_transfer_does_not_confirm_a_switch() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        let speaker = PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some("speaker".into()),
+                ..Default::default()
+            }),
+            is_playing: true,
+            ..Default::default()
+        };
+        app.transfer_remote("phone".into(), true);
+        app.follow_takeover("phone", "speaker");
+        assert!(app.deferred_takeover.is_some());
+        app.poll_remote(true);
+        app.transfer_away = None;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(speaker.clone())),
+        });
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(speaker)),
+        });
         assert_eq!(app.selected_device.as_deref(), Some("speaker"));
         app.backend.shutdown();
     }

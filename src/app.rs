@@ -15343,10 +15343,9 @@ impl App {
     /// player is ready, as after a fresh start.
     fn settle_gone_device_check(&mut self, check: GoneDeviceCheck) {
         let GoneDeviceCheck { play, error } = check;
-        // Spotify's playback state may still name it: the play would only
-        // go there again.
-        let still_target = self.play_target() == Target::Remote(Some(play.device.clone()));
-        if still_target || self.device_offered(&play.device) {
+        // Never send the failed play to a different remote device or
+        // loop back to one still named by Spotify's playback state.
+        if self.play_target() != Target::Local || self.device_offered(&play.device) {
             self.play_failed(error);
             return;
         }
@@ -16427,6 +16426,7 @@ impl App {
 
     fn toggle_play(&mut self) {
         // A press now replaces a play waiting for the device list.
+        self.play_sent = None;
         self.gone_device_check = None;
         let starting = self.dj_direct.is_some() || self.dj_handoff.is_some();
         let playing = if starting {
@@ -17397,6 +17397,8 @@ impl App {
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
+        self.play_sent = None;
+        self.gone_device_check = None;
         self.deferred_takeover = None;
         self.queue_seq += 1;
         self.queue_moved_at = Some(Instant::now());
@@ -53411,6 +53413,24 @@ mod tests {
             }
             app.backend.shutdown();
         }
+    }
+
+    #[test]
+    fn transferring_cancels_the_departed_device_check() {
+        let mut app = headless_app();
+        app.gone_device_check = Some(GoneDeviceCheck {
+            play: PlaySent {
+                device: "phone".into(),
+                request: None,
+            },
+            error: crate::api::ApiError::Status {
+                status: 404,
+                message: "Device not found".into(),
+            },
+        });
+        app.transfer_remote("speaker".into(), false);
+        assert!(app.gone_device_check.is_none());
+        app.backend.shutdown();
     }
 
     #[test]

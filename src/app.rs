@@ -12128,10 +12128,18 @@ impl App {
         let page = self.playlist_pages.get(id);
         let header = page.and_then(|page| page.playlist.get());
         let listed = self.library_entry(id);
+        // Save as playlist can finish while the Library still loads: its
+        // pending addition tells whose the playlist is.
+        let adding = self
+            .library
+            .playlists_edits
+            .iter()
+            .filter_map(|edit| edit.added.as_ref())
+            .find(|p| p.id == id);
         let Some(me) = self.user_id() else {
             return;
         };
-        let mut sources = header.into_iter().chain(listed);
+        let mut sources = header.into_iter().chain(listed).chain(adding);
         if !sources.clone().any(|p| p.owned_by(me))
             || sources.clone().any(|p| !p.images.is_empty())
             || self.cover_uploads.contains_key(id)
@@ -13235,8 +13243,13 @@ impl App {
                     // A new playlist's cover is Spotify's mosaic of its first
                     // songs, made once they are in. The library list, which
                     // had none to show at its creation, takes it too, also in
-                    // a refresh still coming in.
-                    if !playlist.images.is_empty() {
+                    // a refresh still coming in. A cover being uploaded waits
+                    // for its confirmation: until then the header can show the
+                    // upload's temporary copy.
+                    if !playlist.images.is_empty()
+                        && !self.cover_uploads.contains_key(id.as_str())
+                        && !self.uploaded_covers.contains_key(id.as_str())
+                    {
                         self.fill_blank_library_cover(&id, &playlist.images);
                     }
                     // The session's header never carries that mosaic, and
@@ -15379,9 +15392,19 @@ impl App {
 
     /// Forgets a play waiting for Spotify's answer or for the device list,
     /// so it cannot start after the listener asked for something newer.
-    fn drop_held_play(&mut self) {
-        self.play_sent = None;
-        self.gone_device_check = None;
+    /// Says whether one was waiting.
+    fn drop_held_play(&mut self) -> bool {
+        let sent = self.play_sent.take().is_some();
+        self.gone_device_check.take().is_some() || sent
+    }
+
+    /// Next or Previous through the saved song replaces a held play. The
+    /// song that play showed is not coming, so the saved song shows again.
+    fn drop_held_play_for_resume(&mut self) {
+        if self.drop_held_play() {
+            self.intent_track = None;
+            self.optimistic_playing = None;
+        }
     }
 
     /// Settles a play Spotify answered 404 for, now that its device list is
@@ -19296,7 +19319,7 @@ impl App {
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
-                self.drop_held_play();
+                self.drop_held_play_for_resume();
                 let stepped = self.step_resume(true);
                 if let Some(id) = self.sonos_play_target() {
                     if stepped {
@@ -19352,7 +19375,7 @@ impl App {
             // Previous restarts after three seconds and otherwise steps back,
             // matching librespot.
             Action::Previous if self.resume_only() => {
-                self.drop_held_play();
+                self.drop_held_play_for_resume();
                 let stepped = if self.resume_position_ms >= RESTART_BEFORE_PREVIOUS {
                     self.resume_position_ms = 0;
                     self.session_dirty = true;
@@ -28097,6 +28120,77 @@ mod tests {
         });
         assert_eq!(app.library.playlists_incoming, None);
         assert_eq!(app.library_entry("fresh").unwrap().images[0].url, mosaic);
+        app.backend.shutdown();
+    }
+
+    /// While a cover upload is on its way or unconfirmed, the cover a header
+    /// shows can be the upload's temporary copy: the row coming in keeps
+    /// waiting for the confirmed one.
+    #[test]
+    fn a_header_during_a_cover_upload_leaves_the_incoming_row_alone() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let blank = Playlist {
+            id: "fresh".into(),
+            uri: "spotify:playlist:fresh".into(),
+            name: "Fresh".into(),
+            ..Playlist::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
+        app.library.playlists_incoming = Some(vec![blank]);
+        app.playlist_pages.insert(
+            "fresh".into(),
+            PlaylistPage {
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        app.cover_uploads.insert("fresh".into(), 1);
+        app.handle_api(ApiResponse::Playlist {
+            id: "fresh".into(),
+            generation: 1,
+            result: Ok(Playlist {
+                id: "fresh".into(),
+                name: "Fresh".into(),
+                images: vec![Image {
+                    url: "bytes://playlist-cover-fresh".into(),
+                    width: Some(640),
+                    height: Some(640),
+                }],
+                ..Playlist::default()
+            }),
+        });
+        let incoming = app.library.playlists_incoming.as_ref().unwrap();
+        assert!(incoming[0].images.is_empty());
+        app.backend.shutdown();
+    }
+
+    /// Save as playlist can finish adding songs while the Library still
+    /// loads. The pending Library addition shows the playlist is one's own,
+    /// so the confirmed add still looks for the mosaic.
+    #[test]
+    fn a_new_playlist_still_coming_into_the_library_looks_for_its_mosaic() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.user = Some(User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        app.library.playlists_edits.push(crate::model::PlaylistEdit {
+            uri: "spotify:playlist:road".into(),
+            added: Some(Playlist {
+                id: "road".into(),
+                uri: "spotify:playlist:road".into(),
+                owner: crate::api::models::Owner {
+                    id: Some("alice".into()),
+                    ..Default::default()
+                },
+                ..Playlist::default()
+            }),
+            settled_by: None,
+        });
+        app.cover_after_write("road", true);
+        assert!(app.playlist_pages["road"].cover_read_at.is_some());
         app.backend.shutdown();
     }
 
@@ -53928,6 +54022,48 @@ mod tests {
                 .count();
             assert_eq!(loads, 0, "{step}: the held play stays unplayed");
             assert!(app.gone_device_check.is_none(), "{step}");
+            app.backend.shutdown();
+        }
+    }
+
+    /// Next or Previous through the saved song while a refused play waits
+    /// for the device list shows where it went at once: the song the held
+    /// play showed is not coming.
+    #[test]
+    fn a_resume_step_over_a_held_play_shows_the_song_it_moves_to() {
+        for forward in [true, false] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            app.remote = None;
+            app.local = LocalState {
+                connected: true,
+                ..Default::default()
+            };
+            app.local_ready = true;
+            app.shuffle_wanted = false;
+            app.devices_loading = false;
+            app.selected_device = Some("departed-phone".into());
+            app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            assert!(app.gone_device_check.is_some());
+            let uris = app.context_track_uris("spotify:playlist:pl0").unwrap();
+            app.resume_context = Some("spotify:playlist:pl0".into());
+            app.resume_track = Some(uris[2].clone());
+            app.resume_position_ms = 0;
+
+            let action = if forward { Action::Next } else { Action::Previous };
+            app.apply(action, &egui::Context::default());
+            app.refresh_frame_now();
+            let moved_to = if forward { &uris[3] } else { &uris[1] };
+            assert_eq!(app.resume_track.as_ref(), Some(moved_to));
+            assert_eq!(&app.now_playing().unwrap().uri, moved_to);
+            assert!(app.gone_device_check.is_none());
             app.backend.shutdown();
         }
     }

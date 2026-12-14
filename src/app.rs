@@ -17058,6 +17058,19 @@ impl App {
         Some(view.previous[at].clone())
     }
 
+    /// Whether the song shown is one an earlier Previous on this computer
+    /// stepped back to, from the engine's history, ahead of the engine.
+    fn previewing_local_previous(&self) -> bool {
+        let (Some(track), Some(shown)) = (&self.local.track, self.current_track_uri()) else {
+            return false;
+        };
+        track.uri != shown
+            && self
+                .local_queue
+                .as_ref()
+                .is_some_and(|view| view.track == track.uri && view.previous.contains(&shown))
+    }
+
     /// Keeps what a Connect push named on another device, and shows the song
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
@@ -19297,10 +19310,15 @@ impl App {
                     || (before.is_none()
                         && matches!(&target, Target::Remote(Some(id)) if self.soloist_at_first_song(id)));
                 // A song shown ahead of its player stays shown when Previous
-                // restarts it, or while another device has yet to name the
-                // song it went back to.
-                let keep_shown =
-                    restarts || (matches!(target, Target::Remote(_)) && before.is_none());
+                // restarts it, while another device has yet to name the song
+                // it went back to, or when a press on this computer passes the
+                // oldest song its engine remembers.
+                let past_oldest = matches!(target, Target::Local)
+                    && before.is_none()
+                    && self.previewing_local_previous();
+                let keep_shown = restarts
+                    || (matches!(target, Target::Remote(_)) && before.is_none())
+                    || past_oldest;
                 let held = self
                     .intent_track
                     .as_ref()
@@ -31034,6 +31052,14 @@ mod tests {
             app.now_playing().unwrap().uri,
             "spotify:track:a",
             "a second quick Previous steps back from the song shown"
+        );
+
+        app.apply(Action::Previous, &ctx);
+        app.refresh_frame_now();
+        assert_eq!(
+            app.now_playing().unwrap().uri,
+            "spotify:track:a",
+            "a press past the start of the history keeps the song shown"
         );
 
         app.intent_track = None;

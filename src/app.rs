@@ -11421,6 +11421,27 @@ impl App {
         }
     }
 
+    /// The song queued by hand that Next plays while DJ plays on another
+    /// device, when the queue shown starts with it and no skip is on its way.
+    fn dj_queued_head_elsewhere(&self) -> Option<String> {
+        if !self.dj_playing() || self.queue_skip_in_flight() {
+            return None;
+        }
+        match self.play_target() {
+            Target::Remote(Some(_)) => {}
+            Target::Remote(None) if self.remote_fresh().is_some() => {}
+            _ => return None,
+        }
+        let queue = self.queue.get()?;
+        let playing = queue.currently_playing.as_ref().map(PlayableItem::uri);
+        if self.current_track_uri().as_deref() != playing
+            || self.queued_end(&queue.queue, self.queued_by_hand()) == 0
+        {
+            return None;
+        }
+        queue.queue.first().map(|item| item.uri().to_string())
+    }
+
     /// Shows the song Next plays as playing before the engine confirms it.
     fn pop_queue_head(&mut self, target: &Target) {
         // A restored or stale queue has no trustworthy relationship to the
@@ -19177,6 +19198,13 @@ impl App {
                 }
             }
             Action::Next => {
+                // During DJ a plain Next on another device goes on with the
+                // DJ's own songs and drops the song queued by hand. Next
+                // names that row instead, as a click on it in Next up does.
+                if let Some(uri) = self.dj_queued_head_elsewhere() {
+                    self.play_queue_item(0, uri);
+                    return;
+                }
                 self.resume_load = None;
                 // Move the queue head to the playing row immediately. Do not
                 // pop when there is no active playback target.
@@ -54792,6 +54820,40 @@ mod tests {
             assert_eq!(app.next_queue_row(queue), None);
             app.backend.shutdown();
         }
+    }
+
+    /// During DJ on a speaker a plain Next went on with the DJ's songs and
+    /// dropped the song queued by hand. Next names that row instead, as a
+    /// click on it in Next up does; with nothing queued by hand it stays
+    /// the DJ's own.
+    #[test]
+    fn next_during_dj_on_a_speaker_plays_the_song_queued_by_hand() {
+        let ctx = egui::Context::default();
+        let dj_on_a_speaker = || {
+            let mut app = app_with_connect_edit_rows();
+            app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
+                uri: DJ_PLAYLIST.into(),
+                ..Default::default()
+            });
+            assert!(app.dj_playing());
+            app
+        };
+
+        let mut app = dj_on_a_speaker();
+        app.apply(Action::Next, &ctx);
+        let skips = app.backend.take_queue_skip_requests();
+        assert!(matches!(
+            skips.as_slice(),
+            [ApiRequest::SkipTo { uri, occurrence: 0, skips: 1, .. }] if uri == "spotify:track:a"
+        ));
+        assert_eq!(queue_uris(&app).0.as_deref(), Some("spotify:track:a"));
+        app.backend.shutdown();
+
+        let mut app = dj_on_a_speaker();
+        app.remote_queue.as_mut().unwrap().queued.clear();
+        app.apply(Action::Next, &ctx);
+        assert!(app.backend.take_queue_skip_requests().is_empty());
+        app.backend.shutdown();
     }
 
     /// The built-in player lists the DJ's songs in its queue too; only the

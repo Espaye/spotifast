@@ -28176,19 +28176,21 @@ mod tests {
             id: "alice".into(),
             ..Default::default()
         });
-        app.library.playlists_edits.push(crate::model::PlaylistEdit {
-            uri: "spotify:playlist:road".into(),
-            added: Some(Playlist {
-                id: "road".into(),
+        app.library
+            .playlists_edits
+            .push(crate::model::PlaylistEdit {
                 uri: "spotify:playlist:road".into(),
-                owner: crate::api::models::Owner {
-                    id: Some("alice".into()),
-                    ..Default::default()
-                },
-                ..Playlist::default()
-            }),
-            settled_by: None,
-        });
+                added: Some(Playlist {
+                    id: "road".into(),
+                    uri: "spotify:playlist:road".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("alice".into()),
+                        ..Default::default()
+                    },
+                    ..Playlist::default()
+                }),
+                settled_by: None,
+            });
         app.cover_after_write("road", true);
         assert!(app.playlist_pages["road"].cover_read_at.is_some());
         app.backend.shutdown();
@@ -54057,7 +54059,11 @@ mod tests {
             app.resume_track = Some(uris[2].clone());
             app.resume_position_ms = 0;
 
-            let action = if forward { Action::Next } else { Action::Previous };
+            let action = if forward {
+                Action::Next
+            } else {
+                Action::Previous
+            };
             app.apply(action, &egui::Context::default());
             app.refresh_frame_now();
             let moved_to = if forward { &uris[3] } else { &uris[1] };

@@ -752,9 +752,11 @@ its rows from where that Next lands, before the next cluster push shows it,
 and a command that fails leaves the count where the device got to: where it
 was, or for a Next per row stopped partway, past the rows it passed. A row
 without a uid is told apart by the copies of its song after it. A device the
-Web API controls has no such command and gets one Next per row down to the
-song, the song's own row included (one for the top row), each sent after the
-one before it is answered.
+Web API controls, a phone say, gets the same named skip over Connect when the
+latest cluster push gave the row's uid and the playback session is signed in
+to the same account. Without one, or when the device refuses it, it gets one
+Next per row down to the song, the song's own row included (one for the top
+row), each sent after the one before it is answered.
 
 Previous on another device shows where it lands before the device answers
 when the destination is known. A quick Previous after Next can use the
@@ -817,9 +819,11 @@ its rows from where that Next lands, before the next cluster push shows it,
 and a command that fails leaves the count where the device got to: where it
 was, or for a Next per row stopped partway, past the rows it passed. A row
 without a uid is told apart by the copies of its song after it. A device the
-Web API controls has no such command and gets one Next per row down to the
-song, the song's own row included (one for the top row), each sent after the
-one before it is answered.
+Web API controls, a phone say, gets the same named skip over Connect when the
+latest cluster push gave the row's uid and the playback session is signed in
+to the same account. Without one, or when the device refuses it, it gets one
+Next per row down to the song, the song's own row included (one for the top
+row), each sent after the one before it is answered.
 
 Reordering, removing and clearing the songs queued on another device go over
 the Connect route to any device, restricted or not, as one `set_queue` command:

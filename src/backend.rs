@@ -6579,6 +6579,13 @@ async fn handle(
         log::debug!("Spotify route operation={operation:?} source=connect");
         return (response, Vec::new());
     }
+    if let Some(engine) =
+        engine.filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
+        && let Some(response) = named_skip_elsewhere(engine, connect, &request).await
+    {
+        log::debug!("Spotify route operation={operation:?} source=connect named skip");
+        return (response, Vec::new());
+    }
     let selected = api.client_for(operation).await;
     let _background_permit = if request.background() {
         match &selected {
@@ -7812,6 +7819,67 @@ fn soloist_skip_row<'a>(
     };
     let playable = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
     (soloist == Some(device.as_str()) && playable).then_some((device, uri, *occurrence))
+}
+
+/// A Next up click on another device the Web API controls, a phone or
+/// Spotify's own app on another computer, sent over Spotify Connect as one
+/// skip that names its row, as Spotify's own apps send it: a row far down
+/// is then as quick as the next one, where the Web API has only a Next per
+/// row. Only for a row whose uid the device's latest cluster push gave.
+/// `None` leaves the click to the Web API's Nexts, also after the device
+/// refused the skip.
+async fn named_skip_elsewhere(
+    engine: &Engine,
+    connect: &crate::sonos::Controller,
+    request: &ApiRequest,
+) -> Option<ApiResponse> {
+    let playing = engine.active_device();
+    let (device, uri, occurrence) =
+        elsewhere_skip_row(request, playing.as_deref(), engine.device_id())?;
+    // In turn, so a second click's skip follows the first one's. The turn
+    // ends before the Web API's Nexts take theirs.
+    let _turn = connect.queue_skip_turn().await;
+    let uid = engine.remote_row(device, uri, occurrence)?;
+    log::info!("queue skip to {uri} on another device over Connect, naming its row");
+    let body = crate::sonos::skip_to_body(uri, Some(&uid));
+    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            log::info!("queue skip to {uri}: the device refused it, a Next per row instead");
+            return None;
+        }
+        Err(error) => {
+            engine.remote_step_failed();
+            Err(error)
+        }
+    };
+    Some(ApiResponse::Remote {
+        action: RemoteAction::Next,
+        result,
+    })
+}
+
+/// The device, song and copy of a Next up click that [`named_skip_elsewhere`]
+/// may send: one to a song or an episode on a device other than this
+/// computer's player, `own`, named or, for one naming none, the device
+/// that plays, `playing`.
+fn elsewhere_skip_row<'a>(
+    request: &'a ApiRequest,
+    playing: Option<&'a str>,
+    own: &str,
+) -> Option<(&'a str, &'a str, usize)> {
+    let ApiRequest::SkipTo {
+        device_id,
+        uri,
+        occurrence,
+        ..
+    } = request
+    else {
+        return None;
+    };
+    let device = device_id.as_deref().or(playing)?;
+    let playable = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
+    (device != own && playable).then_some((device, uri, *occurrence))
 }
 
 /// How long a session read may take before the Web API is asked instead:
@@ -11608,6 +11676,45 @@ mod tests {
         let unnamed = skip(None, "spotify:track:a");
         assert_eq!(soloist_skip_row(&unnamed, soloist), None);
         assert_eq!(soloist_skip_row(&deep, None), None);
+    }
+
+    /// A Next up click on a phone goes over Connect as one skip naming its
+    /// row too, where the Web API would send one Next per row; one naming
+    /// no device goes to the device that plays. A DJ line and this
+    /// computer's own player keep their own routes.
+    #[test]
+    fn a_next_up_click_on_a_phone_names_its_row_over_connect() {
+        let skip = |device: Option<&str>, uri: &str| ApiRequest::SkipTo {
+            device_id: device.map(str::to_owned),
+            uri: uri.to_owned(),
+            occurrence: 0,
+            skips: 45,
+        };
+        let deep = skip(Some("phone"), "spotify:track:a");
+        assert_eq!(
+            elsewhere_skip_row(&deep, None, "here"),
+            Some(("phone", "spotify:track:a", 0))
+        );
+        let unnamed = skip(None, "spotify:episode:e");
+        assert_eq!(
+            elsewhere_skip_row(&unnamed, Some("phone"), "here"),
+            Some(("phone", "spotify:episode:e", 0))
+        );
+        assert_eq!(elsewhere_skip_row(&unnamed, None, "here"), None);
+        let line = skip(Some("phone"), "spotify:media:line");
+        assert_eq!(elsewhere_skip_row(&line, None, "here"), None);
+        let here = skip(Some("here"), "spotify:track:a");
+        assert_eq!(elsewhere_skip_row(&here, None, "here"), None);
+        let play = ApiRequest::Remote {
+            action: RemoteAction::Next,
+            device_id: Some("phone".into()),
+            play: None,
+            position_ms: 0,
+            percent: 0,
+            flag: false,
+            repeat: String::new(),
+        };
+        assert_eq!(elsewhere_skip_row(&play, None, "here"), None);
     }
 
     #[test]

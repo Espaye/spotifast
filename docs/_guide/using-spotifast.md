@@ -159,8 +159,9 @@ use **Play** in the bottom player bar or press `Space`.
 
 To hear a song immediately after the current one, right-click it and choose
 **Play next**. A selection of songs is inserted in displayed order, ahead of
-the songs already queued. This works while playing or paused on this computer;
-the option is disabled when controlling another device. **Add to queue** puts
+the songs already queued. This works while playing or paused on this computer,
+and on Soloist once its Spotify access is connected; the option is disabled
+when controlling another device. **Add to queue** puts
 songs after those already queued. See [The Queue's Rules](/queue/).
 
 The **Shuffle** button beside **Play** selects the playback order without
@@ -429,7 +430,7 @@ previous installation. Updates keep your settings and sign-ins. On macOS,
 move Spotifast to Applications before updating it.
 
 Package-managed installations update through their package manager,
-including Homebrew, Flatpak, apt, dnf, pacman, Nix, and Cargo. They still
+including Homebrew, Flatpak, apt, dnf, zypper, pacman, Nix, and Cargo. They still
 show the green update button when a new release is out, once Spotifast has
 checked the release's signature. Its window says how this copy was
 installed and shows the command that updates it, with a **Copy** button;
@@ -439,9 +440,8 @@ Spotifast never runs it for you:
 | --- | --- |
 | AUR | `yay -Syu` (or `paru -Syu`) with the package you installed, such as `spotifast-bin` |
 | Homebrew | `brew upgrade --cask spotifast` |
-| Fedora COPR | `sudo dnf upgrade --refresh spotifast` |
-| The release's RPM package | `sudo dnf install` with the new package's address |
-| The release's DEB package | `sudo apt install` with the new package, after **Download from GitHub** |
+| Spotifast's package repository | `sudo apt update && sudo apt install --only-upgrade spotifast`, `sudo dnf upgrade --refresh spotifast` or `sudo zypper refresh && sudo zypper update spotifast` |
+| A downloaded DEB or RPM package, or the retired Fedora COPR | `curl -fsSL https://spotifast.rocks/install \| sh`, which adds the package repository and updates Spotifast from it |
 | The release's Flatpak | `flatpak install --user` with the new bundle, after **Download from GitHub** |
 | Nix profile | `nix profile upgrade` with its element |
 | Cargo | `cargo install` with the crate, or with its repository address |
@@ -851,6 +851,10 @@ beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
 Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Follow** to resume it, or choose a line to jump to that part of the song.
+Scrolling to the end of synced lyrics removes the empty room once the lines
+below the sung line fill the view. Near the end, just enough room remains for
+the sung line to reach its follow position about a fifth of the way down.
+Untimed lyrics stop with only a small margin below the last line.
 
 The expand button in the lyrics panel or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow

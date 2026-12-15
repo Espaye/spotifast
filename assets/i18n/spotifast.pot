@@ -824,14 +824,6 @@ msgid ""
 "went back to the previous one."
 msgstr ""
 
-#: src/app.rs:3468
-msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
-msgstr ""
-
-#: src/app.rs:3470
-msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
-msgstr ""
-
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"
@@ -1042,10 +1034,6 @@ msgstr ""
 #: src/app.rs:10067
 #, rust-format
 msgid "Cannot open this episode: {error}"
-msgstr ""
-
-#: src/app.rs:16005
-msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
 msgstr ""
 
 #: src/app.rs:10121

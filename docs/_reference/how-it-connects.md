@@ -69,15 +69,7 @@ Spotifast uses separate credentials for Web API access and local playback:
    this fallback from loading. This
    private response can change without notice. Radio pages come only from
    this session: the Web API has no stations. Opening one resolves the
-   station and reads its songs' details in one batched request. With
-   Autoplay on, a single song played on another device, which would stop
-   after it, waits up to two seconds for its station the same way, and plays
-   first with the station's songs after it; a station that fails or is late
-   leaves the song to play alone. Soloist gets the station too: Spotify's
-   Autoplay there picks songs only once the lone song ends, so the queue
-   would show nothing coming until then. For the same reason a single, an
-   album of one song, played on Soloist goes as its song with the station
-   after it, while the queue still names the single as playing.
+   station and reads its songs' details in one batched request.
    Play counts on album pages and an artist's popular songs come from the
    same Pathfinder queries Spotify's own album and artist pages make, with the
    session's token and an already verified Web API grant. Albums are read once
@@ -581,6 +573,27 @@ Web API devices. If enabling shuffle fails, playback does not start. On a Web
 API device, one refusal is the exception: "Restriction violated" means what
 plays now forbids shuffle, as autoplay does, so the start goes first and
 shuffle follows. If shuffle is refused again, the start keeps playing in order.
+
+Playing a row of Next up is one `skip_next` command that names the row, as
+Spotify's own apps send it: the song's URI, and the row's uid when the latest
+Connect cluster push listed that device's next tracks, which tells copies of a
+song apart. The device goes to that row itself. The song alone names its first
+copy, so a later copy without a uid gets one plain `skip_next` per row down to
+it instead. A second click's command, and a Next or Previous pressed
+meanwhile, waits for the first one's answer. A click right after a Next counts
+its rows from where that Next lands, before the next cluster push shows it,
+and a command that fails leaves the count where the device got to: where it
+was, or for a Next per row stopped partway, past the rows it passed. A row
+without a uid is told apart by the copies of its song after it. A device the
+Web API controls has no such command and gets one Next per row down to the
+song, the song's own row included (one for the top row), each sent after the
+one before it is answered. Soloist's local API has only a plain skip, so a
+click on a song or episode row while Soloist plays goes over Connect as the
+same command naming the row, when the librespot session is signed in to the
+same account and has the row's uid. A DJ line, a row without a uid, or a
+command Spotify clearly refuses gets one Soloist skip per row instead. A
+failure that leaves it unknown whether Soloist moved, such as a timeout, is
+not sent again, since the plain skips could then pass the row.
 
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their

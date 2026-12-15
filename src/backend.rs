@@ -44,10 +44,6 @@ const MAX_PENDING_ALBUM_TYPES: usize = 50;
 const AUDIOBOOK_BATCH: usize = 50;
 /// How long resolving a radio station and its songs may take.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
-/// The longest a command waits for the play sent before it. A play is
-/// answered in a second or two, but one to a speaker has no deadline of its
-/// own, and a stalled one must not hold every later control back.
-const PLAY_ORDER_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The songs in `folder` and its subfolders by the `spotify:local:` URIs
 /// they play for, found exactly as the player finds them, so the songs a
@@ -408,6 +404,15 @@ pub enum ApiRequest {
         percent: u8,
         flag: bool,
         repeat: String,
+    },
+    /// Skips the device playing elsewhere to a row of its Next up: the
+    /// `occurrence`th copy of `uri`, `skips` rows down. Answered as
+    /// `Remote` with the `Next` action.
+    SkipTo {
+        device_id: Option<String>,
+        uri: String,
+        occurrence: usize,
+        skips: usize,
     },
     Transfer {
         device_id: String,
@@ -809,9 +814,6 @@ pub enum Command {
         config: ProxyConfig,
     },
     Player(PlayerCommand),
-    /// The wait of the held transfer to this computer numbered here ran
-    /// out: its play was answered, or took too long.
-    HeldTransferDue(u64),
     Api(ApiRequest),
     ApiFinished {
         generation: u64,
@@ -1263,6 +1265,8 @@ pub struct Backend {
     #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
+    queue_skip_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     queue_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     queued_tracks: std::sync::Mutex<Vec<String>>,
@@ -1367,6 +1371,8 @@ impl Backend {
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            queue_skip_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             queue_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1516,6 +1522,13 @@ impl Backend {
         #[cfg(test)]
         if matches!(request, ApiRequest::Transfer { .. }) {
             self.transfer_requests.lock().unwrap().push(request.clone());
+        }
+        #[cfg(test)]
+        if matches!(request, ApiRequest::SkipTo { .. }) {
+            self.queue_skip_requests
+                .lock()
+                .unwrap()
+                .push(request.clone());
         }
         #[cfg(test)]
         if matches!(
@@ -1693,6 +1706,11 @@ impl Backend {
     #[cfg(test)]
     pub fn take_remote_shuffle_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_queue_skip_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.queue_skip_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -1925,9 +1943,6 @@ struct Worker {
     soloist_output_volume: crate::soloist::OutputVolume,
     soloist: Option<crate::soloist::Handle>,
     soloist_generation: u64,
-    /// The Soloist key entered this session, kept for later starts in case
-    /// the credential store could not save it (#1473). Signing out drops it.
-    soloist_session_key: Option<String>,
     dirs: AppDirs,
     credentials: CredentialStore,
     web_tokens: [Option<Arc<WebTokens>>; 2],
@@ -1986,15 +2001,6 @@ struct Worker {
     /// Cached audio is being cleared on the disk worker.
     audio_cache_clearing: bool,
     search_tasks: Vec<tokio::task::AbortHandle>,
-    /// The last play sent to a device, until Spotify answers it.
-    play_unanswered: Option<watch::Receiver<()>>,
-    /// A transfer to this computer waits for that play, named here until
-    /// it is due. A transfer to another device asked for meanwhile takes
-    /// its place.
-    transfer_held: Option<(u64, watch::Receiver<()>)>,
-    /// Numbers each held transfer, so the notice for an older one cannot
-    /// send a newer one early.
-    transfer_holds: u64,
     /// A user changed engine-affecting settings while the current connection
     /// attempt was in flight. Its result is stale and must not be installed.
     engine_restart_pending: bool,
@@ -2075,7 +2081,6 @@ impl Worker {
             soloist_output_volume: crate::soloist::OutputVolume::default(),
             soloist: None,
             soloist_generation: 0,
-            soloist_session_key: None,
             #[cfg(not(test))]
             credentials: CredentialStore::new(dirs.clone()),
             #[cfg(test)]
@@ -2117,9 +2122,6 @@ impl Worker {
             engine_busy: false,
             audio_cache_clearing: false,
             search_tasks: Vec::new(),
-            play_unanswered: None,
-            transfer_held: None,
-            transfer_holds: 0,
             engine_restart_pending: false,
             signed_in: false,
             premium: None,
@@ -2337,9 +2339,6 @@ impl Worker {
                             crate::soloist::Status::Failed(crate::soloist::Failure::NotSignedIn),
                         )));
                     }
-                    if let Some(value) = &key {
-                        self.soloist_session_key = Some(value.trim().to_owned());
-                    }
                     if enabled && let Some(account) = self.api.account() {
                         let commands = self.commands.clone();
                         let generation = self.soloist_generation;
@@ -2351,7 +2350,6 @@ impl Worker {
                                 dirs: self.dirs.clone(),
                                 account: account.as_str().to_owned(),
                                 key,
-                                session_key: self.soloist_session_key.clone(),
                                 lease: self.credentials.lease(CredentialSlot::Soloist),
                                 http: self.http.clone(),
                                 notify,
@@ -2559,15 +2557,43 @@ impl Worker {
                     self.resume_engine();
                 }
                 Command::ApplyProxy { request, config } => self.change_proxy(request, config, None),
-                Command::Player(command) => self.player_command(command),
-                Command::HeldTransferDue(hold) => self.held_transfer_due(hold),
+                Command::Player(command) => {
+                    if matches!(&command, PlayerCommand::Load(_)) {
+                        self.resume = None;
+                    }
+                    match &self.engine {
+                        // Until the new session picks the song up, it has
+                        // nothing to pause: the player does it (#268).
+                        Some(engine)
+                            if command == PlayerCommand::Toggle
+                                && engine.carrying()
+                                && engine.keep_player().toggle() => {}
+                        Some(engine) => {
+                            if let Err(error) = engine.command(command) {
+                                self.emit(Event::Error(format!("Playback error: {error}")));
+                            }
+                        }
+                        // While the session reconnects, the song it left
+                        // pauses and plays on its own player (#268).
+                        None if command == PlayerCommand::Toggle
+                            && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
+                        None => {
+                            if matches!(&command, PlayerCommand::Load(_)) {
+                                // Something else chosen: the old song stops.
+                                self.stop_kept_player();
+                            }
+                            self.emit(Event::Error(
+                                "Local playback isn't set up on this computer yet".into(),
+                            ))
+                        }
+                    }
+                }
                 Command::Api(ApiRequest::Search { query, serial }) => self.search(query, serial),
                 Command::Api(request) => {
                     if let ApiRequest::PlaybackState { seq } = &request {
                         self.connect.poll_sent(*seq, self.cluster_playing());
                     }
-                    let (after, answered) = self.play_order(&request);
-                    self.dispatch_after(request, after, answered);
+                    self.dispatch(request);
                 }
                 Command::ApiFinished {
                     generation,
@@ -3606,8 +3632,6 @@ impl Worker {
         self.premium = None;
         self.resume = None;
         self.resume_verify = None;
-        // Its notice may be queued already, and has nothing to run.
-        self.transfer_held = None;
         self.waiting_for_network = false;
         self.cancel_engine_retry();
         self.authorize_if_rejected = false;
@@ -3627,7 +3651,6 @@ impl Worker {
         self.authorizing_source = None;
         self.pending_authorization = None;
         self.api.clear_all();
-        self.soloist_session_key = None;
         for slot in CredentialSlot::SPOTIFY
             .into_iter()
             .chain([CredentialSlot::Soloist])
@@ -5141,156 +5164,8 @@ impl Worker {
         self.search_tasks.push(self.dispatch(request));
     }
 
-    /// What a request waits for, and what it holds back until answered.
-    /// Each request runs as its own task, so a pause pressed as a song
-    /// starts could reach the device before the play, which a shuffled play
-    /// sends as two writes: a player command waits for the play before it.
-    /// A command held behind a play holds the next one back in turn, so a
-    /// pause pressed before a newer play cannot reach the device after it.
-    fn play_order(
-        &mut self,
-        request: &ApiRequest,
-    ) -> (Option<watch::Receiver<()>>, Option<watch::Sender<()>>) {
-        if command_device(request).is_none() {
-            return (None, None);
-        }
-        if matches!(request, ApiRequest::Transfer { .. }) {
-            self.transfer_held = None;
-        }
-        let adds = matches!(
-            request,
-            ApiRequest::AddToQueue { .. } | ApiRequest::AddManyToQueue { .. }
-        );
-        if adds {
-            // An addition waits for the play too, but holds no control back:
-            // a selection is sent a request per song.
-            let after = self
-                .play_unanswered
-                .clone()
-                .filter(|play| play.has_changed().is_ok());
-            return (after, None);
-        }
-        // A play already answered holds nothing back.
-        let after = self
-            .play_unanswered
-            .take()
-            .filter(|play| play.has_changed().is_ok());
-        let starts = matches!(
-            request,
-            ApiRequest::Remote {
-                action: RemoteAction::Play,
-                play: Some(_),
-                ..
-            } | ApiRequest::ShufflePlay { .. }
-        );
-        if !starts && after.is_none() {
-            return (None, None);
-        }
-        let (answered, unanswered) = watch::channel(());
-        self.play_unanswered = Some(unanswered);
-        (after, Some(answered))
-    }
-
-    /// Runs `command` on the player here, or holds a transfer to this
-    /// computer back behind a play still on its way to another device.
-    fn player_command(&mut self, command: PlayerCommand) {
-        if let Some(play) = self.transfer_after(&command) {
-            self.hold_transfer(play);
-            return;
-        }
-        if matches!(&command, PlayerCommand::Load(_)) {
-            self.resume = None;
-        }
-        match &self.engine {
-            // Until the new session picks the song up, it has
-            // nothing to pause: the player does it (#268).
-            Some(engine)
-                if command == PlayerCommand::Toggle
-                    && engine.carrying()
-                    && engine.keep_player().toggle() => {}
-            Some(engine) => {
-                if let Err(error) = engine.command(command) {
-                    self.emit(Event::Error(format!("Playback error: {error}")));
-                }
-            }
-            // While the session reconnects, the song it left
-            // pauses and plays on its own player (#268).
-            None if command == PlayerCommand::Toggle
-                && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
-            None => {
-                if matches!(&command, PlayerCommand::Load(_)) {
-                    // Something else chosen: the old song stops.
-                    self.stop_kept_player();
-                }
-                self.emit(Event::Error(
-                    "Local playback isn't set up on this computer yet".into(),
-                ))
-            }
-        }
-    }
-
-    /// Holds a transfer to this computer until `play` is answered.
-    fn hold_transfer(&mut self, play: watch::Receiver<()>) {
-        self.transfer_holds += 1;
-        let hold = self.transfer_holds;
-        self.transfer_held = Some((hold, play.clone()));
-        let commands = self.commands.clone();
-        let mut session = self.session.subscribe();
-        tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                _ = session.changed() => {}
-                () = wait_for_play(Some(play)) => {
-                    let _ = commands.send(Command::HeldTransferDue(hold));
-                }
-            }
-        });
-    }
-
-    /// Sends the held transfer to this computer on, unless a transfer to
-    /// another device took its place: that one would otherwise end with
-    /// playback back here. A play still unanswered once the wait runs out
-    /// is not waited for again. The notice for an older hold leaves a newer
-    /// one waiting.
-    fn held_transfer_due(&mut self, hold: u64) {
-        let Some((_, waited)) = self.transfer_held.take_if(|(held, _)| *held == hold) else {
-            return;
-        };
-        if self
-            .play_unanswered
-            .as_ref()
-            .is_some_and(|play| play.same_channel(&waited))
-        {
-            self.play_unanswered = None;
-        }
-        self.player_command(PlayerCommand::Transfer);
-    }
-
-    /// The play a transfer to this computer waits for. A transfer takes
-    /// over what the playing device plays, so a play still on its way there
-    /// would start that device again after it.
-    fn transfer_after(&self, command: &PlayerCommand) -> Option<watch::Receiver<()>> {
-        if *command != PlayerCommand::Transfer {
-            return None;
-        }
-        self.play_unanswered
-            .clone()
-            .filter(|play| play.has_changed().is_ok())
-    }
-
     /// Cancel requests on sign-out and report completion under their original generation.
     fn dispatch(&self, request: ApiRequest) -> tokio::task::AbortHandle {
-        self.dispatch_after(request, None, None)
-    }
-
-    /// Runs `request` once `after` is answered. Dropping `answered`, when
-    /// this request's task ends, lets the requests waiting for it go.
-    fn dispatch_after(
-        &self,
-        request: ApiRequest,
-        after: Option<watch::Receiver<()>>,
-        answered: Option<watch::Sender<()>>,
-    ) -> tokio::task::AbortHandle {
         let soloist = self
             .soloist
             .as_ref()
@@ -5322,12 +5197,53 @@ impl Worker {
         let mut session = self.session.subscribe();
         let generation = *session.borrow_and_update();
         tokio::spawn(async move {
-            let _answered = answered;
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
-                    wait_for_play(after).await;
-                    if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
+                    let soloist_response = match soloist {
+                        Some(soloist) => {
+                            // One click at a time, in the order asked: a
+                            // named skip sent while an earlier click's own
+                            // skips are still going would land first, and
+                            // those skips would then pass the chosen song.
+                            // A Next or Previous waits for them too.
+                            let _turn = match &request {
+                                ApiRequest::SkipTo { .. } => Some(connect.queue_skip_turn().await),
+                                ApiRequest::Remote { action, .. } => {
+                                    connect.command_turn(*action).await
+                                }
+                                _ => None,
+                            };
+                            let account = api.account();
+                            let soloist_id = soloist.device_id();
+                            let named = soloist_named_skip(
+                                &request,
+                                soloist_id.as_deref(),
+                                engine.as_deref(),
+                                account.as_ref(),
+                            );
+                            match named.await {
+                                Some(response) => Some(response),
+                                None => {
+                                    // Soloist's own skips, one per row. A
+                                    // refusal partway through a click whose
+                                    // rows were counted for a named skip
+                                    // leaves a later click counting from
+                                    // where Soloist got to.
+                                    let counted = engine.as_deref().filter(|engine| {
+                                        soloist_skip_row(&request, soloist_id.as_deref()).is_some()
+                                            && same_account(
+                                                &engine.session().username(),
+                                                account.as_ref(),
+                                            )
+                                    });
+                                    soloist.dispatch_tracked(&request, counted).await
+                                }
+                            }
+                        }
+                        None => None,
+                    };
+                    if let Some(response) = soloist_response {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
                         // signed in to the same account.
@@ -5378,14 +5294,6 @@ impl Worker {
     }
 }
 
-/// Waits until the play `after` names is answered, for at most
-/// [`PLAY_ORDER_TIMEOUT`].
-async fn wait_for_play(after: Option<watch::Receiver<()>>) {
-    if let Some(mut play) = after {
-        let _ = tokio::time::timeout(PLAY_ORDER_TIMEOUT, play.changed()).await;
-    }
-}
-
 fn friendly_connect_error(error: &anyhow::Error) -> String {
     let text = format!("{error:#}");
     let lower = text.to_lowercase();
@@ -5429,6 +5337,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         | ApiRequest::PlaybackState { .. }
         | ApiRequest::Queue { .. }
         | ApiRequest::Remote { .. }
+        | ApiRequest::SkipTo { .. }
         | ApiRequest::Transfer { .. }
         | ApiRequest::ShufflePlay { .. }
         | ApiRequest::AddToQueue { .. }
@@ -5967,7 +5876,7 @@ async fn handle(
 
     // Spotify does not always flag a restricted device beforehand (a Sonos
     // another app is steering, say), and then refuses its player commands.
-    let retry = command_device(&request).map(|_| request.clone());
+    let mut retry = command_device(&request).map(|_| request.clone());
     let response = match request {
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
@@ -6354,6 +6263,9 @@ async fn handle(
             flag,
             repeat,
         } => {
+            // A Next or Previous goes in turn with skips to a Next up row,
+            // so it cannot reach the device between a skip's Nexts.
+            let _turn = connect.command_turn(action).await;
             let device = device_id.as_deref();
             let result = match action {
                 RemoteAction::Play => routed!(play(device, play.as_ref())),
@@ -6366,6 +6278,31 @@ async fn handle(
                 RemoteAction::Repeat => routed!(set_repeat(&repeat, device)),
             };
             ApiResponse::Remote { action, result }
+        }
+        ApiRequest::SkipTo {
+            device_id, skips, ..
+        } => {
+            // The Web API has no skip that names its song. One Next per
+            // row, each sent once the one before it is answered, so they
+            // reach the device in turn and the first refusal ends them.
+            let _turn = connect.queue_skip_turn().await;
+            let device = device_id.as_deref();
+            let mut result = Ok(());
+            for sent in 0..skips.max(1) {
+                result = routed!(next(device));
+                if result.is_err() {
+                    if sent > 0 {
+                        // The device has moved: Connect would start the
+                        // skip again from there and pass the row.
+                        retry = None;
+                    }
+                    break;
+                }
+            }
+            ApiResponse::Remote {
+                action: RemoteAction::Next,
+                result,
+            }
         }
         ApiRequest::ShufflePlay { device_id, play } => ApiResponse::Remote {
             action: RemoteAction::Play,
@@ -6430,6 +6367,7 @@ async fn handle(
 fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
     match request {
         ApiRequest::Remote { device_id, .. }
+        | ApiRequest::SkipTo { device_id, .. }
         | ApiRequest::ShufflePlay { device_id, .. }
         | ApiRequest::AddToQueue { device_id, .. }
         | ApiRequest::AddManyToQueue { device_id, .. } => Some(device_id.as_deref()),
@@ -6481,6 +6419,16 @@ async fn over_connect(
             repeat,
         } => {
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
+            // A Next or Previous goes in turn with skips to a Next up row,
+            // so it cannot overtake one still waiting and be undone by it.
+            let _turn = connect.command_turn(*action).await;
+            // A skip right after it counts its rows from where it lands.
+            let step = matches!(action, RemoteAction::Next | RemoteAction::Previous);
+            match action {
+                RemoteAction::Next => engine.note_remote_next(&to),
+                RemoteAction::Previous => engine.note_remote_previous(),
+                _ => {}
+            }
             let result = match crate::sonos::command_body(
                 *action,
                 play.as_ref(),
@@ -6491,8 +6439,45 @@ async fn over_connect(
                 Some(body) => crate::sonos::command(session, &to, &body).await,
                 None => crate::sonos::set_volume(session, &to, *percent).await,
             };
+            if step && result.is_err() {
+                engine.remote_step_failed();
+            }
             ApiResponse::Remote {
                 action: *action,
+                result,
+            }
+        }
+        ApiRequest::SkipTo {
+            device_id,
+            uri,
+            occurrence,
+            skips,
+        } => {
+            let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
+            // One skip that names its row, as Spotify's own apps send it.
+            // In turn, so a second click's skip follows the first one's.
+            let _turn = connect.queue_skip_turn().await;
+            let uid = engine.remote_row(&to, uri, *occurrence);
+            let named_by = match &uid {
+                Some(_) => "naming its row",
+                None if *occurrence == 0 => "naming its song",
+                // Naming the song would take the device to its first copy.
+                None => "a Next per row",
+            };
+            log::info!("queue skip to {uri} on another device, {named_by}");
+            let bodies = crate::sonos::skip_to_commands(uri, uid.as_deref(), *occurrence, *skips);
+            let mut result = Ok(());
+            for (sent, body) in bodies.iter().enumerate() {
+                result = crate::sonos::command(session, &to, body).await;
+                if result.is_err() {
+                    // A later click counts from where the device got to,
+                    // past the rows the commands before this one passed.
+                    engine.remote_skip_stopped(&to, sent);
+                    break;
+                }
+            }
+            ApiResponse::Remote {
+                action: RemoteAction::Next,
                 result,
             }
         }
@@ -6567,6 +6552,64 @@ where
 /// view of a playlist is not this one's.
 fn same_account(username: &str, account: Option<&AccountId>) -> bool {
     account.is_some_and(|account| account.as_str() == username)
+}
+
+/// A Next up click on Soloist, sent over Spotify Connect as one skip that
+/// names its row, as Spotify's own apps send it: a row far down is then as
+/// quick as the next one, where Soloist's own commands have only a plain
+/// skip, one per row. Only for a song whose row uid Soloist's latest
+/// cluster push gave, seen by a playback session signed in to the same
+/// account. A DJ line is left to the plain skips: Soloist stopped on a
+/// named skip to one. `None` sends the plain skips instead, also after
+/// Spotify clearly refused the command. A failure that leaves it unknown
+/// whether Soloist moved is the answer: the plain skips could then pass
+/// the row.
+async fn soloist_named_skip(
+    request: &ApiRequest,
+    soloist: Option<&str>,
+    engine: Option<&Engine>,
+    account: Option<&AccountId>,
+) -> Option<ApiResponse> {
+    let (device, uri, occurrence) = soloist_skip_row(request, soloist)?;
+    let engine = engine.filter(|engine| same_account(&engine.session().username(), account))?;
+    let uid = engine.remote_row(device, uri, occurrence)?;
+    log::info!("queue skip to {uri} on Soloist over Connect, naming its row");
+    let body = crate::sonos::skip_to_body(uri, Some(&uid));
+    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            log::warn!("Soloist refused the queue skip over Connect; one skip per row");
+            return None;
+        }
+        Err(error) => {
+            engine.remote_step_failed();
+            Err(error)
+        }
+    };
+    Some(ApiResponse::Remote {
+        action: RemoteAction::Next,
+        result,
+    })
+}
+
+/// The device, song and copy of a Next up click that [`soloist_named_skip`]
+/// may send over Connect: one meant for Soloist, `soloist`, to a song or an
+/// episode.
+fn soloist_skip_row<'a>(
+    request: &'a ApiRequest,
+    soloist: Option<&str>,
+) -> Option<(&'a str, &'a str, usize)> {
+    let ApiRequest::SkipTo {
+        device_id: Some(device),
+        uri,
+        occurrence,
+        ..
+    } = request
+    else {
+        return None;
+    };
+    let playable = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
+    (soloist == Some(device.as_str()) && playable).then_some((device, uri, *occurrence))
 }
 
 /// How long a session read may take before the Web API is asked instead:
@@ -8388,6 +8431,13 @@ mod authorization_tests {
         };
         assert_eq!(command_device(&pause(Some("move"))), Some(Some("move")));
         assert_eq!(command_device(&pause(None)), Some(None));
+        let skip = ApiRequest::SkipTo {
+            device_id: Some("move".into()),
+            uri: "spotify:track:c".into(),
+            occurrence: 0,
+            skips: 3,
+        };
+        assert_eq!(command_device(&skip), Some(Some("move")));
         assert_eq!(command_device(&ApiRequest::Devices), None);
     }
 
@@ -10290,6 +10340,34 @@ mod cover_routing_tests {
 mod tests {
     use super::*;
 
+    /// A Next up click on Soloist goes over Connect as one skip naming its
+    /// row, however far down the row is; a DJ line, a click for another
+    /// device, and one naming no device keep Soloist's own skips.
+    #[test]
+    fn a_next_up_click_on_soloist_names_its_row_over_connect() {
+        let skip = |device: Option<&str>, uri: &str| ApiRequest::SkipTo {
+            device_id: device.map(str::to_owned),
+            uri: uri.to_owned(),
+            occurrence: 1,
+            skips: 70,
+        };
+        let soloist = Some("soloist");
+        let deep = skip(Some("soloist"), "spotify:track:a");
+        assert_eq!(
+            soloist_skip_row(&deep, soloist),
+            Some(("soloist", "spotify:track:a", 1))
+        );
+        let episode = skip(Some("soloist"), "spotify:episode:e");
+        assert!(soloist_skip_row(&episode, soloist).is_some());
+        let line = skip(Some("soloist"), "spotify:media:line");
+        assert_eq!(soloist_skip_row(&line, soloist), None);
+        let phone = skip(Some("phone"), "spotify:track:a");
+        assert_eq!(soloist_skip_row(&phone, soloist), None);
+        let unnamed = skip(None, "spotify:track:a");
+        assert_eq!(soloist_skip_row(&unnamed, soloist), None);
+        assert_eq!(soloist_skip_row(&deep, None), None);
+    }
+
     #[tokio::test]
     async fn soloist_without_a_playback_login_can_still_use_old_spotify_lyrics() {
         let root =
@@ -10507,290 +10585,6 @@ mod tests {
                 assert_eq!(sent, [shuffle.clone(), play.clone()]);
             }
         }
-    }
-
-    /// A pause pressed as a song starts reaches the device after the play,
-    /// though each request runs as its own task.
-    #[test]
-    fn a_player_command_waits_for_the_play_sent_before_it() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("play-order");
-        let play = ApiRequest::ShufflePlay {
-            device_id: Some("speaker".into()),
-            play: PlayRequest::tracks(vec!["spotify:track:a".into()]),
-        };
-        let pause = ApiRequest::Remote {
-            action: RemoteAction::Pause,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        // #given a play Spotify has not answered yet
-        let (first, answered) = worker.play_order(&play);
-        assert!(first.is_none(), "nothing came before the play");
-        let answered = answered.expect("the play holds later commands back");
-        // #when a pause follows it
-        let (after, held) = worker.play_order(&pause);
-        let held = held.expect("a held pause holds the next command back");
-        let mut after = after.expect("the pause waits for the play");
-        // #then the pause goes once the play is answered, and not before
-        runtime.block_on(async {
-            let waiting = tokio::time::timeout(Duration::from_millis(20), after.changed());
-            assert!(waiting.await.is_err(), "the play is still unanswered");
-            drop(answered);
-            assert!(after.changed().await.is_err(), "the play was answered");
-        });
-        drop(held);
-        assert!(
-            worker.play_order(&pause).0.is_none(),
-            "an answered play holds nothing"
-        );
-        assert!(
-            matches!(worker.play_order(&ApiRequest::Devices), (None, None)),
-            "a read never waits"
-        );
-    }
-
-    /// A play whose answer stalls holds the commands after it back only for
-    /// a while, and an answered one not at all.
-    #[tokio::test(start_paused = true)]
-    async fn a_stalled_play_holds_later_commands_back_only_for_a_while() {
-        let (answered, unanswered) = watch::channel(());
-        let started = tokio::time::Instant::now();
-        wait_for_play(Some(unanswered.clone())).await;
-        assert!(started.elapsed() >= PLAY_ORDER_TIMEOUT);
-
-        drop(answered);
-        let started = tokio::time::Instant::now();
-        wait_for_play(Some(unanswered)).await;
-        assert!(started.elapsed() < PLAY_ORDER_TIMEOUT);
-    }
-
-    /// A pause pressed before a newer play, while an older play is still
-    /// unanswered, reaches the device before the newer play.
-    #[test]
-    fn a_newer_play_waits_for_the_control_held_before_it() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("play-chain");
-        let older = ApiRequest::ShufflePlay {
-            device_id: Some("speaker".into()),
-            play: PlayRequest::tracks(vec!["spotify:track:a".into()]),
-        };
-        let pause = ApiRequest::Remote {
-            action: RemoteAction::Pause,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        let newer = ApiRequest::Remote {
-            action: RemoteAction::Play,
-            device_id: Some("speaker".into()),
-            play: Some(PlayRequest::tracks(vec!["spotify:track:b".into()])),
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        // #given an unanswered play and a pause held behind it
-        let older_answered = worker.play_order(&older).1.expect("the play holds back");
-        let pause_sent = worker.play_order(&pause).1.expect("the pause holds back");
-        // #when a newer play follows
-        let mut after = worker.play_order(&newer).0.expect("the newer play waits");
-        // #then it goes after the pause, not as soon as the older play is answered
-        runtime.block_on(async {
-            drop(older_answered);
-            let waiting = tokio::time::timeout(Duration::from_millis(20), after.changed());
-            assert!(waiting.await.is_err(), "the pause has not gone yet");
-            drop(pause_sent);
-            assert!(after.changed().await.is_err(), "the pause has gone");
-        });
-    }
-
-    /// Songs added to the queue while a play is unanswered go after it,
-    /// but a pause pressed while they are being added waits only for the
-    /// play, not for every song.
-    #[test]
-    fn a_queue_addition_does_not_hold_controls_back() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("play-adds");
-        let play = speaker_play();
-        let adds = ApiRequest::AddManyToQueue {
-            request: 1,
-            uris: vec!["spotify:track:b".into(), "spotify:track:c".into()],
-            device_id: Some("speaker".into()),
-        };
-        let pause = ApiRequest::Remote {
-            action: RemoteAction::Pause,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        // #given an unanswered play and songs added behind it
-        let answered = worker.play_order(&play).1.expect("the play holds back");
-        let (added_after, adding) = worker.play_order(&adds);
-        assert!(adding.is_none(), "the addition holds nothing back");
-        let mut added_after = added_after.expect("the addition waits for the play");
-        // #when a pause follows
-        let mut after = worker.play_order(&pause).0.expect("the pause waits");
-        // #then both go once the play is answered
-        runtime.block_on(async {
-            let waiting = tokio::time::timeout(Duration::from_millis(20), after.changed());
-            assert!(waiting.await.is_err(), "the play is still unanswered");
-            drop(answered);
-            assert!(added_after.changed().await.is_err(), "the songs go");
-            assert!(after.changed().await.is_err(), "the pause goes too");
-        });
-    }
-
-    fn speaker_play() -> ApiRequest {
-        ApiRequest::Remote {
-            action: RemoteAction::Play,
-            device_id: Some("speaker".into()),
-            play: Some(PlayRequest::tracks(vec!["spotify:track:a".into()])),
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        }
-    }
-
-    /// Choosing this computer while a play is on its way to a speaker takes
-    /// the speaker over after the play, which would otherwise start it again.
-    #[test]
-    fn a_transfer_here_waits_for_the_play_sent_before_it() {
-        let (_runtime, mut worker, _events) = super::authorization_tests::worker("play-transfer");
-        let play = speaker_play();
-        assert!(
-            worker.transfer_after(&PlayerCommand::Transfer).is_none(),
-            "nothing to wait for"
-        );
-        // #given a play Spotify has not answered yet
-        let answered = worker.play_order(&play).1.expect("the play holds back");
-        // #then a transfer here waits for it, and the local player's own
-        // controls do not
-        assert!(worker.transfer_after(&PlayerCommand::Transfer).is_some());
-        assert!(worker.transfer_after(&PlayerCommand::Toggle).is_none());
-        // #when the play is answered, the transfer goes
-        drop(answered);
-        assert!(worker.transfer_after(&PlayerCommand::Transfer).is_none());
-    }
-
-    #[test]
-    fn a_speaker_chosen_after_this_computer_takes_the_held_transfer_s_place() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-transfer");
-        let (send, mut commands) = mpsc::unbounded_channel();
-        worker.commands = send;
-        let play = speaker_play();
-        let kitchen = ApiRequest::Transfer {
-            device_id: "kitchen".into(),
-            play: true,
-        };
-        let mut transfer_here_runs = |speaker_after: bool| {
-            // #given a play Spotify has not answered yet, and this computer
-            // chosen meanwhile
-            let answered = worker.play_order(&play).1.expect("the play holds back");
-            {
-                let _entered = runtime.enter();
-                worker.player_command(PlayerCommand::Transfer);
-            }
-            // #when another speaker is chosen too, and answered with the play
-            if speaker_after {
-                drop(worker.play_order(&kitchen));
-            }
-            drop(answered);
-            let Some(Command::HeldTransferDue(hold)) = runtime.block_on(commands.recv()) else {
-                panic!("the held transfer comes due");
-            };
-            worker.held_transfer_due(hold);
-            // With no engine here, a transfer that runs says so.
-            events.try_recv().is_ok()
-        };
-        // #then the transfer here runs only when nothing took its place
-        assert!(transfer_here_runs(false), "nothing else was chosen");
-        assert!(!transfer_here_runs(true), "the speaker took its place");
-    }
-
-    /// A transfer here held behind a play Spotify never answers goes once
-    /// its wait runs out, instead of waiting behind that play again.
-    #[test]
-    fn a_held_transfer_goes_when_the_play_it_waited_for_stays_unanswered() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-stalled");
-        // #given a transfer here held behind a play that is never answered
-        let play = speaker_play();
-        let _answered = worker.play_order(&play).1.expect("the play holds back");
-        {
-            let _entered = runtime.enter();
-            worker.player_command(PlayerCommand::Transfer);
-        }
-        assert!(events.try_recv().is_err(), "the transfer is held");
-        // #when its wait runs out with the play still unanswered
-        {
-            let _entered = runtime.enter();
-            worker.held_transfer_due(worker.transfer_holds);
-        }
-        // #then the transfer runs: with no engine here, it says so
-        assert!(events.try_recv().is_ok());
-    }
-
-    /// This computer, a speaker, then this computer again: the first hold's
-    /// notice leaves the second waiting for the speaker's transfer.
-    #[test]
-    fn an_older_hold_s_notice_leaves_a_newer_held_transfer_waiting() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-twice");
-        let _entered = runtime.enter();
-        let play = speaker_play();
-        let kitchen = ApiRequest::Transfer {
-            device_id: "kitchen".into(),
-            play: true,
-        };
-        // #given a transfer here held behind a play, a speaker chosen next,
-        // and this computer chosen again
-        let _answered = worker.play_order(&play).1.expect("the play holds back");
-        worker.player_command(PlayerCommand::Transfer);
-        let first = worker.transfer_holds;
-        let _kitchen = worker.play_order(&kitchen);
-        worker.player_command(PlayerCommand::Transfer);
-        assert!(events.try_recv().is_err(), "both transfers here are held");
-        // #when the first hold's notice arrives
-        worker.held_transfer_due(first);
-        // #then the second still waits for the speaker's transfer
-        assert!(events.try_recv().is_err());
-        worker.held_transfer_due(worker.transfer_holds);
-        assert!(events.try_recv().is_ok(), "its own notice sends it");
-    }
-
-    #[test]
-    fn signing_out_drops_the_held_transfer() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-sign-out");
-        let (send, mut commands) = mpsc::unbounded_channel();
-        worker.commands = send;
-        // #given a transfer here held behind a play, whose answer has
-        // queued its notice
-        let play = speaker_play();
-        let answered = worker.play_order(&play).1.expect("the play holds back");
-        {
-            let _entered = runtime.enter();
-            worker.player_command(PlayerCommand::Transfer);
-        }
-        drop(answered);
-        let Some(Command::HeldTransferDue(hold)) = runtime.block_on(commands.recv()) else {
-            panic!("the held transfer comes due");
-        };
-        // #when the account signs out before the notice is taken
-        {
-            let _entered = runtime.enter();
-            worker.sign_out();
-        }
-        while events.try_recv().is_ok() {}
-        worker.held_transfer_due(hold);
-        // #then the transfer does not run
-        assert!(events.try_recv().is_err());
     }
 
     #[test]

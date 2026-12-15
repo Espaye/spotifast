@@ -685,9 +685,6 @@ through Spotifast, which Spotify does not record.
 
 Since 0.8.0, choosing any Recent row starts that song on its own,
 and the player bar shows the selection immediately while playback starts.
-With Autoplay on, music Spotify suggests follows it, so playback does not stop
-after the one song. On another device, Soloist included, that is the song's
-radio, which shows in the queue from the start.
 
 A song is added after about 30 seconds, or halfway through a shorter song.
 Paused time and seeking do not count.
@@ -791,11 +788,6 @@ after the radio with the songs on the page.
 Radio comes from Spotify's playback service, so it needs playback on this
 computer to be set up; the page can then play on any device.
 
-With Autoplay on, a single (an album of one song) played on Soloist is
-followed by its song's radio, so the queue shows the radio under **Next up**
-from the start rather than only once the song ends. The queue still says it
-is playing from the single.
-
 ## Play counts
 
 Album pages have a **Plays** column, and an artist's popular songs show
@@ -859,10 +851,6 @@ beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
 Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Follow** to resume it, or choose a line to jump to that part of the song.
-Scrolling to the end of synced lyrics removes the empty room once the lines
-below the sung line fill the view. Near the end, just enough room remains for
-the sung line to reach its follow position about a fifth of the way down.
-Untimed lyrics stop with only a small margin below the last line.
 
 The expand button in the lyrics panel or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow

@@ -189,7 +189,7 @@ fn show_hero(app: &mut App, ui: &mut egui::Ui, show: &Show, preview: Option<&Sho
             kind: gettext(locale, "Podcast"),
             title: &show.name,
             description: None,
-            byline: byline.into_iter().map(Into::into).collect(),
+            byline,
             byline_tooltip: None,
             avatar: None,
             round: false,
@@ -259,13 +259,15 @@ fn show_actions(
             palette.text,
             &gettext(locale, "More"),
         );
-        fastframe_ui::Menu::new().show(&more, |ui| {
-            widgets::context_menu_items(ui, app, &show.uri, &show.name, None);
-            if app.network_reachable {
-                widgets::menu_separator(ui, &palette);
-                refresh_menu_item(app, ui, &Page::Show(show.id.clone()), refreshing);
-            }
-        });
+        egui::Popup::menu(&more)
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| {
+                widgets::context_menu_items(ui, app, &show.uri, &show.name, None);
+                if app.network_reachable {
+                    widgets::menu_separator(ui, &palette);
+                    refresh_menu_item(app, ui, &Page::Show(show.id.clone()), refreshing);
+                }
+            });
     });
     ui.add_space(16.0);
 }
@@ -379,7 +381,11 @@ pub fn episode_row(
         icon,
         32.0,
         palette.text,
-        palette.text_hover(),
+        if palette.dark {
+            egui::Color32::WHITE
+        } else {
+            palette.text
+        },
         palette.window,
         &gettext(locale, "Play"),
     )
@@ -462,10 +468,12 @@ pub fn episode_row(
         &gettext(locale, "More"),
     );
     let item = PlayableItem::Episode(episode.clone());
-    fastframe_ui::Menu::new().show(&more, |ui| widgets::item_menu(ui, app, &item, None, None));
-    fastframe_ui::Menu::new().show_context(&response, |ui| {
-        widgets::item_menu(ui, app, &item, None, None)
-    });
+    egui::Popup::menu(&more)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| widgets::item_menu(ui, app, &item, None, None));
+    egui::Popup::context_menu(&response)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| widgets::item_menu(ui, app, &item, None, None));
     if response.double_clicked() {
         app.actions.push(Action::PlayEpisode {
             uri: episode.uri.clone(),

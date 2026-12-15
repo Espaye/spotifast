@@ -315,8 +315,6 @@ fn rows(app: &App, now: Option<&NowPlaying>) -> (Vec<Row>, Vec<String>) {
         });
     }
     let queued: &[PlayableItem] = queue.map(|queue| queue.queue.as_slice()).unwrap_or(&[]);
-    // While the DJ plays, the rows it lines up stay out of sight.
-    let queued = &queued[..app.shown_queue_len().min(queued.len())];
     let stale = current.is_none() && queue.is_some();
     let mut skipped_playing = false;
     for (index, item) in queued.iter().enumerate() {
@@ -427,7 +425,7 @@ fn list(app: &mut App, view: &mut View, rows: &[Row], height: u32) {
         let rect = view.rect(line);
         let response = view.ui.interact(
             rect,
-            egui::Id::unique(("playlist-row", scroll + offset)),
+            egui::Id::new(("playlist-row", scroll + offset)),
             Sense::click(),
         );
         crate::autoscroll::row(view.ui, &response);
@@ -665,7 +663,7 @@ fn add_menu(app: &mut App, ui: &mut egui::Ui) {
 
 fn rem_menu(app: &mut App, ui: &mut egui::Ui, rows: &[Row]) {
     let locale = app.locale;
-    // Selection is by list row; only the rows the player lets go can go.
+    // Selection is by list row; only the songs the user queued can go.
     let removable: Vec<(usize, String)> = rows
         .iter()
         .enumerate()
@@ -774,8 +772,6 @@ fn list_menu(app: &mut App, ui: &mut egui::Ui, rows: &[Row], queue_uris: &[Strin
     ui.menu_button(gettext(locale, "Load list").as_ref(), |ui| {
         crate::autoscroll::show(
             ui,
-            // egui's own salt for a scroll area that names none.
-            "scroll_area",
             egui::ScrollArea::vertical().max_height(super::menu_limit(ui)),
             egui::Vec2b::new(false, true),
             |ui| {
@@ -908,9 +904,7 @@ mod tests {
         app.manual_queue = queued.clone();
         let (rows, _) = rows(&app, now.as_ref());
         assert!(rows[0].current);
-        // The second queued song, and the first song of Next up after it:
-        // the built-in player removes both.
-        let next_up = app.queue.get().unwrap().queue[2].uri().to_string();
+        // The second queued song, and the first song of Next up after it.
         app.winamp.playlist_selection.extend([2, 3]);
 
         let frame = |app: &mut App, events| {
@@ -945,8 +939,7 @@ mod tests {
         assert!(
             matches!(
                 app.actions.as_slice(),
-                [Action::RemoveFromQueue { rows }]
-                    if *rows == [(1, queued[1].clone()), (2, next_up.clone())]
+                [Action::RemoveFromQueue { rows }] if *rows == [(1, queued[1].clone())]
             ),
             "{:?}",
             app.actions

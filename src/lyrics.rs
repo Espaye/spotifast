@@ -61,18 +61,6 @@ pub struct Lyrics {
 }
 
 impl Lyrics {
-    /// Leaves off the music notes after the last sung line. The song ends
-    /// there, so a note would only stand for its closing seconds.
-    pub fn without_closing_notes(mut self) -> Self {
-        if self.synced {
-            while self.lines.len() > 1 && self.lines.last().is_some_and(|line| line.text.is_empty())
-            {
-                self.lines.pop();
-            }
-        }
-        self
-    }
-
     /// The line being sung at `position_ms`, or `None` before the first one
     /// starts and for lyrics without timing.
     pub fn active_line(&self, position_ms: u32) -> Option<usize> {
@@ -90,21 +78,15 @@ impl Lyrics {
 pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
     let lyrics = json.get("lyrics")?;
     let synced = lyrics.get("syncType").and_then(|value| value.as_str()) == Some("LINE_SYNCED");
-    let mut lines: Vec<Line> = lyrics
+    let lines: Vec<Line> = lyrics
         .get("lines")?
         .as_array()?
         .iter()
         .filter_map(|line| {
             let text = line.get("words")?.as_str()?.trim();
-            // Spotify marks a stretch without singing with a line of "♪"
-            // (sometimes an empty one). Timed, it stays as a line without
-            // words, which the panels draw as a music note that lights up
-            // while the band plays on. Untimed, it marks nothing.
-            let gap = text.is_empty() || text == "\u{266a}";
-            if gap && !synced {
+            if text.is_empty() || text == "\u{266a}" {
                 return None;
             }
-            let text = if gap { "" } else { text };
             let at_ms = line
                 .get("startTimeMs")
                 .and_then(|value| {
@@ -120,15 +102,10 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
             })
         })
         .collect();
-    // One note per stretch: a repeated mark adds nothing to follow.
-    lines.dedup_by(|next, previous| next.text.is_empty() && previous.text.is_empty());
-    if lines.iter().all(|line| line.text.is_empty()) {
+    if lines.is_empty() {
         return None;
     }
     let synced = synced && lines.iter().all(|line| line.at_ms.is_some());
-    if !synced {
-        lines.retain(|line| !line.text.is_empty());
-    }
     Some(Lyrics {
         lines,
         synced,
@@ -854,7 +831,7 @@ mod tests {
         );
         let (api, server) =
             lrclib(vec![UNAVAILABLE.to_owned(), UNAVAILABLE.to_owned(), found]).await;
-        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let lyrics = lookup(&http, &api, &outage_query()).await.unwrap().unwrap();
         assert!(lyrics.synced);
         assert_eq!(lyrics.lines[0].text, "A test line");
@@ -865,7 +842,7 @@ mod tests {
     async fn a_short_503_is_retried_before_search() {
         let found = answer(r#"{"plainLyrics":"A test line"}"#);
         let (api, server) = lrclib(vec![UNAVAILABLE.to_owned(), found]).await;
-        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         assert!(
             lookup(&http, &api, &outage_query())
                 .await
@@ -886,7 +863,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("spotifast-lyrics-miss-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         assert!(
             fetch_from(&http, &api, &root, &outage_query())
                 .await
@@ -902,7 +879,7 @@ mod tests {
 
     #[tokio::test]
     async fn outages_keep_old_lyrics_without_renewing_their_cache_or_reusing_old_misses() {
-        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let root =
             std::env::temp_dir().join(format!("spotifast-lyrics-stale-{}", std::process::id()));
         let path = root.join(format!("{}.json", cache_key(&outage_query())));
@@ -942,7 +919,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_long_retry_after_is_not_shortened_or_bypassed_by_search() {
-        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         for wait in ["60", "Thu, 29 Oct 2099 12:00:00 GMT"] {
             let response = format!(
                 "HTTP/1.1 503 Service Unavailable\r\nRetry-After: {wait}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -961,7 +938,7 @@ mod tests {
     async fn a_busy_lrclib_is_asked_again_when_it_says() {
         let found = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]";
         let (api, server) = lrclib(vec![LIMITED, LIMITED, found]).await;
-        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let answer = get_from::<Vec<Record>>(&http, &api, "/search", &[]).await;
         assert!(matches!(answer, Ok(Some(records)) if records.is_empty()));
         server.await.unwrap();
@@ -971,7 +948,7 @@ mod tests {
     async fn a_lrclib_that_stays_busy_is_an_error() {
         let answers = vec![LIMITED; RATE_LIMIT_RETRIES as usize + 1];
         let (api, server) = lrclib(answers).await;
-        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let answer = get_from::<Vec<Record>>(&http, &api, "/search", &[]).await;
         let error = answer.expect_err("still limited");
         assert!(error.to_string().contains("429"), "{error}");
@@ -1111,45 +1088,5 @@ mod tests {
         assert_eq!(plain.lines.len(), 1);
         let nothing = Record::default();
         assert!(nothing.lyrics().is_none());
-    }
-
-    fn words(of: &Lyrics) -> Vec<&str> {
-        of.lines.iter().map(|line| line.text.as_str()).collect()
-    }
-
-    #[test]
-    fn spotify_gaps_turn_into_one_note_each_only_with_timing() {
-        let answer = |sync: &str| {
-            let lines: Vec<serde_json::Value> = [
-                ("0", "\u{266a}"),
-                ("1000", "First"),
-                ("5000", "\u{266a}"),
-                ("6000", ""),
-                ("9000", "Second"),
-                ("12000", "\u{266a}"),
-            ]
-            .into_iter()
-            .map(|(at, text)| serde_json::json!({ "startTimeMs": at, "words": text }))
-            .collect();
-            serde_json::json!({ "lyrics": { "syncType": sync, "lines": lines } })
-        };
-
-        let timed = from_spotify(&answer("LINE_SYNCED")).unwrap();
-        assert!(timed.synced);
-        assert_eq!(words(&timed), ["", "First", "", "Second", ""]);
-        assert_eq!(timed.lines[2].at_ms, Some(5_000));
-        let sung = timed.without_closing_notes();
-        assert_eq!(words(&sung), ["", "First", "", "Second"]);
-
-        let plain = from_spotify(&answer("UNSYNCED")).unwrap();
-        assert!(!plain.synced);
-        assert_eq!(words(&plain), ["First", "Second"]);
-        assert_eq!(words(&plain.without_closing_notes()), ["First", "Second"]);
-
-        let notes = serde_json::json!({ "lyrics": {
-            "syncType": "LINE_SYNCED",
-            "lines": [{ "startTimeMs": "0", "words": "\u{266a}" }]
-        } });
-        assert!(from_spotify(&notes).is_none());
     }
 }

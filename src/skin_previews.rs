@@ -483,7 +483,7 @@ impl SkinPreviews {
         entry.used = self.clock;
         match (&entry.state, &entry.texture) {
             (State::Failed, _) => Thumb::Failed,
-            (_, Some(texture)) => Thumb::Picture(texture.id(), texture.resolution()),
+            (_, Some(texture)) => Thumb::Picture(texture.id(), texture.size()),
             _ => Thumb::Placeholder,
         }
     }

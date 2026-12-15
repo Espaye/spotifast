@@ -70,10 +70,7 @@ clients. Spotifast uses its session for:
   own when there is no personal app, so they open without a Web API quota. Whether a
   playlist is public, the owner's name when the session gives none, and the
   mosaic of a playlist without a cover of its own, come from the Web API's
-  library list. Once songs have been added to an owned playlist with no
-  cover, Spotifast asks for the cover even while the header is catching
-  up. It checks the playlist, the first page of the library, then the
-  playlist again if needed. These rows carry
+  library list. These rows carry
   no per-market availability flag. A song the Web API had already greyed
   out, on an earlier page or in the cache of an earlier visit, stays greyed
   out when the session reads the rows. This knowledge belongs to the signed-in
@@ -106,16 +103,11 @@ clients. Spotifast uses its session for:
   playability; unpublished rows stay visible without entering playback. The
   session collection service reads pre-save state and writes it only after the
   user presses the button. No Web API grant implements this operation.
-- **Profiles** supply names and avatars for playlist owners and contributors,
-  public playlist counts and cards, and visible follower and following lists.
-  The Development Mode Web API no longer serves other people's profiles. A
-  name lookup Spotify does not answer, such as one it rate limits, is asked
-  again after one minute, then two, four and eight, five asks in all; the ID
-  shows until a name arrives.
-  Your own monthly top artists and tracks come from the Web API.
-  Following and unfollowing a person, and whether you follow them, go
-  through the Web API library (`/me/library` with the person's
-  `spotify:user:` URI), as saving does.
+- **Display names and avatars** for the user IDs attached to songs in a
+  playlist and for a playlist's owner, from the profile view Spotify's own
+  clients read. A lookup Spotify does not answer, such as one it rate limits,
+  is asked again after one minute, then two, four and eight, five asks in
+  all; the ID shows until a name arrives.
 - **Precise EP types** for releases that the Web API groups with singles.
 - **Made for you** through Spotify's personalized Home section. This private
   request uses the playback session and an already verified Web API grant;
@@ -145,11 +137,6 @@ clients. Spotifast uses its session for:
 - **Play counts** on album pages and an artist's popular songs, from the
   Pathfinder queries Spotify's own pages make. The Web API has none. When
   the read fails, the lists leave the counts out.
-- **Unavailable songs on album pages**, from the same album query: a song
-  this account cannot play is greyed out. The Web API says so only for a
-  request tied to one market, which replaces a relinked song's ID. The
-  `linked_from` field that names the album's own song is deprecated, and
-  Spotify's February 2026 changes removed it for apps in Development Mode.
 - **Monthly listeners** on an artist page, from the same artist query. The
   Web API has no such number.
 - **Listening activity**: what the people the account follows are playing,
@@ -182,9 +169,8 @@ macOS and x86_64 Windows. Each listener supplies a personal Soloist key and
 pairs once in the official Spotify app. Spotifast renews expiring builds
 from Spotify's download server and retains its existing library connections.
 Basic controls and state use Soloist's loopback API; collection offsets use
-the existing Spotify playback requests. Positional queue edits use the
-same-account Spotify Connect session when the active device allows them.
-Soloist's documented API provides queue reads and additions. On Linux with PipeWire,
+the existing Spotify playback requests. Full queue editing and audio access
+remain unavailable through Soloist's documented API. On Linux with PipeWire,
 Spotifast processes its owned Soloist output through the operating system for
 EQ and visualizers; it does not capture the system mix.
 [Native audio support](/soloist/#native-audio) adds process-only Mac

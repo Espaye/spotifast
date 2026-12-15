@@ -454,10 +454,7 @@ mod tests {
     /// Rejects a token whose provider changed while resolution was pending.
     #[tokio::test]
     async fn home_context_grant_stays_bound_to_the_playback_account() {
-        let gateway = ApiGateway::new(
-            crate::http::plain_client(),
-            Arc::new(NetActivity::default()),
-        );
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         gateway.begin_verification(ApiSource::Shared, provider("home-alice", ApiSource::Shared));
         gateway
             .install(ApiSource::Shared, AccountId::new("alice"))
@@ -483,10 +480,7 @@ mod tests {
 
     #[tokio::test]
     async fn shared_requests_wait_while_a_personal_session_is_already_ready() {
-        let gateway = ApiGateway::new(
-            crate::http::plain_client(),
-            Arc::new(NetActivity::default()),
-        );
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         gateway.set_state(ApiSource::Shared, SessionState::Authorizing);
         gateway.begin_verification(
             ApiSource::Personal,
@@ -517,10 +511,7 @@ mod tests {
 
     #[tokio::test]
     async fn sign_out_cancels_waiting_requests_even_if_sign_in_finishes_before_they_wake() {
-        let gateway = ApiGateway::new(
-            crate::http::plain_client(),
-            Arc::new(NetActivity::default()),
-        );
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         gateway.begin_verification(ApiSource::Shared, provider("old-shared", ApiSource::Shared));
         let old_client = gateway.verification_client(ApiSource::Shared);
         let mut waiting = Box::pin(gateway.client_for(Operation::PlaylistLibrary));
@@ -551,7 +542,7 @@ mod tests {
             cache: path.join("cache"),
         });
         TokenProvider::Web(super::super::client::WebTokens::new(
-            crate::http::plain_client(),
+            reqwest::Client::new(),
             crate::auth::StoredToken::default(),
             store.lease(if source == ApiSource::Shared {
                 crate::credentials::Slot::Shared
@@ -595,10 +586,7 @@ mod tests {
     /// read over the playback session instead (#698, #816).
     #[tokio::test]
     async fn the_shared_app_is_available_only_verified_and_not_cooling_down() {
-        let gateway = ApiGateway::new(
-            crate::http::plain_client(),
-            Arc::new(NetActivity::default()),
-        );
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         assert!(!gateway.shared_available().await, "not signed in");
         gateway.begin_verification(
             ApiSource::Shared,
@@ -620,10 +608,7 @@ mod tests {
     /// Popular tracks use local playback even when a personal Web API app is ready.
     #[test]
     fn artist_popular_tracks_can_use_the_playback_session_with_or_without_personal_access() {
-        let gateway = ApiGateway::new(
-            crate::http::plain_client(),
-            Arc::new(NetActivity::default()),
-        );
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         assert!(gateway.session_serves(Operation::ArtistTopTracks));
         assert!(session_serves(Operation::ArtistTopTracks, true));
         assert_eq!(
@@ -691,10 +676,7 @@ mod tests {
     /// to shared access. A shared grant still signed in keeps its share.
     #[tokio::test]
     async fn without_a_shared_grant_the_personal_app_answers_everything() {
-        let gateway = ApiGateway::new(
-            crate::http::plain_client(),
-            Arc::new(NetActivity::default()),
-        );
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         gateway.begin_verification(
             ApiSource::Personal,
             provider("only-personal", ApiSource::Personal),
@@ -736,7 +718,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_waiting_on_shared_access_that_never_comes_goes_to_the_personal_app() {
         let gateway = Arc::new(ApiGateway::new(
-            crate::http::plain_client(),
+            reqwest::Client::new(),
             Arc::new(NetActivity::default()),
         ));
         gateway.set_state(ApiSource::Shared, SessionState::Authorizing);
@@ -803,10 +785,7 @@ mod tests {
 
     #[test]
     fn dual_sessions_require_the_same_account() {
-        let gateway = ApiGateway::new(
-            crate::http::plain_client(),
-            Arc::new(NetActivity::default()),
-        );
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         gateway.begin_verification(ApiSource::Shared, provider("shared", ApiSource::Shared));
         gateway
             .install(ApiSource::Shared, AccountId::new("same"))

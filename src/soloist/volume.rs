@@ -59,13 +59,6 @@ impl ListeningVolume {
         let Some(percent) = message["volume"].as_u64().map(|v| v.min(100) as u8) else {
             return (None, false);
         };
-        if kind == Some("volume_changed") {
-            log::info!(
-                "Soloist volume changed to {percent}% ({}, kept {:?}%)",
-                self.status,
-                output.remembered()
-            );
-        }
         if !ready {
             return (None, false);
         }
@@ -77,11 +70,6 @@ impl ListeningVolume {
             // Heard at the kept level meanwhile; asked for it once.
             output.lead(wanted);
             self.fresh = Some((until, true));
-            if !answered {
-                log::info!(
-                    "Soloist volume: {percent}% as a song started; asked for the kept {wanted}%"
-                );
-            }
             return (if answered { None } else { Some(wanted) }, false);
         }
         if !self.restored {
@@ -98,18 +86,11 @@ impl ListeningVolume {
                     self.asked = Some(now);
                     self.tries += u32::from(message["is_active"] == true);
                     output.lead(wanted);
-                    log::info!(
-                        "Soloist volume: {percent}% at its start; asked for the kept {wanted}%"
-                    );
                     return (Some(wanted), false);
                 }
             }
         }
-        let kept = output.remember(percent);
-        if kept {
-            log::info!("Soloist volume: now keeping {percent}%");
-        }
-        (None, kept)
+        (None, output.remember(percent))
     }
 }
 

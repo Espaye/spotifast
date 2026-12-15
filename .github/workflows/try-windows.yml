@@ -1,8 +1,7 @@
-name: next-build check (Linux compile, format and library tests)
+name: PR check (Linux compile, format and library tests)
 
-# Fork-only check of a next-build tree: compiles, checks formatting and runs
-# the library tests on Linux, with no exe for the owner. Same cache as the
-# Linux job of next-build.yml.
+# Fork-only check of a PR branch on upstream main (no DJ patch): compiles,
+# checks formatting and runs the library tests on Linux, with no exe.
 on:
   push:
     branches: ["ci/try"]
@@ -31,27 +30,8 @@ jobs:
           sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-dj-linux-v6
+          cache-generation: try-pr-linux-v1
           save-on-protected-branch: true
-      - name: Apply the DJ patch to the pinned librespot checkout
-        run: |
-          set -euo pipefail
-          rev=46053103d75932e3fa66250d794d4dd827e67c93
-          cargo fetch
-          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
-          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
-          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
-          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
-          # A restored cache may carry an older DJ patch: start from the clean pin.
-          git -C "$root" checkout -- .
-          git -C "$root" clean -fdq -e .cargo-ok
-          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
-            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-          else
-            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-            echo "The pinned librespot checkout already carries the DJ patch."
-          fi
-          git -C "$root" status --short
       - name: Check formatting
         if: ${{ !cancelled() }}
         continue-on-error: true

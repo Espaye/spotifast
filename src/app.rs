@@ -56334,6 +56334,7 @@ mod tests {
             track: track.into(),
             previous: Vec::new(),
             stepped: None,
+            first: true,
         };
         app.remote = Some(poll(DJ_PLAYLIST, None));
         app.remote_previous = Some(push("sonos", line));
@@ -56576,6 +56577,7 @@ mod tests {
                 track: line.into(),
                 previous: Vec::new(),
                 stepped: None,
+                first: true,
             });
             app.optimistic_playing = None;
             app.actions.clear();

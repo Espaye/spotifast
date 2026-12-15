@@ -2241,19 +2241,40 @@ impl Engine {
 
     /// Change the DJ set without consuming the listener's queue. Resolve the
     /// marker in the same snapshot as the removals, even for repeated songs.
+    /// This computer's player lists only the set it has loaded, and loads
+    /// the next one when fewer than two songs are left, so mid-set there is
+    /// no next set to go to: DJ started afresh then asks the session for a
+    /// new set, as a DJ start does. Songs queued by hand stay first.
     pub(crate) fn jump_dj(&self) -> Result<()> {
         let removals = {
             let watch = self.spirc.watch_player_state();
             let view = watch.borrow();
             let state = view.as_ref().context("The queue is still updating")?;
-            dj_removals(state)
-                .context("No next DJ set")?
-                .into_iter()
-                .map(|(index, uri)| Ok((index, SpotifyUri::from_uri(uri)?)))
-                .collect::<Result<Vec<_>>>()?
+            match dj_jump(state).context("DJ does not play here")? {
+                DjJump::Skip(rows) => Some(
+                    rows.into_iter()
+                        .map(|(index, uri)| Ok((index, SpotifyUri::from_uri(uri)?)))
+                        .collect::<Result<Vec<_>>>()?,
+                ),
+                DjJump::NewSet => {
+                    // DJ test build diagnostics
+                    log::info!(
+                        "DJ jump here: no next set listed ({} rows next), starting a new set",
+                        state.next_tracks.len()
+                    );
+                    None
+                }
+            }
         };
-        for (index, uri) in removals.into_iter().rev() {
-            self.spirc.remove_next_track(index, uri)?;
+        let Some(removals) = removals else {
+            return self.command(PlayerCommand::Load(LoadSpec {
+                context_uri: Some(crate::made_for_you::UNSUPPORTED_DJ_URI.into()),
+                play: true,
+                ..LoadSpec::default()
+            }));
+        };
+        if !removals.is_empty() {
+            self.spirc.remove_next_tracks(removals.into_iter().rev().collect())?;
         }
         let result = self.command(PlayerCommand::Next);
         // Next's prediction predates the removals.
@@ -2467,9 +2488,12 @@ impl Engine {
                 let Some(removals) = self.local_skip(&uri, occurrence, skips)? else {
                     return Ok(());
                 };
-                // Remove from the bottom up so each index stays valid.
-                for (index, uri) in removals.into_iter().rev() {
-                    spirc.remove_next_track(index, uri)?;
+                // Remove from the bottom up so each index stays valid. As one
+                // command: librespot publishes its state to Spotify after
+                // each, so a row 45 down took 45 updates before the song
+                // started, and Spotify refused some of them as too many.
+                if !removals.is_empty() {
+                    spirc.remove_next_tracks(removals.into_iter().rev().collect())?;
                 }
                 spirc.next()?;
             }
@@ -2776,6 +2800,25 @@ fn local_skip_rows<'a>(
         .enumerate()
         .filter(|(_, row)| next_stops_on(row))
         .map(|(index, row)| (index, row.uri.as_str()))
+}
+
+/// How this computer's player leaves the DJ set it plays.
+#[derive(Debug, PartialEq)]
+enum DjJump<'a> {
+    /// The next set is listed: the rows above its first song go, then Next.
+    Skip(Vec<(usize, &'a str)>),
+    /// It is not listed yet: DJ starts afresh with a new set.
+    NewSet,
+}
+
+/// `None` when `state` does not play DJ.
+fn dj_jump(state: &PlayerState) -> Option<DjJump<'_>> {
+    if !crate::dj::is_dj_context(&state.context_uri)
+        && !crate::dj::is_dj_context(&state.context_url)
+    {
+        return None;
+    }
+    Some(dj_removals(state).map_or(DjJump::NewSet, DjJump::Skip))
 }
 
 /// Local removal indices include manual and unavailable rows but exclude hidden rows.
@@ -4986,6 +5029,40 @@ mod tests {
         assert_eq!(
             super::dj_removals(&state),
             Some(vec![(1, "spotify:track:c")])
+        );
+    }
+
+    /// This computer's player lists only the DJ set it has loaded, so in
+    /// the middle of a set the jump starts a new one instead of failing.
+    #[test]
+    fn a_dj_jump_here_before_the_next_set_is_listed_starts_a_new_set() {
+        let mut state = player_state(
+            provided("spotify:track:a", "a", "context"),
+            vec![
+                provided("spotify:track:q", "mine", "queue"),
+                provided("spotify:track:b", "b", "context"),
+                provided("spotify:track:c", "c", "context"),
+            ],
+        );
+        assert_eq!(super::dj_jump(&state), None, "not DJ");
+
+        // As this computer's player reports DJ: by its session's address.
+        state.context_url =
+            "hm://lexicon-session-provider/context-resolve/v2/session?contextUri=x".into();
+        assert_eq!(super::dj_jump(&state), Some(super::DjJump::NewSet));
+
+        // Once the next set is listed, the rows above it go and Next lands on it.
+        let mut marker = provided("spotify:track:d", "d", "context");
+        marker
+            .metadata
+            .insert("dj.jump_target".into(), "true".into());
+        state.next_tracks.push(marker);
+        assert_eq!(
+            super::dj_jump(&state),
+            Some(super::DjJump::Skip(vec![
+                (1, "spotify:track:b"),
+                (2, "spotify:track:c"),
+            ]))
         );
     }
 

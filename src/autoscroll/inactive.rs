@@ -1,6 +1,6 @@
 //! No input interception or frame state on macOS.
 
-use egui::{AsIdSalt, Context, Id, Rect, Response, ScrollArea, Ui};
+use egui::{Context, Id, Rect, Response, ScrollArea, Ui};
 
 #[derive(Default)]
 pub struct Autoscroll {
@@ -31,12 +31,11 @@ pub fn row(_ui: &Ui, _response: &Response) {}
 
 pub fn show<R>(
     ui: &mut Ui,
-    id_salt: impl AsIdSalt,
     area: ScrollArea,
     _axes: egui::Vec2b,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::scroll_area::ScrollAreaOutput<R> {
-    area.id_salt(id_salt).show(ui, contents)
+    area.show(ui, contents)
 }
 
 pub fn lyrics(_ui: &Ui, _id: Id) {}

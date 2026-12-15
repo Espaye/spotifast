@@ -78,15 +78,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         SearchFilter::Podcasts => shows_grid(app, ui, &results),
         SearchFilter::Episodes => episodes(app, ui, &results, usize::MAX),
     }
-    if app.search.filter != SearchFilter::All {
-        // Spotify answers a personal app ten of each kind at a time; a page
-        // filtered to one kind continues as it scrolls, as library lists do.
-        if app.search.more.is_some() {
-            widgets::loading_row(ui, &palette, app.locale);
-        }
-        let can_load = app.can_load_more_search().is_some();
-        widgets::load_more_when_near_end(ui, app, Page::Search, can_load);
-    }
 }
 
 fn recent(app: &mut App, ui: &mut egui::Ui) {
@@ -316,7 +307,7 @@ fn top_result(
     round: bool,
     play_uri: Option<String>,
     page: Page,
-    menu: impl FnOnce(&mut fastframe_ui::MenuUi<'_>, &mut App),
+    menu: impl FnOnce(&mut egui::Ui, &mut App),
 ) {
     let palette = app.palette;
     let mut subtitle_clicked = false;
@@ -436,7 +427,9 @@ fn top_result(
     if response.clicked() && !subtitle_clicked && page != Page::Search {
         app.actions.push(Action::Open(page));
     }
-    fastframe_ui::Menu::new().show_context(&response, |ui| menu(ui, app));
+    egui::Popup::context_menu(&response)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| menu(ui, app));
 }
 
 fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize) {
@@ -513,9 +506,10 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         app.actions
             .push(Action::Open(Page::Artist(artist.id.clone())));
     }
-    fastframe_ui::Menu::new()
+    egui::Popup::context_menu(&card.response)
         .id(ui.make_persistent_id(("search-artist-menu", &artist.uri)))
-        .show_context(&card.response, |ui| {
+        .frame(widgets::menu_frame(&app.palette))
+        .show(|ui| {
             widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None);
         });
 }
@@ -580,9 +574,10 @@ fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Albu
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
     }
-    fastframe_ui::Menu::new()
+    egui::Popup::context_menu(&card.response)
         .id(ui.make_persistent_id(("search-album-menu", &album.uri)))
-        .show_context(&card.response, |ui| {
+        .frame(widgets::menu_frame(&app.palette))
+        .show(|ui| {
             widgets::context_menu_items(ui, app, &album.uri, &album.name, None);
         });
 }
@@ -643,9 +638,10 @@ fn playlist_card(app: &mut App, ui: &mut egui::Ui, playlist: &crate::api::models
         app.actions
             .push(Action::Open(Page::Playlist(playlist.id.clone())));
     }
-    fastframe_ui::Menu::new()
+    egui::Popup::context_menu(&card.response)
         .id(ui.make_persistent_id(("search-playlist-menu", &playlist.uri)))
-        .show_context(&card.response, |ui| {
+        .frame(widgets::menu_frame(&app.palette))
+        .show(|ui| {
             let owned = app.user_id().is_some_and(|id| playlist.owned_by(id));
             widgets::context_menu_items(
                 ui,
@@ -702,9 +698,10 @@ fn show_card(app: &mut App, ui: &mut egui::Ui, show: &crate::api::models::Show) 
     if card.clicked {
         app.actions.push(Action::Open(Page::Show(show.id.clone())));
     }
-    fastframe_ui::Menu::new()
+    egui::Popup::context_menu(&card.response)
         .id(ui.make_persistent_id(("search-show-menu", &show.uri)))
-        .show_context(&card.response, |ui| {
+        .frame(widgets::menu_frame(&app.palette))
+        .show(|ui| {
             widgets::context_menu_items(ui, app, &show.uri, &show.name, None);
         });
 }

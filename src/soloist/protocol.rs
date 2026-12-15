@@ -215,26 +215,6 @@ impl Client {
                     result,
                 })
             }
-            // A Next up click: Soloist has no skip that names its song, so
-            // one skip per row, in turn.
-            ApiRequest::SkipTo {
-                device_id, skips, ..
-            } if device_id.is_some() && device_id == &device.id => {
-                let result = async {
-                    let _guard = self.serial.lock().await;
-                    for _ in 0..(*skips).max(1) {
-                        let skip = json!({"command":"skip_next"});
-                        self.rpc_unlocked(port, skip, None).await?;
-                    }
-                    Ok(())
-                }
-                .await
-                .map_err(failure);
-                Some(ApiResponse::Remote {
-                    action: RemoteAction::Next,
-                    result,
-                })
-            }
             // Adding remains on the existing serialized queue writer, so an
             // album and a single addition cannot overtake one another.
             _ => None,
@@ -284,7 +264,10 @@ impl Client {
 /// its own, and Spotify's Autoplay carries on from it, as a song from a search
 /// does in the Spotify apps and in local playback (see `local_load`). Soloist
 /// has no Autoplay switch of its own, so with Autoplay off the song keeps the
-/// Web API route and stops where it ends.
+/// Web API route and stops where it ends. With Autoplay on, the app sends a
+/// lone song with its radio after it (`App::play_remote`), so a song comes
+/// here alone only when no radio can follow it (Repeat on, no playback
+/// session) or its radio failed or came late.
 fn single_song(play: &crate::api::PlayRequest, autoplay: bool) -> Option<&str> {
     let uri = match (play.uris.as_slice(), play.context_uri.as_deref()) {
         ([uri], None) => uri.as_str(),

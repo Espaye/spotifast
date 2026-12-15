@@ -69,7 +69,15 @@ Spotifast uses separate credentials for Web API access and local playback:
    this fallback from loading. This
    private response can change without notice. Radio pages come only from
    this session: the Web API has no stations. Opening one resolves the
-   station and reads its songs' details in one batched request.
+   station and reads its songs' details in one batched request. With
+   Autoplay on, a single song played on another device, which would stop
+   after it, waits up to two seconds for its station the same way, and plays
+   first with the station's songs after it; a station that fails or is late
+   leaves the song to play alone. Soloist gets the station too: Spotify's
+   Autoplay there picks songs only once the lone song ends, so the queue
+   would show nothing coming until then. For the same reason a single, an
+   album of one song, played on Soloist goes as its song with the station
+   after it, while the queue still names the single as playing.
    Play counts on album pages and an artist's popular songs come from the
    same Pathfinder queries Spotify's own album and artist pages make, with the
    session's token and an already verified Web API grant. Albums are read once
@@ -187,14 +195,7 @@ songs never appear under its name. The loading indicator remains until both
 parts finish. A personal app answers
 with ten results for each type where the shared app answers with twenty, because
 Development Mode rejects the larger page. With only one grant, one request
-asks for all six types. A search page filtered to one type asks
-for the next page of that type, from the next offset, as it scrolls near the
-end, one page at a time and only once both halves have answered, up to
-Spotify's last offset of 1000 or a page that adds nothing new; All shows
-the first page only. Spotify
-answers a null in place of each playlist it withholds from the app, such as
-its own playlists from a personal app created since November 2024. Spotifast
-drops these, so a page can show fewer playlists than its limit.
+asks for all six types.
 
 Since 0.8.0, verified Premium accounts using a shared grant see a
 one-time introduction to their own app. Setup and dismissal are remembered in
@@ -400,10 +401,7 @@ each owner by ID only, so their display names are read from their profiles
 over the same session, four at a time, for at most five seconds; a name that
 does not arrive in time shows as the ID. A playlist without a cover of its
 own keeps the mosaic the earlier list showed for it. A list still waiting on
-the shared app when local playback connects is read again this way, and so is
-a list read before it connected: a personal app answers that one without
-Spotify's own playlists, so those the sidebar already shows stay until the
-session's list arrives. If the
+the shared app when local playback connects is read again this way. If the
 session cannot read the list, the request waits for the shared grant, or
 goes to the personal app when there is none. None of these reads use Web API quota.
 
@@ -583,44 +581,6 @@ Web API devices. If enabling shuffle fails, playback does not start. On a Web
 API device, one refusal is the exception: "Restriction violated" means what
 plays now forbids shuffle, as autoplay does, so the start goes first and
 shuffle follows. If shuffle is refused again, the start keeps playing in order.
-
-Playing a row of Next up is one `skip_next` command that names the row, as
-Spotify's own apps send it: the song's URI, and the row's uid when the latest
-Connect cluster push listed that device's next tracks, which tells copies of a
-song apart. The device goes to that row itself. The song alone names its first
-copy, so a later copy without a uid gets one plain `skip_next` per row down to
-it instead. A second click's command, and a Next or Previous pressed
-meanwhile, waits for the first one's answer. A click right after a Next counts
-its rows from where that Next lands, before the next cluster push shows it,
-and a command that fails leaves the count where the device got to: where it
-was, or for a Next per row stopped partway, past the rows it passed. A row
-without a uid is told apart by the copies of its song after it. A device the
-Web API controls has no such command and gets one Next per row down to the
-song, the song's own row included (one for the top row), each sent after the
-one before it is answered.
-
-Reordering, removing and clearing the songs queued on another device go over
-the Connect route to any device, restricted or not, as one `set_queue` command:
-the device's queued rows from the latest cluster push, uids kept, in the new
-order, then its other next tracks and its previous tracks unchanged, with the
-push's `queue_revision`. The app offers these edits only while that push's
-restrictions allow `set_queue` and the reorder or removal, and the push's
-`queue` provider rows decide which songs show under Next in queue.
-
-Positional queue drags and removal of an individual upcoming song use the
-rows published by the built-in player or the active Connect device. The Web
-API supplies track details. A failed metadata refresh keeps the loaded rows;
-a matching player snapshot can also supply the list without that response.
-If its queue response covers fewer songs than
-the player's list, Spotifast looks up the missing details in batches over
-the same-account playback session. It reuses known details, limits the
-lookup to one batch at a time, and waits before retrying a failed lookup.
-Each edit appears immediately. Spotifast sends a
-`set_queue` command and waits for the player to publish the new queue before
-sending the next edit with its revision. Receivers that restrict these edits
-omit those controls. The managed Soloist takes them over this Connect route
-once its separate Spotify access is connected; its documented loopback API
-has no command for them.
 
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their
@@ -887,11 +847,6 @@ are different IDs. Pathfinder `getAlbum` reads the ordered track preview and
 playability using Login5 and the client token through the existing configured
 HTTP client. These reads do not use Web API quota. Hidden positions
 remain visible, and unavailable rows never enter playback or shuffle lists.
-A countdown page read before its release instant is kept until that instant
-passes. Opening the album afterwards, from the library or anywhere else, or
-leaving the page open as the countdown ends, replaces it with the ordinary
-album page and its one normal album read, so the released songs play without
-a restart.
 
 Collection membership uses `/collection/v2/contains`. Pressing Pre-save or
 Pre-saved sends one explicit `/collection/v2/write` for the resolved album URI and
@@ -927,11 +882,9 @@ Spotifast asks for that list once a second, then every twelve seconds. Basic
 commands and state use the local API; collection starts keep their offset
 through the existing playback request.
 Library and metadata connections remain available through the existing Web
-API and librespot session. Positional queue edits use the same-account
-librespot session's Spotify Connect queue commands when the active Soloist
-device publishes a queue that accepts the edit. Signing out stops the child
-and deletes its saved key and pairing data. Soloist's own streaming traffic
-is not routed by Spotifast's proxy settings.
+API and librespot session. Signing out stops the child and deletes its saved
+key and pairing data. Soloist's own streaming traffic is not routed by
+Spotifast's proxy settings.
 
 On Linux with PipeWire as the audio server, the managed child is given a
 private input through `--pipewire-device`. A PipeWire with no sink or sound

@@ -118,8 +118,26 @@ impl Client {
     pub fn clear(&self) {
         *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) = Endpoint::default();
     }
+    /// Soloist's Spotify Connect device id, while it is bound and listening.
+    pub fn device_id(&self) -> Option<String> {
+        let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        state.port?;
+        state.device.as_ref()?.id.clone()
+    }
 
+    #[cfg(test)]
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
+        self.dispatch_tracked(request, None).await
+    }
+
+    /// Sends `request` to Soloist when it is for Soloist. `counted` is the
+    /// playback session that counted a Next up click's rows: a click whose
+    /// skips Soloist refuses partway tells it how many went through.
+    pub async fn dispatch_tracked(
+        &self,
+        request: &ApiRequest,
+        counted: Option<&crate::player::Engine>,
+    ) -> Option<ApiResponse> {
         let (port, device, active) = {
             let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
             (state.port?, state.device.clone()?, state.active)
@@ -212,6 +230,35 @@ impl Client {
                 // The same answer the Web API's shuffle play gives.
                 Some(ApiResponse::Remote {
                     action: RemoteAction::Play,
+                    result,
+                })
+            }
+            // A Next up click whose row Spotify Connect could not name
+            // (`backend::soloist_named_skip`): Soloist's own commands have
+            // no skip that names its song, so one skip per row, in turn.
+            ApiRequest::SkipTo {
+                device_id, skips, ..
+            } if device_id.is_some() && device_id == &device.id => {
+                let result = async {
+                    let _guard = self.serial.lock().await;
+                    for sent in 0..(*skips).max(1) {
+                        let skip = json!({"command":"skip_next"});
+                        if let Err(error) = self.rpc_unlocked(port, skip, None).await {
+                            // A later click counts from where Soloist got
+                            // to, past the rows the skips before this one
+                            // passed.
+                            if let (Some(engine), Some(id)) = (counted, device_id.as_deref()) {
+                                engine.remote_skip_stopped(id, sent);
+                            }
+                            return Err(error);
+                        }
+                    }
+                    Ok(())
+                }
+                .await
+                .map_err(failure);
+                Some(ApiResponse::Remote {
+                    action: RemoteAction::Next,
                     result,
                 })
             }
@@ -324,13 +371,13 @@ fn commands(request: &ApiRequest, autoplay: bool) -> Option<Vec<Value>> {
         RemoteAction::Seek => json!({"command":"seek", "position_ms":position_ms}),
         RemoteAction::Volume { .. } => json!({"command":"set_volume", "volume":percent.min(&100)}),
         RemoteAction::Shuffle => json!({"command":"set_shuffle", "enabled":flag}),
-        RemoteAction::Repeat { .. } if repeat == "track" => {
+        RemoteAction::Repeat if repeat == "track" => {
             return Some(vec![
                 json!({"command":"set_repeat_context", "enabled":false}),
                 json!({"command":"set_repeat_track", "enabled":true}),
             ]);
         }
-        RemoteAction::Repeat { .. } => {
+        RemoteAction::Repeat => {
             return Some(vec![
                 json!({"command":"set_repeat_track", "enabled":repeat == "track"}),
                 json!({"command":"set_repeat_context", "enabled":repeat == "context"}),
@@ -743,7 +790,7 @@ mod tests {
     }
     #[test]
     fn repeat_track_does_not_also_enable_context_repeat() {
-        let mut request = remote(RemoteAction::Repeat { request: 0 });
+        let mut request = remote(RemoteAction::Repeat);
         if let ApiRequest::Remote { repeat, .. } = &mut request {
             *repeat = "track".into();
         }

@@ -574,30 +574,26 @@ API device, one refusal is the exception: "Restriction violated" means what
 plays now forbids shuffle, as autoplay does, so the start goes first and
 shuffle follows. If shuffle is refused again, the start keeps playing in order.
 
-Previous on another device shows where it lands before the device answers
-when the destination is known: the song before, the last of the previous
-tracks the latest Connect cluster push listed for the playing song. A
-receiver that leaves queued songs out of that list can go to another song
-than the one shown; its next answer corrects the display. A second quick
-Previous steps back again from the song shown, and a quick Previous after
-Next can use the song that Next left, even before a new Connect push. Three
-seconds into a song, Previous restarts it: the app sends a seek to its start
-rather than a Previous, because a device given Previous applies its own rule
-and a Sonos always steps back. This computer's player restarts the same way.
-Soloist also restarts at once before three seconds when its latest push lists
-nothing before the song shown and Repeat is not on for the whole list, since
-Spotify's player always lists the songs before and restarts the first one; a
-Next or another song chosen since that push, or a history that stops at an
-episode, leaves the Previous to Soloist. Another receiver's empty history says nothing, so its
-Previous waits for its answer.
-When the earlier song is unknown, the first Connect push identifying the new
-song can update the display before the next Web API poll. Previous history
-crosses the delimiter at a context boundary. Spotifast reuses cached details
-and requests the previous song's details when they are missing.
-
-Repeat on another device shows the mode just chosen for up to six seconds,
-while answers from before the change still report the old one. A change
-made from another client in that time shows once the hold ends.
+Playing a row of Next up is one `skip_next` command that names the row, as
+Spotify's own apps send it: the song's URI, and the row's uid when the latest
+Connect cluster push listed that device's next tracks, which tells copies of a
+song apart. The device goes to that row itself. The song alone names its first
+copy, so a later copy without a uid gets one plain `skip_next` per row down to
+it instead. A second click's command, and a Next or Previous pressed
+meanwhile, waits for the first one's answer. A click right after a Next counts
+its rows from where that Next lands, before the next cluster push shows it,
+and a command that fails leaves the count where the device got to: where it
+was, or for a Next per row stopped partway, past the rows it passed. A row
+without a uid is told apart by the copies of its song after it. A device the
+Web API controls has no such command and gets one Next per row down to the
+song, the song's own row included (one for the top row), each sent after the
+one before it is answered. Soloist's local API has only a plain skip, so a
+click on a song or episode row while Soloist plays goes over Connect as the
+same command naming the row, when the librespot session is signed in to the
+same account and has the row's uid. A DJ line, a row without a uid, or a
+command Spotify clearly refuses gets one Soloist skip per row instead. A
+failure that leaves it unknown whether Soloist moved, such as a timeout, is
+not sent again, since the plain skips could then pass the row.
 
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their

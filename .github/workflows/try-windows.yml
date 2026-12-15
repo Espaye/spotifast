@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: try
+  group: pr-check-${{ github.sha }}
   cancel-in-progress: true
 
 env:

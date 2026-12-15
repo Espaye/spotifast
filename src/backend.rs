@@ -174,10 +174,7 @@ pub enum RemoteAction {
         request: u64,
     },
     Shuffle,
-    /// Numbered like Volume, so a late failure drops only its own choice.
-    Repeat {
-        request: u64,
-    },
+    Repeat,
 }
 
 /// Which of the two readers of the recently-played endpoint an answer
@@ -407,6 +404,15 @@ pub enum ApiRequest {
         percent: u8,
         flag: bool,
         repeat: String,
+    },
+    /// Skips the device playing elsewhere to a row of its Next up: the
+    /// `occurrence`th copy of `uri`, `skips` rows down. Answered as
+    /// `Remote` with the `Next` action.
+    SkipTo {
+        device_id: Option<String>,
+        uri: String,
+        occurrence: usize,
+        skips: usize,
     },
     Transfer {
         device_id: String,
@@ -1092,15 +1098,7 @@ pub enum Event {
     },
     Local(Box<LocalState>),
     /// Playback on another device changed; poll it now rather than later.
-    /// It names the device, the song playing there and the songs Previous
-    /// steps back through, oldest first.
-    RemoteChanged {
-        device: String,
-        track: String,
-        previous: Vec<String>,
-        /// Nothing at all before the song, not even an episode.
-        first: bool,
-    },
+    RemoteChanged,
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
     RemoteVolume {
@@ -1265,9 +1263,9 @@ pub struct Backend {
     #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
-    remote_step_requests: std::sync::Mutex<Vec<ApiRequest>>,
-    #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
+    queue_skip_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     queue_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
@@ -1372,9 +1370,9 @@ impl Backend {
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
-            remote_step_requests: std::sync::Mutex::new(Vec::new()),
-            #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            queue_skip_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             queue_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1522,21 +1520,15 @@ impl Backend {
                 .push(request.clone());
         }
         #[cfg(test)]
-        if matches!(
-            request,
-            ApiRequest::Remote {
-                action: RemoteAction::Previous | RemoteAction::Seek,
-                ..
-            }
-        ) {
-            self.remote_step_requests
+        if matches!(request, ApiRequest::Transfer { .. }) {
+            self.transfer_requests.lock().unwrap().push(request.clone());
+        }
+        #[cfg(test)]
+        if matches!(request, ApiRequest::SkipTo { .. }) {
+            self.queue_skip_requests
                 .lock()
                 .unwrap()
                 .push(request.clone());
-        }
-        #[cfg(test)]
-        if matches!(request, ApiRequest::Transfer { .. }) {
-            self.transfer_requests.lock().unwrap().push(request.clone());
         }
         #[cfg(test)]
         if matches!(
@@ -1716,10 +1708,9 @@ impl Backend {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
     }
 
-    /// Previous and seek commands sent to another device.
     #[cfg(test)]
-    pub(crate) fn take_remote_step_requests(&self) -> Vec<ApiRequest> {
-        std::mem::take(&mut *self.remote_step_requests.lock().unwrap())
+    pub(crate) fn take_queue_skip_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.queue_skip_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -1952,9 +1943,6 @@ struct Worker {
     soloist_output_volume: crate::soloist::OutputVolume,
     soloist: Option<crate::soloist::Handle>,
     soloist_generation: u64,
-    /// The Soloist key entered this session, kept for later starts in case
-    /// the credential store could not save it (#1473). Signing out drops it.
-    soloist_session_key: Option<String>,
     dirs: AppDirs,
     credentials: CredentialStore,
     web_tokens: [Option<Arc<WebTokens>>; 2],
@@ -2093,7 +2081,6 @@ impl Worker {
             soloist_output_volume: crate::soloist::OutputVolume::default(),
             soloist: None,
             soloist_generation: 0,
-            soloist_session_key: None,
             #[cfg(not(test))]
             credentials: CredentialStore::new(dirs.clone()),
             #[cfg(test)]
@@ -2352,9 +2339,6 @@ impl Worker {
                             crate::soloist::Status::Failed(crate::soloist::Failure::NotSignedIn),
                         )));
                     }
-                    if let Some(value) = &key {
-                        self.soloist_session_key = Some(value.trim().to_owned());
-                    }
                     if enabled && let Some(account) = self.api.account() {
                         let commands = self.commands.clone();
                         let generation = self.soloist_generation;
@@ -2366,7 +2350,6 @@ impl Worker {
                                 dirs: self.dirs.clone(),
                                 account: account.as_str().to_owned(),
                                 key,
-                                session_key: self.soloist_session_key.clone(),
                                 lease: self.credentials.lease(CredentialSlot::Soloist),
                                 http: self.http.clone(),
                                 notify,
@@ -3668,7 +3651,6 @@ impl Worker {
         self.authorizing_source = None;
         self.pending_authorization = None;
         self.api.clear_all();
-        self.soloist_session_key = None;
         for slot in CredentialSlot::SPOTIFY
             .into_iter()
             .chain([CredentialSlot::Soloist])
@@ -3716,18 +3698,8 @@ impl Worker {
                     let _ = events.send(Event::AudioDeviceFound { name, id });
                     waker.wake();
                 }
-                EngineEvent::RemoteChanged {
-                    device,
-                    track,
-                    previous,
-                    first,
-                } => {
-                    let _ = events.send(Event::RemoteChanged {
-                        device,
-                        track,
-                        previous,
-                        first,
-                    });
+                EngineEvent::RemoteChanged => {
+                    let _ = events.send(Event::RemoteChanged);
                     waker.wake();
                 }
                 EngineEvent::RemoteVolume { device_id, volume } => {
@@ -5228,7 +5200,38 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
-                    if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
+                    let soloist_response = match soloist {
+                        Some(soloist) => {
+                            let account = api.account();
+                            let soloist_id = soloist.device_id();
+                            let named = soloist_named_skip(
+                                &request,
+                                soloist_id.as_deref(),
+                                engine.as_deref(),
+                                account.as_ref(),
+                            );
+                            match named.await {
+                                Some(response) => Some(response),
+                                None => {
+                                    // Soloist's own skips, one per row. A
+                                    // refusal partway through a click whose
+                                    // rows were counted for a named skip
+                                    // leaves a later click counting from
+                                    // where Soloist got to.
+                                    let counted = engine.as_deref().filter(|engine| {
+                                        soloist_skip_row(&request, soloist_id.as_deref()).is_some()
+                                            && same_account(
+                                                &engine.session().username(),
+                                                account.as_ref(),
+                                            )
+                                    });
+                                    soloist.dispatch_tracked(&request, counted).await
+                                }
+                            }
+                        }
+                        None => None,
+                    };
+                    if let Some(response) = soloist_response {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
                         // signed in to the same account.
@@ -5322,6 +5325,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         | ApiRequest::PlaybackState { .. }
         | ApiRequest::Queue { .. }
         | ApiRequest::Remote { .. }
+        | ApiRequest::SkipTo { .. }
         | ApiRequest::Transfer { .. }
         | ApiRequest::ShufflePlay { .. }
         | ApiRequest::AddToQueue { .. }
@@ -5860,7 +5864,7 @@ async fn handle(
 
     // Spotify does not always flag a restricted device beforehand (a Sonos
     // another app is steering, say), and then refuses its player commands.
-    let retry = command_device(&request).map(|_| request.clone());
+    let mut retry = command_device(&request).map(|_| request.clone());
     let response = match request {
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
@@ -6247,6 +6251,9 @@ async fn handle(
             flag,
             repeat,
         } => {
+            // A Next or Previous goes in turn with skips to a Next up row,
+            // so it cannot reach the device between a skip's Nexts.
+            let _turn = connect.command_turn(action).await;
             let device = device_id.as_deref();
             let result = match action {
                 RemoteAction::Play => routed!(play(device, play.as_ref())),
@@ -6256,9 +6263,34 @@ async fn handle(
                 RemoteAction::Seek => routed!(seek(position_ms, device)),
                 RemoteAction::Volume { .. } => routed!(set_volume(percent, device)),
                 RemoteAction::Shuffle => routed!(set_shuffle(flag, device)),
-                RemoteAction::Repeat { .. } => routed!(set_repeat(&repeat, device)),
+                RemoteAction::Repeat => routed!(set_repeat(&repeat, device)),
             };
             ApiResponse::Remote { action, result }
+        }
+        ApiRequest::SkipTo {
+            device_id, skips, ..
+        } => {
+            // The Web API has no skip that names its song. One Next per
+            // row, each sent once the one before it is answered, so they
+            // reach the device in turn and the first refusal ends them.
+            let _turn = connect.queue_skip_turn().await;
+            let device = device_id.as_deref();
+            let mut result = Ok(());
+            for sent in 0..skips.max(1) {
+                result = routed!(next(device));
+                if result.is_err() {
+                    if sent > 0 {
+                        // The device has moved: Connect would start the
+                        // skip again from there and pass the row.
+                        retry = None;
+                    }
+                    break;
+                }
+            }
+            ApiResponse::Remote {
+                action: RemoteAction::Next,
+                result,
+            }
         }
         ApiRequest::ShufflePlay { device_id, play } => ApiResponse::Remote {
             action: RemoteAction::Play,
@@ -6323,6 +6355,7 @@ async fn handle(
 fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
     match request {
         ApiRequest::Remote { device_id, .. }
+        | ApiRequest::SkipTo { device_id, .. }
         | ApiRequest::ShufflePlay { device_id, .. }
         | ApiRequest::AddToQueue { device_id, .. }
         | ApiRequest::AddManyToQueue { device_id, .. } => Some(device_id.as_deref()),
@@ -6374,6 +6407,16 @@ async fn over_connect(
             repeat,
         } => {
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
+            // A Next or Previous goes in turn with skips to a Next up row,
+            // so it cannot overtake one still waiting and be undone by it.
+            let _turn = connect.command_turn(*action).await;
+            // A skip right after it counts its rows from where it lands.
+            let step = matches!(action, RemoteAction::Next | RemoteAction::Previous);
+            match action {
+                RemoteAction::Next => engine.note_remote_next(&to),
+                RemoteAction::Previous => engine.note_remote_previous(),
+                _ => {}
+            }
             let result = match crate::sonos::command_body(
                 *action,
                 play.as_ref(),
@@ -6384,8 +6427,45 @@ async fn over_connect(
                 Some(body) => crate::sonos::command(session, &to, &body).await,
                 None => crate::sonos::set_volume(session, &to, *percent).await,
             };
+            if step && result.is_err() {
+                engine.remote_step_failed();
+            }
             ApiResponse::Remote {
                 action: *action,
+                result,
+            }
+        }
+        ApiRequest::SkipTo {
+            device_id,
+            uri,
+            occurrence,
+            skips,
+        } => {
+            let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
+            // One skip that names its row, as Spotify's own apps send it.
+            // In turn, so a second click's skip follows the first one's.
+            let _turn = connect.queue_skip_turn().await;
+            let uid = engine.remote_row(&to, uri, *occurrence);
+            let named_by = match &uid {
+                Some(_) => "naming its row",
+                None if *occurrence == 0 => "naming its song",
+                // Naming the song would take the device to its first copy.
+                None => "a Next per row",
+            };
+            log::info!("queue skip to {uri} on another device, {named_by}");
+            let bodies = crate::sonos::skip_to_commands(uri, uid.as_deref(), *occurrence, *skips);
+            let mut result = Ok(());
+            for (sent, body) in bodies.iter().enumerate() {
+                result = crate::sonos::command(session, &to, body).await;
+                if result.is_err() {
+                    // A later click counts from where the device got to,
+                    // past the rows the commands before this one passed.
+                    engine.remote_skip_stopped(&to, sent);
+                    break;
+                }
+            }
+            ApiResponse::Remote {
+                action: RemoteAction::Next,
                 result,
             }
         }
@@ -6460,6 +6540,64 @@ where
 /// view of a playlist is not this one's.
 fn same_account(username: &str, account: Option<&AccountId>) -> bool {
     account.is_some_and(|account| account.as_str() == username)
+}
+
+/// A Next up click on Soloist, sent over Spotify Connect as one skip that
+/// names its row, as Spotify's own apps send it: a row far down is then as
+/// quick as the next one, where Soloist's own commands have only a plain
+/// skip, one per row. Only for a song whose row uid Soloist's latest
+/// cluster push gave, seen by a playback session signed in to the same
+/// account. A DJ line is left to the plain skips: Soloist stopped on a
+/// named skip to one. `None` sends the plain skips instead, also after
+/// Spotify clearly refused the command. A failure that leaves it unknown
+/// whether Soloist moved is the answer: the plain skips could then pass
+/// the row.
+async fn soloist_named_skip(
+    request: &ApiRequest,
+    soloist: Option<&str>,
+    engine: Option<&Engine>,
+    account: Option<&AccountId>,
+) -> Option<ApiResponse> {
+    let (device, uri, occurrence) = soloist_skip_row(request, soloist)?;
+    let engine = engine.filter(|engine| same_account(&engine.session().username(), account))?;
+    let uid = engine.remote_row(device, uri, occurrence)?;
+    log::info!("queue skip to {uri} on Soloist over Connect, naming its row");
+    let body = crate::sonos::skip_to_body(uri, Some(&uid));
+    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            log::warn!("Soloist refused the queue skip over Connect; one skip per row");
+            return None;
+        }
+        Err(error) => {
+            engine.remote_step_failed();
+            Err(error)
+        }
+    };
+    Some(ApiResponse::Remote {
+        action: RemoteAction::Next,
+        result,
+    })
+}
+
+/// The device, song and copy of a Next up click that [`soloist_named_skip`]
+/// may send over Connect: one meant for Soloist, `soloist`, to a song or an
+/// episode.
+fn soloist_skip_row<'a>(
+    request: &'a ApiRequest,
+    soloist: Option<&str>,
+) -> Option<(&'a str, &'a str, usize)> {
+    let ApiRequest::SkipTo {
+        device_id: Some(device),
+        uri,
+        occurrence,
+        ..
+    } = request
+    else {
+        return None;
+    };
+    let playable = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
+    (soloist == Some(device.as_str()) && playable).then_some((device, uri, *occurrence))
 }
 
 /// How long a session read may take before the Web API is asked instead:
@@ -8281,6 +8419,13 @@ mod authorization_tests {
         };
         assert_eq!(command_device(&pause(Some("move"))), Some(Some("move")));
         assert_eq!(command_device(&pause(None)), Some(None));
+        let skip = ApiRequest::SkipTo {
+            device_id: Some("move".into()),
+            uri: "spotify:track:c".into(),
+            occurrence: 0,
+            skips: 3,
+        };
+        assert_eq!(command_device(&skip), Some(Some("move")));
         assert_eq!(command_device(&ApiRequest::Devices), None);
     }
 
@@ -10182,6 +10327,34 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Next up click on Soloist goes over Connect as one skip naming its
+    /// row, however far down the row is; a DJ line, a click for another
+    /// device, and one naming no device keep Soloist's own skips.
+    #[test]
+    fn a_next_up_click_on_soloist_names_its_row_over_connect() {
+        let skip = |device: Option<&str>, uri: &str| ApiRequest::SkipTo {
+            device_id: device.map(str::to_owned),
+            uri: uri.to_owned(),
+            occurrence: 1,
+            skips: 70,
+        };
+        let soloist = Some("soloist");
+        let deep = skip(Some("soloist"), "spotify:track:a");
+        assert_eq!(
+            soloist_skip_row(&deep, soloist),
+            Some(("soloist", "spotify:track:a", 1))
+        );
+        let episode = skip(Some("soloist"), "spotify:episode:e");
+        assert!(soloist_skip_row(&episode, soloist).is_some());
+        let line = skip(Some("soloist"), "spotify:media:line");
+        assert_eq!(soloist_skip_row(&line, soloist), None);
+        let phone = skip(Some("phone"), "spotify:track:a");
+        assert_eq!(soloist_skip_row(&phone, soloist), None);
+        let unnamed = skip(None, "spotify:track:a");
+        assert_eq!(soloist_skip_row(&unnamed, soloist), None);
+        assert_eq!(soloist_skip_row(&deep, None), None);
+    }
 
     #[tokio::test]
     async fn soloist_without_a_playback_login_can_still_use_old_spotify_lyrics() {

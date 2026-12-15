@@ -835,14 +835,6 @@ msgstr ""
 "De nieuwe build van Soloist van Spotify bleef op deze computer crashen, dus "
 "Spotifast is teruggegaan naar de vorige."
 
-#: src/app.rs:3468
-msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
-msgstr "Soloist gebruikt deze sleutel tot je Spotifast afsluit, maar kan hem niet opslaan: er antwoordde geen backend voor het Secret-portaal. Schakel er een in, zoals GNOME Keyring of KWallet, om de sleutel te bewaren."
-
-#: src/app.rs:3470
-msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
-msgstr "Soloist gebruikt deze sleutel tot je Spotifast afsluit, maar kan hem niet opslaan: de opslag voor inloggegevens van het systeem is niet beschikbaar. Ontgrendel of activeer die om de sleutel te bewaren."
-
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"
@@ -1058,10 +1050,6 @@ msgstr "De podcast van deze aflevering staat niet op Spotify"
 #, rust-format
 msgid "Cannot open this episode: {error}"
 msgstr "Kan deze aflevering niet openen: {error}"
-
-#: src/app.rs:16005
-msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
-msgstr "Spotify beperkt de aanvragen of heeft een storing. Probeer het zo opnieuw."
 
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."

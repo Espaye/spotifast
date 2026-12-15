@@ -14607,6 +14607,16 @@ impl App {
                             RemoteAction::Next | RemoteAction::Previous | RemoteAction::Play
                         )
                     });
+                // Play test build diagnostics
+                if action == RemoteAction::Play && sent.is_none() {
+                    log::info!(
+                        "Play answered: {}",
+                        match &result {
+                            Ok(()) => "accepted".to_string(),
+                            Err(error) => format!("refused ({:?}): {error}", error.status()),
+                        }
+                    );
+                }
                 if let Some(sent) = sent {
                     log::info!(
                         "DJ {action:?} answered after {} ms: {}",
@@ -14622,7 +14632,7 @@ impl App {
                 if !self.answers_the_shown_song(action) {
                     if let Err(error) = result {
                         let label = remote_action_label(self.locale, action);
-                        self.toast_error(format!("{label}: {error}."));
+                        self.toast_error(format!("{label}: {}.", error_clause(&error)));
                     }
                     return;
                 }
@@ -14639,6 +14649,11 @@ impl App {
                         if let Some(play) = sent
                             && self.is_connected()
                         {
+                            // Play test build diagnostics
+                            log::info!(
+                                "Play: Spotify answered 404 for device {}; checking its device list",
+                                play.device
+                            );
                             // Spotify answers 404 for a device it has dropped,
                             // and now and then for one still there. Its device
                             // list tells which before anything moves, and the
@@ -15469,8 +15484,9 @@ impl App {
             self.locale,
         );
         self.toast_error(format!(
-            "{}: {error}.{hint}",
-            remote_action_label(self.locale, action)
+            "{}: {}.{hint}",
+            remote_action_label(self.locale, action),
+            error_clause(error)
         ));
     }
 
@@ -15521,6 +15537,12 @@ impl App {
         // Never send the failed play to a different remote device or
         // loop back to one still named by Spotify's playback state.
         if self.play_target() != Target::Local || self.device_offered(&play.device) {
+            // Play test build diagnostics
+            log::info!(
+                "Play: device {} is still offered after the 404, or playback stays elsewhere; \
+                 the play fails",
+                play.device
+            );
             self.play_failed(error);
             return;
         }
@@ -16246,6 +16268,18 @@ impl App {
                 play.uris.first()
             );
             note_dj_command_sent();
+        }
+        // Play test build diagnostics
+        if !self.dj_playing() {
+            log::info!(
+                "Play sent for device {device_id:?}: context {:?}, offset {:?} {:?}, {} uri(s), \
+                 first {:?}",
+                play.context_uri,
+                play.offset_uri,
+                play.offset_position,
+                play.uris.len(),
+                play.uris.first()
+            );
         }
         self.play_sent = device_id.clone().map(|device| PlaySent {
             device,
@@ -22667,6 +22701,12 @@ impl DeviceReadFailure {
 /// means the chosen device is gone, but right after the device list itself
 /// was rate limited or failed, the 404 is Spotify's answer about that
 /// request, not a device the listener failed to choose (#1292).
+/// An error as the middle of a toast's sentence, which ends in a full stop
+/// of its own: some of Spotify's messages bring one, as "Not found." does.
+fn error_clause(error: &impl std::fmt::Display) -> String {
+    error.to_string().trim_end().trim_end_matches('.').to_owned()
+}
+
 fn remote_error_hint(
     status: Option<u16>,
     devices_failure: Option<DeviceReadFailure>,
@@ -45653,6 +45693,24 @@ mod tests {
         app.toasts.last_mut().unwrap().created = Instant::now() - Duration::from_secs(5);
         app.toast_error("Couldn't skip: Device not found.");
         assert_eq!(app.toasts.len(), 3);
+    }
+
+    /// Spotify answered a play on a phone "Not found.", and the toast read
+    /// "Couldn't start playback: Not found.. Choose a device from the
+    /// devices menu first."
+    #[test]
+    fn a_refusal_ending_in_a_full_stop_gets_one_in_its_toast() {
+        let mut app = headless_app();
+        let error = crate::api::ApiError::Status {
+            status: 404,
+            message: "Not found.".into(),
+        };
+        app.remote_failed(RemoteAction::Play, &error);
+        let message = &app.toasts.last().expect("the refusal is told").message;
+        assert!(message.contains(": Not found. "), "{message}");
+        assert!(!message.contains(".."), "{message}");
+        assert_eq!(error_clause(&"Device not found"), "Device not found");
+        app.backend.shutdown();
     }
 
     #[test]

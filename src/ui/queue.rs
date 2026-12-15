@@ -761,6 +761,20 @@ fn rows(
                     }
                 });
             }
+            // Spotify's recommendations follow a finished playlist or album
+            // under their own heading, as in Spotify's apps.
+            None if app.recommended_next() => {
+                theme::text(
+                    ui,
+                    gettext(
+                        app.locale,
+                        // Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+                        "Next up: Recommended tracks",
+                    ),
+                    theme::semibold(14.0),
+                    palette.text,
+                );
+            }
             None => {
                 theme::text(
                     ui,

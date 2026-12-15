@@ -3130,6 +3130,8 @@ mod tests {
             let saved_uris = app.queue_playlist_uris();
             let context_heading = if app.playing_from().is_some() {
                 "Next from:"
+            } else if app.recommended_next() {
+                "Next up: Recommended tracks"
             } else {
                 "Next up"
             };

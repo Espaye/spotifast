@@ -5889,10 +5889,24 @@ impl App {
         if context.starts_with("spotify:station:") || crate::dj::is_dj_context(context) {
             return false;
         }
-        self.single_ran_out(context)
-            || self
-                .queue_player_view()
-                .is_some_and(|view| view.autoplay_next)
+        self.single_ran_out(context) || self.autoplay_next()
+    }
+
+    /// Whether the songs after those queued by hand are Autoplay's picks,
+    /// as the device playing marks them.
+    fn autoplay_next(&self) -> bool {
+        self.queue_player_view()
+            .is_some_and(|view| view.autoplay_next)
+    }
+
+    /// Whether the songs Next up shows after those queued by hand are
+    /// Spotify's recommendations, Autoplay's picks or a single's radio,
+    /// which Spotify's apps head "Next up: Recommended tracks".
+    pub fn recommended_next(&self) -> bool {
+        match self.playing_context_uri() {
+            Some(context) => self.context_ran_out(&context),
+            None => self.autoplay_next(),
+        }
     }
 
     /// "<Name> Radio" for a station whose seed's name is known.
@@ -49782,11 +49796,13 @@ mod tests {
         // Then its radio is Next up.
         app.queue = Loadable::Loaded(rows(&["spotify:track:two"]));
         assert_eq!(app.playing_from(), None);
+        assert!(app.recommended_next());
         app.backend.shutdown();
     }
 
     /// Once Autoplay's picks are what comes next, the queue's heading is
-    /// Next up, not the finished playlist's name. A radio keeps its name.
+    /// "Next up: Recommended tracks", as in Spotify's apps, not the
+    /// finished playlist's name. A radio keeps its name.
     #[test]
     fn autoplay_after_a_playlist_shows_as_next_up() {
         let mut app = headless_app();
@@ -49814,12 +49830,15 @@ mod tests {
         assume(&mut app, "spotify:playlist:pl0");
         app.remote_queue = Some(view(false));
         assert!(app.playing_from().is_some());
+        assert!(!app.recommended_next());
         // #when Autoplay's picks are next
         app.remote_queue = Some(view(true));
-        // #then the heading is Next up
+        // #then the heading names them as Spotify's recommendations
         assert_eq!(app.playing_from(), None);
+        assert!(app.recommended_next());
         assume(&mut app, "spotify:station:track:xyz");
         assert!(app.playing_from().is_some(), "a radio keeps its name");
+        assert!(!app.recommended_next());
         app.backend.shutdown();
     }
 

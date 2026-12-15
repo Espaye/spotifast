@@ -5060,3 +5060,8 @@ msgstr "DJ is niet gewisseld. Probeer het opnieuw."
 #: src/ui/player_bar.rs
 msgid "DJ: play something else"
 msgstr "DJ: speel iets anders"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "Daarna: aanbevolen nummers"

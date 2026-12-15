@@ -2273,8 +2273,8 @@ impl Engine {
                 ..LoadSpec::default()
             }));
         };
-        for (index, uri) in removals.into_iter().rev() {
-            self.spirc.remove_next_track(index, uri)?;
+        if !removals.is_empty() {
+            self.spirc.remove_next_tracks(removals.into_iter().rev().collect())?;
         }
         let result = self.command(PlayerCommand::Next);
         // Next's prediction predates the removals.
@@ -2488,9 +2488,12 @@ impl Engine {
                 let Some(removals) = self.local_skip(&uri, occurrence, skips)? else {
                     return Ok(());
                 };
-                // Remove from the bottom up so each index stays valid.
-                for (index, uri) in removals.into_iter().rev() {
-                    spirc.remove_next_track(index, uri)?;
+                // Remove from the bottom up so each index stays valid. As one
+                // command: librespot publishes its state to Spotify after
+                // each, so a row 45 down took 45 updates before the song
+                // started, and Spotify refused some of them as too many.
+                if !removals.is_empty() {
+                    spirc.remove_next_tracks(removals.into_iter().rev().collect())?;
                 }
                 spirc.next()?;
             }

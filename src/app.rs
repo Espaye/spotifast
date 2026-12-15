@@ -12263,6 +12263,17 @@ impl App {
                         playlist.images = images.clone();
                     }
                 }
+                // A refresh still coming in, and a pending addition, take it
+                // too: either can replace the rows shown.
+                let incoming = self.library.playlists_incoming.iter_mut().flatten();
+                let adding = self
+                    .library
+                    .playlists_edits
+                    .iter_mut()
+                    .filter_map(|edit| edit.added.as_mut());
+                for playlist in incoming.chain(adding).filter(|playlist| playlist.id == id) {
+                    playlist.images = images.clone();
+                }
             }
             Ok(false) => {
                 pending
@@ -28176,19 +28187,21 @@ mod tests {
             id: "alice".into(),
             ..Default::default()
         });
-        app.library.playlists_edits.push(crate::model::PlaylistEdit {
-            uri: "spotify:playlist:road".into(),
-            added: Some(Playlist {
-                id: "road".into(),
+        app.library
+            .playlists_edits
+            .push(crate::model::PlaylistEdit {
                 uri: "spotify:playlist:road".into(),
-                owner: crate::api::models::Owner {
-                    id: Some("alice".into()),
-                    ..Default::default()
-                },
-                ..Playlist::default()
-            }),
-            settled_by: None,
-        });
+                added: Some(Playlist {
+                    id: "road".into(),
+                    uri: "spotify:playlist:road".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("alice".into()),
+                        ..Default::default()
+                    },
+                    ..Playlist::default()
+                }),
+                settled_by: None,
+            });
         app.cover_after_write("road", true);
         assert!(app.playlist_pages["road"].cover_read_at.is_some());
         app.backend.shutdown();
@@ -37343,9 +37356,16 @@ mod tests {
         app.cover_checked("pl1", 2, latest.clone(), Err("offline".into()));
         assert!(app.uploaded_covers["pl1"].checking.is_none());
         app.reconcile_playlist_cover("pl1", &mut latest.clone());
+        // A refresh still coming in takes the confirmed cover too.
+        app.library.playlists_incoming = Some(vec![Playlist {
+            id: "pl1".into(),
+            ..Default::default()
+        }]);
         app.cover_checked("pl1", 2, latest.clone(), Ok(true));
         assert!(!app.uploaded_covers.contains_key("pl1"));
         assert_eq!(app.library.playlists.get().unwrap()[0].images, latest);
+        let incoming = app.library.playlists_incoming.as_ref().unwrap();
+        assert_eq!(incoming[0].images, latest);
         app.backend.shutdown();
     }
 
@@ -54057,7 +54077,11 @@ mod tests {
             app.resume_track = Some(uris[2].clone());
             app.resume_position_ms = 0;
 
-            let action = if forward { Action::Next } else { Action::Previous };
+            let action = if forward {
+                Action::Next
+            } else {
+                Action::Previous
+            };
             app.apply(action, &egui::Context::default());
             app.refresh_frame_now();
             let moved_to = if forward { &uris[3] } else { &uris[1] };

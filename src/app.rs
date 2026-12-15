@@ -938,6 +938,9 @@ pub struct App {
     /// The last mismatch between that push and the Web API's queue that was
     /// logged, so each is logged once.
     remote_queue_logged: Option<(usize, usize, bool)>,
+    /// The songs queued elsewhere that Spotify's queue answer last named by
+    /// another release, as logged, so each is logged once.
+    queue_releases_logged: Vec<(String, String)>,
     /// What the window's title bar says, as last set.
     window_title: String,
 
@@ -1934,6 +1937,7 @@ impl App {
             queue_removed: None,
             remote_queue: None,
             remote_queue_logged: None,
+            queue_releases_logged: Vec::new(),
             window_title: String::new(),
             library: Library::default(),
             liked_songs: crate::liked::LikedSongs::default(),
@@ -10945,6 +10949,70 @@ impl App {
         self.remote_queue_logged = Some(seen);
     }
 
+    /// Gives a row of the Web API's answer the URI its song was queued by
+    /// when the answer names another release of the same recording, while
+    /// the add and Connect name the queued one. Otherwise the add was never
+    /// confirmed: the song showed twice, and Clear queue and dragging stayed
+    /// off until the add expired. Only the leading rows, those the songs
+    /// queued here or on the device account for, are looked at: a copy
+    /// further down may be the playing collection's own.
+    fn name_queued_releases(&mut self, fetched: &mut Queue) {
+        if !matches!(self.target(), Target::Remote(_)) {
+            return;
+        }
+        let mut renamed = Vec::new();
+        {
+            let mut wanted: HashMap<&str, usize> = HashMap::new();
+            for list in [self.queued_by_hand(), self.remote_queued()] {
+                let mut own: HashMap<&str, usize> = HashMap::new();
+                for uri in list {
+                    *own.entry(uri.as_str()).or_insert(0) += 1;
+                }
+                for (uri, count) in own {
+                    let held = wanted.entry(uri).or_insert(0);
+                    *held = (*held).max(count);
+                }
+            }
+            for row in &mut fetched.queue {
+                if let Some(left) = wanted.get_mut(row.uri()).filter(|left| **left > 0) {
+                    *left -= 1;
+                    continue;
+                }
+                let PlayableItem::Track(track) = row else {
+                    break;
+                };
+                let key = track.recording_key();
+                let Some(uri) = wanted
+                    .iter()
+                    .filter(|(_, left)| **left > 0)
+                    .map(|(uri, _)| *uri)
+                    .find(|uri| {
+                        self.same_recording(uri, &track.uri)
+                            || key
+                                .as_ref()
+                                .is_some_and(|key| self.track_recordings.get(*uri) == Some(key))
+                    })
+                else {
+                    break;
+                };
+                if let Some(left) = wanted.get_mut(uri) {
+                    *left -= 1;
+                }
+                renamed.push((uri.to_string(), std::mem::replace(&mut track.uri, uri.into())));
+                track.id = util::uri_id(uri).map(str::to_owned);
+            }
+        }
+        // Queue test build diagnostics
+        if !renamed.is_empty() && renamed != self.queue_releases_logged {
+            log::info!(
+                "queue on another device: Spotify's answer names {} queued song(s) by another \
+                 release {renamed:?}",
+                renamed.len()
+            );
+        }
+        self.queue_releases_logged = renamed;
+    }
+
     /// The songs the user queued here. Before resume, the saved manual
     /// queue, which splits the restored rows.
     fn queued_by_hand(&self) -> &[String] {
@@ -12775,6 +12843,7 @@ impl App {
                 if let Ok(fetched) = &mut result {
                     if fetched.manual_count.is_none() {
                         if !self.align_queue_with_player(fetched) {
+                            self.name_queued_releases(fetched);
                             self.follow_remote_queue(fetched);
                             self.drop_queue_padding(fetched);
                             self.drop_rows_the_device_hides(fetched);
@@ -18274,8 +18343,17 @@ impl App {
         if !self.pending_queue_batches.is_empty() || !self.local_appends_after_edit.is_empty() {
             return;
         }
-        self.pending_queue_adds
-            .retain(|addition| addition.at.elapsed() < Duration::from_secs(30));
+        self.pending_queue_adds.retain(|addition| {
+            let keep = addition.at.elapsed() < Duration::from_secs(30);
+            if !keep {
+                // Queue test build diagnostics
+                log::info!(
+                    "queue add of {} expired unconfirmed",
+                    util::uri_id(addition.item.uri()).unwrap_or(addition.item.uri())
+                );
+            }
+            keep
+        });
     }
 
     /// Restores pending additions missing from a stale fetched queue.
@@ -33672,6 +33750,80 @@ mod tests {
         listing.extend(round);
         assert_eq!(answer(&mut app, &listing), [added]);
         app.backend.shutdown();
+    }
+
+    /// Spotify's queue answer can name a song queued on a speaker by another
+    /// release of the same recording than the one queued, which Connect
+    /// lists. The song showed twice, and while Connect had yet to list it
+    /// the add was never confirmed, which hid Clear queue and refused drags.
+    #[test]
+    fn an_add_spotify_names_by_another_release_shows_once_and_is_confirmed() {
+        for connect_lists_it in [false, true] {
+            let mut app = headless_app();
+            app.backend.set_offline(true);
+            app.offline = false;
+            app.local_ready = false;
+            let now = "spotify:track:now";
+            let queued = "spotify:track:queued";
+            let market = "spotify:track:market";
+            let [c, d] = ["spotify:track:c", "spotify:track:d"];
+            let release = |uri: &str| crate::api::models::Track {
+                uri: uri.into(),
+                id: util::uri_id(uri).map(str::to_owned),
+                name: "Song".into(),
+                duration_ms: 163_750,
+                external_ids: crate::api::models::ExternalIds {
+                    isrc: Some("JPU902600983".into()),
+                },
+                ..Default::default()
+            };
+            app.remember_track_recording(&release(queued));
+            app.remote = Some(RemoteSnapshot {
+                state: sonos_playing(now),
+                received_at: Instant::now(),
+            });
+            let view = |queued: &[&str]| crate::player::RemoteQueueView {
+                device: "sonos".into(),
+                track: now.into(),
+                queued: queued.iter().map(|uri| uri.to_string()).collect(),
+                rows: queued
+                    .iter()
+                    .chain(&[c, d])
+                    .map(|uri| (uri.to_string(), String::new()))
+                    .collect(),
+                listed: true,
+                can_reorder: true,
+                can_remove: true,
+                can_insert: true,
+                ..Default::default()
+            };
+            app.remote_queue = Some(view(&[]));
+            app.queue = loaded_queue(now, &[c, d]);
+            app.queue_one(queued.into(), "Song".into(), false);
+            app.handle_api(ApiResponse::QueueBatchAdded {
+                request: app.queue_request_serial,
+                added: 1,
+                result: Ok(()),
+            });
+            if connect_lists_it {
+                app.remote_queue = Some(view(&[queued]));
+            }
+            // #when Spotify's answer names the market's release where the song goes
+            let mut answer = loaded_queue(now, &[c, d]).get().unwrap().clone();
+            answer
+                .queue
+                .insert(0, crate::api::models::PlayableItem::Track(release(market)));
+            app.handle_api(ApiResponse::Queue {
+                seq: app.queue_seq,
+                result: Ok(answer),
+            });
+            // #then
+            assert_eq!(queue_uris(&app).1, [queued, c, d], "the song shows once");
+            assert!(app.pending_queue_adds.is_empty(), "the add is confirmed");
+            assert!(app.queue_reorderable());
+            assert!(app.can_clear_queue());
+            app.backend.shutdown();
+        }
     }
 
     #[test]

@@ -587,8 +587,8 @@ and a Sonos always steps back. This computer's player restarts the same way.
 Soloist also restarts at once before three seconds when its latest push lists
 nothing before the song shown and Repeat is not on for the whole list, since
 Spotify's player always lists the songs before and restarts the first one; a
-Next sent since that push, or a history that stops at an episode, leaves the
-Previous to Soloist. Another receiver's empty history says nothing, so its
+Next or another song chosen since that push, or a history that stops at an
+episode, leaves the Previous to Soloist. Another receiver's empty history says nothing, so its
 Previous waits for its answer.
 When the earlier song is unknown, the first Connect push identifying the new
 song can update the display before the next Web API poll. Previous history

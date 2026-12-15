@@ -35008,20 +35008,23 @@ mod tests {
         let mut app = radio_speaker_app();
         app.soloist_device_id = Some("speaker".into());
         let song = "spotify:track:saved";
-        app.library.albums.items.push(crate::api::models::SavedAlbum {
-            album: crate::api::models::Album {
-                id: "saved-single".into(),
-                uri: "spotify:album:saved-single".into(),
-                total_tracks: Some(1),
-                tracks: Some(crate::api::models::Page {
-                    items: vec![radio_song("saved", "Artist")],
-                    total: 1,
+        app.library
+            .albums
+            .items
+            .push(crate::api::models::SavedAlbum {
+                album: crate::api::models::Album {
+                    id: "saved-single".into(),
+                    uri: "spotify:album:saved-single".into(),
+                    total_tracks: Some(1),
+                    tracks: Some(crate::api::models::Page {
+                        items: vec![radio_song("saved", "Artist")],
+                        total: 1,
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
+                },
                 ..Default::default()
-            },
-            ..Default::default()
-        });
+            });
         assert!(!app.album_pages.contains_key("saved-single"));
         // #when the single is played from its card and its radio comes
         app.play_request(PlayRequest::context("spotify:album:saved-single"), false);

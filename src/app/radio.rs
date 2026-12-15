@@ -328,7 +328,7 @@ impl App {
         }
         if let Some(id) = util::uri_id(seed)
             && !self.track_cache.contains_key(id)
-            && let Some(track) = self.known_song(seed, request)
+            && let Some(track) = self.listed_song(seed, request)
         {
             self.remember_track_recording(&track);
             self.track_cache.insert(id.to_owned(), track);
@@ -345,7 +345,7 @@ impl App {
 
     /// A song's details from a list that holds it: the single's album read
     /// with its songs, Recent, or the search results.
-    fn known_song(&self, uri: &str, request: &PlayRequest) -> Option<Track> {
+    fn listed_song(&self, uri: &str, request: &PlayRequest) -> Option<Track> {
         let album = request
             .context_uri
             .as_deref()

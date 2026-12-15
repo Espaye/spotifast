@@ -22,7 +22,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
     let fit = super::yielding_panel(
-        ui.ctx(),
+        ui,
         "friends-panel",
         theme::SIDE_PANEL_MIN_WIDTH..=560.0,
         app.settings.queue_width,
@@ -80,7 +80,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     // between the two never moves the page.
     let width = response.response.rect.width();
     if (width - app.settings.queue_width).abs() > 1.0
-        && super::panel_width_chosen(ui.ctx(), "friends-panel", &fit)
+        && super::panel_width_chosen(ui, "friends-panel", &fit)
     {
         app.settings.queue_width = width;
         app.actions.push(Action::SettingsChanged);
@@ -231,7 +231,15 @@ fn row(
             egui::Sides::new().shrink_left().show(
                 ui,
                 |ui| {
-                    theme::text(ui, &friend.user_name, theme::semibold(13.5), palette.text);
+                    if let Some(page) = page_of(&friend.user_uri) {
+                        if theme::link(ui, &friend.user_name, theme::semibold(13.5), palette.text)
+                            .clicked()
+                        {
+                            action = Some(Action::Open(page));
+                        }
+                    } else {
+                        theme::text(ui, &friend.user_name, theme::semibold(13.5), palette.text);
+                    }
                 },
                 |ui| {
                     if friend.playing {
@@ -385,6 +393,7 @@ fn page_of(uri: &str) -> Option<Page> {
         return Some(Page::Playlist(id));
     }
     match crate::util::uri_kind(uri)? {
+        "user" => Page::from_uri(uri),
         "album" => Some(Page::Album(id)),
         "artist" => Some(Page::Artist(id)),
         _ => None,

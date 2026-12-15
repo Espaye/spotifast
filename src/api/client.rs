@@ -4,7 +4,7 @@
 //! concurrency, honors `Retry-After`, and formats API errors. The gateway
 //! handles capability differences before dispatch.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,10 +20,21 @@ use super::models::*;
 use crate::http::Http;
 
 const BASE_URL: &str = "https://api.spotify.com/v1";
+
+/// A playlist read for its cover only; Spotify gives `null` for none.
+#[derive(serde::Deserialize)]
+struct PlaylistImages {
+    #[serde(default)]
+    images: Option<Vec<Image>>,
+}
 const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// The pause between the songs of a batch added one request at a time.
+const QUEUE_BATCH_GAP: Duration = Duration::from_millis(300);
+/// The longest pause a batch slows to after Spotify limits it.
+const QUEUE_BATCH_MAX_GAP: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Error)]
 pub enum ApiError {
@@ -890,15 +901,26 @@ impl ApiClient {
 
     /// Spotify appends one song per request. Await each write to keep an
     /// album's order, including repeated tracks, and stop on the first error.
+    /// Writes are spaced out, and further after one that met a
+    /// `Retry-After`: at full speed a long playlist reaches Spotify's rate
+    /// limit within seconds, and every other request then waits behind it.
     pub async fn add_many_to_queue(
         &self,
         uris: &[String],
         device_id: Option<&str>,
     ) -> (usize, Result<()>) {
         let _write = self.queue_writes.lock().await;
+        let mut gap = QUEUE_BATCH_GAP;
         for (added, uri) in uris.iter().enumerate() {
+            if added > 0 {
+                tokio::time::sleep(gap).await;
+            }
+            let limited_until = *self.cooldown_until.lock().await;
             if let Err(error) = self.append_to_queue(uri, device_id).await {
                 return (added, Err(error));
+            }
+            if *self.cooldown_until.lock().await > limited_until {
+                gap = (gap * 2).min(QUEUE_BATCH_MAX_GAP);
             }
         }
         (uris.len(), Ok(()))
@@ -916,6 +938,14 @@ impl ApiClient {
 
     pub async fn playlist(&self, id: &str) -> Result<Playlist> {
         self.get(&format!("/playlists/{id}"), &[]).await
+    }
+
+    /// A playlist's cover alone. The Web API composes the mosaic of a
+    /// playlist without a cover of its own, which the session does not.
+    pub async fn playlist_images(&self, id: &str) -> Result<Vec<Image>> {
+        self.get::<PlaylistImages>(&format!("/playlists/{id}"), &[("fields", "images".into())])
+            .await
+            .map(|read| read.images.unwrap_or_default())
     }
 
     pub async fn playlist_items(
@@ -939,27 +969,67 @@ impl ApiClient {
     /// Requested songs already present in a playlist.
     ///
     /// Spotify has no membership endpoint for playlists, so walk its pages
-    /// until every requested URI has been found or the playlist ends.
-    pub async fn playlist_duplicates(&self, id: &str, uris: &[String]) -> Result<Vec<String>> {
-        let wanted: HashSet<&str> = uris.iter().map(String::as_str).collect();
-        if wanted.is_empty() {
-            return Ok(Vec::new());
+    /// until every requested recording has been found or the playlist ends.
+    pub async fn playlist_duplicates(
+        &self,
+        id: &str,
+        items: &[PlayableItem],
+        known_uris: &HashMap<String, HashSet<String>>,
+    ) -> Result<PlaylistDuplicates> {
+        if items.is_empty() {
+            return Ok(PlaylistDuplicates::default());
         }
-        let mut found = HashSet::new();
+        let mut wanted: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, item) in items.iter().enumerate() {
+            let known = known_uris.get(item.uri()).into_iter().flatten().cloned();
+            for key in item.recording_match_keys().chain(known) {
+                wanted.entry(key).or_default().push(index);
+            }
+        }
+        let mut found = vec![false; items.len()];
+        let mut similar = vec![false; items.len()];
+        let mut recording_details = HashMap::new();
         let mut offset = 0;
         loop {
             let page = self.playlist_items(id, offset, 50).await?;
-            for uri in page
-                .items
-                .iter()
-                .filter_map(PlaylistItem::playable)
-                .map(PlayableItem::uri)
-            {
-                if wanted.contains(uri) {
-                    found.insert(uri.to_string());
+            for row in page.items.iter().filter_map(PlaylistItem::playable) {
+                for key in row.recording_match_keys() {
+                    if let Some(matches) = wanted.remove(&key) {
+                        for index in matches {
+                            found[index] = true;
+                        }
+                    }
+                }
+                let PlayableItem::Track(candidate) = row else {
+                    continue;
+                };
+                for (index, item) in items.iter().enumerate() {
+                    let PlayableItem::Track(track) = item else {
+                        continue;
+                    };
+                    if !found[index] && !similar[index] && track.similar_release(candidate) {
+                        similar[index] = true;
+                    }
+                    if found[index]
+                        || (track.recording_key().is_some() && candidate.recording_key().is_some())
+                        || !track.could_be_same_recording(candidate)
+                    {
+                        continue;
+                    }
+                    if let Some(key) = self
+                        .duplicate_recording_key(track, &mut recording_details)
+                        .await
+                        && self
+                            .duplicate_recording_key(candidate, &mut recording_details)
+                            .await
+                            .as_ref()
+                            == Some(&key)
+                    {
+                        found[index] = true;
+                    }
                 }
             }
-            if found.len() == wanted.len() {
+            if found.iter().all(|found| *found) {
                 break;
             }
             let Some(next) = page.next_offset() else {
@@ -967,11 +1037,38 @@ impl ApiClient {
             };
             offset = next;
         }
-        Ok(uris
-            .iter()
-            .filter(|uri| found.contains(uri.as_str()))
-            .cloned()
-            .collect())
+        let mut result = PlaylistDuplicates::default();
+        for ((item, confirmed), similar) in items.iter().zip(found).zip(similar) {
+            if confirmed {
+                result.confirmed.push(item.uri().to_owned());
+            } else if similar {
+                result.similar.push(item.uri().to_owned());
+            }
+        }
+        Ok(result)
+    }
+
+    /// Complete missing details only for a plausible duplicate, at most
+    /// once per ID within a check of the destination playlist.
+    async fn duplicate_recording_key(
+        &self,
+        track: &Track,
+        details: &mut HashMap<String, Option<String>>,
+    ) -> Option<String> {
+        if let Some(key) = track.recording_key() {
+            return Some(key);
+        }
+        let id = track.uri.strip_prefix("spotify:track:")?;
+        if let Some(known) = details.get(id) {
+            return known.clone();
+        }
+        let key = self
+            .track(id)
+            .await
+            .ok()
+            .and_then(|details| details.recording_key());
+        details.insert(id.to_owned(), key.clone());
+        key
     }
 
     pub async fn create_playlist(
@@ -1229,15 +1326,26 @@ impl ApiClient {
     // ---- catalog -----------------------------------------------------------
 
     pub async fn search(&self, query: &str, types: &[&str]) -> Result<SearchResults> {
-        self.get(
-            "/search",
-            &[
-                ("q", query.to_string()),
-                ("type", types.join(",")),
-                ("limit", self.search_limit.to_string()),
-            ],
-        )
-        .await
+        self.search_page(query, types, 0).await
+    }
+
+    /// One page of search results. A personal app gets at most ten of each
+    /// type per request; later ones come from `offset`.
+    pub async fn search_page(
+        &self,
+        query: &str,
+        types: &[&str],
+        offset: u32,
+    ) -> Result<SearchResults> {
+        let mut params = vec![
+            ("q", query.to_string()),
+            ("type", types.join(",")),
+            ("limit", self.search_limit.to_string()),
+        ];
+        if offset > 0 {
+            params.push(("offset", offset.to_string()));
+        }
+        self.get("/search", &params).await
     }
 
     pub async fn artist(&self, id: &str) -> Result<Artist> {
@@ -1354,7 +1462,7 @@ mod tests {
             delayed.await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1407,7 +1515,7 @@ mod tests {
                     socket.write_all(reply.as_bytes()).await.unwrap();
                 }
             });
-            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+            let http = crate::http::plain_builder().no_proxy().build().unwrap();
             let activity = Arc::new(NetActivity::default());
             let mut client = ApiClient::new(http.clone(), activity.clone(), 20, 50, source);
             client.base_url = Some(format!("http://{address}"));
@@ -1451,7 +1559,7 @@ mod tests {
             socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 86400\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1503,7 +1611,7 @@ mod tests {
             delayed.await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1566,7 +1674,7 @@ mod tests {
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}").await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1598,14 +1706,14 @@ mod tests {
     #[tokio::test]
     async fn shared_background_work_cannot_starve_personal_or_foreground_work() {
         let shared = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
             ApiSource::Shared,
         );
         let personal = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             10,
             10,
@@ -1639,7 +1747,7 @@ mod tests {
         });
         let slot = crate::credentials::Slot::Shared;
         let tokens = WebTokens::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             crate::auth::StoredToken {
                 client_id: "dummy-shared-client".into(),
                 access_token: "dummy-access".into(),
@@ -1743,7 +1851,7 @@ mod tests {
     }
 
     fn client_with_token(base_url: Option<String>, access_token: &str) -> ApiClient {
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         let mut client = ApiClient::new(
             http.clone(),
             Arc::new(NetActivity::default()),
@@ -1881,7 +1989,7 @@ mod tests {
                 }
                 paths
             });
-            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+            let http = crate::http::plain_builder().no_proxy().build().unwrap();
             let mut client = ApiClient::new(
                 http.clone(),
                 Arc::new(NetActivity::default()),
@@ -1988,7 +2096,7 @@ mod tests {
                 .unwrap();
                 received
             });
-            let http = reqwest::Client::new();
+            let http = crate::http::plain_client();
             let mut client = ApiClient::new(
                 http.clone(),
                 Arc::new(NetActivity::default()),
@@ -2028,10 +2136,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_playlist_cover_read_takes_a_missing_cover_as_none() {
+        let read = |json: &str| {
+            serde_json::from_str::<PlaylistImages>(json)
+                .unwrap()
+                .images
+                .unwrap_or_default()
+        };
+        assert!(read(r#"{"images":null}"#).is_empty());
+        assert!(read("{}").is_empty());
+        let images =
+            read(r#"{"images":[{"url":"https://mosaic.scdn.co/640/x","width":640,"height":640}]}"#);
+        assert_eq!(images[0].url, "https://mosaic.scdn.co/640/x");
+    }
+
     #[tokio::test]
     async fn oversized_cover_is_rejected_before_authentication_or_network() {
         let client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -2115,14 +2238,14 @@ mod tests {
     async fn cooldown_state_is_owned_by_one_session() {
         let activity = Arc::new(NetActivity::default());
         let shared = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             activity.clone(),
             20,
             50,
             ApiSource::Shared,
         );
         let personal = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             activity,
             10,
             10,

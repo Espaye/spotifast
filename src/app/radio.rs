@@ -18,6 +18,14 @@ pub(super) struct SongRadio {
     pub(super) asked: Instant,
 }
 
+/// A single that went to Soloist as its songs followed by their radio.
+pub(super) struct RadioFollows {
+    /// The single, which still shows as playing.
+    pub(super) context: String,
+    /// Its own songs, which play before the radio.
+    songs: Vec<String>,
+}
+
 impl App {
     /// "`<Name>` Radio" for a seed whose name is known.
     pub fn radio_name(&self, seed: &str) -> Option<String> {
@@ -205,7 +213,7 @@ impl App {
         request: PlayRequest,
         shuffle: bool,
     ) {
-        let Some(seed) = self.lone_song(&request) else {
+        let Some(seed) = self.lone_song(&request, shuffle) else {
             self.send_remote_play(device_id, request, shuffle);
             return;
         };
@@ -223,9 +231,10 @@ impl App {
         });
     }
 
-    /// The song `request` plays on its own, when its radio may follow it:
-    /// Autoplay is on, Repeat is off, and the session can find the radio.
-    fn lone_song(&self, request: &PlayRequest) -> Option<String> {
+    /// The song `request` starts with, when its radio may follow it: it
+    /// plays on its own or as a single, Autoplay is on, Repeat is off, and
+    /// the session can find the radio.
+    fn lone_song(&self, request: &PlayRequest, shuffle: bool) -> Option<String> {
         // A song can also be its own context, as a search match is; the
         // song its offset names, when it names one, is the one that plays.
         let uri = match (request.context_uri.as_deref(), request.uris.as_slice()) {
@@ -234,11 +243,16 @@ impl App {
                 .offset_uri
                 .clone()
                 .unwrap_or_else(|| context.to_owned()),
-            // Soloist asks Autoplay for songs only once a single's one song
-            // has ended, so its queue shows nothing coming until then, where
-            // Spotify's apps and a Sonos show them from the start.
+            // Soloist asks Autoplay for songs only once a single's songs
+            // have ended, so its queue shows nothing after them until then,
+            // where Spotify's apps and a Sonos show them from the start.
             (Some(context), []) if self.targets_own_soloist() => {
-                self.single_song(context, request)?
+                let songs = self.single_songs(context, request)?;
+                // Shuffled, a single's songs would mix with its radio.
+                if shuffle && songs.len() > 1 {
+                    return None;
+                }
+                starting_song(&songs, request)?
             }
             _ => return None,
         };
@@ -251,27 +265,42 @@ impl App {
         .then_some(uri)
     }
 
-    /// The song of `context` when it is a single, an album of one song.
-    fn single_song(&self, context: &str, request: &PlayRequest) -> Option<String> {
+    /// The songs of `context`, in order, when it is a single: an album of
+    /// one song, or a release Spotify lists as a single, whose songs are
+    /// often versions of one song. None until all of them are known.
+    fn single_songs(&self, context: &str, request: &PlayRequest) -> Option<Vec<String>> {
         let id = context.strip_prefix("spotify:album:")?;
         let page = self.album_pages.get(id);
-        let total = page
+        let album = page
             .and_then(|page| page.album.get())
-            .or_else(|| self.known_album(id))
+            .or_else(|| self.known_album(id));
+        let total = album
             .and_then(|album| album.total_tracks)
             .or_else(|| page?.tracks.total)?;
-        if total != 1 {
+        if total == 1 {
+            return request
+                .offset_uri
+                .clone()
+                .or_else(|| Some(page?.tracks.items.first()?.uri.clone()))
+                .filter(|uri| !uri.is_empty())
+                .map(|uri| vec![uri]);
+        }
+        if !album?.is_single_release() {
             return None;
         }
-        request
-            .offset_uri
-            .clone()
-            .or_else(|| Some(page?.tracks.items.first()?.uri.clone()))
-            .filter(|uri| !uri.is_empty())
+        let songs: Vec<String> = page?
+            .tracks
+            .items
+            .iter()
+            .map(|track| track.uri.clone())
+            .collect();
+        (songs.len() == total as usize && songs.iter().all(|uri| !uri.is_empty()))
+            .then_some(songs)
     }
 
     /// Sends the song followed by its radio. A single sent so still shows
-    /// as playing, but the queue shows the radio as Next up.
+    /// as playing, and the queue shows its radio as Next up once none of
+    /// its own songs comes next.
     fn send_with_radio(
         &mut self,
         device_id: Option<String>,
@@ -281,15 +310,48 @@ impl App {
     ) {
         self.radio_follows = asked
             .context_uri
-            .clone()
-            .filter(|context| util::uri_kind(context) == Some("album"));
+            .as_deref()
+            .filter(|context| util::uri_kind(context) == Some("album"))
+            .and_then(|context| {
+                Some(RadioFollows {
+                    context: context.to_owned(),
+                    songs: self.single_songs(context, asked)?,
+                })
+            });
         self.send_remote_play(device_id, followed, shuffle);
     }
 
-    /// The song followed by its radio, once the radio has come.
+    /// Whether the single sent with its radio, `context`, has none of its
+    /// own songs next, after the songs queued by hand: its radio is.
+    pub(super) fn single_ran_out(&self, context: &str) -> bool {
+        let Some(follows) = self
+            .radio_follows
+            .as_ref()
+            .filter(|follows| follows.context == context)
+        else {
+            return false;
+        };
+        let Some(next) = self
+            .queue
+            .get()
+            .and_then(|queue| queue.queue.get(self.queued_rows_len()))
+        else {
+            return true;
+        };
+        !follows.songs.iter().any(|song| song == next.uri())
+    }
+
+    /// The song followed by its radio, once the radio has come. A single's
+    /// songs all go first, starting at the song.
     fn with_radio(&self, seed: &str, request: &PlayRequest) -> Option<PlayRequest> {
         let songs = self.radio_pages.get(seed)?.songs.get()?;
-        let mut uris = vec![seed.to_string()];
+        let mut uris = request
+            .context_uri
+            .as_deref()
+            .and_then(|context| self.single_songs(context, request))
+            .filter(|single| single.iter().any(|uri| uri == seed))
+            .unwrap_or_else(|| vec![seed.to_string()]);
+        let start = uris.iter().position(|uri| uri == seed).unwrap_or_default();
         for song in songs {
             if !uris.contains(&song.uri) {
                 uris.push(song.uri.clone());
@@ -301,7 +363,7 @@ impl App {
             context_uri: None,
             uris,
             offset_uri: None,
-            offset_position: Some(0),
+            offset_position: Some(start as u32),
             ..request.clone()
         })
     }
@@ -354,5 +416,15 @@ impl App {
             .unwrap_or_else(|| gettext(self.locale, "Radio").into_owned());
         self.actions
             .push(Action::ShowDialog(Dialog::new_playlist(name, add_uris)));
+    }
+}
+
+/// The song of `songs` that `request` starts at: the one it names, or the
+/// first.
+fn starting_song(songs: &[String], request: &PlayRequest) -> Option<String> {
+    match (&request.offset_uri, request.offset_position) {
+        (Some(uri), _) => songs.contains(uri).then(|| uri.clone()),
+        (None, Some(position)) => songs.get(position as usize).cloned(),
+        (None, None) => songs.first().cloned(),
     }
 }

@@ -75,7 +75,10 @@ Spotifast uses separate credentials for Web API access and local playback:
    first with the station's songs after it; a station that fails or is late
    leaves the song to play alone. Soloist gets the station too: Spotify's
    Autoplay there picks songs only once the lone song ends, so the queue
-   would show nothing coming until then.
+   would show nothing coming until then. A single on Soloist, one song or
+   several versions of one, goes the same way: all its songs from the one
+   chosen, then that song's station. With Shuffle on, a single of several
+   songs plays as itself, since its songs would mix with the station's.
    Play counts on album pages and an artist's popular songs come from the
    same Pathfinder queries Spotify's own album and artist pages make, with the
    session's token and an already verified Web API grant. Albums are read once

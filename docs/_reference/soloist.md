@@ -190,6 +190,13 @@ restarts the player, as described under Setup.
 Starting a collection at a chosen row goes
 through the existing Spotify playback request, retaining its context and
 position; it does not skip through earlier songs or shorten the playlist.
+Liked Songs is the exception: Soloist cannot load it as a context, so
+Spotifast hands it the loaded Liked Songs as a list of up to 500 songs from
+the chosen one, starting on that song even with shuffle on. Spotify then
+reports no context for that play, and the list stops at its end. Liked
+Songs started before its page has loaded, from the sidebar or Home, starts
+once its songs arrive, unless you pause, skip or choose a device first.
+When none can be loaded, Spotifast says why instead of playing.
 A song played on its own, such as one from a search or the `play-uri` and
 `play-search` commands, goes to Soloist's
 documented `play` command with that song's URI while **Autoplay** is on, so
@@ -216,12 +223,13 @@ account, Spotifast looks those songs up there in one batched read and keeps
 them for later reads, so every queued song shows its title, artist and
 length. Without that session, the unnamed songs show as they arrive.
 
-Soloist exposes queue additions and reads, but no public command to remove,
-reorder, clear or insert at the front of its queue. Those editing controls
-remain available with the built-in player. Spotifast does not pretend to
-edit a Soloist queue by replacing the playing playlist. Spotify's Connect
-queue-write mechanisms may offer a future route, but have not been verified
-for Soloist's queue identities and concurrent updates.
+When Soloist is the active player and **Spotify access** is connected, its
+Spotify Connect queue can offer **Remove from queue**, **Clear queue**,
+drag to reorder or insert, and **Play next**. Each control depends on the
+current queue and the actions the player allows. Spotifast sends positional
+edits through the separately approved Spotify connection and waits for the
+player to publish the change. These edits keep the current song and
+playlist playing. Soloist's local API still supplies playback and queue reads.
 
 On Linux with PipeWire, Spotifast routes its own Soloist process through a
 private audio input, using Soloist's documented `--pipewire-device` option.
@@ -283,8 +291,8 @@ input is silent until it has gone. The second lets programs that try every
 output at startup, as Wine and Proton games do, finish their test.
 
 Linux without PipeWire keeps Soloist's direct output, without EQ or visualizers.
-The Mac and Windows routes are described below. Local files and full queue
-editing still require the built-in player on every platform.
+The Mac and Windows routes are described below. Local files still require the
+built-in player on every platform.
 The Soloist API itself provides no PCM stream. OS audio processing does not
 establish which Spotify format was delivered, and is not advertised as
 bit-perfect or as a DRM workaround.
@@ -351,8 +359,8 @@ refers to endpoint volume, which affects other apps as well. Spotifast leaves
 that system control alone.
 
 Spotify lists capabilities such as Smart Shuffle, Jam and crossfade for its
-player. Spotifast only offers controls exposed by the documented Soloist API;
-those names alone do not establish an integration.
+player. Spotifast uses the documented Soloist API and the existing Spotify
+Connect route. The listed features need support in one of those connections.
 
 ## Credentials, privacy and terms
 

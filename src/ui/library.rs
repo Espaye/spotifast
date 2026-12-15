@@ -70,11 +70,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 if card.clicked {
                     app.actions.push(Action::Open(Page::Album(id)));
                 }
-                fastframe_ui::Menu::new()
+                egui::Popup::context_menu(&card.response)
                     .id(ui.make_persistent_id(("library-album-menu", &album.uri)))
-                    .show_context(&card.response, |ui| {
-                        widgets::context_menu_items(ui, app, &album.uri, &album.name, None)
-                    });
+                    .frame(widgets::menu_frame(&palette))
+                    .show(|ui| widgets::context_menu_items(ui, app, &album.uri, &album.name, None));
             });
             let list = &app.library.albums;
             let (loading, error, can_load, empty) = (
@@ -129,9 +128,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 if card.clicked {
                     app.actions.push(Action::Open(Page::Artist(id)));
                 }
-                fastframe_ui::Menu::new()
+                egui::Popup::context_menu(&card.response)
                     .id(ui.make_persistent_id(("library-artist-menu", &artist.uri)))
-                    .show_context(&card.response, |ui| {
+                    .frame(widgets::menu_frame(&palette))
+                    .show(|ui| {
                         widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None)
                     });
             });
@@ -173,11 +173,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 if card.clicked {
                     app.actions.push(Action::Open(Page::Show(id)));
                 }
-                fastframe_ui::Menu::new()
+                egui::Popup::context_menu(&card.response)
                     .id(ui.make_persistent_id(("library-show-menu", &show.uri)))
-                    .show_context(&card.response, |ui| {
-                        widgets::context_menu_items(ui, app, &show.uri, &show.name, None)
-                    });
+                    .frame(widgets::menu_frame(&palette))
+                    .show(|ui| widgets::context_menu_items(ui, app, &show.uri, &show.name, None));
             });
             let list = &app.library.shows;
             let (loading, error, can_load, empty) = (

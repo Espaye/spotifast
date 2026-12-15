@@ -192,9 +192,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     app.actions
                                         .push(Action::Open(Page::Album(album.id.clone())));
                                 }
-                                fastframe_ui::Menu::new()
+                                egui::Popup::context_menu(&card.response)
                                     .id(ui.make_persistent_id(("discography-menu", &album.uri)))
-                                    .show_context(&card.response, |ui| {
+                                    .frame(widgets::menu_frame(&palette))
+                                    .show(|ui| {
                                         widgets::context_menu_items(
                                             ui,
                                             app,
@@ -294,9 +295,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                             app.actions
                                 .push(Action::Open(Page::Artist(artist.id.clone())));
                         }
-                        fastframe_ui::Menu::new()
+                        egui::Popup::context_menu(&card.response)
                             .id(ui.make_persistent_id(("related-artist-menu", &artist.uri)))
-                            .show_context(&card.response, |ui| {
+                            .frame(widgets::menu_frame(&palette))
+                            .show(|ui| {
                                 widgets::context_menu_items(
                                     ui,
                                     app,
@@ -381,7 +383,7 @@ fn upcoming_release(
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::Role::Button,
+            egui::WidgetType::Button,
             ui.is_enabled(),
             format!("{heading}: {}", release.name),
         )
@@ -571,9 +573,9 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
             palette.text,
             &gettext(locale, "More"),
         );
-        fastframe_ui::Menu::new().show(&more, |ui| {
-            widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None)
-        });
+        egui::Popup::menu(&more)
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None));
     });
     ui.add_space(20.0);
 }

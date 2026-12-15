@@ -1,14 +1,11 @@
 //! Middle-click scrolling belongs to the list where it starts.
 //!
 //! Views report their scrolling areas. The application resolves the press
-//! after drawing and moves only the owning egui scroll area, the next time
-//! it is shown. Moving over
+//! after drawing and changes only the owning egui scroll state. Moving over
 //! another pane never transfers the gesture. Speed, dead zone, cursor and the
 //! hold-or-click choice follow Chromium's middle-click autoscroll.
 
-use egui::{
-    AsIdSalt, Context, Id, IdSalt, LayerId, Pos2, Rect, Response, ScrollArea, Ui, Vec2, ViewportId,
-};
+use egui::{Context, Id, LayerId, Pos2, Rect, Response, ScrollArea, Ui, Vec2, ViewportId};
 
 const FRAME_ID: &str = "spotifast-autoscroll-frame";
 /// Points the pointer may move on each axis before that axis scrolls.
@@ -66,8 +63,7 @@ struct Area {
     rect: Rect,
     max: Vec2,
     input: Input,
-    /// Where the area is scrolled to, within its range.
-    offset: Vec2,
+    state: egui::scroll_area::State,
 }
 
 #[derive(Clone, Default)]
@@ -161,7 +157,7 @@ impl Autoscroll {
         }
         ctx.data_mut(|data| {
             data.insert_temp(
-                Id::unique(FRAME_ID),
+                Id::new(FRAME_ID),
                 Observations {
                     enabled,
                     root,
@@ -174,8 +170,7 @@ impl Autoscroll {
     /// Returns whether the gesture owns this frame's scrolling, including its
     /// cancellation frame, so a previous trackpad glide cannot resume behind it.
     pub fn finish(&mut self, ctx: &Context, enabled: bool) -> Outcome {
-        let Some(frame) =
-            ctx.data_mut(|data| data.remove_temp::<Observations>(Id::unique(FRAME_ID)))
+        let Some(frame) = ctx.data_mut(|data| data.remove_temp::<Observations>(Id::new(FRAME_ID)))
         else {
             self.active = None;
             return Outcome::default();
@@ -196,8 +191,6 @@ impl Autoscroll {
             let Some(owner) = owner.filter(|area| {
                 area.input.focused && area.rect.is_positive() && area.max != Vec2::ZERO
             }) else {
-                // An area that is gone keeps no step for when it comes back.
-                ctx.data_mut(|data| data.remove_temp::<Vec2>(pending_offset_id(active.id)));
                 self.active = None;
                 return Outcome::owned();
             };
@@ -232,18 +225,19 @@ impl Autoscroll {
                 velocity.y = 0.0;
             }
             let offset = (active.offset + velocity * dt).clamp(Vec2::ZERO, owner.max);
+            let mut state = owner.state;
+            state.offset = offset;
             match owner.kind {
-                Kind::Ordinary | Kind::Lyrics => {
-                    ctx.data_mut(|data| data.insert_temp(pending_offset_id(owner.id), offset));
-                }
+                Kind::Ordinary | Kind::Lyrics => state.store(ctx, owner.id),
                 Kind::Playlist { row_points } => {
                     outcome.playlist_scroll = Some((offset.y / row_points).floor() as usize)
                 }
             }
             if offset != active.offset {
-                // One frame at 60 Hz, so the app's uncapped renderer does
-                // not spin while scrolling.
-                ctx.request_repaint_after(std::time::Duration::from_micros(16_667));
+                // egui subtracts one predicted frame from this delay. Ask
+                // for two frames, as the skinned visualiser does, so the
+                // app's uncapped renderer does not spin while scrolling.
+                ctx.request_repaint_after(std::time::Duration::from_micros(33_334));
             }
             active.offset = offset;
             if owner.input.viewport == ctx.viewport_id() {
@@ -278,7 +272,7 @@ impl Autoscroll {
             id: owner.id,
             viewport: frame.root.viewport,
             anchor: position,
-            offset: owner.offset,
+            offset: owner.state.offset,
             time: owner.input.time,
             velocity: Vec2::ZERO,
             mode: if frame.released() {
@@ -364,65 +358,28 @@ fn cursor(velocity: Vec2, max: Vec2) -> egui::CursorIcon {
 pub fn row(ui: &Ui, response: &Response) {
     if ui.input(|input| input.pointer.button_pressed(egui::PointerButton::Middle)) {
         ui.ctx().data_mut(|data| {
-            data.get_temp_mut_or_default::<Observations>(Id::unique(FRAME_ID))
+            data.get_temp_mut_or_default::<Observations>(Id::new(FRAME_ID))
                 .rows
                 .push(response.id)
         });
     }
 }
 
-/// The temporary slot holding where the gesture moves the scroll area `id`.
-fn pending_offset_id(id: Id) -> Id {
-    id.with("autoscroll-offset")
-}
-
-/// Where the scroll area `id` is, or where the gesture is moving it the next
-/// time it is shown.
-#[cfg(test)]
-fn offset(ctx: &Context, id: Id) -> Vec2 {
-    ctx.data(|data| data.get_temp::<Vec2>(pending_offset_id(id)))
-        .or_else(|| egui::scroll_area::State::load(ctx, id).map(|state| state.clamped_offset()))
-        .unwrap_or_default()
-}
-
-/// Show `area` with `id_salt`, keeping its sizing, animation and drawing.
-/// Only add observations for the after-draw controller; no application
-/// state is changed. egui keeps a scroll area's offset private and sets it
-/// only through the area's builder, so the area takes the offset the
-/// gesture moved it to here, which is why this needs the area's salt.
+/// Keep existing ScrollArea IDs, sizing, animation and drawing. Only add
+/// observations for the after-draw controller; no application state is changed.
 pub fn show<R>(
     ui: &mut Ui,
-    id_salt: impl AsIdSalt,
     area: ScrollArea,
     axes: egui::Vec2b,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::scroll_area::ScrollAreaOutput<R> {
     let enabled = ui.ctx().data_mut(|data| {
-        data.get_temp_mut_or_default::<Observations>(Id::unique(FRAME_ID))
+        data.get_temp_mut_or_default::<Observations>(Id::new(FRAME_ID))
             .enabled
     });
     let layer = ui.layer_id();
     let clip = ui.clip_rect();
-    // The id ScrollArea gives itself: the salt it keeps is `IdSalt::new`
-    // of the one it is given.
-    let id = ui.make_persistent_id(IdSalt::new(&id_salt));
-    let mut area = area.id_salt(id_salt);
-    if let Some(offset) = ui
-        .ctx()
-        .data_mut(|data| data.remove_temp::<Vec2>(pending_offset_id(id)))
-    {
-        if axes.x {
-            area = area.horizontal_scroll_offset(offset.x);
-        }
-        if axes.y {
-            area = area.vertical_scroll_offset(offset.y);
-        }
-    }
     let output = area.show(ui, contents);
-    debug_assert_eq!(
-        output.id, id,
-        "the scroll area's id is derived as egui derives it"
-    );
     if enabled {
         let max = (output.content_size - output.inner_rect.size()).max(Vec2::ZERO) * axes.to_vec2();
         let observation = Area {
@@ -432,10 +389,10 @@ pub fn show<R>(
             rect: output.inner_rect.intersect(clip),
             max,
             input: Input::read(ui.ctx()),
-            offset: output.state.clamped_offset(),
+            state: output.state,
         };
         ui.ctx().data_mut(|data| {
-            data.get_temp_mut_or_default::<Observations>(Id::unique(FRAME_ID))
+            data.get_temp_mut_or_default::<Observations>(Id::new(FRAME_ID))
                 .areas
                 .push(observation);
         });
@@ -448,7 +405,7 @@ pub fn show<R>(
 pub fn lyrics(ui: &Ui, id: Id) {
     ui.ctx().data_mut(|data| {
         if let Some(area) = data
-            .get_temp_mut_or_default::<Observations>(Id::unique(FRAME_ID))
+            .get_temp_mut_or_default::<Observations>(Id::new(FRAME_ID))
             .areas
             .iter_mut()
             .find(|area| area.id == id)
@@ -462,14 +419,16 @@ pub fn lyrics(ui: &Ui, id: Id) {
 /// It still participates in the same ownership and cancellation rules.
 pub fn playlist(ui: &mut Ui, rect: Rect, offset: usize, maximum: usize, row_points: f32) {
     let enabled = ui.ctx().data_mut(|data| {
-        data.get_temp_mut_or_default::<Observations>(Id::unique(FRAME_ID))
+        data.get_temp_mut_or_default::<Observations>(Id::new(FRAME_ID))
             .enabled
     });
     if !enabled || row_points <= 0.0 {
         return;
     }
     let rect = rect.intersect(ui.clip_rect());
-    let id = ui.scope_id().with("autoscroll-winamp-playlist");
+    let id = ui.id().with("autoscroll-winamp-playlist");
+    let mut state = egui::scroll_area::State::default();
+    state.offset = egui::vec2(0.0, offset as f32 * row_points);
     let area = Area {
         kind: Kind::Playlist { row_points },
         id,
@@ -477,10 +436,10 @@ pub fn playlist(ui: &mut Ui, rect: Rect, offset: usize, maximum: usize, row_poin
         rect,
         max: egui::vec2(0.0, maximum as f32 * row_points),
         input: Input::read(ui.ctx()),
-        offset: egui::vec2(0.0, offset as f32 * row_points),
+        state,
     };
     ui.ctx().data_mut(|data| {
-        data.get_temp_mut_or_default::<Observations>(Id::unique(FRAME_ID))
+        data.get_temp_mut_or_default::<Observations>(Id::new(FRAME_ID))
             .areas
             .push(area)
     });

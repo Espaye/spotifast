@@ -2274,7 +2274,8 @@ impl Engine {
             }));
         };
         if !removals.is_empty() {
-            self.spirc.remove_next_tracks(removals.into_iter().rev().collect())?;
+            self.spirc
+                .remove_next_tracks(removals.into_iter().rev().collect())?;
         }
         let result = self.command(PlayerCommand::Next);
         // Next's prediction predates the removals.

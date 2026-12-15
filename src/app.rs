@@ -10998,7 +10998,10 @@ impl App {
                 if let Some(left) = wanted.get_mut(uri) {
                     *left -= 1;
                 }
-                renamed.push((uri.to_string(), std::mem::replace(&mut track.uri, uri.into())));
+                renamed.push((
+                    uri.to_string(),
+                    std::mem::replace(&mut track.uri, uri.into()),
+                ));
                 track.id = util::uri_id(uri).map(str::to_owned);
             }
         }
@@ -22704,7 +22707,11 @@ impl DeviceReadFailure {
 /// An error as the middle of a toast's sentence, which ends in a full stop
 /// of its own: some of Spotify's messages bring one, as "Not found." does.
 fn error_clause(error: &impl std::fmt::Display) -> String {
-    error.to_string().trim_end().trim_end_matches('.').to_owned()
+    error
+        .to_string()
+        .trim_end()
+        .trim_end_matches('.')
+        .to_owned()
 }
 
 fn remote_error_hint(

@@ -932,6 +932,7 @@ impl QueueEdit {
         let Some(wanted) = self.tracks(before, built_in) else {
             return QueueConfirmation::No;
         };
+        let renames = self.state_renames(&wanted, before, current);
         if current.queue_revision == before.queue_revision {
             // librespot hashes the URIs alone, so a move between sections
             // keeps its revision. Rows carrying the UIDs sent, which the
@@ -939,8 +940,8 @@ impl QueueEdit {
             // every Next in queue row it is sent anew, so there the rows'
             // sections prove it, where they tell it from the old rows.
             let proves = |uids| {
-                !rows_match(&wanted, before, before, uids, None)
-                    && rows_match(&wanted, before, current, uids, None)
+                !rows_match(&wanted, before, before, uids, None, &renames)
+                    && rows_match(&wanted, before, current, uids, None, &renames)
             };
             return if proves(Uids::Sent) || proves(Uids::SentOutsideQueue) {
                 QueueConfirmation::Exact
@@ -964,9 +965,11 @@ impl QueueEdit {
             .collect();
         let provable =
             shown > 0 || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
-        if rows_match(&wanted, before, current, Uids::New, None) {
+        if rows_match(&wanted, before, current, Uids::New, None, &renames) {
             QueueConfirmation::Exact
-        } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown)) {
+        } else if provable
+            && rows_match(&wanted, before, current, Uids::New, Some(shown), &renames)
+        {
             QueueConfirmation::ShownRows
         } else if matches!(
             self.operation,
@@ -974,7 +977,7 @@ impl QueueEdit {
                 into_manual: true,
                 ..
             }
-        ) && lists_start(&wanted, before, current)
+        ) && lists_start(&wanted, before, current, &renames)
         {
             QueueConfirmation::FirstRows
         } else {
@@ -999,12 +1002,36 @@ impl QueueEdit {
             .unwrap_or(wanted.len())
     }
 
+    /// The songs this edit adds that `current` lists under another URI, as
+    /// pairs of the URI sent and the one listed, for the log.
+    pub(crate) fn renamed(
+        &self,
+        before: &PlayerState,
+        current: &PlayerState,
+    ) -> Vec<(String, String)> {
+        let Some(wanted) = self.tracks(before, false) else {
+            return Vec::new();
+        };
+        let renames = self.state_renames(&wanted, before, current);
+        let mut actual = current.next_tracks.clone();
+        actual.sort_by_key(|row| row.provider != QUEUE_PROVIDER);
+        wanted
+            .iter()
+            .zip(&actual)
+            .filter(|(wanted, actual)| {
+                wanted.uri != actual.uri && renames.lists(&wanted.uri, &actual.uri)
+            })
+            .map(|(wanted, actual)| (wanted.uri.clone(), actual.uri.clone()))
+            .collect()
+    }
+
     /// Why `current` does not confirm the rewrite of `before`, for the log:
     /// revisions and row counts, no song names.
     pub(crate) fn mismatch(&self, before: &PlayerState, current: &PlayerState) -> String {
         let Some(wanted) = self.tracks(before, false) else {
             return "the edit no longer fits the queue it was made on".into();
         };
+        let renames = self.state_renames(&wanted, before, current);
         let queued = |rows: &[ProvidedTrack]| {
             rows.iter()
                 .filter(|row| row.provider == QUEUE_PROVIDER)
@@ -1016,7 +1043,7 @@ impl QueueEdit {
             .iter()
             .zip(&actual)
             .position(|(wanted, actual)| {
-                wanted.uri != actual.uri || wanted.provider != actual.provider
+                !renames.lists(&wanted.uri, &actual.uri) || wanted.provider != actual.provider
             })
             .map_or_else(|| "none".to_string(), |index| index.to_string());
         let other_uids = wanted
@@ -1027,7 +1054,7 @@ impl QueueEdit {
         format!(
             "revision {:?} then {:?}; sent {} rows, {} queued by hand, the first {} on show; \
              published {}, {} queued by hand; first different row {different}; \
-             {other_uids} rows with another uid",
+             {other_uids} rows with another uid; {} added songs listed by another release",
             before.queue_revision,
             current.queue_revision,
             wanted.len(),
@@ -1035,6 +1062,50 @@ impl QueueEdit {
             self.shown_rows(&wanted),
             actual.len(),
             queued(&actual),
+            self.renamed(before, current).len(),
+        )
+    }
+
+    /// The songs this edit adds, the only rows a device may list under
+    /// another URI (see `Renames`).
+    fn added(&self) -> &[String] {
+        match &self.operation {
+            QueueEditOperation::Insert { added, .. } => added.as_slice(),
+            QueueEditOperation::Move { .. } | QueueEditOperation::Remove { .. } => &[],
+        }
+    }
+
+    /// `Renames` for `current` against the rows `wanted` sent from
+    /// `before`.
+    fn state_renames(
+        &self,
+        wanted: &[ProvidedTrack],
+        before: &PlayerState,
+        current: &PlayerState,
+    ) -> Renames {
+        let known = wanted
+            .iter()
+            .chain(&before.next_tracks)
+            .map(|row| row.uri.as_str())
+            .chain([before.track.uri.as_str()]);
+        Renames::new(
+            self.added(),
+            current.next_tracks.iter().map(|row| row.uri.as_str()),
+            known,
+        )
+    }
+
+    /// `Renames` for `view` against the URIs `expected` on show.
+    fn view_renames(&self, view: &RemoteQueueView, expected: &[String]) -> Renames {
+        let known = expected
+            .iter()
+            .chain(&self.before)
+            .map(String::as_str)
+            .chain([self.playing.as_str()]);
+        Renames::new(
+            self.added(),
+            view.rows.iter().map(|(uri, _)| uri.as_str()),
+            known,
         )
     }
 
@@ -1077,20 +1148,21 @@ impl QueueEdit {
 
     pub fn confirmed(&self, view: &RemoteQueueView, expected: &[String], manual: usize) -> bool {
         let prefix = manual.min(expected.len());
+        let renames = self.view_renames(view, expected);
         view.track == self.playing
             && view.queued.len() >= manual
-            && view
-                .queued
-                .iter()
-                .take(prefix)
-                .eq(expected[..prefix].iter())
-            && view
-                .rows
-                .iter()
-                .skip(view.queued.len())
-                .take(expected.len().saturating_sub(manual))
-                .map(|(uri, _)| uri)
-                .eq(expected[prefix..].iter())
+            && renames.lists_all(
+                view.queued.iter().take(prefix).map(String::as_str),
+                &expected[..prefix],
+            )
+            && renames.lists_all(
+                view.rows
+                    .iter()
+                    .skip(view.queued.len())
+                    .take(expected.len().saturating_sub(manual))
+                    .map(|(uri, _)| uri.as_str()),
+                &expected[prefix..],
+            )
     }
 
     /// [`Self::confirmed`] for a device that lists only the first rows of a
@@ -1108,7 +1180,63 @@ impl QueueEdit {
             && view.rows.len() == listed
             && listed < manual
             && manual <= expected.len()
-            && view.queued.iter().eq(expected[..listed].iter())
+            && self
+                .view_renames(view, expected)
+                .lists_all(view.queued.iter().map(String::as_str), &expected[..listed])
+    }
+}
+
+/// The songs a queue edit adds that a device lists under another URI. A
+/// device plays a song as the release of its recording that the account's
+/// country carries (Spotify's track relinking), and lists it so: a song
+/// added from a playlist can come back as another release of the same
+/// album, as 11 of a playlist's first 100 songs did on a Sonos (ISSUES 67).
+/// Only an added song is renamed, since every other row came from the
+/// device's own list, and only to a URI that no row sent or listed before
+/// has. A row in the wrong place still shows: the song it should be is
+/// listed elsewhere, or the song it is was known.
+struct Renames {
+    /// Added songs the device does not list under the URI sent.
+    unlisted: std::collections::HashSet<String>,
+    /// URIs the device lists that no row sent or listed before has.
+    introduced: std::collections::HashSet<String>,
+}
+
+impl Renames {
+    fn new<'a>(
+        added: &[String],
+        listed: impl Iterator<Item = &'a str>,
+        known: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let listed: std::collections::HashSet<&str> = listed.collect();
+        let known: std::collections::HashSet<&str> = known.collect();
+        Self {
+            unlisted: added
+                .iter()
+                .filter(|uri| !listed.contains(uri.as_str()))
+                .cloned()
+                .collect(),
+            introduced: listed
+                .into_iter()
+                .filter(|uri| !known.contains(uri))
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
+    /// Whether a device listing `listed` where `sent` was sent lists it.
+    fn lists(&self, sent: &str, listed: &str) -> bool {
+        sent == listed || (self.unlisted.contains(sent) && self.introduced.contains(listed))
+    }
+
+    /// Whether `listed` holds the songs `sent`, row for row.
+    fn lists_all<'a>(&self, listed: impl Iterator<Item = &'a str>, sent: &'a [String]) -> bool {
+        let listed: Vec<&str> = listed.collect();
+        listed.len() == sent.len()
+            && listed
+                .iter()
+                .zip(sent)
+                .all(|(listed, sent)| self.lists(sent, listed))
     }
 }
 
@@ -1142,13 +1270,15 @@ enum Uids {
 
 /// Whether `current`'s rows are `wanted`, carrying the UIDs `uids` asks.
 /// With `shown`, only that many of `wanted`'s rows, and Next in queue, are
-/// compared, and the device may hold more or fewer rows after them.
+/// compared, and the device may hold more or fewer rows after them. An
+/// added song may be listed by another release (`renames`).
 fn rows_match(
     wanted: &[ProvidedTrack],
     before: &PlayerState,
     current: &PlayerState,
     uids: Uids,
     shown: Option<usize>,
+    renames: &Renames,
 ) -> bool {
     let mut actual = current.next_tracks.clone();
     actual.sort_by_key(|row| row.provider != QUEUE_PROVIDER);
@@ -1196,7 +1326,7 @@ fn rows_match(
         .zip(actual[..manual].iter().chain(&actual[actual_manual..]))
         .take(shown.unwrap_or(wanted.len()).max(manual))
         .all(|(wanted, actual)| {
-            wanted.uri == actual.uri
+            renames.lists(&wanted.uri, &actual.uri)
                 && wanted.provider == actual.provider
                 && wanted.metadata.get("hidden") == actual.metadata.get("hidden")
                 && (wanted.uid == actual.uid
@@ -1211,8 +1341,14 @@ fn rows_match(
 /// Whether `current` lists only the first rows of `wanted`, as a device that
 /// publishes a limited number of next tracks does after a long insert into
 /// Next in queue: every row it lists is queued by hand, more than `before`
-/// queued and fewer than `wanted` queues, and they are `wanted`'s first rows.
-fn lists_start(wanted: &[ProvidedTrack], before: &PlayerState, current: &PlayerState) -> bool {
+/// queued and fewer than `wanted` queues, and they are `wanted`'s first rows,
+/// an added song perhaps by another release (`renames`).
+fn lists_start(
+    wanted: &[ProvidedTrack],
+    before: &PlayerState,
+    current: &PlayerState,
+    renames: &Renames,
+) -> bool {
     let queued = |rows: &[ProvidedTrack]| {
         rows.iter()
             .filter(|row| row.provider == QUEUE_PROVIDER)
@@ -1229,7 +1365,7 @@ fn lists_start(wanted: &[ProvidedTrack], before: &PlayerState, current: &PlayerS
         && listed.len() > queued(&before.next_tracks)
         && listed.len() < queued(wanted)
         && wanted.iter().zip(listed).all(|(wanted, listed)| {
-            wanted.uri == listed.uri
+            renames.lists(&wanted.uri, &listed.uri)
                 && wanted.provider == listed.provider
                 && (wanted.uid == listed.uid || !original_uids.contains(listed.uid.as_str()))
         })
@@ -4713,6 +4849,86 @@ mod tests {
             edit.confirmation(&state, &same_revision, false),
             super::QueueConfirmation::No
         );
+    }
+
+    /// A Sonos listed 11 of a playlist's first 100 songs, added to Next in
+    /// queue, by another release of the same recording, as Spotify plays a
+    /// song in the account's country, and the edit it had taken was shown
+    /// as failed (ISSUES 67). An added song under a URI nobody sent
+    /// confirms the edit; a row out of place, or a song listed before, does
+    /// not.
+    #[test]
+    fn an_added_song_listed_by_another_release_confirms_the_edit() {
+        // #given one song queued by hand, a context row, and five songs
+        // added after the queued one
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "manual", "queue"),
+                provided("b", "first", "context"),
+            ],
+        );
+        state.queue_revision = "r0".into();
+        let added: Vec<String> = (1..=5).map(|i| format!("add{i}")).collect();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["a".into(), "b".into()],
+            manual: 1,
+            operation: super::QueueEditOperation::Insert {
+                to: 1,
+                into_manual: true,
+                added: added.clone(),
+            },
+        };
+        let expected: Vec<String> = std::iter::once("a".to_string())
+            .chain(added.iter().cloned())
+            .chain(std::iter::once("b".to_string()))
+            .collect();
+        // #when the device lists the first three added, the second by
+        // another release
+        let mut listed = state.clone();
+        listed.queue_revision = "r1".into();
+        listed.next_tracks = vec![
+            provided("a", "manual", "queue"),
+            provided("add1", "new-0", "queue"),
+            provided("other-release", "new-1", "queue"),
+            provided("add3", "new-2", "queue"),
+        ];
+        // #then that confirms the insert, naming the song renamed
+        assert_eq!(
+            edit.confirmation(&state, &listed, false),
+            super::QueueConfirmation::FirstRows
+        );
+        let view = super::RemoteQueueView::from_state("device".into(), &listed);
+        assert!(edit.confirmed_start(&view, &expected, 6));
+        assert_eq!(
+            edit.renamed(&state, &listed),
+            [("add2".to_string(), "other-release".to_string())]
+        );
+        // So does the whole insert listed, the context row after it.
+        let mut whole = listed.clone();
+        whole.next_tracks.extend([
+            provided("add4", "new-3", "queue"),
+            provided("add5", "new-4", "queue"),
+            provided("b", "first", "context"),
+        ]);
+        assert_eq!(
+            edit.confirmation(&state, &whole, false),
+            super::QueueConfirmation::Exact
+        );
+        let view = super::RemoteQueueView::from_state("device".into(), &whole);
+        assert!(edit.confirmed(&view, &expected, 6));
+        // #but a new URI out of place, or a song listed before, does not
+        let mut out_of_place = listed.clone();
+        out_of_place.next_tracks.swap(1, 2);
+        let mut listed_before = listed.clone();
+        listed_before.next_tracks[2].uri = "b".into();
+        for refused in [&out_of_place, &listed_before] {
+            assert_eq!(
+                edit.confirmation(&state, refused, false),
+                super::QueueConfirmation::No
+            );
+        }
     }
 
     #[test]

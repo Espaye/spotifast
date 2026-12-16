@@ -1178,6 +1178,9 @@ pub struct App {
     /// which plays DJ with Repeat off: it returns with the next play here
     /// (see `dj.rs`).
     dj_repeat_held: Option<RepeatMode>,
+    /// The rows DJ kept out of sight when another list was started, and
+    /// when: the queue holds them until the device lists the new songs.
+    dj_rows_left: Option<(Vec<String>, Instant)>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -2063,6 +2066,7 @@ impl App {
             dj_line_resume: None,
             dj_line_skip: None,
             dj_repeat_held: None,
+            dj_rows_left: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -5372,6 +5376,7 @@ impl App {
         self.dj_song = None;
         self.dj_next_asked = None;
         self.dj_clicked = None;
+        self.dj_rows_left = None;
         self.resume_queue.clear();
         self.pending_repeat = None;
         self.remote_previous = None;
@@ -10354,13 +10359,15 @@ impl App {
 
     /// How many rows of the queue Next up shows. The DJ chooses its own
     /// songs and speaks between them, so while it plays only the songs
-    /// queued by hand show, as in Spotify's apps.
+    /// queued by hand show, as in Spotify's apps. The rows it lined up
+    /// stay out of sight after it too, until the list started since has
+    /// its own.
     pub fn shown_queue_len(&self) -> usize {
         let len = self.queue.get().map_or(0, |queue| queue.queue.len());
         if self.dj_playing() {
             self.queued_rows_len().min(len)
         } else {
-            len
+            len - self.dj_rows_left_len()
         }
     }
 
@@ -16166,6 +16173,7 @@ impl App {
         if let Some(context) = request.context_uri.clone() {
             self.note_recent_context(&context);
         }
+        self.leave_dj_rows(dj);
         // Show a context as playing at once, or clear the previous context
         // for a plain track list. Spotify's state catches up behind it.
         self.assumed_context = Some(AssumedContext {
@@ -56031,6 +56039,43 @@ mod tests {
         });
         assert!(app.dj_playing());
         assert_eq!(app.shown_queue_len(), 3, "the three songs queued by hand");
+        app.backend.shutdown();
+    }
+
+    /// Another list started during DJ, with the queue open, showed the
+    /// songs DJ had lined up under that list's heading until the device
+    /// listed its own. They stay out of sight; the new list's rows show.
+    #[test]
+    fn a_list_started_during_dj_keeps_the_djs_rows_out_of_sight() {
+        let mut app = app_with_local_manual_queue();
+        app.backend.set_offline(true);
+        app.assumed_context = Some(AssumedContext {
+            uri: DJ_PLAYLIST.into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        assert_eq!(app.shown_queue_len(), 3);
+        app.start_play(PlayRequest::context("spotify:playlist:1234567890123456789012"), false);
+        assert!(!app.dj_playing());
+        assert_eq!(app.shown_queue_len(), 3, "DJ's row stays out of sight");
+        assert_eq!(app.visible_queue_items().count(), 3);
+        assert!(app.hides_dj_rows());
+        // The device lists the new list's songs.
+        app.queue = loaded_queue(
+            "spotify:track:first",
+            &[
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:second",
+                "spotify:track:third",
+            ],
+        );
+        assert_eq!(app.shown_queue_len(), 5);
+        assert!(!app.hides_dj_rows());
+        // A list started outside DJ hides nothing.
+        app.start_play(PlayRequest::context("spotify:playlist:2234567890123456789012"), false);
+        assert_eq!(app.shown_queue_len(), 5);
         app.backend.shutdown();
     }
 

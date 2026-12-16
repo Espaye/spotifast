@@ -621,8 +621,9 @@ fn rows(
         };
     if queue_is_empty(app) && dragging.is_none() {
         // The DJ lines up its own songs out of sight: something is
-        // queued, so nothing says otherwise.
-        if !app.dj_playing() {
+        // queued, so nothing says otherwise. The same holds while the
+        // list started after it has no rows yet.
+        if !app.hides_dj_rows() {
             widgets::empty_state(
                 ui,
                 &palette,

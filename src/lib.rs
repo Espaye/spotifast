@@ -69,4 +69,5 @@ pub mod util;
 pub mod vis;
 pub mod winamp;
 pub mod window;
+pub mod write_budget;
 pub mod zeroconf;

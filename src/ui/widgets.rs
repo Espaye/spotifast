@@ -598,6 +598,81 @@ pub fn edge_faded<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -
     shown
 }
 
+/// A side panel's list that reaches across the padding its panel's frame
+/// leaves on the right, so its scroll bar runs along the panel's edge
+/// instead of floating inside the padding. The rows stay where the padding
+/// put them: the list pads them by the reach, and the panel lays out as if
+/// the list ended at its padding, so the reach never widens the panel.
+pub struct EdgeList {
+    room: Rect,
+    reach: i8,
+}
+
+impl EdgeList {
+    /// The rest of `ui`'s room, reaching across `padding`, the right margin
+    /// of the panel's frame, to `gap` points from the panel's edge. The
+    /// scroll bar's own outer margin is the least gap there is.
+    pub fn new(ui: &Ui, padding: i8, gap: f32) -> Self {
+        let padding = f32::from(padding.max(0));
+        let bar_margin = ui.spacing().scroll.bar_outer_margin;
+        let reach = (padding + bar_margin - gap).clamp(0.0, padding).round();
+        let room = ui.available_rect_before_wrap();
+        Self {
+            room: room.with_max_x(room.max.x + reach),
+            reach: reach as i8,
+        }
+    }
+
+    /// Where the list goes, its scroll bar included.
+    pub fn room(&self) -> Rect {
+        self.room
+    }
+
+    /// Draws the vertical `area` with `contents` in the room.
+    pub fn show<R>(
+        self,
+        ui: &mut Ui,
+        area: egui::ScrollArea,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> egui::scroll_area::ScrollAreaOutput<R> {
+        let area = area.content_margin(self.margin());
+        self.place(ui, |ui| area.show(ui, contents))
+    }
+
+    /// Draws the vertical `area` with `contents` in the room, through
+    /// [`crate::autoscroll::show`].
+    pub fn autoscroll<R>(
+        self,
+        ui: &mut Ui,
+        id_salt: impl egui::AsIdSalt,
+        area: egui::ScrollArea,
+        axes: egui::Vec2b,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> egui::scroll_area::ScrollAreaOutput<R> {
+        let area = area.content_margin(self.margin());
+        self.place(ui, |ui| {
+            crate::autoscroll::show(ui, id_salt, area, axes, contents)
+        })
+    }
+
+    /// The content margin that keeps the rows out of the padding.
+    fn margin(&self) -> Margin {
+        Margin {
+            right: self.reach,
+            ..Margin::ZERO
+        }
+    }
+
+    fn place<R>(self, ui: &mut Ui, list: impl FnOnce(&mut Ui) -> R) -> R {
+        let mut child = ui.new_child(UiBuilder::new().max_rect(self.room));
+        let shown = list(&mut child);
+        let used = child.min_rect();
+        let padding = self.room.max.x - f32::from(self.reach);
+        ui.advance_cursor_after_rect(used.with_max_x(used.max.x.min(padding)));
+        shown
+    }
+}
+
 /// How visible `item` is near the edges of `view`. It fades by whichever of
 /// its edges is nearer the edge of `view`, over `band` points, and is gone
 /// before that edge reaches it, so the clip never cuts it in half. An item
@@ -5507,6 +5582,114 @@ mod tests {
         assert!(
             (field - clear).abs() < 0.6,
             "the clear button must sit on the search pill's midline: got {clear}, expected {field}"
+        );
+    }
+
+    /// A side panel's list reaches across the panel's padding: its scroll
+    /// bar runs along the panel's edge, clear of a resize handle there, its
+    /// rows keep their place, and the panel keeps its width.
+    #[test]
+    fn edge_lists_put_their_scroll_bars_at_the_panel_edges() {
+        use egui::accesskit::{Role, TreeUpdate};
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::install(&ctx);
+        let grip = ctx.global_style().interaction.resize_grab_radius_side;
+        let list = |ui: &mut Ui, padding: i8, gap: f32, name: &str| {
+            let area = egui::ScrollArea::vertical()
+                .id_salt(name)
+                .auto_shrink([false, false]);
+            EdgeList::new(ui, padding, gap).show(ui, area, |ui| {
+                for row in 0..60 {
+                    let width = ui.available_width();
+                    ui.add_sized([width, 24.0], egui::Button::new(format!("{name} {row}")));
+                }
+            });
+        };
+        let frame = || {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 400.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Panel::left("edge-list-left")
+                        .resizable(true)
+                        .default_size(250.0)
+                        .frame(Frame::new().inner_margin(Margin {
+                            left: 12,
+                            right: 8,
+                            top: 0,
+                            bottom: 0,
+                        }))
+                        .show(ui, |ui| list(ui, 8, grip, "left"));
+                    egui::Panel::right("edge-list-right")
+                        .resizable(true)
+                        .default_size(300.0)
+                        .frame(Frame::new().inner_margin(Margin::same(12)))
+                        .show(ui, |ui| list(ui, 12, 0.0, "right"));
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .platform_output
+                .accesskit_update
+                .expect("screen-reader tree")
+        };
+        let rights = |tree: &TreeUpdate, role: Role| {
+            let mut rights: Vec<f64> = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == role)
+                .filter_map(|(_, node)| node.bounds())
+                .map(|bounds| bounds.x1)
+                .collect();
+            rights.sort_by(f64::total_cmp);
+            rights
+        };
+        let row_right = |tree: &TreeUpdate, label: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label))
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("missing row {label:?}"))
+                .x1
+        };
+        for _ in 0..3 {
+            frame();
+        }
+        let tree = frame();
+        // Each panel's resize handle reaches `grip` past its edge.
+        let edges: Vec<f64> = rights(&tree, Role::Splitter)
+            .into_iter()
+            .map(|right| right - f64::from(grip))
+            .collect();
+        assert_eq!(edges.len(), 2, "both panels resize: {edges:?}");
+        assert!((edges[0] - 250.0).abs() < 0.6, "left panel: {edges:?}");
+        assert!((edges[1] - 600.0).abs() < 0.6, "right panel: {edges:?}");
+        let bars = rights(&tree, Role::ScrollBar);
+        assert_eq!(bars.len(), 2, "both lists scroll: {bars:?}");
+        let bar_margin = f64::from(ctx.global_style().spacing.scroll.bar_outer_margin);
+        assert!(
+            (bars[0] - (250.0 - f64::from(grip))).abs() < 0.6,
+            "the left bar runs along the panel's edge, clear of its handle: {bars:?}"
+        );
+        assert!(
+            (bars[1] - (900.0 - bar_margin)).abs() < 0.6,
+            "the right list's bar runs along the window's edge: {bars:?}"
+        );
+        assert!((row_right(&tree, "left 0") - 242.0).abs() < 0.6);
+        assert!((row_right(&tree, "right 0") - 888.0).abs() < 0.6);
+        // The reach never widens a panel.
+        for _ in 0..3 {
+            frame();
+        }
+        let later = rights(&frame(), Role::Splitter);
+        let first = rights(&tree, Role::Splitter);
+        assert!(
+            later.iter().zip(&first).all(|(a, b)| (a - b).abs() < 0.6),
+            "panels keep their widths: {first:?} then {later:?}"
         );
     }
 

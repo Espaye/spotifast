@@ -19532,10 +19532,6 @@ impl App {
                     // One more song for the skip to pass.
                     self.queue_skip = Some((intent.uri.clone(), Instant::now()));
                 }
-                if skipping && let Some(intent) = &self.intent_track {
-                    // One more song for the skip to pass.
-                    self.queue_skip = Some((intent.uri.clone(), Instant::now()));
-                }
                 match target {
                     Target::Local => self.backend.player(PlayerCommand::Next),
                     Target::Remote(device_id) => {
@@ -56255,6 +56251,19 @@ mod tests {
         let poll = app.remote_poll_seq + 1;
         app.reconcile_remote_track_intent(poll, Some("spotify:track:pick"));
         assert!(app.intent_track.is_none());
+        app.backend.shutdown();
+
+        // #and Next again, before the speaker answered the first, shows
+        // the line after the song queued by hand, and waits for it
+        let mut app = dj_app(&["spotify:track:a"]);
+        assert_eq!(next(&mut app).uri, "spotify:track:a");
+        assert!(app.queue_skip_in_flight());
+        assert_eq!(next(&mut app).uri, "spotify:media:pick");
+        assert!(
+            matches!(&app.queue_skip, Some((uri, _)) if uri == "spotify:media:pick"),
+            "{:?}",
+            app.queue_skip
+        );
         app.backend.shutdown();
 
         // #and a song queued by hand comes first

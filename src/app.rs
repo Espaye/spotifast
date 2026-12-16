@@ -56697,6 +56697,48 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The built-in player speaks a DJ line inside its song, and the bar
+    /// shows that line. Next during it showed nothing until the engine
+    /// answered: the line stands at the song's own place in the engine's
+    /// list, so Next shows the row after it at once, as during the song.
+    #[test]
+    fn next_while_the_built_in_players_dj_speaks_shows_the_next_song_at_once() {
+        let ctx = egui::Context::default();
+        let rows = ["spotify:track:next", "spotify:track:after"];
+        let mut app = app_with_local_manual_queue();
+        app.backend.set_offline(true);
+        app.manual_queue.clear();
+        app.queue = loaded_queue("spotify:track:playing", &rows);
+        app.assumed_context = Some(AssumedContext {
+            uri: DJ_PLAYLIST.into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.local_device_id = Some("this-computer".into());
+        app.local_queue = Some(crate::player::RemoteQueueView {
+            device: "this-computer".into(),
+            track: "spotify:track:playing".into(),
+            rows: rows.map(|uri| (uri.to_string(), String::new())).to_vec(),
+            ..Default::default()
+        });
+        app.local.dj_speaking = true;
+        assert!(app.dj_line_playing());
+        app.backend.take_player_commands();
+
+        app.apply(Action::Next, &ctx);
+
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:next")
+        );
+        assert!(
+            app.backend
+                .take_player_commands()
+                .contains(&PlayerCommand::Next)
+        );
+        app.backend.shutdown();
+    }
+
     /// While a speaker's DJ speaks between songs, the Web API reports the
     /// DJ with no item and the speaker without its id. The speaker's
     /// Connect push names the line, so the DJ shows under its cover rather

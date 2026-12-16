@@ -256,9 +256,13 @@ impl App {
                     *at == view.published_at
                         && view.rows.get(*row).is_some_and(|(uri, _)| *uri == current)
                 });
+            // This computer's player speaks a line inside its song, so the
+            // line shown stands at that song's own place in its list.
+            let speaking_here =
+                matches!(target, Target::Local) && crate::dj::line_for(&view.track) == current;
             let row = if let Some((_, row)) = previous {
                 row + 1
-            } else if view.track == current {
+            } else if view.track == current || speaking_here {
                 0
             } else {
                 view.rows.iter().position(|(uri, _)| *uri == current)? + 1

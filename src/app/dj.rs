@@ -160,6 +160,66 @@ impl App {
         chosen
     }
 
+    /// Notes the rows DJ keeps out of sight as another list starts. The
+    /// queue on show holds them until the device lists the new songs:
+    /// shown meanwhile, DJ's songs and spoken lines flashed under the new
+    /// list's heading and went again.
+    pub(super) fn leave_dj_rows(&mut self, dj: bool) {
+        if dj {
+            self.dj_rows_left = None;
+            return;
+        }
+        if !self.dj_playing() {
+            // A play held and sent again, or another list picked before
+            // the device listed the first: the rows are still DJ's.
+            if self.dj_rows_left_len() > 0
+                && let Some((_, at)) = &mut self.dj_rows_left
+            {
+                *at = Instant::now();
+            }
+            return;
+        }
+        self.dj_rows_left = None;
+        let Some(queue) = self.queue.get() else {
+            return;
+        };
+        let shown = self.queued_rows_len().min(queue.queue.len());
+        let left: Vec<String> = queue.queue[shown..]
+            .iter()
+            .map(|item| item.uri().to_owned())
+            .collect();
+        if !left.is_empty() {
+            self.dj_rows_left = Some((left, Instant::now()));
+        }
+    }
+
+    /// How many rows at the queue's end DJ lined up before the list
+    /// started since. None once the queue ends otherwise, which the new
+    /// list's own rows do, or once the device had its time to list them.
+    pub(super) fn dj_rows_left_len(&self) -> usize {
+        let (Some((left, at)), Some(queue)) = (&self.dj_rows_left, self.queue.get()) else {
+            return 0;
+        };
+        let rows = &queue.queue;
+        if at.elapsed() < ASSUMED_CONTEXT_HOLD
+            && rows.len() >= left.len()
+            && rows[rows.len() - left.len()..]
+                .iter()
+                .map(PlayableItem::uri)
+                .eq(left.iter().map(String::as_str))
+        {
+            left.len()
+        } else {
+            0
+        }
+    }
+
+    /// Whether the queue holds rows DJ lined up, kept out of sight: Next
+    /// up then never says nothing is queued.
+    pub fn hides_dj_rows(&self) -> bool {
+        self.dj_playing() || self.dj_rows_left_len() > 0
+    }
+
     /// What a click on DJ does, which shows as a playlist but has no page
     /// to open: it starts DJ, or pauses and resumes it while DJ is what
     /// plays. `None` while a start is already under way, and for the

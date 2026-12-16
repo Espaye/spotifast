@@ -16813,7 +16813,11 @@ impl App {
                 // Play and pause test build diagnostics
                 log::info!(
                     "Play/pause for device {device_id:?}: shown playing {playing:?}, sending {}",
-                    if playing == Some(true) { "Pause" } else { "Play" }
+                    if playing == Some(true) {
+                        "Pause"
+                    } else {
+                        "Play"
+                    }
                 );
                 if playing == Some(true) {
                     self.remote(RemoteAction::Pause, device_id);

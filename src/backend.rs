@@ -52,6 +52,7 @@ const PLAY_ORDER_TIMEOUT: Duration = Duration::from_secs(15);
 /// session to reconnect. A reconnect takes about a second; a command still
 /// waiting after this goes the way it would have gone without the wait.
 const SESSION_RECONNECT_WAIT: Duration = Duration::from_secs(10);
+const NO_LOCAL_PLAYBACK: &str = "Local playback isn't set up on this computer yet";
 
 /// The songs in `folder` and its subfolders by the `spotify:local:` URIs
 /// they play for, found exactly as the player finds them, so the songs a
@@ -2219,6 +2220,9 @@ struct Worker {
     /// The engine each connection attempt ended with, or none when it
     /// failed, for commands waiting on a session that reconnects.
     engine_ready: watch::Sender<std::sync::Weak<Engine>>,
+    /// Commands for the player here asked for while its session reconnects
+    /// or before the new one has picked playback up.
+    held_commands: HeldCommands,
     /// What the engine is heard at, so the engine that replaces it starts
     /// there. `engine_config` alone knows only the level the app launched
     /// with.
@@ -2368,6 +2372,7 @@ impl Worker {
             waker,
             engine: None,
             engine_ready: watch::channel(std::sync::Weak::new()).0,
+            held_commands: HeldCommands::default(),
             heard: None,
             rootlist_pending: false,
             album_type_lookup: AlbumTypeLookup::default(),
@@ -3894,6 +3899,7 @@ impl Worker {
         self.playback_grant = None;
         self.pending_playback_grant = None;
         self.engine_busy = false;
+        self.held_commands.clear();
         self.premium = None;
         self.resume = None;
         self.resume_verify = None;
@@ -4547,6 +4553,7 @@ impl Worker {
                         engine.shutdown();
                         self.fail_waiting_prerelease("Playback was authorized for another Spotify account. Enable playback again with the signed-in account.");
                         self.emit(Event::Playback(LocalPlayback::Failed("Playback was authorized for another Spotify account. Enable playback again with the signed-in account.".into())));
+                        self.settle_session_waiters();
                         return;
                     }
                     self.playback_grant = Some(grant.clone());
@@ -4572,6 +4579,19 @@ impl Worker {
                     self.schedule_resume_check(1_500);
                 }
                 self.engine = Some(engine);
+                // What was asked for during the reconnect: the level now,
+                // the rest with the pickup, or as one would come when there
+                // is nothing to pick up. Not what has waited too long.
+                if self
+                    .held_commands
+                    .drop_stale(Instant::now(), SESSION_RECONNECT_WAIT)
+                {
+                    log::info!("dropped player commands that waited too long for the session");
+                }
+                self.run_held_commands(false);
+                if self.resume_verify.is_none() && !self.held_commands.is_empty() {
+                    self.schedule_resume_check(1_500);
+                }
                 self.start_rootlist();
                 self.reconnects.clear();
                 self.emit(Event::Playback(LocalPlayback::Ready { device_id }));
@@ -4634,14 +4654,23 @@ impl Worker {
                 }
             }
         }
-        // Commands waiting for the session go on with this one, or, when
-        // the attempt failed and no other is under way, without one.
-        if !self.engine_busy {
-            self.engine_ready.send_replace(
-                self.engine
-                    .as_ref()
-                    .map_or_else(std::sync::Weak::new, Arc::downgrade),
-            );
+        self.settle_session_waiters();
+    }
+
+    /// Commands waiting for the session go on with this one, or, when the
+    /// attempt failed and no other is under way, without one: those for
+    /// the player here fail as they would have without the wait.
+    fn settle_session_waiters(&mut self) {
+        if self.engine_busy {
+            return;
+        }
+        self.engine_ready.send_replace(
+            self.engine
+                .as_ref()
+                .map_or_else(std::sync::Weak::new, Arc::downgrade),
+        );
+        if self.engine.is_none() && self.held_commands.clear() {
+            self.emit(Event::Error(NO_LOCAL_PLAYBACK.into()));
         }
     }
 
@@ -4842,9 +4871,16 @@ impl Worker {
         });
     }
 
-    /// Verifies playback after reconnect and retries loads rejected while
-    /// Spirc is still registering. Runs on the backend timer.
+    /// Picks playback up after a reconnect, then runs what was asked for
+    /// meanwhile on what it picked up. Runs on the backend timer.
     fn verify_resume(&mut self) {
+        self.pick_playback_up();
+        self.run_held_commands(true);
+    }
+
+    /// Verifies playback after reconnect and retries loads rejected while
+    /// Spirc is still registering.
+    fn pick_playback_up(&mut self) {
         let Some((spec, attempts)) = self.resume_verify.take() else {
             return;
         };
@@ -5684,8 +5720,9 @@ impl Worker {
         (after, Some(answered))
     }
 
-    /// Runs `command` on the player here, or holds a transfer to this
-    /// computer back behind a play still on its way to another device.
+    /// Runs `command` on the player here, holds it for a session that
+    /// reconnects, or holds a transfer to this computer back behind a play
+    /// still on its way to another device.
     fn player_command(&mut self, command: PlayerCommand) {
         if command == PlayerCommand::Transfer {
             self.cancel_remote_transfer();
@@ -5697,30 +5734,85 @@ impl Worker {
         if matches!(&command, PlayerCommand::Load(_)) {
             self.resume = None;
         }
-        match &self.engine {
-            // Until the new session picks the song up, it has
-            // nothing to pause: the player does it (#268).
-            Some(engine)
-                if command == PlayerCommand::Toggle
-                    && engine.carrying()
-                    && engine.keep_player().toggle() => {}
+        // The song a dropped session left plays on by itself until the new
+        // session picks it up (#268).
+        let carried = match &self.engine {
+            Some(engine) => engine.carrying().then(|| engine.keep_player()),
+            None => self.kept_player.clone(),
+        };
+        // Until then the session has no queue to act on, and what was asked
+        // for in the meantime goes first.
+        let waiting = match &self.engine {
             Some(engine) => {
+                !self.held_commands.is_empty()
+                    || (engine.carrying() && self.resume_verify.is_some())
+            }
+            None => self.engine_busy,
+        };
+        // Pause and seek go to that song's player, unless something asked
+        // for before them still waits.
+        if self.held_commands.is_empty()
+            && carried.as_ref().is_some_and(|player| match &command {
+                PlayerCommand::Toggle => player.toggle(),
+                PlayerCommand::Seek(position_ms) => player.seek(*position_ms),
+                _ => false,
+            })
+        {
+            return;
+        }
+        match &self.engine {
+            Some(engine) if !waiting || is_level(&command) => {
                 if let Err(error) = engine.command(command) {
                     self.emit(Event::Error(format!("Playback error: {error}")));
                 }
             }
-            // While the session reconnects, the song it left
-            // pauses and plays on its own player (#268).
-            None if command == PlayerCommand::Toggle
-                && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
-            None => {
+            _ if waiting => self.hold_player_command(command, carried),
+            _ => {
                 if matches!(&command, PlayerCommand::Load(_)) {
                     // Something else chosen: the old song stops.
                     self.stop_kept_player();
                 }
-                self.emit(Event::Error(
-                    "Local playback isn't set up on this computer yet".into(),
-                ))
+                self.emit(Event::Error(NO_LOCAL_PLAYBACK.into()))
+            }
+        }
+    }
+
+    /// Holds `command` for the session on its way, or for its pickup.
+    fn hold_player_command(&mut self, command: PlayerCommand, carried: Option<KeptPlayer>) {
+        match &command {
+            // Heard at once. The session tells Spotify the level once up.
+            PlayerCommand::Volume(level) | PlayerCommand::VolumePreview(level) => {
+                if let Some(player) = &carried {
+                    player.set_volume(*level);
+                }
+            }
+            // Something else chosen: the old song stops, and the new session
+            // picks nothing up.
+            PlayerCommand::Load(_) | PlayerCommand::Transfer => {
+                if let Some(player) = &carried {
+                    player.stop();
+                }
+                self.kept_player = None;
+                self.resume = None;
+                self.resume_verify = None;
+            }
+            _ => {}
+        }
+        if !matches!(command, PlayerCommand::VolumePreview(_)) {
+            self.held_commands.hold(command, Instant::now());
+        }
+    }
+
+    /// Runs the held commands the session can take, in the order asked:
+    /// the level as soon as it is up, the rest once it has picked playback
+    /// up.
+    fn run_held_commands(&mut self, picked_up: bool) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        for command in self.held_commands.take(picked_up) {
+            if let Err(error) = engine.command(command) {
+                self.emit(Event::Error(format!("Playback error: {error}")));
             }
         }
     }
@@ -7311,6 +7403,78 @@ fn session_command(request: &ApiRequest, connect: &crate::sonos::Controller) -> 
         request => command_device(request)
             .is_some_and(|device| connect.command_target(device, None).is_some()),
     }
+}
+
+/// Commands for the player here that wait for its session, each with when
+/// it was asked for. They run in the order asked, except that something
+/// else chosen to play goes before what still applies after it.
+#[derive(Default)]
+struct HeldCommands(Vec<(Instant, PlayerCommand)>);
+
+impl HeldCommands {
+    fn hold(&mut self, command: PlayerCommand, now: Instant) {
+        match &command {
+            // Something else to play: the skips and seeks held before it
+            // were for what it replaces.
+            PlayerCommand::Load(_) | PlayerCommand::Transfer => {
+                let mut lasting = std::mem::take(&mut self.0);
+                lasting.retain(|(_, held)| outlasts_new_playback(held));
+                self.0.push((now, command));
+                self.0.extend(lasting);
+                return;
+            }
+            // Only the last level counts.
+            PlayerCommand::Volume(_) => self.0.retain(|(_, held)| !is_level(held)),
+            _ => {}
+        }
+        self.0.push((now, command));
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Drops what has waited longer than `limit`; true when anything did.
+    fn drop_stale(&mut self, now: Instant, limit: Duration) -> bool {
+        let held = self.0.len();
+        self.0.retain(|(asked, _)| now - *asked <= limit);
+        self.0.len() != held
+    }
+
+    /// Takes what can run: everything once the session has picked playback
+    /// up, before that only the level, which needs no playback.
+    fn take(&mut self, picked_up: bool) -> Vec<PlayerCommand> {
+        let (run, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|(_, held)| picked_up || is_level(held));
+        self.0 = wait;
+        run.into_iter().map(|(_, command)| command).collect()
+    }
+
+    /// Drops everything; true when anything was held.
+    fn clear(&mut self) -> bool {
+        !std::mem::take(&mut self.0).is_empty()
+    }
+}
+
+fn is_level(command: &PlayerCommand) -> bool {
+    matches!(
+        command,
+        PlayerCommand::Volume(_) | PlayerCommand::VolumePreview(_)
+    )
+}
+
+/// Whether a held command still applies once something else plays: the
+/// level, the play modes and the queue do.
+fn outlasts_new_playback(command: &PlayerCommand) -> bool {
+    matches!(
+        command,
+        PlayerCommand::Volume(_)
+            | PlayerCommand::Shuffle(_)
+            | PlayerCommand::Repeat(_)
+            | PlayerCommand::AddToQueue(_)
+            | PlayerCommand::ClearQueue
+    )
 }
 
 /// The engine the reconnect under way ends with: `None` once it failed or
@@ -10682,6 +10846,91 @@ mod authorization_tests {
         assert!(waiting.has_changed().unwrap(), "the waiting command goes");
         assert!(waiting.borrow_and_update().upgrade().is_none());
         assert!(worker.session_wait().is_none(), "nothing is on its way now");
+    }
+
+    /// Skipping, seeking or choosing a song on this computer while its
+    /// session reconnected showed "Local playback isn't set up on this
+    /// computer yet". Such commands wait for the new session now, and fail
+    /// as before only when no session comes.
+    #[test]
+    fn player_commands_wait_for_a_reconnecting_session() {
+        let (runtime, mut worker, events) = worker("held-player-commands");
+        let _entered = runtime.enter();
+        verify(&mut worker, ApiSource::Shared, "alice");
+        worker.playback_grant = Some(Credentials::with_password("alice", "dummy-grant"));
+        let session = worker.album_type_lookup.session_generation;
+        let errors = |events: &std::sync::mpsc::Receiver<Event>| -> Vec<String> {
+            events
+                .try_iter()
+                .filter_map(|event| match event {
+                    Event::Error(message) => Some(message),
+                    _ => None,
+                })
+                .collect()
+        };
+        let _ = events.try_iter().count();
+        // #given no session and none on its way: the player says so at once
+        worker.player_command(PlayerCommand::Next);
+        assert_eq!(errors(&events), [NO_LOCAL_PLAYBACK]);
+        // #when a session is on its way
+        worker.connect_engine(Credentials::with_password("alice", "dummy-grant"));
+        worker.player_command(PlayerCommand::Next);
+        worker.player_command(PlayerCommand::Seek(30_000));
+        worker.player_command(PlayerCommand::Toggle);
+        worker.player_command(PlayerCommand::VolumePreview(30));
+        worker.player_command(PlayerCommand::Volume(30));
+        // #then they wait for it, all but the level a drag passes through
+        assert!(
+            errors(&events).is_empty(),
+            "a command failed before the session came"
+        );
+        assert_eq!(worker.held_commands.0.len(), 4);
+        // #when the connection fails
+        let reset = "Couldn't reach Spotify: connection reset";
+        worker.on_engine_connected(session, None, Some(reset.into()), worker.engine_attempt);
+        // #then they fail once, as they would have without the wait
+        assert_eq!(errors(&events), [NO_LOCAL_PLAYBACK]);
+        assert!(worker.held_commands.is_empty());
+    }
+
+    /// A song chosen while the session reconnects replaces the skips and
+    /// seeks asked for before it, and goes before what still applies after
+    /// it. Only the last level counts, and it goes as soon as the session is
+    /// up. Nothing runs that has waited longer than the reconnect wait.
+    #[test]
+    fn held_player_commands_keep_what_still_applies() {
+        let asked = Instant::now();
+        let load = PlayerCommand::Load(crate::player::LoadSpec::default());
+        let queued = || PlayerCommand::AddToQueue("spotify:track:a".into());
+        let mut held = HeldCommands::default();
+        for command in [
+            PlayerCommand::Next,
+            PlayerCommand::Volume(10),
+            PlayerCommand::Seek(5_000),
+            queued(),
+            PlayerCommand::Shuffle(true),
+            PlayerCommand::Volume(20),
+            load.clone(),
+            PlayerCommand::Toggle,
+        ] {
+            held.hold(command, asked);
+        }
+        assert_eq!(held.take(false), [PlayerCommand::Volume(20)]);
+        assert_eq!(
+            held.take(true),
+            [
+                load,
+                queued(),
+                PlayerCommand::Shuffle(true),
+                PlayerCommand::Toggle
+            ]
+        );
+        assert!(held.is_empty());
+        held.hold(PlayerCommand::Next, asked);
+        held.hold(PlayerCommand::Previous, asked + SESSION_RECONNECT_WAIT);
+        let later = asked + SESSION_RECONNECT_WAIT + Duration::from_millis(1);
+        assert!(held.drop_stale(later, SESSION_RECONNECT_WAIT));
+        assert_eq!(held.take(true), [PlayerCommand::Previous]);
     }
 
     /// A rejected grant is not retried in the background, and nothing is

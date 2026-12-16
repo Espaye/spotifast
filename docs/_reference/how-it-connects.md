@@ -252,7 +252,11 @@ A song playing or paused when the session drops stays as it is while the
 replacement session connects: the player keeps playing the audio it has
 already fetched, and the new session takes that same player over and picks
 the song up where it has got to, without loading it again.
-Pausing or playing during the reconnect works on that song. A song that runs
+Pausing or playing, seeking and the volume during the reconnect work on that
+song. Skips, queue changes, shuffle, repeat and a newly chosen song wait for
+the new session, at most ten seconds, and run in the order asked once it has
+picked the song up; a newly chosen song stops the old one at once. When the
+reconnect fails, they fail as they would have without the wait. A song that runs
 out of fetched audio, or the next song, which needs a new audio key, waits
 for the new session. The song plays on through failed reconnection attempts
 that are retried; choosing something else, changing audio settings, signing

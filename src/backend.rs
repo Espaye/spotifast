@@ -48,6 +48,10 @@ const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 /// answered in a second or two, but one to a speaker has no deadline of its
 /// own, and a stalled one must not hold every later control back.
 const PLAY_ORDER_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest a command for a restricted device waits for the playback
+/// session to reconnect. A reconnect takes about a second; a command still
+/// waiting after this goes the way it would have gone without the wait.
+const SESSION_RECONNECT_WAIT: Duration = Duration::from_secs(10);
 
 /// The songs in `folder` and its subfolders by the `spotify:local:` URIs
 /// they play for, found exactly as the player finds them, so the songs a
@@ -2212,6 +2216,9 @@ struct Worker {
     commands: mpsc::UnboundedSender<Command>,
     waker: Waker,
     engine: Option<Arc<Engine>>,
+    /// The engine each connection attempt ended with, or none when it
+    /// failed, for commands waiting on a session that reconnects.
+    engine_ready: watch::Sender<std::sync::Weak<Engine>>,
     /// What the engine is heard at, so the engine that replaces it starts
     /// there. `engine_config` alone knows only the level the app launched
     /// with.
@@ -2360,6 +2367,7 @@ impl Worker {
             commands,
             waker,
             engine: None,
+            engine_ready: watch::channel(std::sync::Weak::new()).0,
             heard: None,
             rootlist_pending: false,
             album_type_lookup: AlbumTypeLookup::default(),
@@ -4626,6 +4634,23 @@ impl Worker {
                 }
             }
         }
+        // Commands waiting for the session go on with this one, or, when
+        // the attempt failed and no other is under way, without one.
+        if !self.engine_busy {
+            self.engine_ready.send_replace(
+                self.engine
+                    .as_ref()
+                    .map_or_else(std::sync::Weak::new, Arc::downgrade),
+            );
+        }
+    }
+
+    /// A command for a restricted device, such as a Sonos, goes over the
+    /// playback session's Connect service, because the Web API refuses it.
+    /// While the session reconnects there is none, so such a command waits
+    /// for the next one. `None` when no session is on its way.
+    fn session_wait(&self) -> Option<watch::Receiver<std::sync::Weak<Engine>>> {
+        (self.engine.is_none() && self.engine_busy).then(|| self.engine_ready.subscribe())
     }
 
     /// Starts the engine only for Premium accounts. librespot 0.8 calls
@@ -5796,6 +5821,7 @@ impl Worker {
         let personal_lease = self.credentials.lease(CredentialSlot::Personal);
         let background_session = Arc::clone(&self.background_session);
         let engine = self.engine.clone();
+        let reconnecting = command_device(&request).and_then(|_| self.session_wait());
         let commands = self.commands.clone();
         let mut session = self.session.subscribe();
         let generation = *session.borrow_and_update();
@@ -5871,7 +5897,30 @@ impl Worker {
                         };
                         return (response, Vec::new());
                     }
-                    handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await
+                    // A command for a restricted device asked for while the
+                    // session reconnects waits for the new session. One for
+                    // a device Spotify has not flagged tries the Web API
+                    // first, and goes over the new session if refused.
+                    let (engine, refused_later) = match reconnecting {
+                        Some(ready) if session_command(&request, &connect) => {
+                            (reconnected_engine(ready, SESSION_RECONNECT_WAIT).await, None)
+                        }
+                        Some(ready) => (None, Some((ready, request.clone()))),
+                        None => (engine, None),
+                    };
+                    let answer = handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await;
+                    match refused_later {
+                        Some((ready, request)) if refused_as_restricted(&answer.0) => {
+                            if let Some(device) = command_device(&request).flatten() {
+                                connect.mark_restricted(device);
+                            }
+                            match reconnected_engine(ready, SESSION_RECONNECT_WAIT).await {
+                                Some(engine) => handle(&api, &made_for_you, &new_releases, &connect, Some(&*engine), &background_session, request).await,
+                                None => answer,
+                            }
+                        }
+                        _ => answer,
+                    }
                 } => result,
             };
             // Apply completion on the command loop. A late response cannot
@@ -7251,6 +7300,40 @@ fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
         ApiRequest::EditQueue { device, .. } => Some(Some(device)),
         _ => None,
     }
+}
+
+/// Whether only the playback session can send `request`: a command for a
+/// device known to be restricted, which the Web API refuses, or a queue
+/// edit, which the Web API has no form for.
+fn session_command(request: &ApiRequest, connect: &crate::sonos::Controller) -> bool {
+    match request {
+        ApiRequest::EditQueue { .. } => true,
+        request => command_device(request)
+            .is_some_and(|device| connect.command_target(device, None).is_some()),
+    }
+}
+
+/// The engine the reconnect under way ends with: `None` once it failed or
+/// `wait` has passed.
+async fn reconnected_engine<T>(
+    mut ready: watch::Receiver<std::sync::Weak<T>>,
+    wait: Duration,
+) -> Option<Arc<T>> {
+    let started = Instant::now();
+    let engine = match tokio::time::timeout(wait, ready.changed()).await {
+        Ok(Ok(())) => ready.borrow_and_update().upgrade(),
+        _ => None,
+    };
+    log::info!(
+        "a command for another device waited {} ms for the playback session: {}",
+        started.elapsed().as_millis(),
+        if engine.is_some() {
+            "reconnected"
+        } else {
+            "none came"
+        }
+    );
+    engine
 }
 
 /// Whether the Web API refused a player command because its device is
@@ -10579,6 +10662,28 @@ mod authorization_tests {
         assert!(!worker.engine_retry_quiet);
     }
 
+    /// A command for a Sonos waiting for the session to reconnect goes on
+    /// as soon as the reconnect fails, rather than waiting out its time.
+    #[test]
+    fn a_failed_reconnect_lets_the_commands_waiting_for_it_go() {
+        let (runtime, mut worker, _events) = worker("session-wait-failed");
+        let _entered = runtime.enter();
+        verify(&mut worker, ApiSource::Shared, "alice");
+        worker.playback_grant = Some(Credentials::with_password("alice", "dummy-grant"));
+        let session = worker.album_type_lookup.session_generation;
+        // #given a command waiting for a session on its way
+        worker.connect_engine(Credentials::with_password("alice", "dummy-grant"));
+        let mut waiting = worker.session_wait().expect("a session is on its way");
+        assert!(!waiting.has_changed().unwrap());
+        // #when the connection fails
+        let reset = "Couldn't reach Spotify: connection reset";
+        worker.on_engine_connected(session, None, Some(reset.into()), worker.engine_attempt);
+        // #then the command goes on without one
+        assert!(waiting.has_changed().unwrap(), "the waiting command goes");
+        assert!(waiting.borrow_and_update().upgrade().is_none());
+        assert!(worker.session_wait().is_none(), "nothing is on its way now");
+    }
+
     /// A rejected grant is not retried in the background, and nothing is
     /// retried while the network is down.
     #[test]
@@ -12311,6 +12416,111 @@ mod tests {
         let started = tokio::time::Instant::now();
         wait_for_play(Some(unanswered)).await;
         assert!(started.elapsed() < PLAY_ORDER_TIMEOUT);
+    }
+
+    /// Pausing a Sonos as the playback session reconnected showed
+    /// "Couldn't start playback: Restricted device": with no session the
+    /// command went to the Web API, which refuses a Sonos. While a session
+    /// is on its way, every command only the session can send waits for
+    /// it. Commands for other devices and reads go at once.
+    #[test]
+    fn a_command_for_a_sonos_waits_while_the_session_reconnects() {
+        let (_runtime, mut worker, _events) = super::authorization_tests::worker("session-wait");
+        worker.connect.mark_restricted("speaker");
+        let remote = |action, device: &str| ApiRequest::Remote {
+            action,
+            device_id: Some(device.into()),
+            play: None,
+            position_ms: 0,
+            percent: 50,
+            flag: false,
+            repeat: String::new(),
+        };
+        let speaker = Some("speaker".to_owned());
+        let track = || "spotify:track:a".to_owned();
+        // #given a session that is up, or none on its way: nothing waits
+        assert!(worker.session_wait().is_none());
+        // #when the session drops and a new one connects
+        worker.engine_busy = true;
+        // #then the commands only the session can send wait for it
+        assert!(worker.session_wait().is_some());
+        let waiting = [
+            remote(RemoteAction::Pause, "speaker"),
+            remote(RemoteAction::Play, "speaker"),
+            remote(RemoteAction::Next, "speaker"),
+            remote(RemoteAction::Previous, "speaker"),
+            remote(RemoteAction::Seek, "speaker"),
+            remote(RemoteAction::Volume { request: 1 }, "speaker"),
+            remote(RemoteAction::Shuffle, "speaker"),
+            remote(RemoteAction::Repeat { request: 1 }, "speaker"),
+            ApiRequest::SkipTo {
+                device_id: speaker.clone(),
+                uri: track(),
+                occurrence: 0,
+                skips: 2,
+            },
+            ApiRequest::ShufflePlay {
+                device_id: speaker.clone(),
+                play: PlayRequest::tracks(vec![track()]),
+            },
+            ApiRequest::AddToQueue {
+                uri: track(),
+                device_id: speaker.clone(),
+                label: String::new(),
+            },
+            ApiRequest::AddManyToQueue {
+                request: 1,
+                uris: vec![track()],
+                device_id: speaker.clone(),
+            },
+            ApiRequest::Transfer {
+                device_id: "speaker".into(),
+                play: true,
+            },
+        ];
+        for (index, request) in waiting.iter().enumerate() {
+            assert!(
+                session_command(request, &worker.connect),
+                "command {index} waits for the session"
+            );
+        }
+        assert!(
+            !session_command(&remote(RemoteAction::Pause, "phone"), &worker.connect),
+            "the Web API serves another device"
+        );
+        assert!(!session_command(&ApiRequest::Devices, &worker.connect));
+    }
+
+    /// A waiting command goes on with the session the reconnect ends with,
+    /// at once without one when the reconnect fails, and without one after
+    /// a while when the reconnect takes too long.
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_command_goes_on_when_the_reconnect_settles() {
+        let (ready, _) = watch::channel(std::sync::Weak::<u8>::new());
+        let session = Arc::new(7u8);
+        // #when the new session is up, the command has it
+        let (engine, ()) = tokio::join!(
+            reconnected_engine(ready.subscribe(), SESSION_RECONNECT_WAIT),
+            async {
+                ready.send_replace(Arc::downgrade(&session));
+            }
+        );
+        assert_eq!(engine.as_deref(), Some(&7));
+        // #when the reconnect fails, the command goes on at once
+        let started = tokio::time::Instant::now();
+        let (engine, ()) = tokio::join!(
+            reconnected_engine(ready.subscribe(), SESSION_RECONNECT_WAIT),
+            async {
+                ready.send_replace(std::sync::Weak::new());
+            }
+        );
+        assert!(engine.is_none());
+        assert!(started.elapsed() < SESSION_RECONNECT_WAIT);
+        // #when nothing settles, the command goes on after the wait
+        let started = tokio::time::Instant::now();
+        let engine = reconnected_engine(ready.subscribe(), SESSION_RECONNECT_WAIT).await;
+        assert!(engine.is_none());
+        assert!(started.elapsed() >= SESSION_RECONNECT_WAIT);
     }
 
     /// A pause pressed before a newer play, while an older play is still

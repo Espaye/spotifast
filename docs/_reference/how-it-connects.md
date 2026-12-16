@@ -726,6 +726,14 @@ or for a command naming none the device the Connect cluster names as playing,
 as restricted and sends the same command over the Connect route once, so later
 commands go there directly.
 
+While the playback session reconnects after a drop there is no Connect route.
+A command for a restricted device asked for then, and any queue edit, waits
+for the new session, at most ten seconds, instead of going to the Web API,
+which would refuse it. A command for a device Spotify has not flagged goes to
+the Web API first and, refused as restricted, over the new session. If the
+reconnect fails or takes longer, the command goes the way it would have gone
+without the wait.
+
 Moving what this computer plays to a restricted device is a `play` command
 that names it, not a transfer. A transfer leaves the device to find its place
 from the state this computer published, and a Sonos does not always find it:

@@ -619,7 +619,10 @@ counts both against the account, so they share one write budget: writes go
 player's own commands included, so play, pause and volume keep room. A
 `Retry-After` met on the Web API holds back batches on both routes for its
 length. Connect's 429 ("Resource has been exhausted") names no wait, stops
-the batch, and holds back batches for 30 seconds. A later song waits for
+the batch, and holds back batches for 30 seconds; its unsent songs wait in
+the app. A batch holds at most 20 songs: the rest of a long playlist waits
+in the app as the queue's tail and goes out as the queued songs play (see
+the queue reference). A later song waits for
 the album's writes, and partial queue reads cannot remove the shown album
 while those writes are pending. A rate-limited queue write waits for the full
 `Retry-After` delay and retries automatically, keeping its place ahead of later

@@ -7831,7 +7831,17 @@ where
             }
             _ => edit.confirmed(view, expected, manual),
         };
-        shown.then_some(confirmation)
+        if !shown {
+            return None;
+        }
+        let renamed = edit.renamed(before, current);
+        if !renamed.is_empty() {
+            log::info!(
+                "Queue edit on {device}: {} added songs listed by another release {renamed:?}",
+                renamed.len()
+            );
+        }
+        Some(confirmation)
     };
     let describe = |before: &librespot_protocol::player::PlayerState,
                     last: &Option<crate::player::QueueSnapshot>| {

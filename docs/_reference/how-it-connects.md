@@ -619,10 +619,7 @@ counts both against the account, so they share one write budget: writes go
 player's own commands included, so play, pause and volume keep room. A
 `Retry-After` met on the Web API holds back batches on both routes for its
 length. Connect's 429 ("Resource has been exhausted") names no wait, stops
-the batch, and holds back batches for 30 seconds; its unsent songs wait in
-the app. A batch holds at most 20 songs: the rest of a long playlist waits
-in the app as the queue's tail and goes out as the queued songs play (see
-the queue reference). A later song waits for
+the batch, and holds back batches for 30 seconds. A later song waits for
 the album's writes, and partial queue reads cannot remove the shown album
 while those writes are pending. A rate-limited queue write waits for the full
 `Retry-After` delay and retries automatically, keeping its place ahead of later
@@ -728,6 +725,14 @@ API refuses a command as restricted, Spotifast remembers the device it named,
 or for a command naming none the device the Connect cluster names as playing,
 as restricted and sends the same command over the Connect route once, so later
 commands go there directly.
+
+While the playback session reconnects after a drop there is no Connect route.
+A command for a restricted device asked for then, and any queue edit, waits
+for the new session, at most ten seconds, instead of going to the Web API,
+which would refuse it. A command for a device Spotify has not flagged goes to
+the Web API first and, refused as restricted, over the new session. If the
+reconnect fails or takes longer, the command goes the way it would have gone
+without the wait.
 
 Moving what this computer plays to a restricted device is a `play` command
 that names it, not a transfer. A transfer leaves the device to find its place

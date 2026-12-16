@@ -134,6 +134,32 @@ impl App {
         self.dj_line_skip = None;
     }
 
+    /// The Repeat mode a load on this computer's player carries. DJ plays
+    /// on by itself, and the player bar shows no Repeat button while it
+    /// does: under Repeat One its first song would play over and over with
+    /// nothing in sight to stop it. So DJ loads with Repeat off, and the
+    /// mode chosen before it returns with the next play here.
+    pub(super) fn load_repeat(&mut self, dj: bool) -> RepeatMode {
+        let chosen = self.local_repeat();
+        if dj {
+            self.dj_repeat_held = Some(chosen);
+            return RepeatMode::Off;
+        }
+        if self.dj_repeat_held.take().is_some() {
+            // Shown at once, and held while the engine still reports DJ's
+            // Repeat off: it names the mode once the list loads.
+            self.repeat_request += 1;
+            self.pending_repeat = Some(PendingRepeat {
+                player: Target::Local,
+                mode: chosen,
+                at: Instant::now(),
+                request: self.repeat_request,
+            });
+            self.local.repeat = chosen;
+        }
+        chosen
+    }
+
     /// What a click on DJ does, which shows as a playlist but has no page
     /// to open: it starts DJ, or pauses and resumes it while DJ is what
     /// plays. `None` while a start is already under way, and for the
@@ -532,10 +558,11 @@ impl App {
         });
         // Playing, so this computer takes playback over from a device
         // still playing; Soloist goes on from where it is.
+        let repeat = self.load_repeat(true);
         self.backend.player(PlayerCommand::Load(LoadSpec {
             context_uri: request.context_uri.clone(),
             play: true,
-            repeat: Some(self.local_repeat()),
+            repeat: Some(repeat),
             ..LoadSpec::default()
         }));
         self.optimistic_playing = Some((true, Instant::now()));

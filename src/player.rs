@@ -284,7 +284,18 @@ impl LoadSpec {
         if self.autoplay {
             LoadContextOptions::Autoplay
         } else {
-            let repeat = self.repeat.unwrap_or(current_repeat);
+            // DJ plays on by itself and never repeats: under Repeat One its
+            // first song would play over and over, with no Repeat button
+            // in sight while DJ plays.
+            let dj = self
+                .context_uri
+                .as_deref()
+                .is_some_and(crate::dj::is_dj_context);
+            let repeat = if dj {
+                RepeatMode::Off
+            } else {
+                self.repeat.unwrap_or(current_repeat)
+            };
             LoadContextOptions::Options(Options {
                 shuffle: self.shuffle.unwrap_or(false),
                 repeat: repeat == RepeatMode::Context,
@@ -3694,6 +3705,26 @@ mod tests {
             .context_options(RepeatMode::Context),
             LoadContextOptions::Autoplay
         ));
+    }
+
+    /// DJ never repeats, whatever mode the load names or the engine holds:
+    /// Repeat One would play its first song over and over.
+    #[test]
+    fn a_dj_load_never_repeats() {
+        for mode in [RepeatMode::Off, RepeatMode::Context, RepeatMode::Track] {
+            for repeat in [None, Some(mode)] {
+                let spec = LoadSpec {
+                    context_uri: Some(crate::made_for_you::UNSUPPORTED_DJ_URI.into()),
+                    repeat,
+                    ..LoadSpec::default()
+                };
+                let LoadContextOptions::Options(options) = spec.context_options(mode) else {
+                    panic!("a DJ load must supply repeat options");
+                };
+                assert!(!options.repeat, "{mode:?} {repeat:?}");
+                assert!(!options.repeat_track, "{mode:?} {repeat:?}");
+            }
+        }
     }
 
     #[test]

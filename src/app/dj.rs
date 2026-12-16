@@ -134,6 +134,24 @@ impl App {
         self.dj_line_skip = None;
     }
 
+    /// The Repeat mode a load on this computer's player carries. DJ plays
+    /// on by itself, and the player bar shows no Repeat button while it
+    /// does: under Repeat One its first song would play over and over with
+    /// nothing in sight to stop it. So DJ loads with Repeat off, and the
+    /// mode chosen before it returns with the next play here.
+    pub(super) fn load_repeat(&mut self, dj: bool) -> RepeatMode {
+        let chosen = self.local_repeat();
+        if dj {
+            self.dj_repeat_held = Some(chosen);
+            return RepeatMode::Off;
+        }
+        if self.dj_repeat_held.take().is_some() {
+            // Shown at once; the engine reports it once the list loads.
+            self.local.repeat = chosen;
+        }
+        chosen
+    }
+
     /// What a click on DJ does, which shows as a playlist but has no page
     /// to open: it starts DJ, or pauses and resumes it while DJ is what
     /// plays. `None` while a start is already under way, and for the
@@ -195,12 +213,19 @@ impl App {
     /// Shows what Next brings while DJ plays the moment Next is pressed, as
     /// in any list: the row after the one shown in the device's own list,
     /// a song or the line that introduces one, whose cover and lyrics are
-    /// read ahead. Returns false where songs queued by hand come first, or
-    /// a Next up click's skip is on its way, for the queue's Next to show
-    /// them. A list that tells nothing of the item shown names nothing:
-    /// the device says what came on.
+    /// read ahead. Returns false where songs queued by hand come first, for
+    /// the queue's Next to show them. A skip to the last of those songs
+    /// still on its way to another device leaves the queue nothing to
+    /// show: the device's list names what follows that song, where a
+    /// second Next otherwise showed nothing and held the bar on the song
+    /// while the device played on. A list that tells nothing of the item
+    /// shown names nothing: the device says what came on.
     pub(super) fn show_dj_next(&mut self, target: &Target) -> bool {
-        if !self.dj_playing() || self.queue_skip_in_flight() {
+        // This computer's skip, and one held for a move of playback, stay
+        // the queue's own.
+        let queue_skip = self.queue_skip_in_flight()
+            && (matches!(target, Target::Local) || self.held_queue_skip.is_some());
+        if !self.dj_playing() || queue_skip {
             return false;
         }
         if self
@@ -223,9 +248,13 @@ impl App {
                     *at == view.published_at
                         && view.rows.get(*row).is_some_and(|(uri, _)| *uri == current)
                 });
+            // This computer's player speaks a line inside its song, so the
+            // line shown stands at that song's own place in its list.
+            let speaking_here = matches!(target, Target::Local)
+                && crate::dj::line_for(&view.track) == current;
             let row = if let Some((_, row)) = previous {
                 row + 1
-            } else if view.track == current {
+            } else if view.track == current || speaking_here {
                 0
             } else {
                 view.rows.iter().position(|(uri, _)| *uri == current)? + 1
@@ -532,10 +561,11 @@ impl App {
         });
         // Playing, so this computer takes playback over from a device
         // still playing; Soloist goes on from where it is.
+        let repeat = self.load_repeat(true);
         self.backend.player(PlayerCommand::Load(LoadSpec {
             context_uri: request.context_uri.clone(),
             play: true,
-            repeat: Some(self.local_repeat()),
+            repeat: Some(repeat),
             ..LoadSpec::default()
         }));
         self.optimistic_playing = Some((true, Instant::now()));

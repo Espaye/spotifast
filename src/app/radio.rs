@@ -294,8 +294,7 @@ impl App {
             .iter()
             .map(|track| track.uri.clone())
             .collect();
-        (songs.len() == total as usize && songs.iter().all(|uri| !uri.is_empty()))
-            .then_some(songs)
+        (songs.len() == total as usize && songs.iter().all(|uri| !uri.is_empty())).then_some(songs)
     }
 
     /// Sends the song followed by its radio. A single sent so still shows

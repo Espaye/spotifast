@@ -1174,6 +1174,10 @@ pub struct App {
     /// The Sonos that Play just resumed on a paused line of the DJ, to send
     /// on to the song the line introduces once it answers (see `dj.rs`).
     dj_line_skip: Option<(String, Instant)>,
+    /// The Repeat mode chosen before DJ started on this computer's player,
+    /// which plays DJ with Repeat off: it returns with the next play here
+    /// (see `dj.rs`).
+    dj_repeat_held: Option<RepeatMode>,
     /// Last list, or song on its own, sent to local playback: what autoplay
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
@@ -2058,6 +2062,7 @@ impl App {
             dj_start: None,
             dj_line_resume: None,
             dj_line_skip: None,
+            dj_repeat_held: None,
             local_list: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -5616,6 +5621,16 @@ impl App {
         {
             // Accept shuffle changes made by another client.
             self.shuffle_wanted = state.shuffle;
+        }
+        // The Repeat mode held for DJ returns with a play made here. A song
+        // from another list that another client starts on this computer,
+        // or a mode it chooses, plays as that client set it.
+        if self.dj_repeat_held.is_some()
+            && !self.dj_playing()
+            && !state.dj_speaking
+            && (track_changed || state.repeat != self.local.repeat)
+        {
+            self.dj_repeat_held = None;
         }
         if state.playback != self.local.playback {
             self.optimistic_playing = None;
@@ -10998,7 +11013,10 @@ impl App {
                 if let Some(left) = wanted.get_mut(uri) {
                     *left -= 1;
                 }
-                renamed.push((uri.to_string(), std::mem::replace(&mut track.uri, uri.into())));
+                renamed.push((
+                    uri.to_string(),
+                    std::mem::replace(&mut track.uri, uri.into()),
+                ));
                 track.id = util::uri_id(uri).map(str::to_owned);
             }
         }
@@ -16185,7 +16203,7 @@ impl App {
             Target::Local => {
                 self.queued_play = None;
                 let mut load = local_load(&request, shuffle);
-                load.repeat = Some(self.local_repeat());
+                load.repeat = Some(self.load_repeat(dj));
                 self.local_list = autoplay_list(&load);
                 let shuffle_after = shuffle && load.shuffle.is_none() && !load.uris.is_empty();
                 self.backend.player(PlayerCommand::Load(load));
@@ -17115,6 +17133,10 @@ impl App {
     /// The repeat mode local playback follows: the engine's once it has a
     /// song, until then the one the last run saved.
     fn local_repeat(&self) -> RepeatMode {
+        // DJ plays here with Repeat off; the mode chosen before it waits.
+        if let Some(held) = self.dj_repeat_held {
+            return held;
+        }
         if self.local.track.is_some() {
             self.local.repeat
         } else {
@@ -17417,6 +17439,11 @@ impl App {
     /// as Spotify's own clients do (#1022). Repeat All and Off stay as they
     /// are.
     fn leave_repeat_one(&mut self) {
+        // So does the mode held while DJ plays here, or the song picked
+        // after DJ would repeat on its own.
+        if self.dj_repeat_held == Some(RepeatMode::Track) {
+            self.dj_repeat_held = Some(RepeatMode::Context);
+        }
         let mode = match self.now_playing() {
             Some(now) => now.repeat,
             None if self.target() == Target::Local => self.local_repeat(),
@@ -17470,6 +17497,7 @@ impl App {
         self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
         match target {
             Target::Local => {
+                self.dj_repeat_held = None;
                 self.local.repeat = mode;
                 self.repeat_wanted = mode;
                 self.session_dirty = true;
@@ -19504,10 +19532,6 @@ impl App {
                     // One more song for the skip to pass.
                     self.queue_skip = Some((intent.uri.clone(), Instant::now()));
                 }
-                if skipping && let Some(intent) = &self.intent_track {
-                    // One more song for the skip to pass.
-                    self.queue_skip = Some((intent.uri.clone(), Instant::now()));
-                }
                 match target {
                     Target::Local => self.backend.player(PlayerCommand::Next),
                     Target::Remote(device_id) => {
@@ -19547,8 +19571,13 @@ impl App {
                 self.drop_held_play();
                 self.resume_load = None;
                 let position = self.previous_position();
-                let steps_back = position < RESTART_BEFORE_PREVIOUS;
                 let target = self.play_target();
+                // Previous skips the DJ's spoken lines: on one, an item of
+                // its own on another device, it steps back however long
+                // the line has run, and never seeks inside it. This
+                // computer's player speaks inside the song, by its own rule.
+                let on_line = matches!(target, Target::Remote(_)) && self.dj_line_playing();
+                let steps_back = position < RESTART_BEFORE_PREVIOUS || on_line;
                 // Read before the expectation below goes: a Next still on
                 // its way names the song it left. This computer's engine
                 // names the song before from its own history.
@@ -19561,7 +19590,8 @@ impl App {
                 // that song again, as late in a song: so does the app, at
                 // once, rather than wait for Soloist to name a song.
                 let restarts = !steps_back
-                    || (before.is_none()
+                    || (!on_line
+                        && before.is_none()
                         && matches!(&target, Target::Remote(Some(id)) if self.soloist_at_first_song(id)));
                 // A song shown ahead of its player stays shown when Previous
                 // restarts it, while another device has yet to name the song
@@ -22704,7 +22734,11 @@ impl DeviceReadFailure {
 /// An error as the middle of a toast's sentence, which ends in a full stop
 /// of its own: some of Spotify's messages bring one, as "Not found." does.
 fn error_clause(error: &impl std::fmt::Display) -> String {
-    error.to_string().trim_end().trim_end_matches('.').to_owned()
+    error
+        .to_string()
+        .trim_end()
+        .trim_end_matches('.')
+        .to_owned()
 }
 
 fn remote_error_hint(
@@ -52402,6 +52436,91 @@ mod tests {
         );
     }
 
+    /// This computer's player on `uri`, in Repeat mode `repeat`.
+    fn local_song(uri: &str, sequence: u64, repeat: RepeatMode) -> LocalState {
+        LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                duration_ms: 240_000,
+                ..Default::default()
+            }),
+            track_sequence: sequence,
+            repeat,
+            ..Default::default()
+        }
+    }
+
+    /// DJ plays on by itself and shows no Repeat button, so on this
+    /// computer's player it starts with Repeat off: under Repeat One its
+    /// first song would play over and over. The mode chosen before stays
+    /// the choice, and returns with the next play here.
+    #[test]
+    fn a_dj_start_here_plays_without_repeat_and_keeps_the_choice() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        // #given the built-in player repeating one song
+        let mut app = headless_app();
+        app.local = local_song("spotify:track:before", 1, RepeatMode::Track);
+        app.backend.take_player_commands();
+
+        // #when DJ starts
+        app.play_request(PlayRequest::context(dj), false);
+
+        // #then it loads with Repeat off
+        let loads = dj_loads(&app.backend.take_player_commands());
+        assert_eq!(loads.len(), 1, "{loads:?}");
+        assert_eq!(loads[0].repeat, Some(RepeatMode::Off));
+
+        // #and DJ's own song, reported with Repeat off, is not the choice
+        app.handle_local(local_song("spotify:track:dj", 2, RepeatMode::Off));
+        assert_eq!(app.local_repeat(), RepeatMode::Track);
+
+        // #when a song of the listener's own starts here
+        app.backend.take_player_commands();
+        app.play_request(PlayRequest::tracks(vec!["spotify:track:a".into()]), false);
+
+        // #then it repeats as chosen before DJ
+        let loads = dj_loads(&app.backend.take_player_commands());
+        assert_eq!(loads.len(), 1, "{loads:?}");
+        assert_eq!(loads[0].repeat, Some(RepeatMode::Track));
+        assert_eq!(app.dj_repeat_held, None);
+        assert_eq!(app.local.repeat, RepeatMode::Track, "shown at once");
+    }
+
+    /// The Repeat mode held for DJ returns only with a play made here: a
+    /// song another app starts on this computer plays as that app set it.
+    #[test]
+    fn a_repeat_mode_held_for_dj_ends_with_a_song_started_elsewhere() {
+        // #given DJ played here, with Repeat One held for later
+        let mut app = headless_app();
+        app.local = local_song("spotify:track:dj", 1, RepeatMode::Off);
+        app.dj_repeat_held = Some(RepeatMode::Track);
+        assert!(!app.dj_playing());
+
+        // #when another app starts a song of another list here
+        app.handle_local(local_song("spotify:track:other", 2, RepeatMode::Off));
+
+        // #then the engine's mode is the one in force
+        assert_eq!(app.dj_repeat_held, None);
+        assert_eq!(app.local_repeat(), RepeatMode::Off);
+    }
+
+    /// Choosing another song ends Repeat One (#1022), the one held while
+    /// DJ plays too: the song picked after DJ would repeat on its own.
+    #[test]
+    fn a_song_picked_during_dj_ends_the_repeat_one_held() {
+        let mut app = headless_app();
+        app.local = local_song("spotify:track:dj", 1, RepeatMode::Off);
+        app.dj_repeat_held = Some(RepeatMode::Track);
+
+        app.leave_repeat_one();
+
+        assert_eq!(app.dj_repeat_held, Some(RepeatMode::Context));
+        assert_eq!(app.local_repeat(), RepeatMode::Context);
+        assert_eq!(app.local.repeat, RepeatMode::Off, "DJ plays on as it was");
+    }
+
     /// Soloist takes none of the DJ plays sent straight to it.
     fn soloist_takes_no_dj_play(app: &mut App) {
         let direct = app.dj_direct.as_ref().expect("a DJ start sent to Soloist");
@@ -56128,6 +56247,19 @@ mod tests {
         assert!(app.intent_track.is_none());
         app.backend.shutdown();
 
+        // #and Next again, before the speaker answered the first, shows
+        // the line after the song queued by hand, and waits for it
+        let mut app = dj_app(&["spotify:track:a"]);
+        assert_eq!(next(&mut app).uri, "spotify:track:a");
+        assert!(app.queue_skip_in_flight());
+        assert_eq!(next(&mut app).uri, "spotify:media:pick");
+        assert!(
+            matches!(&app.queue_skip, Some((uri, _)) if uri == "spotify:media:pick"),
+            "{:?}",
+            app.queue_skip
+        );
+        app.backend.shutdown();
+
         // #and a song queued by hand comes first
         let mut app = dj_app(&["spotify:track:a"]);
         assert_eq!(next(&mut app).uri, "spotify:track:a");
@@ -56191,6 +56323,55 @@ mod tests {
         assert_eq!(now.duration_ms, 3_200);
         assert!(app.now_playing_item().is_none(), "no song to save or drag");
         assert_eq!(app.shown_queue_len(), 0);
+        app.backend.shutdown();
+    }
+
+    /// Previous skips the DJ's spoken lines. Three seconds into a line it
+    /// sent a seek to the line's start, as late in a song, though a line
+    /// takes no seek: it steps back, as it does early in the line.
+    #[test]
+    fn previous_late_in_a_dj_line_steps_back_instead_of_seeking() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.selected_device = Some("sonos".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("sonos".into()),
+                    ..Default::default()
+                }),
+                context: Some(crate::api::models::Context {
+                    uri: DJ_PLAYLIST.into(),
+                    ..Default::default()
+                }),
+                item: Some(dj_line("spotify:media:4uLU6hMCjMI75M1A2tKUQC")),
+                progress_ms: Some(3_100),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        assert!(app.dj_line_playing());
+        assert!(app.previous_position() >= RESTART_BEFORE_PREVIOUS);
+        app.backend.take_remote_step_requests();
+
+        app.apply(Action::Previous, &ctx);
+
+        let sent = app.backend.take_remote_step_requests();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    ..
+                }]
+            ),
+            "{sent:?}"
+        );
+        assert!(
+            app.pending_remote_position.is_none(),
+            "no seek inside a line"
+        );
         app.backend.shutdown();
     }
 
@@ -56507,6 +56688,48 @@ mod tests {
         assert_eq!(now.uri, "spotify:track:4uLU6hMCjMI75M1A2tKUQC");
         assert_eq!(now.title, "The song");
         assert_eq!(now.art_url.as_deref(), Some("https://i.scdn.co/image/song"));
+        app.backend.shutdown();
+    }
+
+    /// The built-in player speaks a DJ line inside its song, and the bar
+    /// shows that line. Next during it showed nothing until the engine
+    /// answered: the line stands at the song's own place in the engine's
+    /// list, so Next shows the row after it at once, as during the song.
+    #[test]
+    fn next_while_the_built_in_players_dj_speaks_shows_the_next_song_at_once() {
+        let ctx = egui::Context::default();
+        let rows = ["spotify:track:next", "spotify:track:after"];
+        let mut app = app_with_local_manual_queue();
+        app.backend.set_offline(true);
+        app.manual_queue.clear();
+        app.queue = loaded_queue("spotify:track:playing", &rows);
+        app.assumed_context = Some(AssumedContext {
+            uri: DJ_PLAYLIST.into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.local_device_id = Some("this-computer".into());
+        app.local_queue = Some(crate::player::RemoteQueueView {
+            device: "this-computer".into(),
+            track: "spotify:track:playing".into(),
+            rows: rows.map(|uri| (uri.to_string(), String::new())).to_vec(),
+            ..Default::default()
+        });
+        app.local.dj_speaking = true;
+        assert!(app.dj_line_playing());
+        app.backend.take_player_commands();
+
+        app.apply(Action::Next, &ctx);
+
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:next")
+        );
+        assert!(
+            app.backend
+                .take_player_commands()
+                .contains(&PlayerCommand::Next)
+        );
         app.backend.shutdown();
     }
 

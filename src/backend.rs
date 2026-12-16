@@ -4582,7 +4582,10 @@ impl Worker {
                 // What was asked for during the reconnect: the level now,
                 // the rest with the pickup, or as one would come when there
                 // is nothing to pick up. Not what has waited too long.
-                if self.held_commands.drop_stale(Instant::now(), SESSION_RECONNECT_WAIT) {
+                if self
+                    .held_commands
+                    .drop_stale(Instant::now(), SESSION_RECONNECT_WAIT)
+                {
                     log::info!("dropped player commands that waited too long for the session");
                 }
                 self.run_held_commands(false);
@@ -7455,7 +7458,10 @@ impl HeldCommands {
 }
 
 fn is_level(command: &PlayerCommand) -> bool {
-    matches!(command, PlayerCommand::Volume(_) | PlayerCommand::VolumePreview(_))
+    matches!(
+        command,
+        PlayerCommand::Volume(_) | PlayerCommand::VolumePreview(_)
+    )
 }
 
 /// Whether a held command still applies once something else plays: the
@@ -10874,7 +10880,10 @@ mod authorization_tests {
         worker.player_command(PlayerCommand::VolumePreview(30));
         worker.player_command(PlayerCommand::Volume(30));
         // #then they wait for it, all but the level a drag passes through
-        assert!(errors(&events).is_empty(), "a command failed before the session came");
+        assert!(
+            errors(&events).is_empty(),
+            "a command failed before the session came"
+        );
         assert_eq!(worker.held_commands.0.len(), 4);
         // #when the connection fails
         let reset = "Couldn't reach Spotify: connection reset";

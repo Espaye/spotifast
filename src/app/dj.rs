@@ -146,7 +146,15 @@ impl App {
             return RepeatMode::Off;
         }
         if self.dj_repeat_held.take().is_some() {
-            // Shown at once; the engine reports it once the list loads.
+            // Shown at once, and held while the engine still reports DJ's
+            // Repeat off: it names the mode once the list loads.
+            self.repeat_request += 1;
+            self.pending_repeat = Some(PendingRepeat {
+                player: Target::Local,
+                mode: chosen,
+                at: Instant::now(),
+                request: self.repeat_request,
+            });
             self.local.repeat = chosen;
         }
         chosen
@@ -250,8 +258,8 @@ impl App {
                 });
             // This computer's player speaks a line inside its song, so the
             // line shown stands at that song's own place in its list.
-            let speaking_here = matches!(target, Target::Local)
-                && crate::dj::line_for(&view.track) == current;
+            let speaking_here =
+                matches!(target, Target::Local) && crate::dj::line_for(&view.track) == current;
             let row = if let Some((_, row)) = previous {
                 row + 1
             } else if view.track == current || speaking_here {

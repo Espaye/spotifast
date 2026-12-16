@@ -52486,6 +52486,12 @@ mod tests {
         assert_eq!(loads[0].repeat, Some(RepeatMode::Track));
         assert_eq!(app.dj_repeat_held, None);
         assert_eq!(app.local.repeat, RepeatMode::Track, "shown at once");
+
+        // #and a report from before the load, DJ's Repeat off, does not
+        // turn the button off and on again
+        app.handle_local(local_song("spotify:track:dj", 2, RepeatMode::Off));
+        let now = app.now_playing();
+        assert_eq!(app.playback_repeat(now.as_ref()), RepeatMode::Track);
     }
 
     /// The Repeat mode held for DJ returns only with a play made here: a

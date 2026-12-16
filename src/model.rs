@@ -1130,6 +1130,9 @@ pub enum RowContext {
     Uris(Arc<[String]>),
     /// A Next up row. Playing it consumes that row and all rows before it.
     Queue,
+    /// A row of the queue's tail, songs queued for a device elsewhere that
+    /// Spotifast has still to send; see [`crate::app::App::queue_tail`].
+    QueueTail,
     /// A sorted or filtered context view that plays the displayed rows.
     View {
         uris: Arc<[String]>,
@@ -1187,13 +1190,17 @@ pub const UPCOMING_ROW: &str = "queue-upcoming";
 /// The `from` origin of the open queue's Now playing row.
 pub const NOW_PLAYING_ROW: &str = "queue-now-playing";
 
+/// The `from` origin of a row dragged out of the queue's tail, with its
+/// index in the tail.
+pub const QUEUE_TAIL_ROW: &str = "queue-tail";
+
 impl DragTrack {
     /// Whether the row was dragged out of Next in queue or Now playing,
     /// which never queues it again. A row of Next up can be queued.
     pub fn is_queued_or_playing(&self) -> bool {
-        self.from
-            .as_ref()
-            .is_some_and(|(origin, _)| [QUEUED_ROW, NOW_PLAYING_ROW].contains(&origin.as_str()))
+        self.from.as_ref().is_some_and(|(origin, _)| {
+            [QUEUED_ROW, QUEUE_TAIL_ROW, NOW_PLAYING_ROW].contains(&origin.as_str())
+        })
     }
 }
 
@@ -1413,6 +1420,18 @@ pub enum Action {
     /// [`crate::app::App::queue_locally_reorderable`].
     RemoveFromQueue {
         rows: Vec<(usize, String)>,
+    },
+    /// Move a song within the queue's tail, from its index there to the
+    /// slot before row `to` of it; see [`crate::app::App::queue_tail`].
+    MoveInQueueTail {
+        from: usize,
+        to: usize,
+    },
+    /// Take a song out of the queue's tail, named by its index there and
+    /// its URI.
+    RemoveFromQueueTail {
+        index: usize,
+        uri: String,
     },
     /// Say why a song dropped on the open queue stayed where it was.
     RefuseQueueDrop(QueueRefusal),

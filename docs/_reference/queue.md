@@ -164,11 +164,26 @@ drawn again.
    spaced out within a budget that keeps room for play, pause and volume,
    so a long playlist stays under Spotify's rate limit.
 
+   There only the first 20 songs go to the device at once. The rest wait
+   in Spotifast's own list, the queue's tail, which shows at once in Next
+   in queue after the songs the device holds. Once fewer than 10 queued
+   songs are left on the device, the tail sends it the next ones, one batch
+   at a time; on a device that takes `set_queue` again, the whole tail goes
+   in one rewrite, and when playback moves to this computer it all goes to
+   the built-in player. A song queued while the tail holds songs joins its
+   end, so songs still play in the order they were queued. Moving, removing
+   or clearing a song of the tail asks Spotify for nothing. The tail is
+   saved with the queued songs for a resume on this computer; other apps
+   see only the songs already sent. A double click on a song of the tail
+   does nothing: the device does not hold it yet.
+
    On another device, a rate limit delays additions instead of dropping them.
    Spotifast retries automatically after Spotify's requested wait and keeps
-   later songs behind the album. Pending rows retain their known titles and
-   durations. If Spotify permanently rejects an addition, only the rejected
-   song and any unsent remainder of its album disappear; accepted songs stay.
+   later songs behind the album. When the rate limit stops a batch, the
+   songs not yet sent go back to the head of the tail and follow 30 seconds
+   later. Pending rows retain their known titles and durations. If Spotify
+   permanently rejects an addition, only the rejected song and any unsent
+   remainder of its album disappear; accepted songs stay.
 
 3. **When a song starts, its row leaves the queue.** It doesn't matter
    how it started: the song before it ended, you pressed Next, you

@@ -1549,6 +1549,36 @@ impl KeptPlayer {
         true
     }
 
+    /// Moves the song to `position_ms` while there is no session to ask;
+    /// the pickup starts there. False when it has no song to move, or one
+    /// still loading, which the next session loads from its own start.
+    pub fn seek(&self, position_ms: u32) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let watch = lock(&self.watch);
+        if state.track.is_none()
+            || watch.loading.is_some()
+            || !matches!(state.playback, Playback::Playing | Playback::Paused)
+        {
+            return false;
+        }
+        // Shown at once. A song held for the next session has no audio to
+        // move through: the pickup loads it again from here.
+        state.position_ms = position_ms;
+        state.position_at =
+            (state.playback == Playback::Playing && !watch.stalled).then(Instant::now);
+        if !watch.stalled {
+            self.player.seek(position_ms);
+        }
+        true
+    }
+
+    /// Sets the level the song is heard at while there is no session to
+    /// tell; the next session tells Spotify.
+    pub fn set_volume(&self, volume: u16) {
+        self.mixer.set_volume(volume);
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).volume = volume;
+    }
+
     /// Whether the player still has a song, playing or paused.
     pub fn has_song(&self) -> bool {
         self.now().is_some()

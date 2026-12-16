@@ -1868,6 +1868,20 @@ fn item_menu_at(
             rows: vec![(index, uri.clone())],
         });
     }
+    // The tail is Spotifast's own list, so its songs always come out.
+    if let (Some(RowContext::QueueTail), Some(index)) = (context, index)
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::Minus),
+            &gettext(locale, "Remove from queue"),
+        )
+    {
+        app.actions.push(Action::RemoveFromQueueTail {
+            index,
+            uri: uri.clone(),
+        });
+    }
     if item.is_track() {
         let saved = app.is_saved(&uri).unwrap_or(false);
         let (icon, text) = if saved {
@@ -2971,6 +2985,9 @@ pub(crate) fn set_row_drag(
                     crate::model::UPCOMING_ROW
                 };
                 Some((origin.to_string(), row.index as u32))
+            }
+            RowContext::QueueTail => {
+                Some((crate::model::QUEUE_TAIL_ROW.to_string(), row.index as u32))
             }
             _ => None,
         })

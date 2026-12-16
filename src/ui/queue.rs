@@ -8,8 +8,8 @@ use crate::api::models::PlayableItem;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
 use crate::model::{
-    Action, DragTrack, Loadable, NOW_PLAYING_ROW, QUEUED_ROW, QueueRefusal, QueueTab, RowContext,
-    UPCOMING_ROW,
+    Action, DragTrack, Loadable, NOW_PLAYING_ROW, QUEUE_TAIL_ROW, QUEUED_ROW, QueueRefusal,
+    QueueTab, RowContext, UPCOMING_ROW,
 };
 use crate::theme::{self, Icon};
 
@@ -389,10 +389,12 @@ enum Landing {
 fn landing_of(app: &App, track: &DragTrack) -> Landing {
     let insert = !matches!(
         track.from.as_ref().map(|(origin, _)| origin.as_str()),
-        Some(NOW_PLAYING_ROW | QUEUED_ROW | UPCOMING_ROW)
+        Some(NOW_PLAYING_ROW | QUEUED_ROW | QUEUE_TAIL_ROW | UPCOMING_ROW)
     );
     match track.from.as_ref().map(|(origin, _)| origin.as_str()) {
         Some(NOW_PLAYING_ROW) => Landing::Refused(QueueRefusal::NowPlaying),
+        // The tail is Spotifast's own list, so its order is always ours.
+        Some(QUEUE_TAIL_ROW) => Landing::Move,
         Some(QUEUED_ROW | UPCOMING_ROW) if app.can_edit_play_order() => Landing::Edit,
         _ if app.queue_edit_in_flight() && !app.can_insert_in_play_order() => {
             Landing::Refused(QueueRefusal::Locked { insert })
@@ -434,6 +436,26 @@ fn dragged_queued_row(app: &App, track: &DragTrack) -> Option<usize> {
     }
 }
 
+/// Whether the song being dragged left the queue's tail.
+fn from_tail(track: &DragTrack) -> bool {
+    track
+        .from
+        .as_ref()
+        .is_some_and(|(origin, _)| origin == QUEUE_TAIL_ROW)
+}
+
+/// Where the dragged row of the tail sits now: the tail sends its first
+/// songs as the queued ones play, which shifts the rest.
+fn dragged_tail_row(app: &App, track: &DragTrack) -> Option<usize> {
+    let from = track.from.as_ref()?.1 as usize;
+    let uri = track.items.first()?.uri();
+    if app.queue_tail.get(from).map(PlayableItem::uri) == Some(uri) {
+        Some(from)
+    } else {
+        app.queue_tail.iter().position(|item| item.uri() == uri)
+    }
+}
+
 /// Draws the line a dragged song would land on, as the playlist table does.
 fn drop_line(ui: &egui::Ui, color: Color32, y: f32) {
     ui.painter().hline(
@@ -469,6 +491,16 @@ fn drop_on_queue(app: &mut App, ui: &egui::Ui, landing: Landing, slot: Option<Qu
         return;
     };
     match landing {
+        // The slot counts the queued rows above the tail.
+        Landing::Move if from_tail(&track) => {
+            let queued_len = app.queued_rows_len().min(app.shown_queue_len());
+            if let Some(from) = dragged_tail_row(app, &track) {
+                app.actions.push(Action::MoveInQueueTail {
+                    from,
+                    to: slot.saturating_sub(queued_len),
+                });
+            }
+        }
         Landing::Move => {
             // A row dropped back on its own edges moves nothing.
             if let Some(from) = dragged_queued_row(app, &track)
@@ -635,10 +667,16 @@ fn rows(
     // context's rows follow under the usual heading. One numbering runs
     // through both, because that is the order things play.
     let queued_len = app.queued_rows_len().min(queue_len);
+    // Songs Spotifast has still to send to a device elsewhere follow those
+    // queued there, in the same section: they play next all the same.
+    let tail_len = app.queue_tail.len();
+    let section_len = queued_len + tail_len;
+    let tail_drag =
+        egui::DragAndDrop::payload::<DragTrack>(ui.ctx()).is_some_and(|track| from_tail(&track));
     if dragging.is_some() {
         widgets::scroll_during_drag(ui);
     }
-    if queued_len > 0 {
+    if section_len > 0 {
         // Clear sits with the songs it removes: only this section is the
         // user's to clear, the context below plays itself.
         widgets::edge_faded(ui, HEADING_HEIGHT, |ui| {
@@ -668,7 +706,7 @@ fn rows(
             egui::pos2(ui.clip_rect().left(), start_line),
             egui::pos2(
                 ui.clip_rect().right(),
-                list_top + queued_len as f32 * (row_height + gap) + SECTION_GAP * 0.5,
+                list_top + section_len as f32 * (row_height + gap) + SECTION_GAP * 0.5,
             ),
         );
         slot = match landing {
@@ -677,14 +715,21 @@ fn rows(
                 .pointer_latest_pos()
                 .filter(|pos| ui.rect_contains_pointer(section_rect) && section_rect.contains(*pos))
                 .map(|pos| {
-                    (((pos.y - list_top) / (row_height + gap)).round() as usize).min(queued_len)
+                    let row = ((pos.y - list_top) / (row_height + gap)).round() as usize;
+                    // A song of the tail moves within the tail. Others land
+                    // among the songs the device holds.
+                    if tail_drag {
+                        row.clamp(queued_len, section_len)
+                    } else {
+                        row.min(queued_len)
+                    }
                 }),
             // A receiver with append-only support takes the end of the manual section.
-            Some(Landing::Append) => Some(queued_len),
+            Some(Landing::Append) => Some(section_len),
             _ => None,
         };
         warm_queue_covers(ui, app, 0, queued_len, row_height + gap, compact);
-        widgets::virtual_rows(ui, queued_len, row_height + gap, |ui, index| {
+        widgets::virtual_rows(ui, section_len, row_height + gap, |ui, index| {
             let width = ui.available_width();
             let shift = ui.ctx().animate_value_with_time(
                 ui.scope_id().with(("queue-move-shift", index)),
@@ -695,7 +740,12 @@ fn rows(
                 },
                 crate::motion::seconds(ui.ctx(), 0.12),
             );
-            queue_row(app, ui, index, compact, shift);
+            let row = if index < queued_len {
+                QueueRow::Queue(index)
+            } else {
+                QueueRow::Tail(index - queued_len)
+            };
+            queue_row(app, ui, row, index + 1, compact, shift);
             ui.allocate_space(egui::vec2(width, gap));
         });
         if let Some(slot) = slot {
@@ -709,7 +759,7 @@ fn rows(
         ui.add_space(SECTION_GAP);
     }
     // The gap above Next up accepts the first manually queued song.
-    if queued_len == 0
+    if section_len == 0
         && landing.is_some_and(|land| !matches!(land, Landing::Refused(_)))
         && (landing == Some(Landing::Append)
             || queue_len == 0
@@ -725,7 +775,7 @@ fn rows(
         index,
         manual: true,
     });
-    if queue_len > queued_len || (dragging.is_some() && queued_len > 0 && !app.dj_playing()) {
+    if queue_len > queued_len || (dragging.is_some() && section_len > 0 && !app.dj_playing()) {
         let heading_top = ui.cursor().top();
         // Named after where its songs come from, which opens on a click. A
         // radio has no page, so its name is plain text.
@@ -799,7 +849,8 @@ fn rows(
             });
         }
         widgets::virtual_rows(ui, queue_len - queued_len, row_height, |ui, index| {
-            queue_row(app, ui, queued_len + index, compact, 0.0);
+            let row = QueueRow::Queue(queued_len + index);
+            queue_row(app, ui, row, section_len + index + 1, compact, 0.0);
         });
         if let Some(index) = next_slot
             && landing == Some(Landing::Edit)
@@ -811,7 +862,7 @@ fn rows(
 }
 
 fn queue_is_empty(app: &App) -> bool {
-    app.shown_queue_len() == 0
+    app.shown_queue_len() == 0 && app.queue_tail.is_empty()
 }
 
 fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
@@ -962,16 +1013,35 @@ fn warm_queue_covers(
     });
 }
 
-/// One row of the queue, numbered and indexed by its place in the whole
-/// queue, whichever section it sits in. `shift` parts rows around the slot
-/// a dragged row would land in, in the "Next in queue" section only.
-fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shift: f32) {
-    let Some(item) = app
-        .queue
-        .get()
-        .and_then(|queue| queue.queue.get(index))
-        .cloned()
-    else {
+/// Where a row of the open queue comes from.
+#[derive(Clone, Copy)]
+enum QueueRow {
+    /// The row of the device's queue at this index.
+    Queue(usize),
+    /// The song of the queue's tail at this index.
+    Tail(usize),
+}
+
+/// One row of the queue, numbered by its place in the whole queue,
+/// whichever section it sits in. `shift` parts rows around the slot a
+/// dragged row would land in, in the "Next in queue" section only.
+fn queue_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    row: QueueRow,
+    number: usize,
+    compact: bool,
+    shift: f32,
+) {
+    let (index, item, context) = match row {
+        QueueRow::Queue(index) => (
+            index,
+            app.queue.get().and_then(|queue| queue.queue.get(index)),
+            RowContext::Queue,
+        ),
+        QueueRow::Tail(index) => (index, app.queue_tail.get(index), RowContext::QueueTail),
+    };
+    let Some(item) = item.cloned() else {
         return;
     };
     widgets::queue_track_row(
@@ -979,9 +1049,9 @@ fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shif
         app,
         TrackRow {
             index,
-            number: Some(index + 1),
+            number: Some(number),
             item: &item,
-            context: &RowContext::Queue,
+            context: &context,
             show_cover: true,
             show_album: !compact,
             added_at: None,

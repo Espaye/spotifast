@@ -252,7 +252,11 @@ A song playing or paused when the session drops stays as it is while the
 replacement session connects: the player keeps playing the audio it has
 already fetched, and the new session takes that same player over and picks
 the song up where it has got to, without loading it again.
-Pausing or playing during the reconnect works on that song. A song that runs
+Pausing or playing, seeking and the volume during the reconnect work on that
+song. Skips, queue changes, shuffle, repeat and a newly chosen song wait for
+the new session, at most ten seconds, and run in the order asked once it has
+picked the song up; a newly chosen song stops the old one at once. When the
+reconnect fails, they fail as they would have without the wait. A song that runs
 out of fetched audio, or the next song, which needs a new audio key, waits
 for the new session. The song plays on through failed reconnection attempts
 that are retried; choosing something else, changing audio settings, signing
@@ -619,7 +623,10 @@ counts both against the account, so they share one write budget: writes go
 player's own commands included, so play, pause and volume keep room. A
 `Retry-After` met on the Web API holds back batches on both routes for its
 length. Connect's 429 ("Resource has been exhausted") names no wait, stops
-the batch, and holds back batches for 30 seconds. A later song waits for
+the batch, and holds back batches for 30 seconds; its unsent songs wait in
+the app. A batch holds at most 20 songs: the rest of a long playlist waits
+in the app as the queue's tail and goes out as the queued songs play (see
+the queue reference). A later song waits for
 the album's writes, and partial queue reads cannot remove the shown album
 while those writes are pending. A rate-limited queue write waits for the full
 `Retry-After` delay and retries automatically, keeping its place ahead of later

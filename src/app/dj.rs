@@ -165,10 +165,21 @@ impl App {
     /// shown meanwhile, DJ's songs and spoken lines flashed under the new
     /// list's heading and went again.
     pub(super) fn leave_dj_rows(&mut self, dj: bool) {
-        self.dj_rows_left = None;
-        if dj || !self.dj_playing() {
+        if dj {
+            self.dj_rows_left = None;
             return;
         }
+        if !self.dj_playing() {
+            // A play held and sent again, or another list picked before
+            // the device listed the first: the rows are still DJ's.
+            if self.dj_rows_left_len() > 0
+                && let Some((_, at)) = &mut self.dj_rows_left
+            {
+                *at = Instant::now();
+            }
+            return;
+        }
+        self.dj_rows_left = None;
         let Some(queue) = self.queue.get() else {
             return;
         };

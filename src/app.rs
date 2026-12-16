@@ -56055,11 +56055,20 @@ mod tests {
             at: Instant::now(),
         });
         assert_eq!(app.shown_queue_len(), 3);
-        app.start_play(PlayRequest::context("spotify:playlist:1234567890123456789012"), false);
+        app.start_play(
+            PlayRequest::context("spotify:playlist:1234567890123456789012"),
+            false,
+        );
         assert!(!app.dj_playing());
         assert_eq!(app.shown_queue_len(), 3, "DJ's row stays out of sight");
         assert_eq!(app.visible_queue_items().count(), 3);
         assert!(app.hides_dj_rows());
+        // A play held and sent again, or another list picked meanwhile.
+        app.start_play(
+            PlayRequest::context("spotify:playlist:1234567890123456789012"),
+            false,
+        );
+        assert_eq!(app.shown_queue_len(), 3);
         // The device lists the new list's songs.
         app.queue = loaded_queue(
             "spotify:track:first",
@@ -56074,7 +56083,10 @@ mod tests {
         assert_eq!(app.shown_queue_len(), 5);
         assert!(!app.hides_dj_rows());
         // A list started outside DJ hides nothing.
-        app.start_play(PlayRequest::context("spotify:playlist:2234567890123456789012"), false);
+        app.start_play(
+            PlayRequest::context("spotify:playlist:2234567890123456789012"),
+            false,
+        );
         assert_eq!(app.shown_queue_len(), 5);
         app.backend.shutdown();
     }

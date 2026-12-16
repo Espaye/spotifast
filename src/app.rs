@@ -14632,10 +14632,10 @@ impl App {
                             RemoteAction::Next | RemoteAction::Previous | RemoteAction::Play
                         )
                     });
-                // Play test build diagnostics
-                if action == RemoteAction::Play && sent.is_none() {
+                // Play and pause test build diagnostics
+                if matches!(action, RemoteAction::Play | RemoteAction::Pause) && sent.is_none() {
                     log::info!(
-                        "Play answered: {}",
+                        "{action:?} answered: {}",
                         match &result {
                             Ok(()) => "accepted".to_string(),
                             Err(error) => format!("refused ({:?}): {error}", error.status()),
@@ -16757,6 +16757,11 @@ impl App {
                     return;
                 }
                 self.set_play_pending(vec!["::toggle".into()]);
+                // Play and pause test build diagnostics
+                log::info!(
+                    "Play/pause for device {device_id:?}: shown playing {playing:?}, sending {}",
+                    if playing == Some(true) { "Pause" } else { "Play" }
+                );
                 if playing == Some(true) {
                     self.remote(RemoteAction::Pause, device_id);
                 } else {

@@ -19575,8 +19575,13 @@ impl App {
                 self.drop_held_play();
                 self.resume_load = None;
                 let position = self.previous_position();
-                let steps_back = position < RESTART_BEFORE_PREVIOUS;
                 let target = self.play_target();
+                // Previous skips the DJ's spoken lines: on one, an item of
+                // its own on another device, it steps back however long
+                // the line has run, and never seeks inside it. This
+                // computer's player speaks inside the song, by its own rule.
+                let on_line = matches!(target, Target::Remote(_)) && self.dj_line_playing();
+                let steps_back = position < RESTART_BEFORE_PREVIOUS || on_line;
                 // Read before the expectation below goes: a Next still on
                 // its way names the song it left. This computer's engine
                 // names the song before from its own history.
@@ -19589,7 +19594,8 @@ impl App {
                 // that song again, as late in a song: so does the app, at
                 // once, rather than wait for Soloist to name a song.
                 let restarts = !steps_back
-                    || (before.is_none()
+                    || (!on_line
+                        && before.is_none()
                         && matches!(&target, Target::Remote(Some(id)) if self.soloist_at_first_song(id)));
                 // A song shown ahead of its player stays shown when Previous
                 // restarts it, while another device has yet to name the song
@@ -56314,6 +56320,55 @@ mod tests {
         assert_eq!(now.duration_ms, 3_200);
         assert!(app.now_playing_item().is_none(), "no song to save or drag");
         assert_eq!(app.shown_queue_len(), 0);
+        app.backend.shutdown();
+    }
+
+    /// Previous skips the DJ's spoken lines. Three seconds into a line it
+    /// sent a seek to the line's start, as late in a song, though a line
+    /// takes no seek: it steps back, as it does early in the line.
+    #[test]
+    fn previous_late_in_a_dj_line_steps_back_instead_of_seeking() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.selected_device = Some("sonos".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("sonos".into()),
+                    ..Default::default()
+                }),
+                context: Some(crate::api::models::Context {
+                    uri: DJ_PLAYLIST.into(),
+                    ..Default::default()
+                }),
+                item: Some(dj_line("spotify:media:4uLU6hMCjMI75M1A2tKUQC")),
+                progress_ms: Some(3_100),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        assert!(app.dj_line_playing());
+        assert!(app.previous_position() >= RESTART_BEFORE_PREVIOUS);
+        app.backend.take_remote_step_requests();
+
+        app.apply(Action::Previous, &ctx);
+
+        let sent = app.backend.take_remote_step_requests();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    ..
+                }]
+            ),
+            "{sent:?}"
+        );
+        assert!(
+            app.pending_remote_position.is_none(),
+            "no seek inside a line"
+        );
         app.backend.shutdown();
     }
 

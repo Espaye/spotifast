@@ -161,8 +161,8 @@ drawn again.
    many songs it holds. Such a device publishes at most 80 upcoming rows, so
    Next up then shows the first of the added songs, and the rest come into
    view as songs play. Elsewhere songs are added one request at a time,
-   spaced out, and further apart once Spotify asks to wait, so a long
-   playlist stays under Spotify's rate limit.
+   spaced out within a budget that keeps room for play, pause and volume,
+   so a long playlist stays under Spotify's rate limit.
 
    On another device, a rate limit delays additions instead of dropping them.
    Spotifast retries automatically after Spotify's requested wait and keeps

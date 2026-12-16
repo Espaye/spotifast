@@ -69,6 +69,8 @@ pub struct Controller {
     queue_skips: tokio::sync::Mutex<()>,
     /// Keeps a second request from waking a speaker again while it wakes.
     connection: tokio::sync::Mutex<()>,
+    /// The account's write budget, shared by queue batches on both routes.
+    pub writes: crate::write_budget::WriteBudget,
 }
 
 impl Controller {
@@ -361,6 +363,19 @@ fn failure(error: impl std::fmt::Display) -> crate::api::client::ApiError {
     crate::api::client::ApiError::Network(error.to_string())
 }
 
+/// A Connect request's error. Spotify answers 429 "Resource has been
+/// exhausted" once the account has sent too much: a rate limit, which queue
+/// batches back off from, not a network fault.
+fn connect_failure(error: librespot_core::Error) -> crate::api::client::ApiError {
+    if matches!(
+        error.error.downcast_ref::<HttpClientError>(),
+        Some(HttpClientError::StatusCode(http::StatusCode::TOO_MANY_REQUESTS))
+    ) {
+        return crate::api::client::ApiError::RateLimited;
+    }
+    failure(error)
+}
+
 /// librespot also calls redirects and 410 `NotFound`. Only 404 activates Sonos.
 fn missing_device(error: &librespot_core::Error) -> bool {
     matches!(
@@ -635,9 +650,11 @@ where
     match send().await {
         Err(error) if missing_device(&error) => {
             wake(activation()).await?;
-            retry_missing(|_| send(), false).await.map_err(failure)
+            retry_missing(|_| send(), false)
+                .await
+                .map_err(connect_failure)
         }
-        result => result.map_err(failure),
+        result => result.map_err(connect_failure),
     }
 }
 
@@ -647,7 +664,9 @@ pub async fn command(
     to: &str,
     body: &Value,
 ) -> Result<(), crate::api::client::ApiError> {
-    send_command(session, to, body).await.map_err(failure)
+    send_command(session, to, body)
+        .await
+        .map_err(connect_failure)
 }
 
 /// Only a clear rejection leaves a named skip safe to retry as separate
@@ -665,7 +684,7 @@ pub(crate) async fn named_skip(
     match send_command(session, to, body).await {
         Ok(()) => Ok(true),
         Err(error) if skip_refused(&error) => Ok(false),
-        Err(error) => Err(failure(error)),
+        Err(error) => Err(connect_failure(error)),
     }
 }
 
@@ -711,7 +730,7 @@ pub async fn set_volume(
         )
         .await
         .map(drop)
-        .map_err(failure)
+        .map_err(connect_failure)
 }
 
 async fn transfer_once(
@@ -883,7 +902,10 @@ impl Controller {
         .await
     }
 
-    /// Locks the whole batch and reports only the prefix accepted before a failure.
+    /// Locks the whole batch, spaces its writes within the account's write
+    /// budget, and reports only the prefix accepted before a failure. A rate
+    /// limit stops every batch for a while; the songs not yet written are
+    /// the caller's to send again.
     async fn append_many<F, Fut>(
         &self,
         uris: &[String],
@@ -895,7 +917,11 @@ impl Controller {
     {
         let _write = self.queue_writes.lock().await;
         for (added, uri) in uris.iter().enumerate() {
+            self.writes.batch_turn().await;
             if let Err(error) = append(uri.clone()).await {
+                if matches!(error, crate::api::client::ApiError::RateLimited) {
+                    self.writes.note_limited(crate::write_budget::LIMITED_PAUSE);
+                }
                 return (added, Err(error));
             }
         }
@@ -1706,5 +1732,49 @@ mod tests {
         assert_eq!(single.0, 1);
         single.1.unwrap();
         assert_eq!(*written.lock().unwrap(), ["a", "b", "a", "later"]);
+    }
+
+    #[test]
+    fn a_connect_429_is_a_rate_limit() {
+        let limited: librespot_core::Error =
+            HttpClientError::StatusCode(http::StatusCode::TOO_MANY_REQUESTS).into();
+        assert!(matches!(
+            connect_failure(limited),
+            crate::api::client::ApiError::RateLimited
+        ));
+        assert!(matches!(
+            connect_failure(not_found()),
+            crate::api::client::ApiError::Network(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_batch_stops_and_holds_back_the_next() {
+        let controller = Controller::default();
+        let uris = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let mut written = Vec::new();
+        let (added, result) = controller
+            .append_many(&uris, |uri| {
+                written.push(uri);
+                std::future::ready(if written.len() == 2 {
+                    Err(crate::api::client::ApiError::RateLimited)
+                } else {
+                    Ok(())
+                })
+            })
+            .await;
+        assert_eq!(added, 1);
+        assert!(matches!(
+            result,
+            Err(crate::api::client::ApiError::RateLimited)
+        ));
+        assert_eq!(written, ["a", "b"]);
+        // The next batch waits out the pause instead of meeting the limit.
+        let next = controller.append_many(&uris[2..], |_| std::future::ready(Ok(())));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), next)
+                .await
+                .is_err()
+        );
     }
 }

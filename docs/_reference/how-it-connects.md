@@ -612,9 +612,14 @@ Local playback queues the resolved songs through librespot. A device
 elsewhere whose latest cluster push allows an insert into its queue gets the
 album, playlist or Liked Songs as one Connect `set_queue` command that adds
 every song after Next in queue (see the queue edits below). On another device,
-Web API queue writes run one at a time in album order, 0.3 s apart, twice as
-far apart after each write that met a `Retry-After`, up to 2 s, so a long
-playlist stays under the rate limit. A later song waits for
+queue writes run one at a time in album order: Web API writes, or Connect
+`add_to_queue` commands for a restricted device such as a Sonos. Spotify
+counts both against the account, so they share one write budget: writes go
+0.3 s apart, and a batch takes at most 20 writes in any 30 seconds, the
+player's own commands included, so play, pause and volume keep room. A
+`Retry-After` met on the Web API holds back batches on both routes for its
+length. Connect's 429 ("Resource has been exhausted") names no wait, stops
+the batch, and holds back batches for 30 seconds. A later song waits for
 the album's writes, and partial queue reads cannot remove the shown album
 while those writes are pending. A rate-limited queue write waits for the full
 `Retry-After` delay and retries automatically, keeping its place ahead of later

@@ -6399,6 +6399,12 @@ async fn handle(
     background_session: &tokio::sync::Semaphore,
     request: ApiRequest,
 ) -> (ApiResponse, Vec<ApiSource>) {
+    // Player commands count against the account's write budget, so queue
+    // batches leave them room.
+    let batch = matches!(request, ApiRequest::AddManyToQueue { .. });
+    if command_device(&request).is_some() && !batch {
+        connect.writes.note_write();
+    }
     if let ApiRequest::MadeForYou { generation, force } = request {
         let shelves = match engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
@@ -7152,7 +7158,11 @@ async fn handle(
             device_id,
         } => {
             let (added, result) = match &selected {
-                Ok(client) => client.add_many_to_queue(&uris, device_id.as_deref()).await,
+                Ok(client) => {
+                    client
+                        .add_many_to_queue(&uris, device_id.as_deref(), &connect.writes)
+                        .await
+                }
                 Err(error) => (0, Err(error.clone())),
             };
             if let Err(ApiError::SignInExpired { api_source }) = &result {

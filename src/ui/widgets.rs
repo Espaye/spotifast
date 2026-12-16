@@ -5594,6 +5594,8 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         theme::install(&ctx);
+        // The app's scroll bars, not egui's.
+        theme::apply(&ctx, &Palette::dark());
         let grip = ctx.global_style().interaction.resize_grab_radius_side;
         let list = |ui: &mut Ui, padding: i8, gap: f32, name: &str| {
             let area = egui::ScrollArea::vertical()
@@ -5620,6 +5622,7 @@ mod tests {
                     egui::Panel::left("edge-list-left")
                         .resizable(true)
                         .default_size(250.0)
+                        .show_separator_line(false)
                         .frame(Frame::new().inner_margin(Margin {
                             left: 12,
                             right: 8,
@@ -5630,6 +5633,7 @@ mod tests {
                     egui::Panel::right("edge-list-right")
                         .resizable(true)
                         .default_size(300.0)
+                        .show_separator_line(false)
                         .frame(Frame::new().inner_margin(Margin::same(12)))
                         .show(ui, |ui| list(ui, 12, 0.0, "right"));
                     egui::CentralPanel::default().show(ui, |_| {});
@@ -5673,7 +5677,7 @@ mod tests {
             })
             .map(|(_, node)| {
                 let at = node.bounds().map(|b| (b.x0, b.x1, b.y0, b.y1));
-                format!("{:?} {:?} {at:?} {:?}", node.role(), node.label(), node.transform())
+                format!("{:?} {:?} {at:?}", node.role(), node.label())
             })
             .collect();
         let layout = layout.join("; ");

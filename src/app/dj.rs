@@ -245,12 +245,16 @@ impl App {
     }
 
     /// Spotify's DJ button: asks DJ to leave the set it plays for its
-    /// next, on the device that plays it.
+    /// next, on the device that plays it. Not while DJ still starts, on
+    /// Soloist or here on its way to Soloist: this computer's player
+    /// lists no next set then and loads DJ again, and Soloist has no DJ
+    /// to move on yet.
     pub(super) fn jump_dj(&mut self) {
         if !self.dj_playing()
             || self.dj_jump_pending()
             || self.dj_line_playing()
             || self.dj_direct.is_some()
+            || self.dj_handoff.is_some()
         {
             return;
         }

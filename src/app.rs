@@ -52760,6 +52760,34 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The DJ button pressed while DJ, loaded here, still moved to Soloist
+    /// asked for the next set: this computer's player, with none listed
+    /// yet, loaded DJ again, and Soloist had no DJ to move on. The button
+    /// waits for the move, as a click on DJ does.
+    #[test]
+    fn the_dj_button_waits_while_dj_moves_to_soloist() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.local_ready = true;
+        app.local.connected = true;
+        app.assumed_context = Some(AssumedContext {
+            uri: DJ_PLAYLIST.into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        assert!(app.dj_playing());
+        let request = PlayRequest::context(DJ_PLAYLIST);
+        assert!(app.start_dj_for_soloist("soloist", &request));
+        assert!(app.dj_handoff.is_some());
+        app.jump_dj();
+        assert!(!app.dj_jump_pending(), "the move comes first");
+        // Once DJ is on Soloist, or stays here, the button asks.
+        app.dj_handoff = None;
+        app.jump_dj();
+        assert!(app.dj_jump_pending());
+        app.backend.shutdown();
+    }
+
     /// A device does not resume the DJ on one of its spoken lines, where
     /// Spotify's own player stops when a line has nothing after it: Play
     /// there starts DJ again instead of telling that it failed. A Play

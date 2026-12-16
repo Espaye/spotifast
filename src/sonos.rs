@@ -369,9 +369,7 @@ fn failure(error: impl std::fmt::Display) -> crate::api::client::ApiError {
 fn connect_failure(error: librespot_core::Error) -> crate::api::client::ApiError {
     if matches!(
         error.error.downcast_ref::<HttpClientError>(),
-        Some(HttpClientError::StatusCode(
-            http::StatusCode::TOO_MANY_REQUESTS
-        ))
+        Some(HttpClientError::StatusCode(http::StatusCode::TOO_MANY_REQUESTS))
     ) {
         return crate::api::client::ApiError::RateLimited;
     }

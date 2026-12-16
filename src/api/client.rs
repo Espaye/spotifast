@@ -2017,19 +2017,15 @@ mod tests {
             ];
             let writes = crate::write_budget::WriteBudget::default();
             let (added, result) = if fail {
-                client
-                    .add_many_to_queue(&uris, Some("phone"), &writes)
-                    .await
+                client.add_many_to_queue(&uris, Some("phone"), &writes).await
             } else {
-                let (album, later_song) = tokio::join!(
-                    client.add_many_to_queue(&uris, Some("phone"), &writes),
-                    async {
+                let (album, later_song) =
+                    tokio::join!(client.add_many_to_queue(&uris, Some("phone"), &writes), async {
                         first_request.notified().await;
                         client
                             .add_to_queue("spotify:track:later", Some("phone"))
                             .await
-                    }
-                );
+                    });
                 later_song.unwrap();
                 uris.push("spotify:track:later".into());
                 album

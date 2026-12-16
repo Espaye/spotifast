@@ -1868,6 +1868,20 @@ fn item_menu_at(
             rows: vec![(index, uri.clone())],
         });
     }
+    // The tail is Spotifast's own list, so its songs always come out.
+    if let (Some(RowContext::QueueTail), Some(index)) = (context, index)
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::Minus),
+            &gettext(locale, "Remove from queue"),
+        )
+    {
+        app.actions.push(Action::RemoveFromQueueTail {
+            index,
+            uri: uri.clone(),
+        });
+    }
     if item.is_track() {
         let saved = app.is_saved(&uri).unwrap_or(false);
         let (icon, text) = if saved {
@@ -2971,6 +2985,9 @@ pub(crate) fn set_row_drag(
                     crate::model::UPCOMING_ROW
                 };
                 Some((origin.to_string(), row.index as u32))
+            }
+            RowContext::QueueTail => {
+                Some((crate::model::QUEUE_TAIL_ROW.to_string(), row.index as u32))
             }
             _ => None,
         })
@@ -5606,14 +5623,10 @@ mod tests {
                 }
             });
         };
-        // A quarter of a second a frame, so the bars' fade-in has settled.
-        let time = std::cell::Cell::new(0.0);
         let frame = || {
-            time.set(time.get() + 0.25);
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 400.0))),
-                    time: Some(time.get()),
                     ..Default::default()
                 },
                 |ui| {
@@ -5664,19 +5677,6 @@ mod tests {
             frame();
         }
         let tree = frame();
-        let layout: Vec<String> = tree
-            .nodes
-            .iter()
-            .filter(|(_, node)| {
-                matches!(node.role(), Role::ScrollBar | Role::Splitter)
-                    || matches!(node.label(), Some("left 0" | "right 0"))
-            })
-            .map(|(_, node)| {
-                let at = node.bounds().map(|b| (b.x0, b.x1, b.y0, b.y1));
-                format!("{:?} {:?} {at:?} {:?}", node.role(), node.label(), node.transform())
-            })
-            .collect();
-        let layout = layout.join("; ");
         // Each panel's resize handle reaches `grip` past its edge.
         let edges: Vec<f64> = rights(&tree, Role::Splitter)
             .into_iter()
@@ -5690,16 +5690,14 @@ mod tests {
         let bar_margin = f64::from(ctx.global_style().spacing.scroll.bar_outer_margin);
         assert!(
             (bars[0] - (250.0 - f64::from(grip))).abs() < 0.6,
-            "the left bar runs along the panel's edge, clear of its handle: {layout}"
+            "the left bar runs along the panel's edge, clear of its handle: {bars:?}"
         );
         assert!(
             (bars[1] - (900.0 - bar_margin)).abs() < 0.6,
-            "the right list's bar runs along the window's edge: {layout}"
+            "the right list's bar runs along the window's edge: {bars:?}"
         );
-        let left_row = row_right(&tree, "left 0");
-        assert!((left_row - 242.0).abs() < 0.6, "{layout}");
-        let right_row = row_right(&tree, "right 0");
-        assert!((right_row - 888.0).abs() < 0.6, "{layout}");
+        assert!((row_right(&tree, "left 0") - 242.0).abs() < 0.6);
+        assert!((row_right(&tree, "right 0") - 888.0).abs() < 0.6);
         // The reach never widens a panel.
         for _ in 0..3 {
             frame();

@@ -176,6 +176,13 @@ const PLAYLIST_COVER_READS: [Duration; 3] = [
 const QUEUE_STALE_RETRIES: u8 = 6;
 /// Duplicate queue requests within this window count as one click.
 const QUEUE_ADD_DEBOUNCE: Duration = Duration::from_millis(1500);
+/// How many songs queued at once go to a device elsewhere that takes one
+/// request per song. The rest wait in the queue's tail.
+const QUEUE_WINDOW: usize = 20;
+/// The tail tops the device up once fewer of its queued songs are left.
+const QUEUE_TOP_UP_AT: usize = 10;
+/// How long the tail waits after Spotify refused a song for its rate limit.
+const QUEUE_TAIL_WAIT: Duration = Duration::from_secs(30);
 /// How many played contexts the sidebar's Recently played order keeps.
 const RECENT_CONTEXTS_KEPT: usize = 60;
 const CONTAINS_BATCH: usize = 40;
@@ -1398,6 +1405,14 @@ pub struct App {
     pending_queue_adds: Vec<PendingQueueAdd>,
     pending_collection_queues: HashMap<u64, PendingCollectionQueue>,
     pending_queue_batches: HashMap<u64, Target>,
+    /// Songs queued here for a device playing elsewhere that are still to
+    /// be sent, in play order after Next in queue. Such a device takes one
+    /// request per song, and a long playlist sent at once spends the
+    /// requests play, pause and volume need, so a window goes out first and
+    /// the rest follows as the queued songs play.
+    pub queue_tail: Vec<PlayableItem>,
+    /// Spotify asked to wait: no song of the tail goes out before this.
+    queue_tail_wait: Option<Instant>,
     queue_request_serial: u64,
     /// The latest `play-search` command. Its answer plays only while this
     /// still names it: a newer search or anything the user started since
@@ -2172,6 +2187,8 @@ impl App {
             pending_queue_adds: Vec::new(),
             pending_collection_queues: HashMap::new(),
             pending_queue_batches: HashMap::new(),
+            queue_tail: Vec::new(),
+            queue_tail_wait: None,
             queue_request_serial: 0,
             play_search_serial: 0,
             last_collection_queue: None,
@@ -2900,7 +2917,7 @@ impl App {
                     && played.context == *context_uri
                     && uris.get(played.index as usize) == Some(&played.uri)
             }
-            RowContext::Uris(_) | RowContext::Queue => false,
+            RowContext::Uris(_) | RowContext::Queue | RowContext::QueueTail => false,
         }
     }
 
@@ -2917,7 +2934,7 @@ impl App {
         let playlist_uri = match context {
             RowContext::Context { uri, .. } => uri,
             RowContext::View { context_uri, .. } => context_uri,
-            RowContext::Queue => return false,
+            RowContext::Queue | RowContext::QueueTail => return false,
             RowContext::Uris(_) => {
                 return current == uri && self.row_is_played_copy(context, index, uri);
             }
@@ -6952,6 +6969,16 @@ impl App {
                     );
                 }
             }
+            self.top_up_queue_tail();
+            if !self.queue_tail.is_empty()
+                && let Some(until) = self.queue_tail_wait
+            {
+                ctx.request_repaint_after(
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .max(Duration::from_millis(50)),
+                );
+            }
             // Missing song names wait out a failed or partial details read,
             // then ask again with no other answer to start them.
             let details_due = self
@@ -9946,6 +9973,8 @@ impl App {
         self.session_dirty = true;
         self.pending_queue_adds.clear();
         self.pending_queue_batches.clear();
+        self.queue_tail.clear();
+        self.queue_tail_wait = None;
         self.pending_collection_queues.clear();
         self.last_collection_queue = None;
         self.queue_edits.clear();
@@ -11092,10 +11121,11 @@ impl App {
     /// Whether Next in queue has rows that can be cleared. Clear stays on
     /// offer while an edit is on its way, and waits its turn behind it.
     pub fn can_clear_queue(&self) -> bool {
+        let device_rows = (self.queue_locally_reorderable() || self.queue_removable())
+            && self.queued_rows_len() > 0;
         !self.transfer_moving()
             && !self.local_transfer_in_flight()
-            && (self.queue_locally_reorderable() || self.queue_removable())
-            && self.queued_rows_len() > 0
+            && (device_rows || !self.queue_tail.is_empty())
     }
 
     pub fn can_remove_from_queue(&self, index: usize) -> bool {
@@ -11231,9 +11261,10 @@ impl App {
     }
 
     /// Clear is a positional removal, confirmed before the next rewrite.
-    fn clear_remote_queue(&mut self) {
+    /// Says whether the device playing elsewhere was asked to clear.
+    fn clear_remote_queue(&mut self) -> bool {
         if !self.remote_queue_editable(|view| view.can_remove) {
-            return;
+            return false;
         }
         // A push can be ahead of the rows on show, such as after another
         // client reordered them. Show the device's own order first, so the
@@ -11260,11 +11291,13 @@ impl App {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        if self.remove_play_order_rows(&rows) {
-            self.pending_collection_queues.clear();
-            self.last_collection_queue = None;
-            self.toast(gettext(self.locale, "Queue cleared"));
+        if !self.remove_play_order_rows(&rows) {
+            return false;
         }
+        self.pending_collection_queues.clear();
+        self.last_collection_queue = None;
+        self.toast(gettext(self.locale, "Queue cleared"));
+        true
     }
 
     fn remove_play_order_rows(&mut self, rows: &[(usize, String)]) -> bool {
@@ -11382,8 +11415,17 @@ impl App {
         if self.transfer_moving() || self.local_transfer_in_flight() {
             return;
         }
+        // The tail is Spotifast's own, so it goes at once and at no cost.
+        let tail = !self.queue_tail.is_empty();
+        if tail {
+            self.queue_tail.clear();
+            self.queue_tail_wait = None;
+            self.session_dirty = true;
+        }
         if !matches!(self.target(), Target::Local) {
-            self.clear_remote_queue();
+            if !self.clear_remote_queue() && tail {
+                self.toast(gettext(self.locale, "Queue cleared"));
+            }
             return;
         }
         // Clear the preview now. The native write follows the in-flight
@@ -14897,8 +14939,17 @@ impl App {
                 if self.pending_queue_batches.remove(&request).as_ref() != Some(&self.target()) {
                     return;
                 }
-                if result.is_err() {
+                // Spotify's rate limit stops a batch without refusing its
+                // songs: those not yet sent wait in the tail.
+                let limited = matches!(result, Err(crate::api::ApiError::RateLimited));
+                if limited {
+                    self.hold_rate_limited_queue_adds(request, added);
+                } else if result.is_err() {
                     self.remove_failed_queue_adds(request, added);
+                    // The tail's songs wait before meeting the same refusal.
+                    if !self.queue_tail.is_empty() {
+                        self.queue_tail_wait = Some(Instant::now() + QUEUE_TAIL_WAIT);
+                    }
                 }
                 for addition in &mut self.pending_queue_adds {
                     if addition.write.is_some_and(|(write, _)| write == request) {
@@ -14906,7 +14957,9 @@ impl App {
                         addition.at = Instant::now();
                     }
                 }
-                if let Err(error) = result {
+                if let Err(error) = result
+                    && !limited
+                {
                     self.toast_error(
                         // Translators: {error} is an error message.
                         gettext(self.locale, "Couldn't add to queue: {error}")
@@ -17991,6 +18044,23 @@ impl App {
             self.insert_after_queued(origin, device, chosen);
             return;
         }
+        if !self.queue_locally_reorderable() {
+            // Elsewhere each song is a request of its own: a window goes out
+            // now and the rest waits in the tail, behind any song already
+            // waiting there, and follows as the queued songs play.
+            let window = if self.queue_tail.is_empty() {
+                QUEUE_WINDOW
+            } else {
+                0
+            };
+            if chosen.len() > window {
+                self.queue_tail.extend(chosen.drain(window..));
+                self.session_dirty = true;
+            }
+            if chosen.is_empty() {
+                return;
+            }
+        }
         let pending_start = self.pending_queue_adds.len();
         let uris: Vec<String> = chosen.iter().map(|item| item.uri().to_string()).collect();
         for item in chosen {
@@ -18074,7 +18144,13 @@ impl App {
         let mut count = 0;
         for ((uri, label), repeat) in songs.into_iter().zip(repeats) {
             if !repeat {
-                self.queue_one(uri, label, false);
+                // Past a window the rest waits in the tail, as a collection's
+                // songs do.
+                if count == QUEUE_WINDOW && !self.queue_locally_reorderable() {
+                    self.hold_in_queue_tail(&uri, &label);
+                } else {
+                    self.queue_one(uri, label, false);
+                }
                 count += 1;
             }
         }
@@ -18124,12 +18200,18 @@ impl App {
         if !self.can_queue(&uri) {
             return;
         }
-        let pending_start = self.pending_queue_adds.len();
-        self.show_queued_song(&uri, &label);
         if announce {
             // Translators: {name} is a song, episode, album, or playlist name.
             self.toast(gettext(self.locale, "{name} added to queue").replace("{name}", &label));
         }
+        // Songs play in the order they were queued, so one queued while
+        // others wait in the tail waits behind them.
+        if !self.queue_tail.is_empty() && !self.queue_locally_reorderable() {
+            self.hold_in_queue_tail(&uri, &label);
+            return;
+        }
+        let pending_start = self.pending_queue_adds.len();
+        self.show_queued_song(&uri, &label);
         // Queue tracks, episodes and local files directly on the active
         // local engine. Other targets and item types use the Web API.
         if engine_queues(&uri) && self.queue_locally_reorderable() {
@@ -18205,6 +18287,127 @@ impl App {
             uris,
             device_id,
         });
+    }
+
+    fn hold_in_queue_tail(&mut self, uri: &str, label: &str) {
+        let item = self.optimistic_queue_item(uri, label);
+        self.queue_tail.push(item);
+        self.session_dirty = true;
+    }
+
+    /// Sends the tail's next songs once few of those queued on the device
+    /// playing elsewhere are left, or the whole tail in one Connect rewrite
+    /// where the device takes one now. This computer's player takes the
+    /// whole tail at once.
+    fn top_up_queue_tail(&mut self) {
+        if self.queue_tail.is_empty()
+            || self.transfer_moving()
+            || self.local_transfer_in_flight()
+            || self.queue_edit_in_flight()
+        {
+            return;
+        }
+        if self.queue_locally_reorderable() {
+            self.queue_tail_wait = None;
+            let mut local = Vec::new();
+            for item in std::mem::take(&mut self.queue_tail) {
+                let uri = item.uri().to_string();
+                let pending_start = self.pending_queue_adds.len();
+                self.show_queued_item(item);
+                if engine_queues(&uri) {
+                    local.push(uri);
+                } else {
+                    self.write_queue_adds(vec![uri], pending_start);
+                }
+            }
+            self.append_local_queue(local);
+            return;
+        }
+        // One batch at a time, each once the last one's songs show queued.
+        self.expire_pending_queue_adds();
+        let target = self.target();
+        if self
+            .queue_tail_wait
+            .is_some_and(|until| Instant::now() < until)
+            || !self.pending_queue_adds.is_empty()
+            || self
+                .pending_queue_batches
+                .values()
+                .any(|writing| *writing == target)
+        {
+            return;
+        }
+        if let Some((origin, device)) = self.collection_insert_origin() {
+            self.queue_tail_wait = None;
+            let items = std::mem::take(&mut self.queue_tail);
+            self.insert_after_queued(origin, device, items);
+            return;
+        }
+        let queued = match &self.queue {
+            Loadable::Loaded(_) => self.queued_rows_len(),
+            _ => self.manual_queue.len(),
+        };
+        if queued >= QUEUE_TOP_UP_AT {
+            return;
+        }
+        self.queue_tail_wait = None;
+        let count = (QUEUE_WINDOW - queued).min(self.queue_tail.len());
+        let items: Vec<PlayableItem> = self.queue_tail.drain(..count).collect();
+        let uris = items.iter().map(|item| item.uri().to_string()).collect();
+        let pending_start = self.pending_queue_adds.len();
+        for item in items {
+            self.show_queued_item(item);
+        }
+        self.write_queue_adds(uris, pending_start);
+    }
+
+    /// Puts the songs of batch `request` that Spotify's rate limit stopped
+    /// back at the head of the tail, in their order, to go out once it
+    /// lets them.
+    fn hold_rate_limited_queue_adds(&mut self, request: u64, added: usize) {
+        let mut unsent: Vec<(usize, PlayableItem)> = self
+            .pending_queue_adds
+            .iter()
+            .filter_map(|addition| match addition.write {
+                Some((write, index)) if write == request && index >= added => {
+                    Some((index, addition.item.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        unsent.sort_by_key(|(index, _)| *index);
+        self.remove_failed_queue_adds(request, added);
+        self.queue_tail
+            .splice(..0, unsent.into_iter().map(|(_, item)| item));
+        self.queue_tail_wait = Some(Instant::now() + QUEUE_TAIL_WAIT);
+        self.session_dirty = true;
+    }
+
+    /// Takes a song out of the tail, which asks Spotify for nothing.
+    fn remove_from_queue_tail(&mut self, index: usize, uri: &str) {
+        // The tail may have sent songs since the row was drawn.
+        let at = if self.queue_tail.get(index).map(PlayableItem::uri) == Some(uri) {
+            Some(index)
+        } else {
+            self.queue_tail.iter().position(|item| item.uri() == uri)
+        };
+        if let Some(at) = at {
+            self.queue_tail.remove(at);
+            self.session_dirty = true;
+        }
+    }
+
+    /// Moves a song of the tail to the slot before row `to` of the tail,
+    /// which asks Spotify for nothing.
+    fn move_in_queue_tail(&mut self, from: usize, to: usize) {
+        let len = self.queue_tail.len();
+        if from >= len || to > len || to == from || to == from + 1 {
+            return;
+        }
+        let item = self.queue_tail.remove(from);
+        let at = if to > from { to - 1 } else { to };
+        self.queue_tail.insert(at, item);
+        self.session_dirty = true;
     }
 
     /// Roll back only the rejected occurrences, leaving accepted songs,
@@ -19459,6 +19662,9 @@ impl App {
                     self.play_request(request, false);
                 }
                 RowContext::Queue => self.play_queue_item(index as usize, uri),
+                // A song of the tail is not on the device yet, so there is
+                // nothing there to skip to.
+                RowContext::QueueTail => {}
                 RowContext::View {
                     uris, context_uri, ..
                 } => {
@@ -19811,6 +20017,8 @@ impl App {
                 self.resync_local_queue();
             }
             Action::RemoveFromQueue { rows } => self.remove_from_queue(rows),
+            Action::MoveInQueueTail { from, to } => self.move_in_queue_tail(from, to),
+            Action::RemoveFromQueueTail { index, uri } => self.remove_from_queue_tail(index, &uri),
             Action::RefuseQueueDrop(refusal) => self.refuse_queue_drop(refusal),
             Action::InsertInQueue { items, position } => {
                 if !self.queue_locally_reorderable() {
@@ -22358,7 +22566,9 @@ impl App {
                 collapsed_folders: self.collapsed_folders.clone(),
                 rootlist: self.rootlist_cache.clone(),
                 last_added_queue: if self.resume_queue.is_empty() {
-                    self.manual_queue.clone()
+                    // The tail plays after the songs already sent.
+                    let tail = self.queue_tail.iter().map(|item| item.uri().to_string());
+                    self.manual_queue.iter().cloned().chain(tail).collect()
                 } else {
                     // Never resumed this session; the owed queue carries over.
                     self.resume_queue.clone()
@@ -29742,13 +29952,178 @@ mod tests {
         assert_eq!(app.manual_queue.len(), 301);
         app.backend.shutdown();
 
-        // A device that cannot insert now gets one request per song.
+        // A device that cannot insert now gets one request per song, so a
+        // window goes out and the rest waits in the tail, on show at once.
         let mut app = app_with_connect_edit_rows();
         app.remote_queue.as_mut().unwrap().can_insert = false;
         add(&mut app);
         assert!(app.queue_edits.is_empty());
-        assert_eq!(app.pending_queue_adds.len(), 300);
+        assert_eq!(app.pending_queue_adds.len(), QUEUE_WINDOW);
         assert_eq!(app.pending_queue_batches.len(), 1);
+        let tail: Vec<&str> = app.queue_tail.iter().map(|item| item.uri()).collect();
+        assert_eq!(tail, songs[QUEUE_WINDOW..]);
+        let shown = queue_uris(&app).1;
+        assert_eq!(shown.len(), 3 + QUEUE_WINDOW);
+        assert_eq!(shown[1..=QUEUE_WINDOW], songs[..QUEUE_WINDOW]);
+        app.backend.shutdown();
+    }
+
+    /// The tail sends the device its next songs once few of those queued
+    /// there are left, one batch at a time.
+    #[test]
+    fn the_queue_tail_tops_the_device_up_as_queued_songs_play() {
+        let (now, b, c) = ("spotify:track:now", "spotify:track:b", "spotify:track:c");
+        let songs: Vec<String> = (0..50).map(|i| format!("spotify:track:song{i}")).collect();
+        let mut app = app_with_connect_edit_rows();
+        app.remote_queue.as_mut().unwrap().can_insert = false;
+        app.queue_tail = songs.iter().map(|uri| queued_song(uri)).collect();
+        app.top_up_queue_tail();
+        // One song is queued on the device already.
+        let first = QUEUE_WINDOW - 1;
+        assert_eq!(app.pending_queue_adds.len(), first);
+        assert_eq!(app.pending_queue_batches.len(), 1);
+        assert_eq!(app.queue_tail.len(), songs.len() - first);
+        assert_eq!(queue_uris(&app).1[1..=first], songs[..first]);
+
+        app.top_up_queue_tail();
+        assert_eq!(app.pending_queue_batches.len(), 1, "one batch at a time");
+        app.handle_api(ApiResponse::QueueBatchAdded {
+            request: app.queue_request_serial,
+            added: first,
+            result: Ok(()),
+        });
+        app.pending_queue_adds.clear();
+        app.top_up_queue_tail();
+        assert!(
+            app.pending_queue_batches.is_empty(),
+            "the device still holds enough"
+        );
+
+        // The device played all but one of them.
+        let left = songs[first - 1].clone();
+        app.manual_queue = vec![left.clone()];
+        app.queue = loaded_queue(now, &[left.as_str(), b, c]);
+        let view = app.remote_queue.as_mut().unwrap();
+        view.queued = vec![left.clone()];
+        view.rows = [left.as_str(), b, c]
+            .into_iter()
+            .map(|uri| (uri.into(), String::new()))
+            .collect();
+        app.top_up_queue_tail();
+        assert_eq!(app.pending_queue_batches.len(), 1);
+        assert_eq!(app.pending_queue_adds.len(), QUEUE_WINDOW - 1);
+        assert_eq!(app.pending_queue_adds[0].item.uri(), songs[first]);
+        assert_eq!(app.queue_tail.len(), songs.len() - 2 * first);
+        app.backend.shutdown();
+    }
+
+    /// Spotify's rate limit stops a batch without refusing its songs: those
+    /// not yet sent go back to the head of the tail, in order and without
+    /// an error, and wait as long as Spotify asks before going out again.
+    #[test]
+    fn a_rate_limited_batch_holds_its_unsent_songs_in_the_tail() {
+        let songs: Vec<String> = (0..30).map(|i| format!("spotify:track:song{i}")).collect();
+        let mut app = app_with_connect_edit_rows();
+        app.remote_queue.as_mut().unwrap().can_insert = false;
+        app.queue_collection_items(
+            songs.iter().map(|uri| queued_song(uri)),
+            "Mix".into(),
+            Some("spotify:playlist:mix"),
+        );
+        let toasts = app.toasts.len();
+        app.handle_api(ApiResponse::QueueBatchAdded {
+            request: app.queue_request_serial,
+            added: 5,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(app.toasts.len(), toasts, "no error for songs still to come");
+        let tail: Vec<&str> = app.queue_tail.iter().map(|item| item.uri()).collect();
+        assert_eq!(tail, songs[5..]);
+        assert_eq!(app.pending_queue_adds.len(), 5);
+        let shown = queue_uris(&app).1;
+        assert_eq!(shown.len(), 3 + 5);
+        assert_eq!(shown[1..6], songs[..5]);
+
+        app.pending_queue_adds.clear();
+        app.top_up_queue_tail();
+        assert!(app.pending_queue_batches.is_empty(), "it waits");
+        app.queue_tail_wait = Instant::now().checked_sub(Duration::from_secs(1));
+        app.top_up_queue_tail();
+        assert_eq!(app.pending_queue_batches.len(), 1);
+        assert_eq!(app.pending_queue_adds[0].item.uri(), songs[5]);
+
+        // A refusal costs its batch as before, and the tail waits rather
+        // than send its next songs into the same refusal at once.
+        let tail = app.queue_tail.len();
+        app.handle_api(ApiResponse::QueueBatchAdded {
+            request: app.queue_request_serial,
+            added: 0,
+            result: Err(crate::api::ApiError::Status {
+                status: 404,
+                message: "Device not found".into(),
+            }),
+        });
+        assert_eq!(app.toasts.len(), toasts + 1);
+        assert!(app.pending_queue_adds.is_empty());
+        assert_eq!(app.queue_tail.len(), tail);
+        app.top_up_queue_tail();
+        assert!(app.pending_queue_batches.is_empty(), "it waits again");
+        app.backend.shutdown();
+    }
+
+    /// A song queued while others wait in the tail plays after them, so it
+    /// joins the tail. Moving, removing and clearing the tail ask Spotify
+    /// for nothing.
+    #[test]
+    fn a_song_queued_behind_the_tail_joins_it() {
+        let ctx = egui::Context::default();
+        let (held, new) = ("spotify:track:held", "spotify:track:new");
+        let mut app = app_with_connect_edit_rows();
+        app.queue_tail = vec![queued_song(held)];
+        app.queue_one(new.into(), "New".into(), true);
+        let tail = |app: &App| -> Vec<String> {
+            app.queue_tail
+                .iter()
+                .map(|item| item.uri().to_string())
+                .collect()
+        };
+        assert_eq!(tail(&app), [held, new]);
+        assert!(app.pending_queue_batches.is_empty());
+        assert!(app.pending_queue_adds.is_empty());
+        app.apply(Action::MoveInQueueTail { from: 1, to: 0 }, &ctx);
+        assert_eq!(tail(&app), [new, held]);
+        app.apply(
+            Action::RemoveFromQueueTail {
+                index: 0,
+                uri: new.into(),
+            },
+            &ctx,
+        );
+        assert_eq!(tail(&app), [held]);
+        assert!(app.can_clear_queue());
+        app.clear_queue();
+        assert!(app.queue_tail.is_empty());
+        assert!(app.pending_queue_batches.is_empty());
+        app.backend.shutdown();
+    }
+
+    /// This computer's player takes every song at once, so a tail left from
+    /// a device elsewhere goes to it whole once playback is here.
+    #[test]
+    fn the_queue_tail_goes_whole_to_this_computers_player() {
+        let held = ["spotify:track:d", "spotify:track:e"];
+        let mut app = app_with_local_manual_queue();
+        app.backend.set_offline(true);
+        assert!(app.queue_locally_reorderable());
+        app.queue_tail = held.iter().map(|uri| queued_song(uri)).collect();
+        app.top_up_queue_tail();
+        assert!(app.queue_tail.is_empty());
+        assert_eq!(app.manual_queue[3..], held);
+        assert_eq!(queue_uris(&app).1[3..5], held);
+        assert!(
+            app.pending_queue_batches.is_empty(),
+            "no request to Spotify"
+        );
         app.backend.shutdown();
     }
 
@@ -34381,24 +34756,39 @@ mod tests {
             app.apply(action, &egui::Context::default());
             let (_, queued) = queue_uris(&app);
             assert_eq!(queued[0], "spotify:track:manual");
-            assert_eq!(queued[1..queued.len() - 1], expected);
+            // Elsewhere the first songs go to the device, the rest wait in
+            // the tail.
+            let sent = if local { expected.len() } else { QUEUE_WINDOW };
+            assert_eq!(queued[1..queued.len() - 1], expected[..sent]);
             assert_eq!(queued.last().unwrap(), "spotify:track:context");
+            let tail = |app: &App| -> Vec<String> {
+                app.queue_tail
+                    .iter()
+                    .map(|item| item.uri().to_string())
+                    .collect()
+            };
+            assert_eq!(tail(&app), expected[sent..]);
             if local {
                 assert_eq!(app.backend.take_queued_tracks(), expected);
                 assert!(app.backend.take_queue_requests().is_empty());
             } else {
                 let requests = app.backend.take_queue_requests();
                 assert_eq!(requests.len(), 1);
-                assert!(
-                    matches!(&requests[0], ApiRequest::AddManyToQueue { uris, .. } if uris == &expected)
-                );
+                assert!(matches!(
+                    &requests[0],
+                    ApiRequest::AddManyToQueue { uris, .. } if uris[..] == expected[..sent]
+                ));
             }
             assert!(app.pending_collection_queues.is_empty());
             app.add_to_queue("spotify:track:after".into(), "After".into());
             let (_, queued) = queue_uris(&app);
+            let last = if local {
+                queued[queued.len() - 2].clone()
+            } else {
+                tail(&app).pop().unwrap()
+            };
             assert_eq!(
-                queued[queued.len() - 2],
-                "spotify:track:after",
+                last, "spotify:track:after",
                 "a later song stays after an album longer than 100 tracks"
             );
             app.backend.shutdown();

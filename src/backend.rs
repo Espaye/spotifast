@@ -8150,7 +8150,8 @@ async fn soloist_named_skip(
     let uid = engine.remote_row(device, uri, occurrence)?;
     log::info!("queue skip to {uri} on Soloist over Connect, naming its row");
     let body = crate::sonos::skip_to_body(uri, Some(&uid));
-    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
+    let skip = crate::sonos::named_skip(engine.session(), device, &body);
+    let result = match skip_in_time(skip).await {
         Ok(true) => Ok(()),
         Ok(false) => return None,
         Err(error) => {
@@ -8162,6 +8163,20 @@ async fn soloist_named_skip(
         action: RemoteAction::Next,
         result,
     })
+}
+
+/// How long a named skip on Soloist may go unanswered. Later clicks, Next
+/// and Previous wait for it, and Soloist can still take those on this
+/// computer when the line to Spotify stalls.
+const NAMED_SKIP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A named skip's answer, or a failure once [`NAMED_SKIP_TIMEOUT`] passes:
+/// whether it moved Soloist is unknown then, so nothing is sent again.
+async fn skip_in_time(skip: impl Future<Output = ApiResult<bool>>) -> ApiResult<bool> {
+    match tokio::time::timeout(NAMED_SKIP_TIMEOUT, skip).await {
+        Ok(answer) => answer,
+        Err(_) => Err(ApiError::Network("The queue skip timed out.".into())),
+    }
 }
 
 /// The device of a Next, a Previous or a new song meant for Soloist,
@@ -12137,6 +12152,17 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A named skip nobody answers gives up its turn as a failure, which
+    /// sends no plain skips after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_named_skip_without_an_answer_fails_in_time() {
+        let started = tokio::time::Instant::now();
+        let answer = skip_in_time(std::future::pending()).await;
+        assert!(matches!(answer, Err(ApiError::Network(_))));
+        assert_eq!(started.elapsed(), NAMED_SKIP_TIMEOUT);
+        assert!(matches!(skip_in_time(async { Ok(false) }).await, Ok(false)));
+    }
 
     /// Only a request that names something to play ends the skips asked for
     /// before it; carrying on after a pause and a Next do not.

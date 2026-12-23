@@ -2471,6 +2471,11 @@ impl App {
         &self.history[self.history_index]
     }
 
+    /// Whether a new playlist is waiting for Spotify to make it.
+    pub(crate) fn creating_playlist(&self) -> bool {
+        self.creating_playlist.is_some()
+    }
+
     pub fn is_connected(&self) -> bool {
         matches!(self.auth, AuthStatus::Connected { .. })
     }
@@ -20246,7 +20251,10 @@ impl App {
                 });
             }
             Action::ChoosePlaylistCover(id) => {
-                if self.cover_uploads.contains_key(&id) {
+                // A new playlist being made has its cover already; one picked
+                // now would be lost with the dialog.
+                let creating = id.is_empty() && self.creating_playlist();
+                if creating || self.cover_uploads.contains_key(&id) {
                     return;
                 }
                 if let Some(cover) = self
@@ -37576,6 +37584,9 @@ mod tests {
             matches!(&app.creating_playlist, Some((_, None))),
             "a second Create does not start another playlist"
         );
+        let request = app.cover_request;
+        app.apply(Action::ChoosePlaylistCover(String::new()), &ctx);
+        assert_eq!(app.cover_request, request, "too late for another cover");
         app.creating_playlist.as_mut().unwrap().1 = Some(test_cover());
 
         app.handle_api(ApiResponse::PlaylistCreated(Ok(Playlist {

@@ -1458,9 +1458,9 @@ impl RemoteQueue {
         });
     }
 
-    /// Previous moves the list differently from the row a skip counts
-    /// from, so the next click counts from the top.
-    fn note_previous(&mut self) {
+    /// Previous and a new song leave the row a skip counts from, so the
+    /// next click counts from the top.
+    fn note_jump(&mut self) {
         self.before = self.pending();
     }
 
@@ -2538,12 +2538,12 @@ impl Engine {
             .note_next(device);
     }
 
-    /// Notes a Previous about to be sent to another device.
-    pub fn note_remote_previous(&self) {
+    /// Notes a Previous or a new song about to be sent to another device.
+    pub fn note_remote_jump(&self) {
         self.remote_queue
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .note_previous();
+            .note_jump();
     }
 
     /// The last skip, Next or Previous sent to another device failed: a
@@ -5612,9 +5612,10 @@ mod tests {
         let after_next = queue.row("sonos", "spotify:track:b", 0);
         assert_eq!(after_next.as_deref(), Some("u3"), "not the copy passed");
 
-        queue.note_previous();
-        let after_previous = queue.row("sonos", "spotify:track:b", 0);
-        assert_eq!(after_previous.as_deref(), Some("u1"));
+        // A Previous, or the same list started again.
+        queue.note_jump();
+        let after_jump = queue.row("sonos", "spotify:track:b", 0);
+        assert_eq!(after_jump.as_deref(), Some("u1"));
 
         let refused = queue.row("sonos", "spotify:track:c", 0);
         assert_eq!(refused.as_deref(), Some("u2"));

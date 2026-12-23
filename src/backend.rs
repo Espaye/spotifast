@@ -5972,16 +5972,12 @@ impl Worker {
                                 let own = engine.as_deref().filter(|engine| {
                                     same_account(&engine.session().username(), account.as_ref())
                                 });
-                                // A click right after a Next or Previous
-                                // counts its rows from where that lands,
-                                // before a cluster push shows it.
+                                // A click right after it counts its rows
+                                // from where it lands, before a cluster
+                                // push shows it.
                                 let stepped = own.zip(soloist_step(&request, soloist_id.as_deref()));
-                                match stepped {
-                                    Some((engine, (device, RemoteAction::Next))) => {
-                                        engine.note_remote_next(device);
-                                    }
-                                    Some((engine, _)) => engine.note_remote_previous(),
-                                    None => {}
+                                if let Some((engine, device)) = stepped {
+                                    note_step(engine, device, &request);
                                 }
                                 let tracking = own.filter(|_| {
                                     soloist_skip_row(&request, soloist_id.as_deref()).is_some()
@@ -7447,6 +7443,25 @@ fn skip_given_way() -> ApiResponse {
     }
 }
 
+/// Tells the playback session of a command about to take `device` off the
+/// row a Next up click counts from, before a cluster push shows it. Returns
+/// whether it was one; if it fails, `remote_step_failed` takes it back.
+fn note_step(engine: &Engine, device: &str, request: &ApiRequest) -> bool {
+    match request {
+        ApiRequest::Remote {
+            action: RemoteAction::Next,
+            ..
+        } => engine.note_remote_next(device),
+        ApiRequest::Remote {
+            action: RemoteAction::Previous,
+            ..
+        } => engine.note_remote_jump(),
+        _ if starts_song(request) => engine.note_remote_jump(),
+        _ => return false,
+    }
+    true
+}
+
 /// The device a player command names, for those [`over_connect`] can send:
 /// `Some(None)` for one meant for whichever device plays.
 fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
@@ -7616,12 +7631,7 @@ async fn over_connect(
             // so it cannot overtake one still waiting and be undone by it.
             let _turn = connect.command_turn(*action).await;
             // A skip right after it counts its rows from where it lands.
-            let step = matches!(action, RemoteAction::Next | RemoteAction::Previous);
-            match action {
-                RemoteAction::Next => engine.note_remote_next(&to),
-                RemoteAction::Previous => engine.note_remote_previous(),
-                _ => {}
-            }
+            let step = note_step(engine, &to, request);
             let result = match crate::sonos::command_body(
                 *action,
                 play.as_ref(),
@@ -7713,6 +7723,7 @@ async fn over_connect(
             let _skips = connect.queue_skip_turn().await;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
             let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
+            note_step(engine, &to, request);
             let known_sonos = connect.speaker(&to).is_some();
             let steps = async {
                 // One turn for both steps, so a Pause cannot land between
@@ -7742,6 +7753,9 @@ async fn over_connect(
             } else {
                 steps.await
             };
+            if result.is_err() {
+                engine.remote_step_failed();
+            }
             ApiResponse::Remote {
                 action: RemoteAction::Play,
                 result,
@@ -8150,19 +8164,18 @@ async fn soloist_named_skip(
     })
 }
 
-/// The device and action of a Next or Previous meant for Soloist, `soloist`.
-fn soloist_step<'a>(
-    request: &'a ApiRequest,
-    soloist: Option<&str>,
-) -> Option<(&'a str, RemoteAction)> {
-    match request {
+/// The device of a Next, a Previous or a new song meant for Soloist,
+/// `soloist`.
+fn soloist_step<'a>(request: &'a ApiRequest, soloist: Option<&str>) -> Option<&'a str> {
+    let device = command_device(request)??;
+    let steps = matches!(
+        request,
         ApiRequest::Remote {
-            action: action @ (RemoteAction::Next | RemoteAction::Previous),
-            device_id: Some(device),
+            action: RemoteAction::Next | RemoteAction::Previous,
             ..
-        } if soloist == Some(device.as_str()) => Some((device, *action)),
-        _ => None,
-    }
+        }
+    );
+    (soloist == Some(device) && (steps || starts_song(request))).then_some(device)
 }
 
 /// The device, song and copy of a Next up click that [`soloist_named_skip`]
@@ -12149,10 +12162,10 @@ mod tests {
         assert!(!starts_song(&remote(RemoteAction::Next, None)));
     }
 
-    /// A Next or Previous sent to Soloist is noted, so a Next up click
-    /// before its push counts from the song it leads to.
+    /// A Next, a Previous or a new song sent to Soloist is noted, so a
+    /// Next up click before its push counts from the song it leads to.
     #[test]
-    fn a_next_or_previous_on_soloist_is_noted() {
+    fn a_step_or_new_song_on_soloist_is_noted() {
         let remote = |action, device: &str| ApiRequest::Remote {
             action,
             device_id: Some(device.into()),
@@ -12166,12 +12179,19 @@ mod tests {
         for action in [RemoteAction::Next, RemoteAction::Previous] {
             assert_eq!(
                 soloist_step(&remote(action, "soloist"), soloist),
-                Some(("soloist", action))
+                Some("soloist")
             );
             assert_eq!(soloist_step(&remote(action, "phone"), soloist), None);
         }
         let pause = remote(RemoteAction::Pause, "soloist");
         assert_eq!(soloist_step(&pause, soloist), None);
+        let resume = remote(RemoteAction::Play, "soloist");
+        assert_eq!(soloist_step(&resume, soloist), None);
+        let shuffled = ApiRequest::ShufflePlay {
+            device_id: Some("soloist".into()),
+            play: PlayRequest::tracks(vec!["spotify:track:a".into()]),
+        };
+        assert_eq!(soloist_step(&shuffled, soloist), Some("soloist"));
     }
 
     /// A Next up click on Soloist goes over Connect as one skip naming its

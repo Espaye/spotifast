@@ -33454,6 +33454,7 @@ mod tests {
                     queued_song("spotify:track:d"),
                     queued_song("spotify:track:e"),
                 ],
+                manual_count: None,
             }),
         });
         let shown = (

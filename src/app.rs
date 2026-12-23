@@ -12695,6 +12695,7 @@ impl App {
                                 .as_ref()
                                 .map(|item| item.uri().to_string())
                         });
+                        let skip_held = self.queue_skip.is_some();
                         let previous_shuffle = self
                             .remote
                             .as_ref()
@@ -12814,7 +12815,9 @@ impl App {
                         });
                         // Another device plays now: a skip sent to the one
                         // before is not coming.
-                        let skip_dropped = device_changed && self.drop_queue_skip();
+                        if device_changed {
+                            self.drop_queue_skip();
+                        }
                         // The answer to a poll sent before the listener's
                         // latest play or move, or while it settled, may
                         // describe playback from before it: it confirms no
@@ -12876,8 +12879,8 @@ impl App {
                         // the skip is the change, even when an earlier one
                         // already named its song, and so is one that ends the
                         // skip on a song it passed.
-                        let changed = uri != previous_uri || skip_landed || skip_dropped;
-                        if changed && !self.queue_skip_in_flight() {
+                        let skip_ended = skip_held && self.queue_skip.is_none();
+                        if (uri != previous_uri || skip_ended) && !self.queue_skip_in_flight() {
                             self.on_now_playing_changed();
                         }
                         let target = self.target();

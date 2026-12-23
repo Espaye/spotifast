@@ -207,7 +207,8 @@ drawn again.
    song, the chosen row stays the playing one and the songs passed on the
    way show nowhere: not as the song playing, not in the player bar, and
    not as a queue in which the chosen song is still waiting. A second row
-   clicked meanwhile is counted on the rows as shown. A skip that has not
+   clicked meanwhile is counted on the rows as shown. Starting another song
+   meanwhile cancels the skips that are left. A skip that has not
    landed after twelve seconds gives way to what Spotify reports, and so
    does one whose device is no longer the one playing: another device
    chosen or reported playing, or this computer's player taking over.

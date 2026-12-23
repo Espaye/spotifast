@@ -17231,7 +17231,7 @@ impl App {
             | Action::PlayFromRow { .. }
             | Action::ShufflePlay(_) => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
-            Action::Previous => self.previous_steps_back(),
+            Action::Previous => self.previous_steps_back() && !self.previous_restarts_first_song(),
             _ => false,
         }
     }
@@ -17329,6 +17329,14 @@ impl App {
         let stepped = push.stepped.filter(|_| held);
         let at = song_before(&shown, &push.track, &push.previous, stepped)?;
         Some((push.previous[at].clone(), Some(at)))
+    }
+
+    /// Whether Previous starts Soloist's first song again for want of a song
+    /// before it, however early in the song it is pressed.
+    fn previous_restarts_first_song(&self) -> bool {
+        matches!(self.play_target(), Target::Remote(Some(id)) if self.soloist_at_first_song(&id))
+            && !self.dj_line_playing()
+            && self.remote_song_before().is_none()
     }
 
     /// Whether `device` is Soloist on the first song of what it plays: its
@@ -19817,10 +19825,7 @@ impl App {
                 // Soloist on its first song, with nothing before it, starts
                 // that song again, as late in a song: so does the app, at
                 // once, rather than wait for Soloist to name a song.
-                let restarts = !steps_back
-                    || (!on_line
-                        && before.is_none()
-                        && matches!(&target, Target::Remote(Some(id)) if self.soloist_at_first_song(id)));
+                let restarts = !steps_back || self.previous_restarts_first_song();
                 // A song shown ahead of its player stays shown when Previous
                 // restarts it, while another device has yet to name the song
                 // it went back to, or when a press on this computer passes the
@@ -57381,6 +57386,13 @@ mod tests {
         let now = app.now_playing().expect("the song is on show");
         assert_eq!(now.uri, first);
         assert!(!now.loading, "no spinner");
+
+        // #and Repeat One stays on, as no other song was chosen
+        playing_on(&mut app, "soloist");
+        app.remote.as_mut().unwrap().state.repeat_state = "track".into();
+        app.apply(Action::Previous, &ctx);
+        assert!(app.pending_remote_previous.is_none());
+        assert_eq!(app.now_playing().unwrap().repeat, RepeatMode::Track);
 
         // #and another device that names no songs before waits for its answer
         playing_on(&mut app, "phone");

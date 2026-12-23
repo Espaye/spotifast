@@ -2247,11 +2247,11 @@ struct Worker {
     audio_cache_clearing: bool,
     search_tasks: Vec<tokio::task::AbortHandle>,
     /// The last play sent to a device, until Spotify answers it.
-    play_unanswered: Option<watch::Receiver<()>>,
+    play_unanswered: Option<watch::Receiver<bool>>,
     /// A transfer to this computer waits for that play, named here until
     /// it is due. A transfer to another device asked for meanwhile takes
     /// its place.
-    transfer_held: Option<(u64, watch::Receiver<()>)>,
+    transfer_held: Option<(u64, watch::Receiver<bool>)>,
     /// Numbers each held transfer, so the notice for an older one cannot
     /// send a newer one early.
     transfer_holds: u64,
@@ -5663,7 +5663,7 @@ impl Worker {
     fn play_order(
         &mut self,
         request: &ApiRequest,
-    ) -> (Option<watch::Receiver<()>>, Option<watch::Sender<()>>) {
+    ) -> (Option<watch::Receiver<bool>>, Option<watch::Sender<bool>>) {
         if command_device(request).is_none() {
             return (None, None);
         }
@@ -5715,7 +5715,7 @@ impl Worker {
         if !starts && after.is_none() {
             return (None, None);
         }
-        let (answered, unanswered) = watch::channel(());
+        let (answered, unanswered) = watch::channel(false);
         self.play_unanswered = Some(unanswered);
         (after, Some(answered))
     }
@@ -5818,7 +5818,7 @@ impl Worker {
     }
 
     /// Holds a transfer to this computer until `play` is answered.
-    fn hold_transfer(&mut self, play: watch::Receiver<()>) {
+    fn hold_transfer(&mut self, play: watch::Receiver<bool>) {
         self.transfer_holds += 1;
         let hold = self.transfer_holds;
         self.transfer_held = Some((hold, play.clone()));
@@ -5857,7 +5857,7 @@ impl Worker {
     /// The play a transfer to this computer waits for. A transfer takes
     /// over what the playing device plays, so a play still on its way there
     /// would start that device again after it.
-    fn transfer_after(&self, command: &PlayerCommand) -> Option<watch::Receiver<()>> {
+    fn transfer_after(&self, command: &PlayerCommand) -> Option<watch::Receiver<bool>> {
         if *command != PlayerCommand::Transfer {
             return None;
         }
@@ -5883,8 +5883,8 @@ impl Worker {
     fn dispatch_after(
         &self,
         request: ApiRequest,
-        after: Option<watch::Receiver<()>>,
-        answered: Option<watch::Sender<()>>,
+        after: Option<watch::Receiver<bool>>,
+        answered: Option<watch::Sender<bool>>,
     ) -> tokio::task::AbortHandle {
         let soloist = self
             .soloist
@@ -5933,7 +5933,8 @@ impl Worker {
                 .is_some_and(|id| connect.speaker(&id).is_some())
         });
         tokio::spawn(async move {
-            let _answered = answered;
+            // Dropped with this task, which is what answers the waiting ones.
+            let held = answered;
             let (response, expired) = tokio::select! {
                 biased;
                 _ = session.changed() => return,
@@ -5942,6 +5943,9 @@ impl Worker {
                 }
                 result = async {
                     wait_for_play(after).await;
+                    if let Some(held) = &held {
+                        held.send_replace(true);
+                    }
                     let soloist_response = if let Some(soloist) = soloist {
                         // Queue skips must take their turn after an in-flight
                         // Connect edit, even when sent through Soloist itself.
@@ -6044,11 +6048,16 @@ impl Worker {
     }
 }
 
-/// Waits until the play `after` names is answered, for at most
-/// [`PLAY_ORDER_TIMEOUT`].
-async fn wait_for_play(after: Option<watch::Receiver<()>>) {
-    if let Some(mut play) = after {
-        let _ = tokio::time::timeout(PLAY_ORDER_TIMEOUT, play.changed()).await;
+/// Waits until the command `after` names is answered, for at most
+/// [`PLAY_ORDER_TIMEOUT`] once that command has gone out. Its own wait for the
+/// command before it does not count, or a newer play could overtake a pause
+/// that had only just been let go.
+async fn wait_for_play(after: Option<watch::Receiver<bool>>) {
+    if let Some(mut play) = after
+        && play.wait_for(|sent| *sent).await.is_ok()
+    {
+        let answered = play.wait_for(|_| false);
+        let _ = tokio::time::timeout(PLAY_ORDER_TIMEOUT, answered).await;
     }
 }
 
@@ -12666,7 +12675,7 @@ mod tests {
     /// a while, and an answered one not at all.
     #[tokio::test(start_paused = true)]
     async fn a_stalled_play_holds_later_commands_back_only_for_a_while() {
-        let (answered, unanswered) = watch::channel(());
+        let (answered, unanswered) = watch::channel(true);
         let started = tokio::time::Instant::now();
         wait_for_play(Some(unanswered.clone())).await;
         assert!(started.elapsed() >= PLAY_ORDER_TIMEOUT);
@@ -12675,6 +12684,23 @@ mod tests {
         let started = tokio::time::Instant::now();
         wait_for_play(Some(unanswered)).await;
         assert!(started.elapsed() < PLAY_ORDER_TIMEOUT);
+    }
+
+    /// The time a pause itself waits for an older play does not run down the
+    /// wait of the newer play behind it, which would otherwise overtake it.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_counts_its_wait_from_when_the_one_before_it_goes_out() {
+        // #given a pause held behind a slow play, and a newer play behind it
+        let (pause, after) = watch::channel(false);
+        let newer = tokio::spawn(wait_for_play(Some(after)));
+        // #when the pause goes out just before the newer play's limit
+        tokio::time::sleep(PLAY_ORDER_TIMEOUT - Duration::from_secs(1)).await;
+        pause.send_replace(true);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        // #then the newer play still waits for the pause's answer
+        assert!(!newer.is_finished());
+        drop(pause);
+        newer.await.unwrap();
     }
 
     /// Pausing a Sonos as the playback session reconnected showed

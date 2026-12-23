@@ -12750,6 +12750,7 @@ impl App {
                                 self.intent_track = None;
                             }
                             self.pending_remote_previous = None;
+                            self.leave_repeat_one();
                         }
                         // Previous shows this song from here once it has passed.
                         if let Some(PlayableItem::Track(track)) = self
@@ -17270,7 +17271,11 @@ impl App {
             | Action::PlayFromRow { .. }
             | Action::ShufflePlay(_) => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
-            Action::Previous => self.previous_steps_back() && !self.previous_restarts_first_song(),
+            Action::Previous => {
+                self.previous_steps_back()
+                    && !self.previous_restarts_first_song()
+                    && !self.remote_may_be_first_song()
+            }
             _ => false,
         }
     }
@@ -17373,9 +17378,45 @@ impl App {
     /// Whether Previous starts Soloist's first song again for want of a song
     /// before it, however early in the song it is pressed.
     fn previous_restarts_first_song(&self) -> bool {
-        matches!(self.play_target(), Target::Remote(Some(id)) if self.soloist_at_first_song(&id))
-            && !self.dj_line_playing()
+        if self.resume_only() {
+            return self.resumes_first_song();
+        }
+        match self.play_target() {
+            // Librespot would stop there with Repeat One on.
+            Target::Local => {
+                self.local_repeat() == RepeatMode::Track
+                    && self.local_queue.as_ref().is_some_and(|view| {
+                        view.first
+                            && self.current_track_uri().as_deref() == Some(view.track.as_str())
+                    })
+            }
+            Target::Remote(Some(id)) => {
+                self.soloist_at_first_song(&id)
+                    && !self.dj_line_playing()
+                    && self.remote_song_before().is_none()
+            }
+            Target::Remote(None) => false,
+        }
+    }
+
+    /// Whether the song waiting to be resumed is the first of its list.
+    fn resumes_first_song(&self) -> bool {
+        let uris = self
+            .resume_context
+            .as_deref()
+            .and_then(|context| self.context_track_uris(context));
+        uris.is_some_and(|uris| uris.first() == self.resume_track.as_ref())
+    }
+
+    /// Whether another device may be on its first song: its latest push
+    /// lists nothing before the song shown. Some speakers never list any,
+    /// so only the song it goes to can tell.
+    fn remote_may_be_first_song(&self) -> bool {
+        matches!(self.play_target(), Target::Remote(_))
             && self.remote_song_before().is_none()
+            && self.remote_previous.as_ref().is_some_and(|push| {
+                push.first && self.current_track_uri().as_deref() == Some(push.track.as_str())
+            })
     }
 
     /// Whether `device` is Soloist on the first song of what it plays: its
@@ -17491,6 +17532,9 @@ impl App {
         );
         self.expect_track(track.to_owned(), 0);
         self.prepare_previous_track(track);
+        // Kept while the song could have been the first (see
+        // `remote_may_be_first_song`): this is another one.
+        self.leave_repeat_one();
     }
 
     fn wait_for_remote_previous(&mut self, device: Option<&str>) {
@@ -31740,6 +31784,45 @@ mod tests {
             Some("phone"),
             "the phone's own answer is awaited"
         );
+    }
+
+    /// Previous on the first song starts it again, so Repeat One stays on.
+    /// With a song before it, Previous goes there and ends Repeat One.
+    #[test]
+    fn previous_on_the_first_song_keeps_repeat_one() {
+        let ctx = egui::Context::default();
+        for first in [true, false] {
+            let mut app = headless_app();
+            app.local_ready = true;
+            app.local.connected = true;
+            app.local.playback = Playback::Playing;
+            app.local.position_ms = 1_000;
+            app.local.repeat = RepeatMode::Track;
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: "spotify:track:c".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            });
+            let before: &[&str] = if first { &[] } else { &["spotify:track:b"] };
+            app.local_queue = Some(crate::player::RemoteQueueView {
+                track: "spotify:track:c".into(),
+                previous: before.iter().map(|uri| uri.to_string()).collect(),
+                first,
+                ..Default::default()
+            });
+            app.apply(Action::Previous, &ctx);
+            let commands = app.backend.take_player_commands();
+            let restarted = commands.contains(&PlayerCommand::Seek(0));
+            let stepped = commands.contains(&PlayerCommand::Previous);
+            assert_eq!((restarted, stepped), (first, !first), "{commands:?}");
+            let repeat = if first {
+                RepeatMode::Track
+            } else {
+                RepeatMode::Context
+            };
+            assert_eq!(app.local.repeat, repeat);
+            app.backend.shutdown();
+        }
     }
 
     /// A song listed twice in a row steps back past its second copy to the
@@ -57606,6 +57689,20 @@ mod tests {
         playing_on(&mut app, "phone");
         app.apply(Action::Previous, &ctx);
         assert!(app.pending_remote_previous.is_some());
+
+        // #and keeps Repeat One until it names another song
+        for names_another in [false, true] {
+            playing_on(&mut app, "phone");
+            app.pending_repeat = None;
+            app.remote.as_mut().unwrap().state.repeat_state = "track".into();
+            app.apply(Action::Previous, &ctx);
+            assert_eq!(app.now_playing().unwrap().repeat, RepeatMode::Track);
+            if names_another {
+                app.note_remote_push("phone".into(), "spotify:track:b".into(), Vec::new());
+                assert_eq!(app.now_playing().unwrap().repeat, RepeatMode::Context);
+            }
+        }
+        app.pending_repeat = None;
 
         // #and so does Soloist after a Next its push does not know of yet
         playing_on(&mut app, "soloist");

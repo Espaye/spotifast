@@ -127,12 +127,15 @@ impl Client {
 
     #[cfg(test)]
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
-        self.dispatch_tracked(request, None).await
+        let connect = std::sync::Arc::new(crate::sonos::Controller::default());
+        let place = connect.place(false);
+        self.dispatch_tracked(request, &place, None).await
     }
 
     pub async fn dispatch_tracked(
         &self,
         request: &ApiRequest,
+        place: &crate::sonos::Place,
         tracking: Option<&crate::player::Engine>,
     ) -> Option<ApiResponse> {
         let (port, device, active) = {
@@ -217,28 +220,26 @@ impl Client {
             }
             // A Next up click whose row Spotify Connect could not name
             // (`backend::soloist_named_skip`): Soloist's own commands have
-            // no skip that names its song, so one skip per row, in turn.
+            // no skip that names its song, so one skip per row, in turn,
+            // until a song is started.
             ApiRequest::SkipTo {
                 device_id, skips, ..
             } if device_id.is_some() && device_id == &device.id => {
-                let result = async {
-                    let _guard = self.serial.lock().await;
-                    for sent in 0..(*skips).max(1) {
-                        let skip = json!({"command":"skip_next"});
-                        if let Err(error) = self.rpc_unlocked(port, skip, None).await {
-                            if let (Some(engine), Some(id)) = (tracking, device_id.as_deref()) {
-                                engine.remote_skip_stopped(id, sent);
-                            }
-                            return Err(error);
-                        }
-                    }
-                    Ok(())
+                let _guard = self.serial.lock().await;
+                let skips = (*skips).max(1);
+                let next = |_| async {
+                    let command = json!({"command":"skip_next"});
+                    self.rpc_unlocked(port, command, None).await.map(drop)
+                };
+                let (sent, result) = place.step_down(skips, next).await;
+                if sent < skips
+                    && let (Some(engine), Some(id)) = (tracking, device_id.as_deref())
+                {
+                    engine.remote_skip_stopped(id, sent);
                 }
-                .await
-                .map_err(failure);
                 Some(ApiResponse::Remote {
                     action: RemoteAction::Next,
-                    result,
+                    result: result.map_err(failure),
                 })
             }
             ApiRequest::ShufflePlay { device_id, play }

@@ -183,16 +183,20 @@ impl Controller {
         self.queue_skips.lock().await
     }
 
-    /// The turn a Next or Previous takes among skips to a Next up row. Sent
-    /// while such a skip waits, it would reach the device first, and the
-    /// skip, which names its row, would then undo it. Other actions leave
+    /// The turn a Next, a Previous or a new play takes among skips to a
+    /// Next up row. Sent while such a skip waits, a Next would reach the
+    /// device first, and the skip, which names its row, would then undo it.
+    /// A new play sent between the Nexts of a skip sent one per row would
+    /// have the rest of them skip away from its song. Other actions leave
     /// the place in the queue alone and need no turn.
     pub async fn command_turn(
         &self,
         action: RemoteAction,
     ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         match action {
-            RemoteAction::Next | RemoteAction::Previous => Some(self.queue_skips.lock().await),
+            RemoteAction::Next | RemoteAction::Previous | RemoteAction::Play => {
+                Some(self.queue_skips.lock().await)
+            }
             _ => None,
         }
     }
@@ -1498,15 +1502,19 @@ mod tests {
         assert_eq!(skip_to_commands(c, Some(""), 1, 3), vec![next; 3]);
     }
 
-    /// A Next or Previous pressed while a skip to a Next up row waits for
-    /// its answer goes after it, not ahead of it.
+    /// A Next, a Previous or a new play asked for while a skip to a Next up
+    /// row waits for its answer goes after it, not ahead of it.
     #[test]
     fn a_next_waits_for_a_skip_to_a_queue_row() {
         use futures_util::FutureExt as _;
         let controller = Controller::default();
         let skip = controller.queue_skip_turn().now_or_never();
         assert!(skip.is_some(), "no skip waits yet");
-        for action in [RemoteAction::Next, RemoteAction::Previous] {
+        for action in [
+            RemoteAction::Next,
+            RemoteAction::Previous,
+            RemoteAction::Play,
+        ] {
             let turn = controller.command_turn(action).now_or_never();
             assert!(turn.is_none(), "it waits for the skip");
         }

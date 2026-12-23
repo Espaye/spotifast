@@ -510,6 +510,7 @@ pub enum Target {
 /// The way a Next up click's skip took through the queue. Spotify's queue
 /// can lag the song it reports, so for as long as a skip may take, a queue
 /// listing this way again shows an earlier copy of the song.
+#[derive(Clone)]
 struct SkipPath {
     song: String,
     /// The song playing at the click, then the rows the click took out,
@@ -19759,14 +19760,24 @@ impl App {
                 // pop when there is no active playback target.
                 let target = self.play_target();
                 let skipping = self.queue_skip_in_flight();
+                let path = self.queue_skip_passed.clone().filter(|_| skipping);
                 if (!matches!(target, Target::Remote(None)) || self.remote_fresh().is_some())
                     && !self.show_dj_next(&target)
                 {
                     self.pop_queue_head(&target);
                 }
                 if skipping && let Some(intent) = &self.intent_track {
-                    // One more song for the skip to pass.
+                    // One more song for the skip to pass. A queue read that
+                    // lags still shows the songs passed before it.
                     self.queue_skip = Some((intent.uri.clone(), Instant::now()));
+                    if self.queue_skip_passed.is_none()
+                        && let Some(mut path) = path
+                    {
+                        let before = std::mem::replace(&mut path.song, intent.uri.clone());
+                        path.passed.push(before);
+                        path.at = Instant::now();
+                        self.queue_skip_passed = Some(path);
+                    }
                 }
                 match target {
                     Target::Local => self.backend.player(PlayerCommand::Next),
@@ -33390,6 +33401,66 @@ mod tests {
         });
         let (_, next) = queue_uris(&app);
         assert_eq!(next, vec!["spotify:track:d", "spotify:track:e"]);
+    }
+
+    /// A Next pressed while a queue skip is on its way keeps the songs that
+    /// skip passed: a queue read that still plays one of them, after the
+    /// Next's own song plays, does not bring their rows back.
+    #[test]
+    fn a_lagging_queue_read_after_a_next_during_a_queue_skip_keeps_the_rows_taken_out() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.local_ready = false;
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing("spotify:track:a"),
+            received_at: Instant::now(),
+        });
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &[
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:d",
+                "spotify:track:e",
+            ],
+        );
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: "spotify:track:c".into(),
+                index: 1,
+            },
+            &ctx,
+        );
+        app.apply(Action::Next, &ctx);
+        for _ in 0..2 {
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Next,
+                result: Ok(()),
+            });
+        }
+        report_sonos_playing(&mut app, "spotify:track:d");
+        assert!(app.queue_skip.is_none(), "it plays");
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:b")),
+                queue: vec![
+                    queued_song("spotify:track:c"),
+                    queued_song("spotify:track:d"),
+                    queued_song("spotify:track:e"),
+                ],
+            }),
+        });
+        let shown = (
+            Some("spotify:track:d".to_string()),
+            vec!["spotify:track:e".to_string()],
+        );
+        assert_eq!(queue_uris(&app), shown, "Spotify's queue lags");
     }
 
     /// A skip that never lands does not hold the screen for good: once its

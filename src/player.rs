@@ -436,6 +436,13 @@ fn previous_tracks(state: &PlayerState) -> Vec<String> {
     previous
 }
 
+/// Whether nothing at all comes before the song playing, not even an
+/// episode, where [`previous_tracks`] stops.
+fn nothing_before(state: &PlayerState) -> bool {
+    let mut before = state.prev_tracks.iter();
+    before.all(|track| track.uri == "spotify:delimiter")
+}
+
 impl ClusterView {
     fn of(cluster: &Cluster) -> Self {
         let state = &cluster.player_state;
@@ -444,10 +451,7 @@ impl ClusterView {
             context: state.context_uri.clone(),
             track: state.track.uri.clone(),
             previous: previous_tracks(state),
-            first: state
-                .prev_tracks
-                .iter()
-                .all(|track| track.uri == "spotify:delimiter"),
+            first: nothing_before(state),
             playing: state.is_playing && !state.is_paused,
             shuffle: state.options.shuffling_context,
             repeat_context: state.options.repeating_context,
@@ -519,6 +523,8 @@ pub struct RemoteQueueView {
     /// Up to [`PREVIOUS_KEPT`] songs before the one it plays, oldest first:
     /// the songs Previous steps back through.
     pub previous: Vec<String>,
+    /// Nothing at all comes before the song it plays.
+    pub first: bool,
 }
 
 impl RemoteQueueView {
@@ -573,6 +579,7 @@ impl RemoteQueueView {
                     .disallow_removing_from_next_tracks_reasons
                     .is_empty(),
             previous: previous_tracks(state),
+            first: nothing_before(state),
         }
     }
 }

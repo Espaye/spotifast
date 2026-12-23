@@ -881,7 +881,9 @@ nothing before the song shown and Repeat is not on for the whole list, since
 Spotify's player always lists the songs before and restarts the first one; a
 Next or another song chosen since that push, or a history that stops at an
 episode, leaves the Previous to Soloist. Another receiver's empty history
-says nothing, so its Previous waits for its answer.
+says nothing, so its Previous waits for its answer. Repeat One stays on when
+Previous restarts a first song, on this computer too; on a receiver with an
+empty history it ends once the receiver names another song.
 When the earlier song is unknown, the first Connect push identifying the new
 song can update the display before the next Web API poll. Previous history
 crosses the delimiter at a context boundary. Spotifast reuses cached details

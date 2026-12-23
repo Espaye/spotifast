@@ -12812,11 +12812,9 @@ impl App {
                                 .as_ref()
                                 .map(|item| item.uri().to_string())
                         });
-                        if device_changed {
-                            // Another device plays now: a skip sent to the
-                            // one before is not coming.
-                            self.drop_queue_skip();
-                        }
+                        // Another device plays now: a skip sent to the one
+                        // before is not coming.
+                        let skip_dropped = device_changed && self.drop_queue_skip();
                         // The answer to a poll sent before the listener's
                         // latest play or move, or while it settled, may
                         // describe playback from before it: it confirms no
@@ -12876,8 +12874,10 @@ impl App {
                         // own is not the song playing: it changes nothing
                         // on screen or in the queue. The answer confirming
                         // the skip is the change, even when an earlier one
-                        // already named its song.
-                        if (uri != previous_uri || skip_landed) && !self.queue_skip_in_flight() {
+                        // already named its song, and so is one that ends the
+                        // skip on a song it passed.
+                        let changed = uri != previous_uri || skip_landed || skip_dropped;
+                        if changed && !self.queue_skip_in_flight() {
                             self.on_now_playing_changed();
                         }
                         let target = self.target();
@@ -34085,6 +34085,37 @@ mod tests {
             assert!(app.queue_skip.is_none());
             app.refresh_frame_now();
             assert_eq!(app.current_track_uri().as_deref(), Some("spotify:track:x"));
+        }
+    }
+
+    /// A song a skip passed becomes the one playing when another device
+    /// takes over on it, though the answer before already named it.
+    #[test]
+    fn a_takeover_on_a_song_passed_makes_it_the_one_playing() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.remote = Some(RemoteSnapshot {
+            state: playing_on("phone", "spotify:track:a"),
+            received_at: Instant::now(),
+        });
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b", "spotify:track:c"]);
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: "spotify:track:c".into(),
+                index: 1,
+            },
+            &ctx,
+        );
+        for (device, playing) in [("phone", None), ("laptop", Some("spotify:track:b"))] {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(playing_on(device, "spotify:track:b"))),
+            });
+            assert_eq!(app.queue_skip.is_none(), playing.is_some());
+            assert_eq!(app.last_now_playing_uri.as_deref(), playing);
         }
     }
 

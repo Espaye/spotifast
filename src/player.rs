@@ -967,8 +967,7 @@ impl QueueEdit {
             shown > 0 || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
         if rows_match(&wanted, before, current, Uids::New, None, &renames) {
             QueueConfirmation::Exact
-        } else if provable
-            && rows_match(&wanted, before, current, Uids::New, Some(shown), &renames)
+        } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown), &renames)
         {
             QueueConfirmation::ShownRows
         } else if matches!(

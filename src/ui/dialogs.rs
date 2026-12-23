@@ -357,7 +357,7 @@ fn text_field(
 fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
-    let busy = app.playlist_busy;
+    let busy = app.playlist_busy || app.creating_playlist();
     let Some(Dialog::CreatePlaylist {
         name,
         public,

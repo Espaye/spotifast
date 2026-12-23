@@ -2247,11 +2247,11 @@ struct Worker {
     audio_cache_clearing: bool,
     search_tasks: Vec<tokio::task::AbortHandle>,
     /// The last play sent to a device, until Spotify answers it.
-    play_unanswered: Option<watch::Receiver<()>>,
+    play_unanswered: Option<watch::Receiver<bool>>,
     /// A transfer to this computer waits for that play, named here until
     /// it is due. A transfer to another device asked for meanwhile takes
     /// its place.
-    transfer_held: Option<(u64, watch::Receiver<()>)>,
+    transfer_held: Option<(u64, watch::Receiver<bool>)>,
     /// Numbers each held transfer, so the notice for an older one cannot
     /// send a newer one early.
     transfer_holds: u64,
@@ -5663,7 +5663,7 @@ impl Worker {
     fn play_order(
         &mut self,
         request: &ApiRequest,
-    ) -> (Option<watch::Receiver<()>>, Option<watch::Sender<()>>) {
+    ) -> (Option<watch::Receiver<bool>>, Option<watch::Sender<bool>>) {
         if command_device(request).is_none() {
             return (None, None);
         }
@@ -5715,7 +5715,7 @@ impl Worker {
         if !starts && after.is_none() {
             return (None, None);
         }
-        let (answered, unanswered) = watch::channel(());
+        let (answered, unanswered) = watch::channel(false);
         self.play_unanswered = Some(unanswered);
         (after, Some(answered))
     }
@@ -5818,7 +5818,7 @@ impl Worker {
     }
 
     /// Holds a transfer to this computer until `play` is answered.
-    fn hold_transfer(&mut self, play: watch::Receiver<()>) {
+    fn hold_transfer(&mut self, play: watch::Receiver<bool>) {
         self.transfer_holds += 1;
         let hold = self.transfer_holds;
         self.transfer_held = Some((hold, play.clone()));
@@ -5857,7 +5857,7 @@ impl Worker {
     /// The play a transfer to this computer waits for. A transfer takes
     /// over what the playing device plays, so a play still on its way there
     /// would start that device again after it.
-    fn transfer_after(&self, command: &PlayerCommand) -> Option<watch::Receiver<()>> {
+    fn transfer_after(&self, command: &PlayerCommand) -> Option<watch::Receiver<bool>> {
         if *command != PlayerCommand::Transfer {
             return None;
         }
@@ -5883,8 +5883,8 @@ impl Worker {
     fn dispatch_after(
         &self,
         request: ApiRequest,
-        after: Option<watch::Receiver<()>>,
-        answered: Option<watch::Sender<()>>,
+        after: Option<watch::Receiver<bool>>,
+        answered: Option<watch::Sender<bool>>,
     ) -> tokio::task::AbortHandle {
         let soloist = self
             .soloist
@@ -5933,7 +5933,8 @@ impl Worker {
                 .is_some_and(|id| connect.speaker(&id).is_some())
         });
         tokio::spawn(async move {
-            let _answered = answered;
+            // Dropped with this task, which is what answers the waiting ones.
+            let held = answered;
             let (response, expired) = tokio::select! {
                 biased;
                 _ = session.changed() => return,
@@ -5942,29 +5943,54 @@ impl Worker {
                 }
                 result = async {
                     wait_for_play(after).await;
+                    if let Some(held) = &held {
+                        held.send_replace(true);
+                    }
                     let soloist_response = if let Some(soloist) = soloist {
                         // Queue skips must take their turn after an in-flight
                         // Connect edit, even when sent through Soloist itself.
                         let _turn = match &request {
-                            ApiRequest::SkipTo { .. } => Some(connect.queue_skip_turn().await),
+                            ApiRequest::SkipTo { .. } | ApiRequest::ShufflePlay { .. } => {
+                                Some(connect.queue_skip_turn().await)
+                            }
                             ApiRequest::Remote { action, .. } => connect.command_turn(*action).await,
                             _ => None,
                         };
                         let account = api.account();
+                        let soloist_id = soloist.device_id();
                         let named = soloist_named_skip(
                             &request,
-                            soloist.device_id(),
+                            soloist_id.clone(),
                             engine.as_deref(),
                             account.as_ref(),
                         );
                         match named.await {
                             Some(response) => Some(response),
                             None => {
-                                let tracking = engine.as_deref().filter(|engine| {
-                                    matches!(&request, ApiRequest::SkipTo { .. })
-                                        && same_account(&engine.session().username(), account.as_ref())
+                                let own = engine.as_deref().filter(|engine| {
+                                    same_account(&engine.session().username(), account.as_ref())
                                 });
-                                soloist.dispatch_tracked(&request, tracking).await
+                                // A click right after a Next or Previous
+                                // counts its rows from where that lands,
+                                // before a cluster push shows it.
+                                let stepped = own.zip(soloist_step(&request, soloist_id.as_deref()));
+                                match stepped {
+                                    Some((engine, (device, RemoteAction::Next))) => {
+                                        engine.note_remote_next(device);
+                                    }
+                                    Some((engine, _)) => engine.note_remote_previous(),
+                                    None => {}
+                                }
+                                let tracking =
+                                    own.filter(|_| matches!(&request, ApiRequest::SkipTo { .. }));
+                                let response = soloist.dispatch_tracked(&request, tracking).await;
+                                if let Some((engine, _)) = stepped
+                                    && let Some(ApiResponse::Remote { result: Err(_), .. }) =
+                                        &response
+                                {
+                                    engine.remote_step_failed();
+                                }
+                                response
                             }
                         }
                     } else {
@@ -6044,11 +6070,16 @@ impl Worker {
     }
 }
 
-/// Waits until the play `after` names is answered, for at most
-/// [`PLAY_ORDER_TIMEOUT`].
-async fn wait_for_play(after: Option<watch::Receiver<()>>) {
-    if let Some(mut play) = after {
-        let _ = tokio::time::timeout(PLAY_ORDER_TIMEOUT, play.changed()).await;
+/// Waits until the command `after` names is answered, for at most
+/// [`PLAY_ORDER_TIMEOUT`] once that command has gone out. Its own wait for the
+/// command before it does not count, or a newer play could overtake a pause
+/// that had only just been let go.
+async fn wait_for_play(after: Option<watch::Receiver<bool>>) {
+    if let Some(mut play) = after
+        && play.wait_for(|sent| *sent).await.is_ok()
+    {
+        let answered = play.wait_for(|_| false);
+        let _ = tokio::time::timeout(PLAY_ORDER_TIMEOUT, answered).await;
     }
 }
 
@@ -7277,10 +7308,14 @@ async fn handle(
                 result,
             }
         }
-        ApiRequest::ShufflePlay { device_id, play } => ApiResponse::Remote {
-            action: RemoteAction::Play,
-            result: routed!(shuffle_play(device_id.as_deref(), &play)),
-        },
+        ApiRequest::ShufflePlay { device_id, play } => {
+            // After the skips to a Next up row asked for before it.
+            let _turn = connect.queue_skip_turn().await;
+            ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: routed!(shuffle_play(device_id.as_deref(), &play)),
+            }
+        }
         ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
             result: routed!(transfer(&device_id, play)),
             device_id,
@@ -7633,6 +7668,8 @@ async fn over_connect(
         }
         ApiRequest::ShufflePlay { device_id, play } => {
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
+            // After the skips to a Next up row asked for before it.
+            let _skips = connect.queue_skip_turn().await;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
             let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
             let known_sonos = connect.speaker(&to).is_some();
@@ -8066,6 +8103,21 @@ async fn soloist_named_skip(
         action: RemoteAction::Next,
         result,
     })
+}
+
+/// The device and action of a Next or Previous meant for Soloist, `soloist`.
+fn soloist_step<'a>(
+    request: &'a ApiRequest,
+    soloist: Option<&str>,
+) -> Option<(&'a str, RemoteAction)> {
+    match request {
+        ApiRequest::Remote {
+            action: action @ (RemoteAction::Next | RemoteAction::Previous),
+            device_id: Some(device),
+            ..
+        } if soloist == Some(device.as_str()) => Some((device, *action)),
+        _ => None,
+    }
 }
 
 /// The device, song and copy of a Next up click that [`soloist_named_skip`]
@@ -12024,6 +12076,31 @@ mod cover_routing_tests {
 mod tests {
     use super::*;
 
+    /// A Next or Previous sent to Soloist is noted, so a Next up click
+    /// before its push counts from the song it leads to.
+    #[test]
+    fn a_next_or_previous_on_soloist_is_noted() {
+        let remote = |action, device: &str| ApiRequest::Remote {
+            action,
+            device_id: Some(device.into()),
+            play: None,
+            position_ms: 0,
+            percent: 0,
+            flag: false,
+            repeat: String::new(),
+        };
+        let soloist = Some("soloist");
+        for action in [RemoteAction::Next, RemoteAction::Previous] {
+            assert_eq!(
+                soloist_step(&remote(action, "soloist"), soloist),
+                Some(("soloist", action))
+            );
+            assert_eq!(soloist_step(&remote(action, "phone"), soloist), None);
+        }
+        let pause = remote(RemoteAction::Pause, "soloist");
+        assert_eq!(soloist_step(&pause, soloist), None);
+    }
+
     /// A Next up click on Soloist goes over Connect as one skip naming its
     /// row, however far down the row is; a DJ line, a click for another
     /// device, and one naming no device keep Soloist's own skips.
@@ -12666,7 +12743,7 @@ mod tests {
     /// a while, and an answered one not at all.
     #[tokio::test(start_paused = true)]
     async fn a_stalled_play_holds_later_commands_back_only_for_a_while() {
-        let (answered, unanswered) = watch::channel(());
+        let (answered, unanswered) = watch::channel(true);
         let started = tokio::time::Instant::now();
         wait_for_play(Some(unanswered.clone())).await;
         assert!(started.elapsed() >= PLAY_ORDER_TIMEOUT);
@@ -12675,6 +12752,23 @@ mod tests {
         let started = tokio::time::Instant::now();
         wait_for_play(Some(unanswered)).await;
         assert!(started.elapsed() < PLAY_ORDER_TIMEOUT);
+    }
+
+    /// The time a pause itself waits for an older play does not run down the
+    /// wait of the newer play behind it, which would otherwise overtake it.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_counts_its_wait_from_when_the_one_before_it_goes_out() {
+        // #given a pause held behind a slow play, and a newer play behind it
+        let (pause, after) = watch::channel(false);
+        let newer = tokio::spawn(wait_for_play(Some(after)));
+        // #when the pause goes out just before the newer play's limit
+        tokio::time::sleep(PLAY_ORDER_TIMEOUT - Duration::from_secs(1)).await;
+        pause.send_replace(true);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        // #then the newer play still waits for the pause's answer
+        assert!(!newer.is_finished());
+        drop(pause);
+        newer.await.unwrap();
     }
 
     /// Pausing a Sonos as the playback session reconnected showed

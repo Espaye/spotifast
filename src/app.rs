@@ -19848,7 +19848,13 @@ impl App {
                 {
                     self.pop_queue_head(&target);
                 }
-                if skipping && let Some(intent) = &self.intent_track {
+                if skipping && let Some((uri, _)) = self.queue_skip.take() {
+                    // No row is left to show, and the skip's own song is
+                    // only passed now: the next answers name what plays.
+                    if self.pending_play_keys.contains(&uri) {
+                        self.clear_play_pending();
+                    }
+                } else if skipping && let Some(intent) = &self.intent_track {
                     // One more song for the skip to pass. A queue read that
                     // lags still shows the songs passed before it.
                     self.queue_skip = Some((intent.uri.clone(), Instant::now()));
@@ -19868,7 +19874,7 @@ impl App {
                         // after it.
                         self.pending_remote_position = None;
                         self.remote(RemoteAction::Next, device_id);
-                        if skipping {
+                        if skipping && self.queue_skip.is_some() {
                             // Its new song may be a later copy of one the
                             // skip passes, and the Web API may answer this
                             // Next before the skip: it waits for both.
@@ -33081,6 +33087,35 @@ mod tests {
         }
         report_sonos_playing(&mut app, "spotify:track:d");
         assert!(app.queue_skip.is_none(), "it plays");
+    }
+
+    /// Next pressed while a skip to the last row is on its way passes that
+    /// row, and nothing shown tells what follows: the answers do.
+    #[test]
+    fn a_next_after_a_skip_to_the_last_row_takes_what_plays() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing("spotify:track:a"),
+            received_at: Instant::now(),
+        });
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b", "spotify:track:c"]);
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: "spotify:track:c".into(),
+                index: 1,
+            },
+            &ctx,
+        );
+        app.apply(Action::Next, &ctx);
+        assert_eq!(app.current_track_uri().as_deref(), Some("spotify:track:c"));
+
+        for _ in 0..2 {
+            report_sonos_playing(&mut app, "spotify:track:d");
+        }
+        assert_eq!(app.current_track_uri().as_deref(), Some("spotify:track:d"));
     }
 
     /// Next pressed while a skip to a later copy is on its way moves the

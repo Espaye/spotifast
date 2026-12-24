@@ -199,8 +199,8 @@ remains the fallback.
 Sonos speakers use the Spotify Connect session for playback control. Enable
 local playback first, then select the speaker in the device picker.
 If Spotify cannot find an idle Sonos when you connect or use a playback
-control, Spotifast tries to sign it in with a Sonos authorization code and
-finish the same request. If activation is refused, start the speaker in
+control, Spotifast tries to sign it in with a Sonos authorization code, sent
+to the speaker over an encrypted connection, and finish the same request. If activation is refused, start the speaker in
 Spotify once, then select it again in Spotifast. A song you pick stays
 highlighted while Spotify still reports the previous song during startup.
 

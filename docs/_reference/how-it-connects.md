@@ -913,9 +913,14 @@ Sonos audience and the `streaming` scope. This exchange follows the playback
 session's proxy configuration. The access token and reusable login credential
 are never sent to the speaker.
 
-Only the resulting authorization code is sent to the same `/spotifyzc` endpoint
-using `addUser`, together with the account username and this computer's Connect
-device ID. LAN requests bypass proxies, do not follow redirects, and limit replies
+Only the resulting authorization code is sent to the speaker's `/spotifyzc`
+endpoint using `addUser`, together with the account username and this computer's
+Connect device ID. The probe and this request use the speaker's encrypted port
+(1443, TLS 1.3) and never fall back to plain HTTP, so other devices on the
+network cannot read the code as it passes. Sonos does not publish the authority
+that signs its speakers' certificates, so Spotifast cannot verify them: the
+connection is encrypted, but does not prove that the receiver is the speaker it
+says it is. LAN requests bypass proxies, do not follow redirects, and limit replies
 to 64 KiB. Activation has a 20-second limit. A successful activation is followed
 by at most five attempts to complete the original request, 300 ms apart while
 Spotify still returns HTTP 404. Transfers retain the session-source fallback.

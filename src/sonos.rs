@@ -13,7 +13,8 @@
 //! It asks for an OAuth authorization code rather than librespot's login
 //! blob. If Spotify cannot find an idle player, the existing session exchanges
 //! its token for a Sonos authorization code before retrying the request. Only
-//! that code goes to the receiver; the access token stays with Spotify.
+//! that code goes to the receiver, over the speaker's encrypted port, never in
+//! plain text; the access token stays with Spotify.
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
@@ -31,6 +32,8 @@ use crate::api::models::Device;
 use crate::backend::RemoteAction;
 
 const PORT: u16 = 1400;
+/// The same receiver over TLS, the only way an authorization code is sent.
+const TLS_PORT: u16 = 1443;
 const ZEROCONF_PATH: &str = "/spotifyzc";
 /// The audience used by Sonos's Spotify integration, never supplied by the LAN.
 const SONOS_CLIENT_ID: &str = "9b377073ea334637b1406f329ce005de";
@@ -509,20 +512,32 @@ async fn receiver_reply<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&body).map_err(|_| anyhow::anyhow!("Sonos returned an unreadable reply"))
 }
 
-/// Sign in an idle Sonos without handing it the session's reusable credential.
-async fn activate(session: &Session, speaker: &Speaker) -> Result<()> {
-    let http = reqwest::Client::builder()
+/// Where a speaker takes the account's authorization code.
+fn activation_endpoint(address: IpAddr) -> String {
+    let receiver = std::net::SocketAddr::new(address, TLS_PORT);
+    format!("https://{receiver}{ZEROCONF_PATH}")
+}
+
+/// Encrypted connections only, so nobody else on the network can read the
+/// code as it passes. A speaker's certificate comes from a Sonos authority
+/// that is not published, so it cannot be verified: this does not prove that
+/// the receiver is the speaker it says it is.
+fn activation_client() -> Result<reqwest::Client> {
+    Ok(crate::http::plain_builder()
         .no_proxy()
+        .https_only(true)
+        .tls_version_min(reqwest::tls::Version::TLS_1_3)
+        .tls_danger_accept_invalid_certs(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(6))
-        .build()?;
-    let endpoint = format!(
-        "http://{}{ZEROCONF_PATH}",
-        std::net::SocketAddr::new(speaker.address, PORT)
-    );
+        .build()?)
+}
+
+/// Sign in an idle Sonos without handing it the session's reusable credential.
+async fn activate(session: &Session, speaker: &Speaker) -> Result<()> {
     activate_with(
-        &http,
-        &endpoint,
+        &activation_client()?,
+        &activation_endpoint(speaker.address),
         &speaker.device_id,
         &session.username(),
         session.device_id(),
@@ -1432,6 +1447,28 @@ mod tests {
             path: path.into(),
             cast: false,
         }
+    }
+
+    /// The code is tied to the account, so it never crosses the network in
+    /// plain text, not even when a speaker offers only that.
+    #[tokio::test]
+    async fn the_activation_code_goes_only_over_an_encrypted_connection() {
+        assert_eq!(
+            activation_endpoint("192.0.2.7".parse().unwrap()),
+            "https://192.0.2.7:1443/spotifyzc"
+        );
+        assert_eq!(
+            activation_endpoint("2001:db8::7".parse().unwrap()),
+            "https://[2001:db8::7]:1443/spotifyzc"
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let plain = format!("http://{}/spotifyzc", listener.local_addr().unwrap());
+        let http = activation_client().unwrap();
+        let refused = http.get(plain).send().await.unwrap_err();
+        assert!(refused.is_builder());
+        let error = listener.accept().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]

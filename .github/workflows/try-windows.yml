@@ -1,7 +1,6 @@
-name: PR round (scroll bar edges, late click, full screen restart)
+name: PR round (late click, second)
 
-# Fork-only checks of two PR branches on upstream main, their captures, and
-# whether main leaves a restored full screen on Windows. No exe is kept.
+# Fork-only checks of the late click branch on upstream main.
 on:
   push:
     branches: ["ci/try"]
@@ -23,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [scroll-bar-edges, late-click-and-like-order]
+        branch: [late-click-and-like-order]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,8 +67,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - branch: scroll-bar-edges
-            focus: scroll_bars
           - branch: late-click-and-like-order
             focus: _the_last_one_first
     steps:
@@ -120,120 +117,10 @@ jobs:
           P
               names="skins_listed_late songs_liked_in_one_moment" ;;
           esac
-          cargo test --locked --all-features --lib --no-fail-fast -- $names 2>&1 | tee check/on-main.log | tail -40
+          cargo test --locked --all-features --lib --no-fail-fast -- $names 2>&1 | tee check/on-main.log | tail -40 || true
           test "$(grep -cE '^test .* FAILED' check/on-main.log)" = "$(echo $names | wc -w)"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: tests-${{ matrix.branch }}
           path: check/
-
-  full-screen:
-    name: full screen restart (${{ matrix.name }})
-    runs-on: windows-latest
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: main
-            ref: 89b34646b81d066e4f58d0471b37095b2cdb967f
-          - name: v0.18.0
-            ref: fbda30df6d7420b8bb07d1541c69455cc2005bdd
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: tools
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
-          path: app
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
-          key: full-screen-${{ matrix.name }}
-      - name: Build the demo
-        working-directory: app
-        run: cargo build --locked --features demo
-      - name: Software OpenGL
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -O mesa.7z
-          7z x mesa.7z -omesa -y | Select-Object -Last 3
-          Copy-Item mesa\x64\*.dll app\target\debug\
-      - name: Start with a saved full screen
-        shell: pwsh
-        run: |
-          .\tools\restart-full-screen.ps1 -Exe (Resolve-Path app\target\debug\spotifast.exe) -Out shots
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: full-screen-${{ matrix.name }}
-          path: shots
-
-  captures:
-    name: captures (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: before
-            ref: 89b34646b81d066e4f58d0471b37095b2cdb967f
-            bars: before
-          - name: after
-            ref: scroll-bar-edges
-            bars: after
-          - name: late-click
-            ref: late-click-and-like-order
-            bars: none
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: tools
-      - uses: actions/checkout@v7
-        with:
-          ref: ci/captures
-          path: capture
-          sparse-checkout: .github/capture
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
-          path: app
-      - name: Build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
-            libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri fonts-noto-cjk \
-            libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 ffmpeg xdotool fonts-noto-color-emoji
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
-          key: captures-round-${{ matrix.name }}
-      - name: Bright covers
-        run: python3 capture/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
-      - name: Build
-        working-directory: app
-        run: cargo build --locked --features demo
-      - name: Scroll bars
-        if: ${{ matrix.bars != 'none' }}
-        run: DRAW_MOUSE=0 bash capture/.github/capture/shoot-live.sh app/target/debug/spotifast shots tools/scroll-bars-${{ matrix.bars }}.txt
-      - name: Skins in Settings
-        if: ${{ matrix.name != 'after' }}
-        run: |
-          mkdir -p shots
-          for page in settings-skins settings-player-skins; do
-            home=$(mktemp -d)
-            XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache \
-              timeout 120 xvfb-run -a -s "-screen 0 1920x1200x24" app/target/debug/spotifast --demo-page settings \
-              --demo-size 1280x1100 --demo-show $page --demo-shot shots/$page.png --demo-shot-delay 8000
-          done
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: shots-${{ matrix.name }}
-          path: shots

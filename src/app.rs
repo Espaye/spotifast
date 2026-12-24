@@ -55,6 +55,9 @@ const REMOTE_FRESH: Duration = Duration::from_secs(90);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
+/// How long a list fetched by resting on a device button serves the picker
+/// without asking again.
+const DEVICES_WARM: Duration = Duration::from_secs(5);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
 /// Spotify's search answers offsets up to 1000 and no further.
 const MAX_SEARCH_OFFSET: u32 = 1000;
@@ -155,6 +158,8 @@ const PLAYLIST_CHECK: Duration = Duration::from_secs(5 * 60);
 const OWN_PLAYLIST_CHECK: Duration = Duration::from_secs(15 * 60);
 /// A header this recent is current enough to play from.
 const PLAYLIST_PLAY_CHECK: Duration = Duration::from_secs(60);
+/// A queue on show fetched this recently is current enough to keep.
+const QUEUE_FRESH: Duration = Duration::from_secs(20);
 /// Delay before reading a playlist's metadata again while Spotify still
 /// reports the snapshot from before a write.
 const PLAYLIST_SNAPSHOT_RECHECK: Duration = Duration::from_secs(1);
@@ -883,6 +888,11 @@ pub struct App {
     /// When that failure happened. Kept apart from `devices_fetched_at`,
     /// which a manual refresh clears before the new read arrives.
     devices_failed_at: Option<Instant>,
+    /// When resting on a device button last fetched the list.
+    devices_warmed_at: Option<Instant>,
+    /// The device read on the way was started by a rest on a device button,
+    /// so nobody is waiting for it and its failure stays quiet.
+    devices_warm_pending: bool,
     pub selected_device: Option<String>,
     /// A switch reported while our own play or transfer was settling.
     deferred_takeover: Option<(String, String)>,
@@ -943,17 +953,18 @@ pub struct App {
     playlist_cache_write_in_flight: bool,
     load_generation: u64,
     pub album_pages: HashMap<String, AlbumPage>,
+    /// The album fetched ahead of a click, while it is on its way.
+    album_preloading: Option<String>,
+    /// An album a visit asked for while its preload was still on the way:
+    /// the first of its two answers to fail leaves the page loading for
+    /// the other.
+    album_read_twice: Option<String>,
     pub artist_pages: HashMap<String, ArtistPage>,
     /// Never reset on page eviction or account reset, so old replies cannot match.
     artist_top_tracks_generation: u64,
     pub show_pages: HashMap<String, ShowPage>,
     /// Radio pages by the seed's URI.
     pub radio_pages: HashMap<String, RadioPage>,
-    /// A lone song for a remote device, held a moment for its radio.
-    song_radio: Option<radio::SongRadio>,
-    /// The single last sent with its radio, whose album stays assumed as
-    /// the context only until a radio song takes over.
-    single_radio: Option<radio::SingleRadio>,
     /// Songs the account hid in Spotify's playlists, by playlist URI, as
     /// Spotify's apps hide them with "Hide in this playlist" (#779).
     pub hidden_songs: HashMap<String, HashSet<String>>,
@@ -1051,6 +1062,14 @@ pub struct App {
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
+    /// Lyrics on either side of the playing song, including an outstanding read.
+    adjacent_lyrics: Vec<(String, Loadable<Option<crate::lyrics::Lyrics>>)>,
+    /// Songs in `adjacent_lyrics` whose read began before Spotify's session
+    /// was ready and is still on its way: it counts only if it finds lyrics.
+    adjacent_unready: Vec<String>,
+    /// The song after the playing one whose lyrics `adjacent_lyrics` reads
+    /// ahead, until it plays or another song takes its place.
+    adjacent_next: Option<String>,
     /// How many of `LYRICS_RETRIES` this song has used.
     lyrics_retries: usize,
     /// When to ask again for lyrics a busy service didn't answer for.
@@ -1769,6 +1788,8 @@ impl App {
             devices_failed: false,
             devices_failure: None,
             devices_failed_at: None,
+            devices_warmed_at: None,
+            devices_warm_pending: false,
             selected_device: None,
             deferred_takeover: None,
             transfer_started: None,
@@ -1823,12 +1844,12 @@ impl App {
             playlist_cache_write_in_flight: false,
             load_generation: 0,
             album_pages: HashMap::new(),
+            album_preloading: None,
+            album_read_twice: None,
             artist_pages: HashMap::new(),
             artist_top_tracks_generation: 0,
             show_pages: HashMap::new(),
             radio_pages: HashMap::new(),
-            song_radio: None,
-            single_radio: None,
             hidden_songs: HashMap::new(),
             hidden_songs_revision: 0,
             song_playlists_uri: String::new(),
@@ -1881,6 +1902,9 @@ impl App {
             lyrics_backdrop: Default::default(),
             softened_covers: Default::default(),
             lyrics_uri: None,
+            adjacent_lyrics: Vec::new(),
+            adjacent_unready: Vec::new(),
+            adjacent_next: None,
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
@@ -2622,11 +2646,7 @@ impl App {
                         crate::link::canonical_context_uri(&context.uri) != assumed.uri
                     })
             });
-            let kept =
-                held || self.remote_lags_local() || (!contradicted && self.believed_playing());
-            // A song of a single's radio that has taken over plays from no
-            // album, whatever the hold says.
-            if kept && !self.single_radio_took_over(&assumed.uri) {
+            if held || self.remote_lags_local() || (!contradicted && self.believed_playing()) {
                 return (!assumed.uri.is_empty()).then(|| assumed.uri.clone());
             }
         }
@@ -2814,10 +2834,7 @@ impl App {
     fn reconcile_remote_track_intent(&mut self, poll: u64, reported: Option<&str>) {
         let mut settled = false;
         let mut recheck = false;
-        // A song held for its radio has not been asked of the device yet.
-        let held = self.song_radio.as_ref().map(|wait| wait.seed.as_str());
         if let Some(intent) = &mut self.intent_track
-            && held != Some(intent.uri.as_str())
             && let TrackConfirmation::Remote {
                 after_poll,
                 mismatches,
@@ -3364,13 +3381,26 @@ impl App {
         crate::api::models::art_target(self.pixels_per_point, points)
     }
 
+    /// The rendition the playing art takes for a cover drawn `points` wide:
+    /// the 64 pixel one while it is sharp enough, else the 640 pixel one, the
+    /// two the playing song keeps. The next song's cover is fetched ahead in
+    /// the same one.
+    pub fn playing_art_px(&self, points: f32) -> u32 {
+        let small = crate::api::models::SMALL_ART_WIDTH;
+        if self.art_px(points) > small {
+            640
+        } else {
+            small
+        }
+    }
+
     /// The playing art for a cover drawn `points` wide: the small rendition
     /// while it is sharp enough, the large one once the display needs more
     /// pixels than the small one has.
     pub fn small_art<'a>(&self, now: &'a NowPlaying, points: f32) -> Option<&'a str> {
         let small = now.art_small.as_deref();
         let large = now.art_url.as_deref();
-        if self.art_px(points) > crate::api::models::SMALL_ART_WIDTH {
+        if self.playing_art_px(points) > crate::api::models::SMALL_ART_WIDTH {
             large.or(small)
         } else {
             small.or(large)
@@ -3823,11 +3853,24 @@ impl App {
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
                 Event::Lyrics { uri, result } => {
-                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                    let missed = self.unready_read_missed(&uri, &result);
+                    if missed && self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        // Asked for again, now with Spotify's session.
+                        self.lyrics = Loadable::NotLoaded;
+                        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+                            self.request_lyrics();
+                        }
+                    } else if missed {
+                        self.adjacent_lyrics.retain(|(held, _)| *held != uri);
+                    } else if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
                             Ok(found) => Loadable::Loaded(found),
                             Err(error) => self.lyrics_failed(error, Instant::now()),
                         };
+                    } else if let Some((_, state)) =
+                        self.adjacent_lyrics.iter_mut().find(|(id, _)| id == &uri)
+                    {
+                        *state = Loadable::from_result(result);
                     }
                 }
                 Event::PlaylistCache {
@@ -4371,6 +4414,20 @@ impl App {
                                 self.request_lyrics();
                             }
                         }
+                        // Lyrics read ahead without the session are asked
+                        // for again, unless they were found. A read still
+                        // on its way is not asked twice: it counts only if
+                        // it finds them.
+                        let unready = &mut self.adjacent_unready;
+                        unready.clear();
+                        self.adjacent_lyrics.retain(|(uri, state)| match state {
+                            Loadable::Loaded(Some(_)) => true,
+                            Loadable::Loading => {
+                                unready.push(uri.clone());
+                                true
+                            }
+                            _ => false,
+                        });
                     }
                 }
                 self.replay_queued_play();
@@ -4661,6 +4718,14 @@ impl App {
         self.liked_fill = false;
         self.liked_artist_counts.clear();
         self.liked_artist_counts_rev = u64::MAX;
+        self.adjacent_lyrics.clear();
+        self.adjacent_unready.clear();
+        self.adjacent_next = None;
+        // Recent is the account's own history; the next account reads its
+        // own, and a page still on its way is dropped.
+        self.recents.reset();
+        self.recents_generation = self.recents_generation.wrapping_add(1);
+        self.rebuild_recents();
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.chosen_repeat = None;
@@ -4669,8 +4734,6 @@ impl App {
         self.remote_volume_refused_at = None;
         self.local_transfer_sequence = None;
         self.queue_start_pending = None;
-        // A song held for its radio was asked by the signed-out account.
-        self.song_radio = None;
         self.pending_album_queues.clear();
         self.pending_album_adds.clear();
         self.pending_prerelease_adds.clear();
@@ -4719,6 +4782,8 @@ impl App {
         self.playlist_pages.clear();
         self.album_pages.clear();
         self.song_playlists.clear();
+        self.album_preloading = None;
+        self.album_read_twice = None;
         self.hidden_songs.clear();
         self.hidden_songs_revision = self.hidden_songs_revision.wrapping_add(1);
         self.hidden_songs_requested = false;
@@ -4756,6 +4821,8 @@ impl App {
         self.devices_failed = false;
         self.devices_failure = None;
         self.devices_failed_at = None;
+        self.devices_warmed_at = None;
+        self.devices_warm_pending = false;
         self.search.results = Loadable::NotLoaded;
         self.search.committed.clear();
         self.search.committed_run = None;
@@ -5386,6 +5453,7 @@ impl App {
         }
         if matches!(self.page(), Page::Queue)
             || self.show_queue_panel
+            || (!self.metered() && (self.show_lyrics_panel || self.lyrics_fullscreen.is_some()))
             || (self.settings.winamp_window && self.settings.playlist_open)
         {
             self.refresh_queue(true);
@@ -5469,13 +5537,30 @@ impl App {
         {
             return;
         }
+        let mut prepared = None;
         if self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
+            prepared = self
+                .adjacent_lyrics
+                .iter()
+                .position(|(uri, _)| uri == &now.uri)
+                .map(|at| self.adjacent_lyrics.remove(at).1);
+            if let Some(uri) = self.lyrics_uri.take()
+                && matches!(self.lyrics, Loadable::Loaded(_))
+            {
+                let lyrics = std::mem::take(&mut self.lyrics);
+                self.remember_adjacent_lyrics(uri, lyrics);
+            }
             self.lyrics_retries = 0;
             self.lyrics_retry_at = None;
+            self.adjacent_next = None;
         }
         self.lyrics_uri = Some(now.uri.clone());
         self.lyrics_following = true;
         self.lyrics_line_shown = None;
+        if let Some(state @ (Loadable::Loaded(_) | Loadable::Loading)) = prepared {
+            self.lyrics = state;
+            return;
+        }
         if now.is_episode || self.offline {
             self.lyrics = Loadable::Loaded(None);
             return;
@@ -5498,6 +5583,143 @@ impl App {
         })));
     }
 
+    fn remember_adjacent_lyrics(
+        &mut self,
+        uri: String,
+        state: Loadable<Option<crate::lyrics::Lyrics>>,
+    ) {
+        self.adjacent_lyrics.retain(|(held, _)| *held != uri);
+        // Keep the previous song and the next one.
+        if self.adjacent_lyrics.len() == 2 {
+            self.adjacent_lyrics.remove(0);
+        }
+        self.adjacent_lyrics.push((uri, state));
+    }
+
+    /// Whether `result` answers a read begun before Spotify's session was
+    /// ready and found nothing, so the song asks again instead of keeping it.
+    fn unready_read_missed(
+        &mut self,
+        uri: &str,
+        result: &Result<Option<crate::lyrics::Lyrics>, String>,
+    ) -> bool {
+        let Some(at) = self.adjacent_unready.iter().position(|held| held == uri) else {
+            return false;
+        };
+        self.adjacent_unready.remove(at);
+        !matches!(result, Ok(Some(_)))
+    }
+
+    /// Starts reading ahead the lyrics of `uri`, the song after the playing
+    /// one. A song it replaced as next gives up its place, not the song
+    /// before, which a skip back still wants.
+    fn remember_next_lyrics(&mut self, uri: String) {
+        if let Some(replaced) = self.adjacent_next.take() {
+            self.adjacent_lyrics.retain(|(held, _)| *held != replaced);
+        }
+        self.remember_adjacent_lyrics(uri.clone(), Loadable::Loading);
+        self.adjacent_next = Some(uri);
+    }
+
+    /// Whether the playing song's own lookup has ended, found or not, or
+    /// waits to ask again: the next song's lookup need not wait for it.
+    fn lyrics_settled(&self) -> bool {
+        matches!(self.lyrics, Loadable::Loaded(_) | Loadable::Failed(_))
+            || self.lyrics_retry_at.is_some()
+    }
+
+    /// Readies the song after the playing one while it plays: its cover,
+    /// and its lyrics while they are on show, so both are there when it
+    /// starts. Waits for the playing song's cover, and for a connection
+    /// that is not metered.
+    fn prepare_next_song(&mut self, ctx: &egui::Context) {
+        let reading = self.show_lyrics_panel || self.lyrics_fullscreen.is_some();
+        let Some(now) = &self.frame_now else {
+            return;
+        };
+        // The playing song's own lookup comes first. A track change, or
+        // opening the lyrics, starts it.
+        if reading && self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
+            return;
+        }
+        // A paused song, or one on Repeat One, is not about to give way.
+        if now.loading
+            || now.resuming
+            || !now.playing
+            || now.repeat == RepeatMode::Track
+            || self.offline
+            || self.metered()
+            || !self.network_reachable
+        {
+            return;
+        }
+        let Some(queue) = self.queue.get() else {
+            return;
+        };
+        if queue.currently_playing.as_ref().map(PlayableItem::uri) != Some(now.uri.as_str()) {
+            return;
+        }
+        let Some(item @ PlayableItem::Track(track)) = queue.queue.first() else {
+            return;
+        };
+        if track.uri == now.uri || !self.row_playable(item) {
+            return;
+        }
+        let art = self.backend.art();
+        let fullscreen = self.lyrics_fullscreen.is_some();
+        let size = if fullscreen { 320.0 } else { 56.0 };
+        if self
+            .small_art(now, size)
+            .is_some_and(|url| !art.is_settled(url))
+        {
+            return;
+        }
+        if let Some(url) = self.item_image(item, self.playing_art_px(size)) {
+            art.prefetch(ctx, &url);
+        }
+        // Once the playing song's lookup has ended or waits to ask again.
+        if !reading
+            || !self.lyrics_settled()
+            || self
+                .adjacent_lyrics
+                .iter()
+                .any(|(uri, state)| uri == &track.uri || state.is_loading())
+        {
+            return;
+        }
+        let Some(query) = Self::read_ahead_query(track) else {
+            return;
+        };
+        let uri = track.uri.clone();
+        let local_file = self.local_file(&uri).map(std::path::Path::to_path_buf);
+        self.remember_next_lyrics(uri.clone());
+        self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
+            uri,
+            query,
+            local_file,
+        })));
+    }
+
+    /// The lyrics lookup for the next song, read ahead. A song added by its
+    /// link alone has no artist or length in the queue yet, and a lookup
+    /// without them could only find nothing: it is looked up as it plays.
+    fn read_ahead_query(track: &crate::api::models::Track) -> Option<crate::lyrics::Query> {
+        let artist = track.artists.first()?;
+        if track.duration_ms == 0 {
+            return None;
+        }
+        Some(crate::lyrics::Query {
+            artist: artist.name.clone(),
+            title: track.name.clone(),
+            album: track
+                .album
+                .as_ref()
+                .map(|album| album.name.clone())
+                .unwrap_or_default(),
+            duration_ms: track.duration_ms,
+        })
+    }
+
     /// Pushes the Winamp window's always-on-top level to the live window.
     fn push_winamp_level(&self, ctx: &egui::Context) {
         if self.window_level_supported
@@ -5513,9 +5735,6 @@ impl App {
         self.poll_custom_themes(ctx);
         self.retry_soloist_when_due(ctx);
         self.apply_soloist_prefs_when_due(ctx);
-        if let Some(wait) = self.send_song_radio_when_due() {
-            ctx.request_repaint_after(wait);
-        }
         if self.queued_play.is_some() && self.soloist_waiting() && !self.soloist_recovering() {
             self.soloist_give_up();
         }
@@ -5682,11 +5901,16 @@ impl App {
                 self.refresh_devices();
             }
             let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            let reading =
+                !self.metered() && (self.show_lyrics_panel || self.lyrics_fullscreen.is_some());
+            if (self.show_queue_panel
+                || matches!(self.page(), Page::Queue)
+                || playlist_open
+                || reading)
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
-                    .is_none_or(|at| at.elapsed() > Duration::from_secs(20))
+                    .is_none_or(|at| at.elapsed() > QUEUE_FRESH)
             {
                 self.refresh_queue(false);
             }
@@ -7697,8 +7921,16 @@ impl App {
                     );
                 }
                 let page = self.album_pages.entry(id.clone()).or_default();
-                if page.album.needs_load() && self.network_reachable {
+                // A read a rest on its card started may still wait behind
+                // other background reads, so the visit asks in the foreground.
+                let preload_waiting = self.album_preloading.as_ref() == Some(&id)
+                    && matches!(page.album, Loadable::Loading);
+                if (page.album.needs_load() || preload_waiting) && self.network_reachable {
                     page.album = Loadable::Loading;
+                    if preload_waiting {
+                        self.album_preloading = None;
+                        self.album_read_twice = Some(id.clone());
+                    }
                     self.backend.api(ApiRequest::Album { id: id.clone() });
                 }
                 if self.network_reachable {
@@ -8680,6 +8912,71 @@ impl App {
         self.backend.api(ApiRequest::Devices);
     }
 
+    /// Fetches the device list and looks for receivers while the pointer
+    /// rests on a device button, so the picker opens on a current list. A
+    /// list fetched within `DEVICES_FRESH` is current enough, and on a
+    /// metered connection the picker waits for the click.
+    fn warm_devices(&mut self) {
+        let fresh = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < DEVICES_FRESH);
+        if self.show_devices
+            || !self.is_connected()
+            || self.metered()
+            || fresh(self.devices_fetched_at)
+            || fresh(self.devices_warmed_at)
+        {
+            return;
+        }
+        self.devices_warmed_at = Some(Instant::now());
+        // A read already on the way keeps the listener it has.
+        if !self.devices_loading {
+            self.devices_warm_pending = true;
+        }
+        self.refresh_devices();
+        self.backend.send(Command::DiscoverReceivers);
+    }
+
+    /// Fetches an album while the pointer rests on its card, so its page
+    /// opens complete. One album at a time, never on a metered connection,
+    /// and never one already held. Nobody has visited the page this makes,
+    /// so it is the first to go when pages are evicted.
+    fn preload_album(&mut self, id: String) {
+        if id.is_empty()
+            || self.user.is_none()
+            || !self.network_reachable
+            || self.metered()
+            || self.album_preloading.is_some()
+            || self.album_pages.contains_key(&id)
+        {
+            return;
+        }
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.album_pages.insert(
+            id.clone(),
+            AlbumPage {
+                generation: self.load_generation,
+                album: Loadable::Loading,
+                ..Default::default()
+            },
+        );
+        self.album_preloading = Some(id.clone());
+        self.backend.api(ApiRequest::AlbumPreload { id });
+    }
+
+    /// The queue panel shows a current queue, and its Recent tab loads now
+    /// rather than when it is chosen. Both are Web API reads.
+    fn open_queue_panel(&mut self) {
+        if self
+            .queue_fetched_at
+            .is_none_or(|at| at.elapsed() > QUEUE_FRESH)
+            || self.queue.needs_load()
+        {
+            self.refresh_queue(false);
+        }
+        if !self.metered() && !self.recents.loaded_once && self.recents.error.is_none() {
+            self.load_recents(false);
+        }
+    }
+
     fn refresh_queue(&mut self, force: bool) {
         if !self.is_connected() || !self.network_reachable {
             return;
@@ -8711,18 +9008,6 @@ impl App {
         if self.is_subscriber_only(&uri) {
             self.subscriber_only_notice();
             return;
-        }
-        // A newer choice outranks a song still waiting for its radio. That
-        // song was never sent, so the player bar stops showing it, even if
-        // the choice comes to nothing.
-        if let Some(wait) = self.song_radio.take()
-            && self
-                .intent_track
-                .as_ref()
-                .is_some_and(|intent| intent.uri == wait.seed)
-        {
-            self.intent_track = None;
-            self.optimistic_playing = None;
         }
         self.resume_load = None;
         if self.resume_only() {
@@ -9848,6 +10133,7 @@ impl App {
                 }
             },
             ApiResponse::Devices(result) => {
+                let warm = std::mem::take(&mut self.devices_warm_pending);
                 self.devices_loading = false;
                 self.devices_fetched_at = Some(Instant::now());
                 self.devices_failed = result.is_err();
@@ -9905,18 +10191,26 @@ impl App {
                             self.settle_gone_device_check(check);
                         }
                     }
-                    Err(error) => match self.gone_device_check.take() {
-                        // A play waiting on this list fails with its own
-                        // error, which now carries the failed list's hint.
-                        Some(check) => self.play_failed(check.error),
-                        // The switch is tried again whatever the list says.
-                        None if self.waking_device.is_some() => {}
-                        None => self.toast_error(
-                            // Translators: {error} is an error message.
-                            gettext(self.locale, "Couldn't list devices: {error}")
-                                .replace("{error}", &error.to_string()),
-                        ),
-                    },
+                    Err(error) => {
+                        // A failed read is not a fresh list, so the next
+                        // opening asks again.
+                        self.devices_warmed_at = None;
+                        if let Some(check) = self.gone_device_check.take() {
+                            // A play waiting on this list fails with its own
+                            // error, which now carries the failed list's hint.
+                            self.play_failed(check.error);
+                        } else if self.waking_device.is_none() && (!warm || self.show_devices) {
+                            // A device being woken is tried again whatever
+                            // the list says.
+                            // A rest on the button asked, not the listener, so
+                            // its failure stays quiet.
+                            self.toast_error(
+                                // Translators: {error} is an error message.
+                                gettext(self.locale, "Couldn't list devices: {error}")
+                                    .replace("{error}", &error.to_string()),
+                            );
+                        }
+                    }
                 }
                 self.log_unverified_soloist(listed);
             }
@@ -11496,6 +11790,17 @@ impl App {
                 }
             }
             ApiResponse::Album { id, result } => {
+                if self.album_preloading.as_ref() == Some(&id) {
+                    self.album_preloading = None;
+                }
+                if self.album_read_twice.as_ref() == Some(&id) {
+                    self.album_read_twice = None;
+                    // Of a visit's read and the preload it overtook, the
+                    // first to fail leaves the page loading for the other.
+                    if result.is_err() {
+                        return;
+                    }
+                }
                 // An earlier Web API header has no page generation. Once the
                 // session resolves a countdown page, its preview and playable
                 // cache own this album; a late generic header cannot replace it.
@@ -11503,6 +11808,15 @@ impl App {
                     .album_pages
                     .get(&id)
                     .is_some_and(|page| page.prerelease.is_some())
+                {
+                    return;
+                }
+                // Only a page that needs its album asks for it, so an answer
+                // for a loaded page is the preload a visit overtook.
+                if self
+                    .album_pages
+                    .get(&id)
+                    .is_some_and(|page| matches!(page.album, Loadable::Loaded(_)))
                 {
                     return;
                 }
@@ -12221,10 +12535,6 @@ impl App {
             }
             _ => {}
         }
-        // A song waiting for its radio keeps the radio it waits for.
-        if let Some(wait) = &self.song_radio {
-            protected_radios.insert(wait.seed.clone());
-        }
         if let Some(uri) = self.playing_context_uri()
             && let Some(kind) = util::uri_kind(&uri)
             && let Some(id) = util::uri_id(&uri)
@@ -12881,9 +13191,6 @@ impl App {
         // or for the device list after a 404.
         self.liked_play_wait = None;
         self.drop_held_requests();
-        // A newer play outranks a song still waiting for its radio.
-        self.song_radio = None;
-        self.single_radio = None;
         // Spotify plays the playlist as it is now; the rows shown must be too.
         if let Some(id) = request
             .context_uri
@@ -13074,27 +13381,25 @@ impl App {
                     self.refuse_liked_songs_play();
                     return;
                 }
-                self.play_remote(device_id, request, shuffle);
+                self.remember_remote_play(device_id.as_deref(), Some(&request));
+                if shuffle {
+                    self.backend.api(ApiRequest::ShufflePlay {
+                        device_id,
+                        play: request,
+                    });
+                } else {
+                    self.backend.api(ApiRequest::Remote {
+                        action: RemoteAction::Play,
+                        device_id,
+                        play: Some(request),
+                        position_ms: 0,
+                        percent: 0,
+                        flag: false,
+                        repeat: String::new(),
+                    });
+                }
                 self.optimistic_playing = Some((true, Instant::now()));
             }
-        }
-    }
-
-    fn send_remote_play(&mut self, device_id: Option<String>, play: PlayRequest, shuffle: bool) {
-        self.remember_remote_play(device_id.as_deref(), Some(&play));
-        if shuffle {
-            self.backend
-                .api(ApiRequest::ShufflePlay { device_id, play });
-        } else {
-            self.backend.api(ApiRequest::Remote {
-                action: RemoteAction::Play,
-                device_id,
-                play: Some(play),
-                position_ms: 0,
-                percent: 0,
-                flag: false,
-                repeat: String::new(),
-            });
         }
     }
 
@@ -15848,32 +16153,6 @@ impl App {
         if self.changes_song_by_hand(&action) {
             self.leave_repeat_one();
         }
-        // A control used while a song waits for its radio acts on that
-        // song, so the song goes out first.
-        if matches!(
-            &action,
-            Action::TogglePlay
-                | Action::Next
-                | Action::Previous
-                | Action::Seek(_)
-                | Action::SeekBy(_)
-                | Action::ToggleShuffle
-                | Action::CycleRepeat
-                | Action::SetShuffle(_)
-                | Action::SetRepeat(_)
-                | Action::AddToQueue { .. }
-                | Action::QueueMany { .. }
-                | Action::PlayNext { .. }
-                | Action::MoveInQueue { .. }
-                | Action::InsertInQueue { .. }
-                | Action::RemoveFromQueue { .. }
-                | Action::ClearQueue
-                | Action::Transfer(_)
-                | Action::ActivateReceiver(_)
-                | Action::PlayOnAnotherDevice
-        ) {
-            self.send_song_radio();
-        }
         // Pausing or skipping while a play-search is in flight is a newer
         // choice; seeking and volume leave the search to play its match.
         if matches!(
@@ -16658,6 +16937,8 @@ impl App {
                 self.refresh_devices();
                 self.backend.send(Command::DiscoverReceivers);
             }
+            Action::WarmDevices => self.warm_devices(),
+            Action::PreloadAlbum(id) => self.preload_album(id),
             Action::ClearQueue => self.clear_queue(),
             Action::SaveQueueAsPlaylist => self.save_queue_as_playlist(),
             Action::SaveRadio(seed) => self.save_radio(&seed),
@@ -16818,7 +17099,6 @@ impl App {
                 });
             }
             Action::SignOut => {
-                self.song_radio = None;
                 self.backend.send(Command::SignOut);
                 self.show_friends_panel = false;
                 self.history = vec![Page::Home];
@@ -16833,7 +17113,7 @@ impl App {
                 if self.show_queue_panel {
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
-                    self.refresh_queue(true);
+                    self.open_queue_panel();
                 }
             }
             Action::ToggleLyricsPanel => {
@@ -16908,6 +17188,14 @@ impl App {
             Action::ToggleDevicesPopup => {
                 self.show_devices = !self.show_devices;
                 if self.show_devices {
+                    // The open picker waits for a read a rest started.
+                    self.devices_warm_pending = false;
+                }
+                // A rest on the button has just fetched the list and searched.
+                let warmed = self
+                    .devices_warmed_at
+                    .is_some_and(|at| at.elapsed() < DEVICES_WARM);
+                if self.show_devices && !warmed {
                     self.refresh_devices();
                     // Receivers waiting on the network are invisible to the
                     // Web API, so look for them ourselves.
@@ -18468,6 +18756,7 @@ impl App {
         let drawn_from = Instant::now();
         self.pixels_per_point = ctx.pixels_per_point();
         self.refresh_frame_now();
+        self.prepare_next_song(ctx);
         self.apply_theme(ctx);
         let autoscroll_on = crate::autoscroll::enabled(self.settings.middle_click_autoscroll);
         self.autoscroll.begin(ctx, autoscroll_on);
@@ -22273,6 +22562,119 @@ mod tests {
         assert!(app.lyrics_retry_at.is_none(), "the next song starts clean");
         assert_eq!(app.lyrics_retries, 0);
         app.backend.shutdown();
+    }
+
+    /// Lyrics read ahead for the next song show the moment it plays, and
+    /// the song before keeps its answer for a skip back.
+    #[test]
+    fn lyrics_prepared_for_the_next_song_show_when_it_plays() {
+        let mut app = headless_app();
+        let play = |app: &mut App, uri: &str| {
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                ..Default::default()
+            });
+            app.request_lyrics();
+        };
+        app.local.playback = Playback::Playing;
+        play(&mut app, "spotify:track:a");
+        assert!(matches!(app.lyrics, Loadable::Loading));
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:a".into(),
+            result: Ok(None),
+        }]);
+        assert!(matches!(app.lyrics, Loadable::Loaded(None)));
+        app.remember_adjacent_lyrics("spotify:track:b".into(), Loadable::Loading);
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:b".into(),
+            result: Ok(Some(crate::lyrics::Lyrics::default())),
+        }]);
+        assert!(
+            matches!(app.lyrics, Loadable::Loaded(None)),
+            "the playing song keeps its own"
+        );
+        play(&mut app, "spotify:track:b");
+        assert!(
+            matches!(app.lyrics, Loadable::Loaded(Some(_))),
+            "shown without asking again"
+        );
+        play(&mut app, "spotify:track:a");
+        assert!(
+            matches!(app.lyrics, Loadable::Loaded(None)),
+            "the song before kept its answer"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A song chosen to play next in place of one whose lyrics were read
+    /// ahead takes that one's place, and the song before keeps its answer.
+    #[test]
+    fn a_new_next_song_replaces_the_lyrics_read_ahead_not_the_song_before() {
+        let mut app = headless_app();
+        let play = |app: &mut App, uri: &str| {
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                ..Default::default()
+            });
+            app.request_lyrics();
+        };
+        app.local.playback = Playback::Playing;
+        play(&mut app, "spotify:track:a");
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:a".into(),
+            result: Ok(None),
+        }]);
+        play(&mut app, "spotify:track:b");
+        app.remember_next_lyrics("spotify:track:c".into());
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:c".into(),
+            result: Ok(Some(crate::lyrics::Lyrics::default())),
+        }]);
+        app.remember_next_lyrics("spotify:track:d".into());
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(held, ["spotify:track:a", "spotify:track:d"]);
+        app.backend.shutdown();
+    }
+
+    /// The next song's lyrics wait while the playing song's lookup is on its
+    /// way, not while it waits to ask again.
+    #[test]
+    fn a_lyrics_retry_waiting_leaves_the_next_song_free_to_read_ahead() {
+        let mut app = headless_app();
+        app.lyrics = Loadable::Loading;
+        assert!(!app.lyrics_settled(), "a lookup is on its way");
+        app.lyrics = app.lyrics_failed("busy".into(), Instant::now());
+        assert!(matches!(app.lyrics, Loadable::Loading));
+        assert!(app.lyrics_settled(), "the retry waits");
+        app.backend.shutdown();
+    }
+
+    /// A song added by its link alone is not read ahead: its queue entry
+    /// has no artist or length, so the lookup waits until it plays.
+    #[test]
+    fn lyrics_are_read_ahead_only_for_a_described_song() {
+        let described = crate::api::models::Track {
+            name: "Song".into(),
+            uri: "spotify:track:b".into(),
+            duration_ms: 180_000,
+            artists: vec![crate::api::models::ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let query = App::read_ahead_query(&described).expect("a described song");
+        assert_eq!(query.artist, "Artist");
+        assert_eq!(query.duration_ms, 180_000);
+        let link_only = crate::api::models::Track {
+            uri: "spotify:track:b".into(),
+            ..Default::default()
+        };
+        assert!(App::read_ahead_query(&link_only).is_none());
     }
 
     #[test]
@@ -31622,8 +32024,6 @@ mod tests {
         use crate::soloist::{Status, Update};
         for (device, hands_over) in [("built-in", true), ("phone", false)] {
             let (ctx, mut app) = listening_on_soloist("soloist-over-built-in");
-            // With Autoplay on, a lone song waits for its radio first.
-            app.settings.autoplay = false;
             app.on_soloist(Update::Status(Status::Starting));
             app.local_ready = true;
             app.local_device_id = Some("built-in".into());
@@ -31844,8 +32244,6 @@ mod tests {
     #[test]
     fn a_bound_soloist_is_the_fallback_instead_of_the_built_in_player() {
         let (_ctx, mut app) = listening_on_soloist("soloist-fallback");
-        // With Autoplay on, a lone song waits for its radio first.
-        app.settings.autoplay = false;
         app.local_ready = true;
         app.local_device_id = Some("built-in".into());
         app.selected_device = None;
@@ -32625,11 +33023,6 @@ mod tests {
         app.bind_soloist_device();
         assert!(app.queued_play.is_none());
         assert_eq!(app.selected_device.as_deref(), Some("own"));
-        // With Autoplay on, the lone song then waits a moment for its radio.
-        let song = "spotify:track:held";
-        let generation = app.radio_pages[song].generation;
-        let radio = vec![radio_song("held", "Radio"), radio_song("next", "Radio")];
-        app.receive_radio(song, generation, Ok(radio));
         assert_eq!(app.backend.take_remote_play_requests().len(), 1);
         app.backend.shutdown();
     }
@@ -33161,6 +33554,15 @@ mod tests {
         app.show_friends_panel = true;
         app.friends = Loadable::Failed("no session".into());
         app.lyrics = Loadable::Loaded(None);
+        // Lyrics read ahead before the session could be asked.
+        app.adjacent_lyrics = vec![
+            (
+                "spotify:track:a".into(),
+                Loadable::Loaded(Some(crate::lyrics::Lyrics::default())),
+            ),
+            ("spotify:track:b".into(), Loadable::Loaded(None)),
+            ("spotify:track:c".into(), Loadable::Loading),
+        ];
         let generation = app.friends_generation;
         app.handle_playback(LocalPlayback::Ready {
             device_id: "built-in".into(),
@@ -33171,6 +33573,28 @@ mod tests {
         assert!(app.friends_in_flight);
         assert!(app.friends.is_loading());
         assert!(matches!(app.lyrics, Loadable::NotLoaded));
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(
+            held,
+            ["spotify:track:a", "spotify:track:c"],
+            "found or on their way"
+        );
+        // The read on its way finds nothing: the song asks again, so no
+        // later read can be overtaken by it.
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:c".into(),
+            result: Ok(None),
+        }]);
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(held, ["spotify:track:a"], "only lyrics found are kept");
         app.receive_friends(generation, Err("stale missing-session error".into()));
         assert!(app.friends.is_loading());
         let retried = app.friends_generation;
@@ -33181,6 +33605,23 @@ mod tests {
             app.friends_generation, retried,
             "no repeated refresh on ready updates"
         );
+        app.backend.shutdown();
+    }
+
+    /// Opening the queue panel loads its Recent tab at once, so choosing the
+    /// tab shows it without a wait; a metered connection waits for the tab.
+    #[test]
+    fn opening_the_queue_panel_loads_recent_at_once() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        change_power(&app, |conditions| conditions.metered = true);
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        assert!(app.show_queue_panel);
+        assert!(!app.recents.loading, "a metered connection waits");
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        change_power(&app, |conditions| conditions.metered = false);
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        assert!(app.recents.loading);
         app.backend.shutdown();
     }
 
@@ -36574,6 +37015,208 @@ mod tests {
         let _ = std::fs::remove_file(&file);
     }
 
+    /// Resting on a device button fetches the list, so the picker opens on
+    /// it without asking again; a metered connection waits for the click.
+    #[test]
+    fn resting_on_a_device_button_fetches_the_list_ahead_of_the_click() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        change_power(&app, |conditions| conditions.metered = true);
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(!app.devices_loading, "a metered connection waits");
+        change_power(&app, |conditions| conditions.metered = false);
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(app.devices_loading);
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(!app.devices_loading, "a fresh list is not fetched again");
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(app.show_devices);
+        assert!(
+            !app.devices_loading,
+            "the picker shows the list just fetched"
+        );
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        app.devices_warmed_at = Some(Instant::now() - DEVICES_WARM);
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(
+            app.devices_loading,
+            "an older list is fetched again on opening"
+        );
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(!app.show_devices);
+        app.devices_fetched_at = None;
+        app.devices_warmed_at = None;
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(app.devices_loading);
+        let toasts = app.toasts.len();
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(app.toasts.len(), toasts, "a rest that fails says nothing");
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(app.devices_loading, "the click asks again");
+    }
+
+    /// A read a rest started stays quiet however long it waits, and once the
+    /// picker opens on it, its failure is the listener's to see.
+    #[test]
+    fn a_slow_rest_on_a_device_button_fails_quietly_until_the_picker_opens() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(app.devices_loading);
+        app.devices_warmed_at = Some(Instant::now() - DEVICES_WARM);
+        let toasts = app.toasts.len();
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(app.toasts.len(), toasts, "nobody opened the picker");
+
+        app.devices_fetched_at = None;
+        app.devices_warmed_at = None;
+        app.apply(Action::WarmDevices, &ctx);
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(app.show_devices);
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(app.toasts.len(), toasts + 1, "the open picker reports it");
+        assert_eq!(app.devices_warmed_at, None, "the next opening asks again");
+    }
+
+    /// Opening an album whose preload still waits asks in the foreground, and
+    /// the preload's later answer leaves the page as the visit loaded it.
+    #[test]
+    fn opening_an_album_while_its_preload_waits_asks_in_the_foreground() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.user = Some(crate::api::models::User::default());
+        app.apply(Action::PreloadAlbum("a1".into()), &ctx);
+        assert_eq!(app.album_preloading.as_deref(), Some("a1"));
+        app.ensure_loaded(Page::Album("a1".into()));
+        assert_eq!(app.album_preloading, None, "the visit took the read over");
+        let album = |name: &str| crate::api::models::Album {
+            id: "a1".into(),
+            uri: "spotify:album:a1".into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Ok(album("Visited")),
+        });
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Ok(album("Preloaded")),
+        });
+        let Some(Loadable::Loaded(album)) = app.album_pages.get("a1").map(|page| &page.album)
+        else {
+            panic!("the album loaded")
+        };
+        assert_eq!(album.name, "Visited");
+    }
+
+    /// A preload that fails while a visit's read of the same album is on its
+    /// way leaves the page loading, and the visit's answer fills it.
+    #[test]
+    fn a_failed_preload_a_visit_overtook_shows_no_error() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.user = Some(crate::api::models::User::default());
+        app.apply(Action::PreloadAlbum("a1".into()), &ctx);
+        app.ensure_loaded(Page::Album("a1".into()));
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        let album = |app: &App| app.album_pages.get("a1").map(|page| page.album.clone());
+        assert!(matches!(album(&app), Some(Loadable::Loading)));
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Ok(crate::api::models::Album {
+                id: "a1".into(),
+                uri: "spotify:album:a1".into(),
+                ..Default::default()
+            }),
+        });
+        assert!(matches!(album(&app), Some(Loadable::Loaded(_))));
+    }
+
+    /// The next song's cover fetched ahead is the rendition the player bar
+    /// and full screen lyrics draw once it plays, not one between.
+    #[test]
+    fn the_next_cover_fetched_ahead_is_the_one_drawn() {
+        use crate::api::models::{Album, Image, PlayableItem, Track};
+        let mut app = headless_app();
+        app.pixels_per_point = 1.0;
+        let image = |width: u32| Image {
+            url: width.to_string(),
+            width: Some(width),
+            height: Some(width),
+        };
+        let item = PlayableItem::Track(Track {
+            album: Some(Album {
+                images: vec![image(640), image(300), image(64)],
+                ..Album::default()
+            }),
+            ..Track::default()
+        });
+        for points in [56.0, 320.0] {
+            assert_eq!(
+                app.item_image(&item, app.playing_art_px(points)).as_deref(),
+                Some("640"),
+                "{points} points"
+            );
+        }
+        assert_eq!(app.playing_art_px(20.0), 64);
+        app.backend.shutdown();
+    }
+
+    /// Resting on an album's card fetches the album, one at a time and never
+    /// on a metered connection; the page it makes is the first evicted.
+    #[test]
+    fn resting_on_an_album_fetches_it_ahead_one_at_a_time() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.user = Some(crate::api::models::User::default());
+        change_power(&app, |conditions| conditions.metered = true);
+        app.apply(Action::PreloadAlbum("a".into()), &ctx);
+        assert!(app.album_pages.is_empty(), "a metered connection waits");
+        change_power(&app, |conditions| conditions.metered = false);
+        app.apply(Action::PreloadAlbum("a".into()), &ctx);
+        assert!(matches!(app.album_pages["a"].album, Loadable::Loading));
+        app.apply(Action::PreloadAlbum("b".into()), &ctx);
+        assert!(!app.album_pages.contains_key("b"), "one album at a time");
+        app.handle_api(ApiResponse::Album {
+            id: "a".into(),
+            result: Ok(crate::api::models::Album {
+                id: "a".into(),
+                uri: "spotify:album:a".into(),
+                ..Default::default()
+            }),
+        });
+        assert!(matches!(app.album_pages["a"].album, Loadable::Loaded(_)));
+        app.apply(Action::PreloadAlbum("b".into()), &ctx);
+        assert!(matches!(app.album_pages["b"].album, Loadable::Loading));
+        for index in 0..16 {
+            let id = format!("opened{index}");
+            app.album_pages.insert(id.clone(), AlbumPage::default());
+            app.touch_page(&Page::Album(id));
+        }
+        app.evict_stale_pages();
+        assert!(!app.album_pages.contains_key("a"));
+        assert!(!app.album_pages.contains_key("b"));
+        assert!((0..16).all(|index| app.album_pages.contains_key(&format!("opened{index}"))));
+    }
+
     /// Changes the conditions as the power reader would.
     fn change_power(app: &App, change: impl FnOnce(&mut crate::power::Conditions)) {
         let mut conditions = app.power.conditions();
@@ -39863,6 +40506,20 @@ mod tests {
         app.reset_data();
         assert!(app.page_used.is_empty());
         assert!(app.track_used.is_empty());
+    }
+
+    /// Recent belongs to the account: the next one reads its own, and a
+    /// page still on its way for the last one is dropped.
+    #[test]
+    fn reset_data_forgets_the_last_accounts_recent() {
+        let mut app = headless_app();
+        app.recents.loaded_once = true;
+        app.recents.after = Some("cursor".into());
+        let generation = app.recents_generation;
+        app.reset_data();
+        assert!(!app.recents.loaded_once);
+        assert!(app.recents.after.is_none());
+        assert_ne!(app.recents_generation, generation);
     }
 
     #[test]
@@ -44434,37 +45091,19 @@ mod tests {
             Some(2),
             "the second copy of a repeated song plays from its own place"
         );
-        // The same row sends a valid request to a Connect device, with
-        // either shuffle setting, while its optimistic title stays visible.
-        // The song waits a moment for its radio, so the device does not
-        // stop after it, then plays first with the radio after it.
+        // The same row sends a valid one-song request to a Connect device,
+        // with either shuffle setting, while its optimistic title stays visible.
         app.selected_device = Some("speaker".into());
-        let seed = "spotify:track:middle";
-        let radio = |id: &str| Track {
-            id: Some(id.into()),
-            uri: format!("spotify:track:{id}"),
-            name: format!("Radio {id}"),
-            ..Default::default()
-        };
         for shuffle in [false, true] {
             app.shuffle_wanted = shuffle;
             app.apply(
                 Action::PlayFromRow {
-                    context: RowContext::Uris(vec![seed.into()].into()),
-                    uri: seed.into(),
+                    context: RowContext::Uris(vec!["spotify:track:middle".into()].into()),
+                    uri: "spotify:track:middle".into(),
                     index: 73,
                 },
                 &ctx,
             );
-            // The first play asks for the radio; the second already has it.
-            if !shuffle {
-                assert!(
-                    app.backend.take_remote_play_requests().is_empty(),
-                    "the song waits for its radio"
-                );
-                let generation = app.radio_pages[seed].generation;
-                app.receive_radio(seed, generation, Ok(vec![radio("middle"), radio("after")]));
-            }
             let requests = app.backend.take_remote_play_requests();
             assert_eq!(requests.len(), 1);
             let (device, play) = match &requests[0] {
@@ -44478,32 +45117,13 @@ mod tests {
                 other => panic!("unexpected playback request: {other:?}"),
             };
             assert_eq!(device.as_deref(), Some("speaker"));
-            assert_eq!(
-                play.uris,
-                [seed, "spotify:track:after"],
-                "the song once, then its radio"
-            );
+            assert_eq!(play.uris, ["spotify:track:middle"]);
             assert_eq!(play.offset_position, Some(0));
             assert_eq!(
                 app.intent_track.as_ref().map(|intent| intent.uri.as_str()),
-                Some(seed)
+                Some("spotify:track:middle")
             );
         }
-        // With Autoplay off the song plays alone, at once.
-        app.settings.autoplay = false;
-        app.shuffle_wanted = false;
-        app.apply(
-            Action::PlayFromRow {
-                context: RowContext::Uris(vec![seed.into()].into()),
-                uri: seed.into(),
-                index: 0,
-            },
-            &ctx,
-        );
-        assert!(matches!(
-            app.backend.take_remote_play_requests().as_slice(),
-            [ApiRequest::Remote { play: Some(play), .. }] if play.uris == [seed]
-        ));
         app.backend.shutdown();
     }
 
@@ -44746,510 +45366,6 @@ mod tests {
                 ..
             }]
         ));
-        app.backend.shutdown();
-    }
-
-    /// A lone song would stop a speaker after it, so its radio follows it.
-    /// The song waits for the radio only briefly, and a control used
-    /// meanwhile sends it at once.
-    #[test]
-    fn a_lone_song_on_a_speaker_is_followed_by_its_radio() {
-        let ctx = egui::Context::default();
-        let mut app = headless_app();
-        crate::demo::populate(&mut app);
-        app.local.connected = false;
-        app.selected_device = Some("speaker".into());
-        app.shuffle_wanted = false;
-        assert!(matches!(app.target(), Target::Remote(Some(_))));
-        let song = |uri: &str| PlayRequest::tracks(vec![uri.into()]).starting_at_index(0);
-        let sent = |app: &App| -> Vec<Vec<String>> {
-            app.backend
-                .take_remote_play_requests()
-                .into_iter()
-                .filter_map(|request| match request {
-                    ApiRequest::Remote {
-                        play: Some(play), ..
-                    } => Some(play.uris),
-                    _ => None,
-                })
-                .collect()
-        };
-        let radio = |id: &str| crate::api::models::Track {
-            id: Some(id.into()),
-            uri: format!("spotify:track:{id}"),
-            ..Default::default()
-        };
-
-        // A radio that fails lets the song go alone.
-        let one = "spotify:track:one";
-        app.play_request(song(one), false);
-        assert!(sent(&app).is_empty(), "the song waits for its radio");
-        let generation = app.radio_pages[one].generation;
-        app.receive_radio(one, generation, Err("no radio".into()));
-        assert_eq!(sent(&app), [vec![one.to_string()]]);
-
-        // A radio slower than the wait lets the song go alone.
-        let two = "spotify:track:two";
-        app.play_request(song(two), false);
-        assert!(app.send_song_radio_when_due().is_some(), "still waiting");
-        let wait = app.song_radio.as_mut().expect("the song waits");
-        wait.asked = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
-        assert!(app.send_song_radio_when_due().is_none());
-        assert_eq!(sent(&app), [vec![two.to_string()]]);
-
-        // A control used while the song waits sends the song first.
-        let three = "spotify:track:three";
-        app.play_request(song(three), false);
-        app.apply(Action::TogglePlay, &ctx);
-        assert_eq!(sent(&app).first(), Some(&vec![three.to_string()]));
-        assert!(app.song_radio.is_none());
-
-        // A newer play outranks the song still waiting, even once its
-        // radio comes.
-        let four = "spotify:track:four";
-        app.play_request(song(four), false);
-        app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
-        assert_eq!(sent(&app), [Vec::<String>::new()]);
-        let generation = app.radio_pages[four].generation;
-        app.receive_radio(four, generation, Ok(vec![radio("four"), radio("five")]));
-        assert!(sent(&app).is_empty());
-
-        // A radio already found follows the song at once.
-        app.play_request(song(four), false);
-        assert_eq!(sent(&app), [vec![four.to_string(), radio("five").uri]]);
-
-        // Repeat keeps the song on its own.
-        let remote = app.remote.as_mut().expect("the speaker's state");
-        remote.state.repeat_state = "track".into();
-        remote.received_at = Instant::now();
-        app.play_request(song(four), false);
-        assert_eq!(sent(&app), [vec![four.to_string()]]);
-        app.backend.shutdown();
-    }
-
-    /// The demo playing to a speaker, where a lone song waits for its radio.
-    fn radio_speaker_app() -> App {
-        let mut app = headless_app();
-        crate::demo::populate(&mut app);
-        app.local.connected = false;
-        app.selected_device = Some("speaker".into());
-        app.shuffle_wanted = false;
-        app
-    }
-
-    fn one_song(uri: &str) -> PlayRequest {
-        PlayRequest::tracks(vec![uri.into()]).starting_at_index(0)
-    }
-
-    /// The plays sent to the speaker since the last look.
-    fn remote_plays(app: &App) -> Vec<PlayRequest> {
-        app.backend
-            .take_remote_play_requests()
-            .into_iter()
-            .filter_map(|request| match request {
-                ApiRequest::Remote {
-                    play: Some(play), ..
-                } => Some(play),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// A Next up row chosen while a song waits for its radio is the newer
-    /// choice, so the waiting song never plays over it.
-    #[test]
-    fn a_next_up_row_drops_a_song_waiting_for_its_radio() {
-        let ctx = egui::Context::default();
-        let mut app = radio_speaker_app();
-        let song = "spotify:track:one";
-        // #given a song waiting for its radio
-        app.play_request(one_song(song), false);
-        assert!(app.song_radio.is_some());
-        // #when a Next up row is chosen
-        app.apply(
-            Action::PlayFromRow {
-                context: RowContext::Queue,
-                uri: "spotify:track:queued".into(),
-                index: 0,
-            },
-            &ctx,
-        );
-        // #then the song does not play, even once its radio comes
-        assert!(app.song_radio.is_none());
-        assert!(
-            !app.intent_track
-                .as_ref()
-                .is_some_and(|intent| intent.uri == song),
-            "the player bar no longer shows it"
-        );
-        assert!(app.optimistic_playing.is_none(), "nor shows it playing");
-        let generation = app.radio_pages[song].generation;
-        let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
-        app.receive_radio(song, generation, Ok(radio));
-        assert!(remote_plays(&app).is_empty());
-        app.backend.shutdown();
-    }
-
-    /// Polls while a song waits for its radio describe what played before
-    /// it, so they cannot settle the song the player bar shows.
-    #[test]
-    fn polls_while_a_song_waits_for_its_radio_keep_its_title() {
-        let mut app = radio_speaker_app();
-        let song = "spotify:track:one";
-        let shown = |app: &App| app.intent_track.as_ref().map(|intent| intent.uri.clone());
-        // #given a song waiting for its radio
-        app.play_request(one_song(song), false);
-        assert!(app.song_radio.is_some());
-        // #when the speaker twice reports the song before it
-        for _ in 0..2 {
-            app.remote_poll_seq += 1;
-            let poll = app.remote_poll_seq;
-            app.reconcile_remote_track_intent(poll, Some("spotify:track:before"));
-        }
-        // #then the song stays, and only a poll sent after it counts
-        assert_eq!(shown(&app).as_deref(), Some(song));
-        let generation = app.radio_pages[song].generation;
-        app.receive_radio(song, generation, Err("no radio".into()));
-        assert_eq!(remote_plays(&app).len(), 1);
-        let sent = app.remote_poll_seq;
-        app.reconcile_remote_track_intent(sent, Some("spotify:track:before"));
-        assert_eq!(
-            shown(&app).as_deref(),
-            Some(song),
-            "a poll sent before the play"
-        );
-        app.reconcile_remote_track_intent(sent + 1, Some(song));
-        assert!(app.intent_track.is_none(), "the speaker confirms the song");
-        app.backend.shutdown();
-    }
-
-    /// A song asked as its own context, as a search match is, waits for
-    /// its radio too, then plays first in a list with it.
-    #[test]
-    fn a_song_asked_as_its_own_context_is_followed_by_its_radio() {
-        let mut app = radio_speaker_app();
-        let song = "spotify:track:one";
-        // #given a song asked as its own context
-        app.play_request(PlayRequest::context(song), false);
-        assert!(remote_plays(&app).is_empty(), "the song waits");
-        // #when its radio comes
-        let generation = app.radio_pages[song].generation;
-        let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
-        app.receive_radio(song, generation, Ok(radio));
-        // #then the song plays first, with the radio after it
-        let plays = remote_plays(&app);
-        let [play] = plays.as_slice() else {
-            panic!("one play, not {plays:?}");
-        };
-        assert_eq!(play.context_uri, None);
-        assert_eq!(play.uris, [song, "spotify:track:two"]);
-        assert_eq!(play.offset_position, Some(0));
-        app.backend.shutdown();
-    }
-
-    /// On Soloist a lone song is followed by its radio too, so the queue
-    /// shows what comes next from the start, not only once Spotify's
-    /// Autoplay picks songs at the song's end.
-    #[test]
-    fn a_lone_song_on_soloist_is_followed_by_its_radio() {
-        let mut app = radio_speaker_app();
-        // #given our own Soloist as the device playing
-        app.soloist_device_id = Some("speaker".into());
-        assert!(app.targets_own_soloist());
-        let song = "spotify:track:one";
-        // #when a lone song is played and its radio comes
-        app.play_request(one_song(song), false);
-        assert!(
-            remote_plays(&app).is_empty(),
-            "the song waits for its radio"
-        );
-        let generation = app.radio_pages[song].generation;
-        let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
-        app.receive_radio(song, generation, Ok(radio));
-        // #then the song plays first, with the radio after it
-        let plays = remote_plays(&app);
-        let [play] = plays.as_slice() else {
-            panic!("one play, not {plays:?}");
-        };
-        assert_eq!(play.uris, [song, "spotify:track:two"]);
-        app.backend.shutdown();
-    }
-
-    /// Soloist asks Autoplay for songs only once a single has ended, so a
-    /// single goes there as its song and its radio, which the queue shows
-    /// from the start as Next up. The single still shows as playing. An
-    /// album of more songs plays as it is.
-    #[test]
-    fn a_single_on_soloist_is_followed_by_its_radio_as_next_up() {
-        let mut app = radio_speaker_app();
-        app.soloist_device_id = Some("speaker".into());
-        let album = |id: &str, songs: &[&str]| AlbumPage {
-            album: Loadable::Loaded(crate::api::models::Album {
-                id: id.into(),
-                uri: format!("spotify:album:{id}"),
-                name: "Single".into(),
-                total_tracks: Some(songs.len() as u32),
-                ..Default::default()
-            }),
-            tracks: PagedList {
-                items: songs
-                    .iter()
-                    .map(|uri| crate::api::models::Track {
-                        uri: (*uri).into(),
-                        ..Default::default()
-                    })
-                    .collect(),
-                total: Some(songs.len() as u32),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let song = "spotify:track:one";
-        app.album_pages
-            .insert("single".into(), album("single", &[song]));
-        app.album_pages.insert(
-            "album".into(),
-            album("album", &[song, "spotify:track:other"]),
-        );
-        // #given an album of two songs, which plays as it is
-        app.play_request(PlayRequest::context("spotify:album:album"), false);
-        let plays = remote_plays(&app);
-        assert_eq!(plays.len(), 1);
-        assert_eq!(plays[0].context_uri.as_deref(), Some("spotify:album:album"));
-        // #when a single is played and its radio comes
-        app.play_request(PlayRequest::context("spotify:album:single"), false);
-        assert!(
-            remote_plays(&app).is_empty(),
-            "the song waits for its radio"
-        );
-        let generation = app.radio_pages[song].generation;
-        let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
-        app.receive_radio(song, generation, Ok(radio));
-        // #then the song plays first, with the radio after it as Next up
-        let plays = remote_plays(&app);
-        let [play] = plays.as_slice() else {
-            panic!("one play, not {plays:?}");
-        };
-        assert_eq!(play.context_uri, None);
-        assert_eq!(play.uris, [song, "spotify:track:two"]);
-        assert_eq!(
-            app.playing_context_uri().as_deref(),
-            Some("spotify:album:single"),
-            "the single still shows as playing"
-        );
-        assert_eq!(
-            app.playing_from().map(|from| from.page),
-            Some(Some(Page::Album("single".into())))
-        );
-        app.backend.shutdown();
-    }
-
-    /// A single played on another device than Soloist goes as it is: a
-    /// Sonos or Spotify's apps follow an album with Autoplay themselves.
-    #[test]
-    fn a_single_on_a_speaker_plays_as_its_album() {
-        let mut app = radio_speaker_app();
-        assert!(!app.targets_own_soloist());
-        app.album_pages.insert(
-            "single".into(),
-            AlbumPage {
-                album: Loadable::Loaded(crate::api::models::Album {
-                    id: "single".into(),
-                    total_tracks: Some(1),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-        app.play_request(PlayRequest::context("spotify:album:single"), false);
-        let plays = remote_plays(&app);
-        let [play] = plays.as_slice() else {
-            panic!("one play, not {plays:?}");
-        };
-        assert_eq!(play.context_uri.as_deref(), Some("spotify:album:single"));
-        assert!(app.song_radio.is_none());
-        app.backend.shutdown();
-    }
-
-    /// A card in Search or Home names only the single's album. Before its
-    /// page has loaded, an album read with its songs, as the Library's are,
-    /// still names the song, so the single goes with its radio all the same.
-    #[test]
-    fn a_saved_single_on_soloist_names_its_song_before_its_page_loads() {
-        let mut app = radio_speaker_app();
-        app.soloist_device_id = Some("speaker".into());
-        let song = "spotify:track:saved";
-        app.library
-            .albums
-            .items
-            .push(crate::api::models::SavedAlbum {
-                album: crate::api::models::Album {
-                    id: "saved-single".into(),
-                    uri: "spotify:album:saved-single".into(),
-                    total_tracks: Some(1),
-                    tracks: Some(crate::api::models::Page {
-                        items: vec![radio_song("saved", "Artist")],
-                        total: 1,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-        assert!(!app.album_pages.contains_key("saved-single"));
-        // #when the single is played from its card and its radio comes
-        app.play_request(PlayRequest::context("spotify:album:saved-single"), false);
-        assert!(
-            remote_plays(&app).is_empty(),
-            "the song waits for its radio"
-        );
-        let generation = app.radio_pages[song].generation;
-        let radio = vec![radio_song("saved", "Radio"), radio_song("two", "Radio")];
-        app.receive_radio(song, generation, Ok(radio));
-        // #then the song plays first, with the radio after it
-        let plays = remote_plays(&app);
-        let [play] = plays.as_slice() else {
-            panic!("one play, not {plays:?}");
-        };
-        assert_eq!(play.uris, [song, "spotify:track:two"]);
-        app.backend.shutdown();
-    }
-
-    /// The song a single or a Recent row starts shows in the player bar
-    /// from the press, not only once its radio has come, even when it was
-    /// never cached: a single names only its album.
-    #[test]
-    fn a_song_waiting_for_its_radio_shows_in_the_player_bar_at_once() {
-        let mut app = radio_speaker_app();
-        app.soloist_device_id = Some("speaker".into());
-        // #given a loaded single whose song was never cached
-        let song = "spotify:track:fresh";
-        assert!(!app.track_cache.contains_key("fresh"));
-        app.album_pages.insert(
-            "fresh-single".into(),
-            AlbumPage {
-                album: Loadable::Loaded(crate::api::models::Album {
-                    id: "fresh-single".into(),
-                    uri: "spotify:album:fresh-single".into(),
-                    total_tracks: Some(1),
-                    ..Default::default()
-                }),
-                tracks: PagedList {
-                    items: vec![radio_song("fresh", "Artist")],
-                    total: Some(1),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        );
-        // #when it is played
-        app.play_request(PlayRequest::context("spotify:album:fresh-single"), false);
-        // #then its song is on show while the radio is fetched
-        assert!(app.song_radio.is_some(), "the song waits for its radio");
-        let now = app.now_playing().expect("the single's song is on show");
-        assert_eq!(now.uri, song);
-        assert_eq!(now.title, "Song fresh");
-        // #and so is a Recent song never cached
-        let recent = "spotify:track:recent-only";
-        assert!(!app.track_cache.contains_key("recent-only"));
-        app.recents.items.push(crate::api::models::PlayHistory {
-            track: radio_song("recent-only", "Artist"),
-            ..Default::default()
-        });
-        app.play_request(one_song(recent), false);
-        assert!(app.song_radio.is_some(), "the song waits for its radio");
-        let now = app.now_playing().expect("the Recent song is on show");
-        assert_eq!(now.uri, recent);
-        assert_eq!(now.title, "Song recent-only");
-        app.backend.shutdown();
-    }
-
-    /// A single plays as its song and its radio. Its album shows as playing
-    /// while its song starts, even under a poll from before it, but a radio
-    /// song that takes over, as Next moves to at once, plays from no album:
-    /// the single's page must not show Pause for it.
-    #[test]
-    fn a_radio_song_after_a_single_no_longer_plays_from_the_single() {
-        let ctx = egui::Context::default();
-        let mut app = radio_speaker_app();
-        app.soloist_device_id = Some("speaker".into());
-        let song = "spotify:track:lone";
-        app.album_pages.insert(
-            "lone-single".into(),
-            AlbumPage {
-                album: Loadable::Loaded(crate::api::models::Album {
-                    id: "lone-single".into(),
-                    uri: "spotify:album:lone-single".into(),
-                    total_tracks: Some(1),
-                    ..Default::default()
-                }),
-                tracks: PagedList {
-                    items: vec![radio_song("lone", "Artist")],
-                    total: Some(1),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        );
-        // #given a single sent with its radio
-        app.play_request(PlayRequest::context("spotify:album:lone-single"), false);
-        let generation = app.radio_pages[song].generation;
-        let radio = vec![radio_song("lone", "Radio"), radio_song("next", "Radio")];
-        app.receive_radio(song, generation, Ok(radio));
-        assert_eq!(remote_plays(&app).len(), 1);
-        // #when a poll still names the song from before the single
-        app.remote = Some(RemoteSnapshot {
-            state: PlaybackState {
-                item: Some(PlayableItem::Track(Track {
-                    uri: "spotify:track:before".into(),
-                    ..Default::default()
-                })),
-                is_playing: true,
-                ..Default::default()
-            },
-            received_at: Instant::now(),
-        });
-        // #then the single still shows as playing while it starts
-        assert_eq!(
-            app.playing_context_uri().as_deref(),
-            Some("spotify:album:lone-single")
-        );
-        // #when Next moves to the radio's first song at once
-        app.queue = loaded_queue(song, &["spotify:track:next"]);
-        app.apply(Action::Next, &ctx);
-        assert_eq!(
-            app.current_track_uri().as_deref(),
-            Some("spotify:track:next")
-        );
-        // #then the single no longer shows as playing
-        assert_eq!(app.playing_context_uri(), None);
-        // #and still does not once the radio's page has left the cache
-        app.radio_pages.clear();
-        assert_eq!(app.playing_context_uri(), None);
-        app.backend.shutdown();
-    }
-
-    /// A song still waiting for its radio at sign-out never plays for the
-    /// account that left.
-    #[test]
-    fn signing_out_drops_a_song_waiting_for_its_radio() {
-        let ctx = egui::Context::default();
-        let mut app = radio_speaker_app();
-        let song = "spotify:track:one";
-        // #given a song waiting for its radio
-        app.play_request(one_song(song), false);
-        assert!(app.song_radio.is_some());
-        // #when the account signs out
-        app.apply(Action::SignOut, &ctx);
-        // #then the song is never sent
-        assert!(app.song_radio.is_none());
-        assert!(app.send_song_radio_when_due().is_none());
-        assert!(remote_plays(&app).is_empty());
-        // Clearing the account's data drops one too.
-        app.play_request(one_song(song), false);
-        assert!(app.song_radio.is_some());
-        app.reset_data();
-        assert!(app.song_radio.is_none());
         app.backend.shutdown();
     }
 

@@ -1265,6 +1265,65 @@ fn stream_badge(
     )))
 }
 
+fn stream_detail(
+    locale: crate::i18n::Locale,
+    stream: &crate::soloist::quality::Stream,
+    normalize: bool,
+) -> String {
+    let mut lines = vec![format!(
+        "{}: {}",
+        gettext(locale, "Format"),
+        if stream.lossless() {
+            format!("{} ({})", stream.codec_name(), gettext(locale, "lossless"))
+        } else {
+            stream.codec_name()
+        }
+    )];
+    if let Some(bits) = stream.bit_depth() {
+        lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
+    }
+    lines.push(format!(
+        "{}: {} kHz",
+        gettext(locale, "Sample rate"),
+        stream.khz()
+    ));
+    if stream.average_bitrate > 0 {
+        lines.push(format!(
+            "{}: {} kbps",
+            gettext(locale, "Bitrate"),
+            stream.kbps()
+        ));
+    }
+    if stream.bitrate > 0 {
+        lines.push(format!(
+            "{}: {} kbps",
+            gettext(locale, "Quality tier"),
+            stream.bitrate / 1000
+        ));
+    }
+    if !stream.sample_format.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            gettext(locale, "Decoded as"),
+            stream.sample_format
+        ));
+    }
+    if !stream.output.is_empty() {
+        lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
+    }
+    let normalization = match stream.gain_db {
+        _ if !normalize => gettext(locale, "Off").into_owned(),
+        Some(gain) => format!("{} ({gain:+.1} dB)", stream.normalization),
+        None if stream.normalization.is_empty() => gettext(locale, "On").into_owned(),
+        None => stream.normalization.clone(),
+    };
+    lines.push(format!(
+        "{}: {normalization}",
+        gettext(locale, "Normalization")
+    ));
+    lines.join("\n")
+}
+
 /// Spotify's DJ button, left of Lyrics while the DJ plays, where Shuffle
 /// and Repeat have given way: the DJ leaves the set it plays for its next,
 /// with a word about it. It lights up until the DJ answers. Spotify takes

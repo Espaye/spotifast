@@ -24,7 +24,7 @@ use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::api::ApiError;
 use crate::api::models::{
-    Album, Artist, ArtistRef, BlendMember, Episode, ExternalIds, Image, Owner, Page, PlayableItem,
+    Album, Artist, ArtistRef, BlendMember, Episode, Image, Owner, Page, PlayableItem,
     Playlist, PlaylistItem, Show, Track, TrackCount, UserRef,
 };
 
@@ -2142,7 +2142,9 @@ pub(crate) async fn queue_details(
         .filter_map(|uri| SpotifyUri::from_uri(uri).ok())
         .collect();
     let tolerated = uris.iter().map(SpotifyUri::to_uri).collect();
-    let mut details = metadata_tolerating(session, uris.iter(), &tolerated).await?;
+    let market = Market::of(session);
+    let mut details =
+        metadata_tolerating(session, market.as_ref(), uris.iter(), &tolerated).await?;
     // These details decorate an existing row whose URI must stay the same.
     details.retain(|uri, item| uri == item.uri());
     Ok(details)

@@ -6768,6 +6768,7 @@ mod tests {
         watch_cluster(
             Box::pin(futures_util::stream::iter(updates)),
             "this".into(),
+            Arc::default(),
             notify,
         )
         .now_or_never()

@@ -50365,7 +50365,7 @@ mod tests {
                 })
                 .collect()
         };
-        let mut checks = PlaylistChecks::new(&app, &item);
+        let mut checks = PlaylistChecks::new(&app, &item, None);
         assert!(checks.has_unread());
         app.apply(Action::FindInPlaylists(uri.clone()), &ctx);
         let first = asked(&app);
@@ -50402,7 +50402,7 @@ mod tests {
             &ctx,
         );
         answer(&mut app, "list2", Ok(true));
-        let mut checks = PlaylistChecks::new(&app, &item);
+        let mut checks = PlaylistChecks::new(&app, &item, None);
         checks.learn(&app);
         assert_eq!(checks.mark("list2"), Mark::Unchecked);
 

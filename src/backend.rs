@@ -6669,6 +6669,25 @@ fn log_dj_poll(state: Option<&PlaybackState>) {
     }
 }
 
+/// The songs of `items` a playlist holds, of which `found` lists the URIs
+/// present: each song's own or one known for the same recording.
+fn held_duplicates(
+    items: &[PlayableItem],
+    known_uris: &HashMap<String, HashSet<String>>,
+    found: &[String],
+) -> Vec<String> {
+    items
+        .iter()
+        .map(PlayableItem::uri)
+        .filter(|uri| {
+            found.iter().any(|held| {
+                held == uri || known_uris.get(*uri).is_some_and(|known| known.contains(held))
+            })
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Tries the session Home route before the shared fallback and routes other API work.
 async fn handle(
     api: &ApiGateway,
@@ -6855,23 +6874,27 @@ async fn handle(
     // A duplicate check reads the whole list before the add it guards can
     // start. The session reads the list's URIs a thousand rows at a time;
     // the Web API pages fifty rows with every field, dozens of requests in a
-    // row for a long list. The Web API still answers when the session cannot.
+    // row for a long list. The Web API still answers when the session cannot,
+    // and for songs not found that way: another release of the same song only
+    // shows in the details it reads.
     if let ApiRequest::CheckPlaylistDuplicates {
         playlist_id,
         playlist_name,
         items,
         position,
+        known_uris,
     } = &request
         && let Some(engine) = session_engine
     {
-        let uris: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
+        let mut uris: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
+        uris.extend(known_uris.values().flatten().cloned());
         let read = session_reads::playlist_duplicates(engine.session(), playlist_id, &uris);
         match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
-            Ok(Ok(duplicates)) => {
+            Ok(Ok(found)) if held_duplicates(items, known_uris, &found).len() == items.len() => {
                 log::debug!("Spotify route operation=duplicate check source=session");
                 return (
                     ApiResponse::PlaylistDuplicatesChecked {
-                        result: Ok(duplicates),
+                        result: Ok(held_duplicates(items, known_uris, &found).into()),
                         playlist_id: playlist_id.clone(),
                         playlist_name: playlist_name.clone(),
                         items: items.clone(),
@@ -6880,6 +6903,7 @@ async fn handle(
                     Vec::new(),
                 );
             }
+            Ok(Ok(_)) => {}
             Ok(Err(error)) => {
                 log::debug!("session duplicate check failed; asking the Web API: {error:#}");
             }

@@ -4365,14 +4365,10 @@ msgstr "{day} {month} {year} г."
 msgid "{month} {year}"
 msgstr "{month} {year} г."
 
-#. Translators: How long ago a song was added. Keep {count}.
-#: src/util.rs:164
-#, rust-format
-msgid "{count} second ago"
-msgid_plural "{count} seconds ago"
-msgstr[0] "{count} секунду назад"
-msgstr[1] "{count} секунды назад"
-msgstr[2] "{count} секунд назад"
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Только что"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:174
@@ -4459,10 +4455,6 @@ msgstr ""
 "или эта виртуальная машина его не предоставляет. Установите графический "
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
-
-#: src/ui/dialogs.rs:387
-msgid "Choose cover"
-msgstr "Выбрать обложку"
 
 #~ msgid "Go to anything"
 #~ msgstr "Перейти куда угодно"

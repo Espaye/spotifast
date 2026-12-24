@@ -4313,13 +4313,10 @@ msgstr "{day} {month} {year}"
 msgid "{month} {year}"
 msgstr "{month} {year}"
 
-#. Translators: How long ago a song was added. Keep {count}.
-#: src/util.rs:164
-#, rust-format
-msgid "{count} second ago"
-msgid_plural "{count} seconds ago"
-msgstr[0] "för {count} sekund sedan"
-msgstr[1] "för {count} sekunder sedan"
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Alldeles nyss"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:174
@@ -4402,10 +4399,6 @@ msgstr ""
 "här datorn eller virtuella maskinen har ingen. Installera grafikdrivrutinen "
 "eller slå på GPU-acceleration för den virtuella maskinen. Öppna {url} för "
 "att läsa mer?"
-
-#: src/ui/dialogs.rs:387
-msgid "Choose cover"
-msgstr "Välj omslag"
 
 #~ msgid "Go to anything"
 #~ msgstr "Gå till vad som helst"

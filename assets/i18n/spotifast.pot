@@ -4141,13 +4141,10 @@ msgstr ""
 msgid "{month} {year}"
 msgstr ""
 
-#. Translators: How long ago a song was added. Keep {count}.
-#: src/util.rs:164
-#, rust-format
-msgid "{count} second ago"
-msgid_plural "{count} seconds ago"
-msgstr[0] ""
-msgstr[1] ""
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr ""
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:174
@@ -4220,8 +4217,4 @@ msgid ""
 "Spotifast needs a graphics driver with OpenGL 2.0 or newer, and this PC or "
 "virtual machine does not provide one. Install the graphics driver, or turn "
 "on GPU acceleration for the virtual machine. Open {url} to read more?"
-msgstr ""
-
-#: src/ui/dialogs.rs:387
-msgid "Choose cover"
 msgstr ""

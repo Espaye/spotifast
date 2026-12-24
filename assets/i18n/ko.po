@@ -4276,12 +4276,10 @@ msgstr "{year}년 {month} {day}일"
 msgid "{month} {year}"
 msgstr "{year}년 {month}"
 
-#. Translators: How long ago a song was added. Keep {count}.
-#: src/util.rs:164
-#, rust-format
-msgid "{count} second ago"
-msgid_plural "{count} seconds ago"
-msgstr[0] "{count}초 전"
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "방금 전"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:174
@@ -4358,10 +4356,6 @@ msgstr ""
 "데, 이 PC 또는 가상 머신에서는 제공되지 않습니다. 그래픽 드라이버를 설치하거"
 "나 가상 머신의 GPU 가속을 켜세요. 자세한 내용을 보려면 {url}을(를) 여시겠습니"
 "까?"
-
-#: src/ui/dialogs.rs:387
-msgid "Choose cover"
-msgstr "커버 선택"
 
 #~ msgid "Go to anything"
 #~ msgstr "어디로든 이동"

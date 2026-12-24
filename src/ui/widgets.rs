@@ -1097,11 +1097,11 @@ pub(crate) fn playlist_picker(
         Some(Icon::Plus),
         &gettext(locale, "New playlist"),
     ) {
-        let uris = items.iter().map(|item| item.uri().to_string()).collect();
-        app.actions.push(Action::ShowDialog(Dialog::new_playlist(
-            String::new(),
-            uris,
-        )));
+        app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
+            name: String::new(),
+            public: false,
+            add_uris: items.iter().map(|item| item.uri().to_string()).collect(),
+        }));
     }
     picker_separator(ui, &palette);
     let needle = query.trim().to_lowercase();

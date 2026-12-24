@@ -742,13 +742,16 @@ through Spotifast, which Spotify does not record.
 Since 0.8.0, choosing any Recent row starts that song on its own,
 and the player bar shows the selection immediately while playback starts.
 
-A song is added after about 30 seconds, or halfway through a shorter song.
-Paused time and seeking do not count.
+The song playing now leads the list as soon as it starts, as it does in the
+queue. It stays in the history once it has played for about 30 seconds, or
+halfway through a shorter song. Paused time and seeking do not count.
 
-Since 0.8.0, each repeat remains a separate play, including songs
-shorter than a minute. A newly loaded local repeat earns its own listening
-time; pausing or seeking the current play does not create another entry.
-The same play reported both locally and by Spotify appears once.
+Since 0.8.0, each repeat remains a separate play in the history, including
+songs shorter than a minute. A newly loaded local repeat earns its own
+listening time; pausing or seeking the current play does not create another
+entry. The same play reported both locally and by Spotify appears once.
+Recent never lists a song twice in a row: a song heard again straight away
+is one row, and it is listed again once another song has played between.
 
 The local list is stored in `history.json` and is never uploaded. Settings →
 Storage shows its location and has a **Clear history** button.
@@ -839,10 +842,8 @@ keeps both songs. Shuffle still decides what plays first.
 Spotify mixes a radio afresh each time it is asked, so the page keeps the
 songs it shows: **Play**, **Shuffle**, and a double-clicked row play those
 songs, and the queue names the radio. Choose **Refresh** in the page's **…**
-menu for a new mix. **Save as playlist** opens **New playlist**, named after
-the radio, for the songs on the page: change the name, add a cover or a
-description, then choose **Create**. The queue's **Save as a playlist**
-button works the same way.
+menu for a new mix. **Save as playlist** creates a private playlist named
+after the radio with the songs on the page.
 
 Radio comes from Spotify's playback service, so it needs playback on this
 computer to be set up; the page can then play on any device.
@@ -924,9 +925,6 @@ preview so you can try again. Uploading the cover is separate from **Save**,
 which saves the playlist name, description, and visibility. Spotify doesn't
 let apps remove a description, so clearing the field keeps the current one.
 You can replace it with other text instead.
-
-**New playlist** offers the same cover picker. The cover uploads as soon as
-Spotify has made the playlist.
 
 If Spotify refuses permission, sign in again and approve image uploads. If you
 use your own Client ID, authorize it again in Settings as well.

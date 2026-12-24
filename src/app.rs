@@ -352,6 +352,15 @@ fn eased_position(clock: &ShownClock, target_ms: u32, now: Instant) -> f64 {
     shown.clamp(0.0, f64::from(u32::MAX))
 }
 
+/// The play leading the Recent tab and its row, kept while a request shows
+/// its own song there.
+struct RecentLead {
+    play: Option<(String, Option<u64>)>,
+    row: Option<crate::api::models::PlayHistory>,
+    /// The engine's count of loaded tracks when the request was made.
+    sequence: u64,
+}
+
 /// The row a song was started from, so a list holding that song more than
 /// once marks only the copy that was chosen.
 struct PlayedRow {
@@ -935,6 +944,17 @@ pub struct App {
     /// either side changes rather than every frame, and shared so that
     /// drawing it never copies the list.
     pub recents_view: std::sync::Arc<[crate::api::models::PlayHistory]>,
+    /// The Recent row of the song playing now, dated when it started.
+    recent_playing: Option<crate::api::models::PlayHistory>,
+    /// The play that row stands for: its song and, on this computer, the
+    /// engine's count of loaded tracks, so a song played again is new.
+    recent_play: Option<(String, Option<u64>)>,
+    /// When the request that dated that row was made, so a song chosen
+    /// again on another device is dated anew.
+    recent_request: Option<Instant>,
+    /// What those two held before a request whose song has yet to start,
+    /// shown again if it never does.
+    recent_before: Option<RecentLead>,
     pub recents_generation: u64,
     pub queue_tab: QueueTab,
     pub search: SearchState,
@@ -1026,9 +1046,6 @@ pub struct App {
     cover_uploads: HashMap<String, u64>,
     /// Successful uploads stay visible while Spotify propagates the new image.
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
-    /// A cover that failed to upload with no Edit details open, as New
-    /// playlist's does, and why. The next Edit details offers it again.
-    failed_covers: HashMap<String, (crate::playlist_cover::Cover, String)>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
     /// Friend activity takes the right panel's place, so at most one of the
@@ -1223,7 +1240,6 @@ pub struct App {
     /// `queue_start_mark` when the held `queued_play` was started.
     queued_play_mark: u64,
     pub playlist_busy: bool,
-    creating_playlist: Option<(Vec<String>, Option<crate::playlist_cover::Cover>)>,
     pub quit_requested: bool,
     /// Wheel step, Linux touchpad scale and glide, and the axis a gesture
     /// holds, for the window on screen.
@@ -1811,6 +1827,10 @@ impl App {
             listening: None,
             recents: crate::model::CursorList::default(),
             recents_view: std::sync::Arc::from([]),
+            recent_playing: None,
+            recent_play: None,
+            recent_request: None,
+            recent_before: None,
             recents_generation: 0,
             queue_tab: session
                 .queue_tab
@@ -1864,7 +1884,6 @@ impl App {
             cover_request: 0,
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
-            failed_covers: HashMap::new(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
             show_friends_panel: false,
@@ -1964,7 +1983,6 @@ impl App {
             queue_start_mark: 0,
             queued_play_mark: 0,
             playlist_busy: false,
-            creating_playlist: None,
             quit_requested: false,
             scrolling: fastframe_scroll::Scrolling::default(),
             autoscroll: crate::autoscroll::Autoscroll::default(),
@@ -2271,11 +2289,6 @@ impl App {
 
     pub fn page(&self) -> &Page {
         &self.history[self.history_index]
-    }
-
-    /// Whether a new playlist is waiting for Spotify to make it.
-    pub(crate) fn creating_playlist(&self) -> bool {
-        self.creating_playlist.is_some()
     }
 
     pub fn is_connected(&self) -> bool {
@@ -4673,11 +4686,6 @@ impl App {
         self.last_album_queue = None;
         self.cover_uploads.clear();
         self.uploaded_covers.clear();
-        self.failed_covers.clear();
-        // The signed-out account's playlist requests are cancelled with it,
-        // so none of them is still on its way.
-        self.creating_playlist = None;
-        self.playlist_busy = false;
         // Questions about the signed-out account's playlists go with it.
         self.duplicate_prompts.clear();
         if matches!(self.dialog, Some(Dialog::ConfirmPlaylistDuplicates { .. })) {
@@ -8992,8 +9000,11 @@ impl App {
             return;
         }
         let name = self.queue_playlist_name();
-        self.actions
-            .push(Action::ShowDialog(Dialog::new_playlist(name, uris)));
+        self.actions.push(Action::CreatePlaylist {
+            name,
+            public: false,
+            add_uris: uris,
+        });
     }
 
     /// Shows the head of Next up as playing before the engine confirms it.
@@ -9462,10 +9473,10 @@ impl App {
         request: u64,
         result: Result<Option<crate::playlist_cover::Cover>, String>,
     ) {
-        if let Some(cover) = self
-            .dialog
-            .as_mut()
-            .and_then(|dialog| dialog.cover_draft(id))
+        if let Some(Dialog::EditPlaylist {
+            id: current, cover, ..
+        }) = &mut self.dialog
+            && current == id
             && cover.request == Some(request)
         {
             cover.request = None;
@@ -10691,7 +10702,6 @@ impl App {
                 self.request_user_names(adders);
             }
             ApiResponse::PlaylistCreated(result) => {
-                let creation = self.creating_playlist.take();
                 self.playlist_busy = false;
                 match result {
                     Ok(playlist) => {
@@ -10709,40 +10719,21 @@ impl App {
                         self.saved.insert(playlist.uri.clone(), true);
                         self.store_library_cache();
                         self.open(Page::Playlist(playlist.id.clone()));
-                        if matches!(self.dialog, Some(Dialog::CreatePlaylist { .. })) {
-                            self.dialog = None;
-                        }
-                        if let Some((uris, selected)) = creation {
-                            if !uris.is_empty() {
-                                // The page has no rows for these songs, so it
-                                // reads them once Spotify confirms the write.
-                                if let Some(page) = self.playlist_pages.get_mut(&playlist.id) {
-                                    page.refresh_after_write = true;
-                                }
-                                self.prepare_playlist_mutation(&playlist.id);
-                                self.backend.api(ApiRequest::AddToPlaylist {
-                                    playlist_id: playlist.id.clone(),
-                                    playlist_name: playlist.name.clone(),
-                                    uris,
-                                    position: None,
-                                });
+                        if let Some(Dialog::CreatePlaylist { add_uris, .. }) = self.dialog.take()
+                            && !add_uris.is_empty()
+                        {
+                            // The page has no rows for these songs, so it
+                            // reads them once Spotify confirms the write.
+                            if let Some(page) = self.playlist_pages.get_mut(&playlist.id) {
+                                page.refresh_after_write = true;
                             }
-                            if let Some(cover) = selected {
-                                self.cover_request = self.cover_request.wrapping_add(1);
-                                self.cover_uploads
-                                    .insert(playlist.id.clone(), self.cover_request);
-                                let previous_urls = playlist
-                                    .images
-                                    .iter()
-                                    .map(|image| image.url.clone())
-                                    .collect();
-                                self.backend.api(ApiRequest::UploadPlaylistCover {
-                                    id: playlist.id.clone(),
-                                    request: self.cover_request,
-                                    previous_urls,
-                                    cover,
-                                });
-                            }
+                            self.prepare_playlist_mutation(&playlist.id);
+                            self.backend.api(ApiRequest::AddToPlaylist {
+                                playlist_id: playlist.id,
+                                playlist_name: playlist.name,
+                                uris: add_uris,
+                                position: None,
+                            });
                         }
                     }
                     Err(error) => {
@@ -10766,7 +10757,7 @@ impl App {
                     return;
                 }
                 self.cover_uploads.remove(&id);
-                let in_dialog = if let Some(Dialog::EditPlaylist {
+                if let Some(Dialog::EditPlaylist {
                     id: current,
                     cover: draft,
                     ..
@@ -10781,18 +10772,10 @@ impl App {
                         .map(|error| cover_error(self.locale, error));
                     if result.is_ok() {
                         draft.selection = None;
-                    } else if draft.selection.is_none() {
-                        // Opened while New playlist's cover was uploading:
-                        // the image comes back to retry.
-                        draft.selection = Some(cover.clone());
                     }
-                    true
-                } else {
-                    false
-                };
+                }
                 match result {
                     Ok(()) => {
-                        self.failed_covers.remove(&id);
                         self.set_playlist_cover(&id, &cover);
                         self.uploaded_covers.insert(
                             id.clone(),
@@ -10813,15 +10796,7 @@ impl App {
                         }
                         self.toast(gettext(self.locale, "Playlist cover updated"));
                     }
-                    Err(error) => {
-                        let message = cover_error(self.locale, &error);
-                        // No dialog holds the chosen image, so it waits for
-                        // the next Edit details instead of being lost.
-                        if !in_dialog {
-                            self.failed_covers.insert(id, (cover, message.clone()));
-                        }
-                        self.toast_error(message);
-                    }
+                    Err(error) => self.toast_error(cover_error(self.locale, &error)),
                 }
             }
             ApiResponse::PlaylistUpdated { id, result } => {
@@ -12343,6 +12318,7 @@ impl App {
             .is_some_and(|intent| matches!(intent.confirmation, TrackConfirmation::Remote { .. }))
         {
             self.intent_track = None;
+            self.undo_recent_request();
         }
         let hint = remote_error_hint(
             error.status(),
@@ -12523,7 +12499,95 @@ impl App {
 
     /// Merges local and Spotify history for the Recent tab.
     fn rebuild_recents(&mut self) {
-        self.recents_view = crate::history::merged(self.plays.plays(), &self.recents.items).into();
+        self.recents_view = crate::history::recent_rows(
+            self.plays.plays(),
+            &self.recents.items,
+            self.recent_playing.as_ref(),
+        )
+        .into();
+    }
+
+    /// Leads the Recent tab with the song playing now, as the queue
+    /// shows it, from the moment it is chosen. The history records it only
+    /// once it has played long enough to count.
+    fn show_playing_in_recents(&mut self) {
+        let requested = self.requested_track_preview();
+        if requested.is_none() {
+            self.settle_recent_request();
+        }
+        // On another device a song chosen again plays under the same name,
+        // so its request is what makes it a new play.
+        let request = requested
+            .as_ref()
+            .and(self.intent_track.as_ref())
+            .map(|intent| intent.at);
+        let chosen = request.is_some() && request != self.recent_request;
+        let playing = requested
+            .or_else(|| self.now_playing_live())
+            .filter(|now| !now.uri.is_empty());
+        let play = playing.as_ref().map(|now| {
+            (
+                now.uri.clone(),
+                now.local.then_some(self.local.track_sequence),
+            )
+        });
+        if play == self.recent_play && !chosen {
+            return;
+        }
+        // A song held paused since before is not played now: only one that
+        // plays, or one just chosen, leads with a new date.
+        if playing
+            .as_ref()
+            .is_some_and(|now| !now.playing && !now.loading)
+        {
+            return;
+        }
+        if request.is_some() && self.recent_before.is_none() {
+            self.recent_before = Some(RecentLead {
+                play: self.recent_play.take(),
+                row: self.recent_playing.take(),
+                sequence: self.local.track_sequence,
+            });
+        }
+        self.recent_play = play;
+        self.recent_request = request.or(self.recent_request);
+        self.recent_playing = playing.map(|now| crate::api::models::PlayHistory {
+            track: crate::history::played_track(&now),
+            played_at: Some(jiff::Timestamp::now().to_string()),
+            context: None,
+        });
+        self.rebuild_recents();
+    }
+
+    /// Once a request is over, its Recent row stays only if its song started,
+    /// even if it has been paused since.
+    fn settle_recent_request(&mut self) {
+        let Some(before) = &self.recent_before else {
+            return;
+        };
+        // On this computer a song chosen again counts as a new load. Another
+        // device does not say, but reports a request that failed.
+        let started = self.now_playing_live().is_some_and(|now| {
+            self.recent_play
+                .as_ref()
+                .is_some_and(|(uri, _)| *uri == now.uri)
+                && (!now.local || self.local.track_sequence != before.sequence)
+        });
+        if started {
+            self.recent_before = None;
+        } else {
+            self.undo_recent_request();
+        }
+    }
+
+    /// Shows the Recent row from before a request that failed, with the date
+    /// it had.
+    fn undo_recent_request(&mut self) {
+        if let Some(before) = self.recent_before.take() {
+            self.recent_play = before.play;
+            self.recent_playing = before.row;
+            self.rebuild_recents();
+        }
     }
 
     /// Adds a page of play history to the Recents tab.
@@ -16470,16 +16534,13 @@ impl App {
                 });
             }
             Action::ChoosePlaylistCover(id) => {
-                // A new playlist being made has its cover already; one picked
-                // now would be lost with the dialog.
-                let creating = id.is_empty() && self.creating_playlist();
-                if creating || self.cover_uploads.contains_key(&id) {
+                if self.cover_uploads.contains_key(&id) {
                     return;
                 }
-                if let Some(cover) = self
-                    .dialog
-                    .as_mut()
-                    .and_then(|dialog| dialog.cover_draft(&id))
+                if let Some(Dialog::EditPlaylist {
+                    id: current, cover, ..
+                }) = &mut self.dialog
+                    && *current == id
                     && cover.request.is_none()
                     && cover.uploading.is_none()
                 {
@@ -16536,14 +16597,10 @@ impl App {
                 }
             }
             Action::ShowDialog(mut dialog) => {
-                if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog {
-                    if let Some(request) = self.cover_uploads.get(id) {
-                        cover.uploading = Some(*request);
-                    } else if let Some((selected, error)) = self.failed_covers.remove(id) {
-                        // A cover that failed to upload is offered again.
-                        cover.selection = Some(selected);
-                        cover.error = Some(error);
-                    }
+                if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog
+                    && let Some(request) = self.cover_uploads.get(id)
+                {
+                    cover.uploading = Some(*request);
                 }
                 self.dialog = Some(dialog);
             }
@@ -16573,26 +16630,16 @@ impl App {
                 public,
                 add_uris,
             } => {
-                if self.creating_playlist.is_some() {
-                    return;
-                }
-                let (description, cover) = match self.dialog.as_ref() {
-                    Some(Dialog::CreatePlaylist {
-                        description, cover, ..
-                    }) => {
-                        if cover.request.is_some() {
-                            return;
-                        }
-                        (description.clone(), cover.selection.clone())
-                    }
-                    _ => (String::new(), None),
-                };
-                self.creating_playlist = Some((add_uris, cover));
                 self.playlist_busy = true;
+                self.dialog = Some(Dialog::CreatePlaylist {
+                    name: name.clone(),
+                    public,
+                    add_uris,
+                });
                 self.backend.api(ApiRequest::CreatePlaylist {
                     name,
                     public,
-                    description,
+                    description: String::new(),
                 });
             }
             Action::UpdatePlaylist {
@@ -17957,6 +18004,7 @@ impl App {
             self.sync_milkdrop_pane(ctx);
         }
         self.apply_actions(ctx);
+        self.show_playing_in_recents();
         self.sync_media_controls(ctx);
         self.sync_window_title(ctx);
         self.remember_geometry(ctx);
@@ -31046,160 +31094,6 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// New playlist keeps the cover picked in it until Spotify has made the
-    /// playlist, then uploads it, and a second Create meanwhile is ignored.
-    #[test]
-    fn a_new_playlist_uploads_its_cover_once_created() {
-        let mut app = test_app("new-playlist-cover");
-        let ctx = egui::Context::default();
-        let songs = vec!["spotify:track:a".to_string()];
-        let mut dialog = Dialog::new_playlist("Road trip".into(), songs.clone());
-        if let Dialog::CreatePlaylist {
-            cover, description, ..
-        } = &mut dialog
-        {
-            cover.selection = Some(test_cover());
-            *description = "Night drive".into();
-        }
-        app.dialog = Some(dialog);
-        let create = || Action::CreatePlaylist {
-            name: "Road trip".into(),
-            public: false,
-            add_uris: vec!["spotify:track:a".into()],
-        };
-        app.apply(create(), &ctx);
-        assert!(app.playlist_busy);
-        assert!(matches!(
-            &app.creating_playlist,
-            Some((uris, Some(_))) if *uris == songs
-        ));
-        assert!(app.cover_uploads.is_empty(), "no playlist to upload to yet");
-        app.creating_playlist.as_mut().unwrap().1 = None;
-        app.apply(create(), &ctx);
-        assert!(
-            matches!(&app.creating_playlist, Some((_, None))),
-            "a second Create does not start another playlist"
-        );
-        let request = app.cover_request;
-        app.apply(Action::ChoosePlaylistCover(String::new()), &ctx);
-        assert_eq!(app.cover_request, request, "too late for another cover");
-        app.creating_playlist.as_mut().unwrap().1 = Some(test_cover());
-
-        app.handle_api(ApiResponse::PlaylistCreated(Ok(Playlist {
-            id: "n".into(),
-            uri: "spotify:playlist:n".into(),
-            name: "Road trip".into(),
-            ..Playlist::default()
-        })));
-        assert!(app.creating_playlist.is_none());
-        assert!(!app.playlist_busy);
-        assert!(app.dialog.is_none());
-        assert!(app.cover_uploads.contains_key("n"));
-        app.backend.shutdown();
-    }
-
-    #[test]
-    fn signing_out_while_creating_lets_the_next_playlist_be_created() {
-        let mut app = test_app("new-playlist-sign-out");
-        let ctx = egui::Context::default();
-        let create = || Action::CreatePlaylist {
-            name: "Road trip".into(),
-            public: false,
-            add_uris: Vec::new(),
-        };
-        app.apply(create(), &ctx);
-        assert!(app.creating_playlist.is_some());
-        // Signing out cancels the request, so no answer comes back.
-        app.reset_data();
-        assert!(app.creating_playlist.is_none());
-        assert!(!app.playlist_busy);
-        app.apply(create(), &ctx);
-        assert!(
-            app.creating_playlist.is_some(),
-            "the next Create starts a playlist"
-        );
-        app.backend.shutdown();
-    }
-
-    #[test]
-    fn a_new_playlist_cover_that_fails_to_upload_waits_for_edit_details() {
-        let mut app = test_app("new-playlist-cover-failed");
-        let ctx = egui::Context::default();
-        let cover = test_cover();
-        // New playlist has closed by the time its cover uploads.
-        app.cover_uploads.insert("n".into(), 1);
-        app.handle_api(ApiResponse::PlaylistCoverUploaded {
-            id: "n".into(),
-            request: 1,
-            previous_urls: vec![],
-            cover: cover.clone(),
-            result: Err(crate::api::ApiError::Status {
-                status: 500,
-                message: "Server error".into(),
-            }),
-        });
-        assert!(app.dialog.is_none());
-        app.apply(
-            Action::ShowDialog(Dialog::EditPlaylist {
-                cover: Default::default(),
-                id: "n".into(),
-                name: "Road trip".into(),
-                description: String::new(),
-                public: Some(false),
-            }),
-            &ctx,
-        );
-        let Some(Dialog::EditPlaylist { cover: draft, .. }) = &app.dialog else {
-            panic!("Edit details is open")
-        };
-        assert_eq!(
-            draft.selection.as_ref().map(|selected| &selected.uri),
-            Some(&cover.uri)
-        );
-        assert!(draft.error.is_some());
-        assert!(draft.uploading.is_none());
-        assert!(app.failed_covers.is_empty());
-        app.backend.shutdown();
-    }
-
-    #[test]
-    fn edit_details_opened_during_a_new_playlist_upload_keeps_a_failed_cover() {
-        let mut app = test_app("new-playlist-cover-failed-open");
-        let ctx = egui::Context::default();
-        let cover = test_cover();
-        app.cover_uploads.insert("n".into(), 1);
-        app.apply(
-            Action::ShowDialog(Dialog::EditPlaylist {
-                cover: Default::default(),
-                id: "n".into(),
-                name: "Road trip".into(),
-                description: String::new(),
-                public: Some(false),
-            }),
-            &ctx,
-        );
-        app.handle_api(ApiResponse::PlaylistCoverUploaded {
-            id: "n".into(),
-            request: 1,
-            previous_urls: vec![],
-            cover: cover.clone(),
-            result: Err(crate::api::ApiError::Status {
-                status: 500,
-                message: "Server error".into(),
-            }),
-        });
-        let Some(Dialog::EditPlaylist { cover: draft, .. }) = &app.dialog else {
-            panic!("Edit details is open")
-        };
-        assert_eq!(
-            draft.selection.as_ref().map(|selected| &selected.uri),
-            Some(&cover.uri)
-        );
-        assert!(draft.error.is_some());
-        assert!(draft.uploading.is_none());
-        app.backend.shutdown();
-    }
-
     #[test]
     fn cover_picker_cancellation_and_stale_completion_preserve_the_dialog() {
         let mut app = test_app("cover-picker");
@@ -36090,7 +35984,6 @@ mod tests {
                 name,
                 public: false,
                 add_uris,
-                ..
             }) => {
                 assert_eq!(name, "Song 3JA9Jsuxr4xgHXEawAdCp4 Radio");
                 assert_eq!(add_uris, &expected);
@@ -36365,7 +36258,7 @@ mod tests {
         assert!(
             app.actions.iter().any(|action| matches!(
                 action,
-                Action::ShowDialog(Dialog::CreatePlaylist { name, public: false, add_uris, .. })
+                Action::CreatePlaylist { name, public: false, add_uris }
                     if name == "Wish You Were Here Radio"
                         && add_uris == &["spotify:track:b".to_string(), "spotify:track:a".into()]
             )),
@@ -42560,10 +42453,11 @@ mod tests {
             .playable()
             .unwrap()
             .clone();
-        app.dialog = Some(Dialog::new_playlist(
-            "Road trip".into(),
-            vec!["spotify:track:new".into()],
-        ));
+        app.dialog = Some(Dialog::CreatePlaylist {
+            name: "Road trip".into(),
+            public: false,
+            add_uris: vec!["spotify:track:new".into()],
+        });
 
         app.handle_api(ApiResponse::PlaylistDuplicatesChecked {
             position: None,
@@ -46806,7 +46700,7 @@ mod tests {
             listening.playing_since = Some(Instant::now() - Duration::from_secs(21));
             app.note_listening();
             assert_eq!(app.plays.plays().len(), sequence as usize);
-            assert_eq!(app.recents_view.len(), sequence as usize);
+            assert_eq!(app.recents_view.len(), 1, "one row for a song heard again");
 
             // Seeking or pausing the same play cannot count it again.
             let mut paused = app.local.clone();
@@ -46822,6 +46716,263 @@ mod tests {
         }
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(state_dir);
+    }
+
+    /// The Recent tab shows the song playing now from its start, as the
+    /// queue does, before the history records it.
+    #[test]
+    fn recent_shows_the_playing_song_at_once() {
+        let mut app = headless_app();
+        app.remote = None;
+        app.selected_device = None;
+        app.plays = crate::history::History::default();
+        app.handle_local(LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track_sequence: 1,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:now".into(),
+                title: "Just started".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        app.show_playing_in_recents();
+        assert!(app.plays.is_empty(), "not counted yet");
+        assert_eq!(app.recents_view.len(), 1);
+        assert_eq!(app.recents_view[0].track.uri, "spotify:track:now");
+        assert_eq!(app.recents_view[0].track.name, "Just started");
+        app.backend.shutdown();
+    }
+
+    /// A song held paused since before keeps the date it was played, and a
+    /// song played here again from its start is dated anew.
+    #[test]
+    fn recent_dates_a_song_played_again_but_not_one_held_paused() {
+        let mut app = headless_app();
+        app.remote = None;
+        app.selected_device = None;
+        app.plays = crate::history::History::default();
+        let track = crate::player::LocalTrack {
+            uri: "spotify:track:again".into(),
+            title: "Again".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        let state = |playback, track_sequence| LocalState {
+            connected: true,
+            playback,
+            track_sequence,
+            track: Some(track.clone()),
+            ..Default::default()
+        };
+        let yesterday: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let played = crate::api::models::Track {
+            uri: track.uri.clone(),
+            name: track.title.clone(),
+            ..Default::default()
+        };
+        app.plays.record(played.clone(), yesterday);
+        app.rebuild_recents();
+        let shown = |app: &App| app.recents_view[0].played_at.clone();
+        let last = |app: &App| app.plays.plays()[0].played_at.clone();
+
+        app.handle_local(state(Playback::Paused, 1));
+        app.show_playing_in_recents();
+        assert_eq!(app.recents_view.len(), 1);
+        assert_eq!(shown(&app), last(&app), "held paused");
+
+        app.handle_local(state(Playback::Playing, 1));
+        app.show_playing_in_recents();
+        assert_ne!(shown(&app), last(&app), "played now");
+
+        // The play counts after it started; heard again from its start, the
+        // row is the new play rather than the one just counted.
+        let started: jiff::Timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
+        if let Some(row) = app.recent_playing.as_mut() {
+            row.played_at = Some(started.to_string());
+        }
+        let counted: jiff::Timestamp = "2026-01-02T00:00:30Z".parse().unwrap();
+        app.plays.record(played, counted);
+        app.rebuild_recents();
+        assert_eq!(shown(&app), last(&app), "the counted play stands");
+        app.handle_local(state(Playback::Playing, 2));
+        app.show_playing_in_recents();
+        assert_eq!(
+            app.recents_view.len(),
+            1,
+            "one row for the song heard again"
+        );
+        assert_ne!(shown(&app), last(&app), "heard again");
+        app.backend.shutdown();
+    }
+
+    /// A song that fails to start leaves the Recent tab, and the one still
+    /// playing leads it again with the date it had, on another device and on
+    /// this computer.
+    #[test]
+    fn a_failed_request_gives_recent_back_to_the_playing_song() {
+        let before = "2026-01-01T00:00:00Z";
+        let track = |id: &str| crate::api::models::Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            ..Default::default()
+        };
+        let check = |app: &mut App, chosen: &str, fail: &dyn Fn(&mut App)| {
+            app.plays = crate::history::History::default();
+            app.track_cache.insert("chosen".into(), track("chosen"));
+            app.show_playing_in_recents();
+            app.recent_playing.as_mut().unwrap().played_at = Some(before.into());
+            app.rebuild_recents();
+            app.track_cache.insert("playing".into(), track("playing"));
+            let chosen = format!("spotify:track:{chosen}");
+            app.expect_track(chosen.clone(), 0);
+            app.show_playing_in_recents();
+            assert_eq!(app.recents_view[0].track.uri, chosen);
+            assert_ne!(app.recents_view[0].played_at.as_deref(), Some(before));
+            fail(app);
+            app.show_playing_in_recents();
+            assert_eq!(app.recents_view.len(), 1);
+            assert_eq!(app.recents_view[0].track.uri, "spotify:track:playing");
+            assert_eq!(app.recents_view[0].played_at.as_deref(), Some(before));
+        };
+
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.selected_device = Some("speaker".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("speaker".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                item: Some(crate::api::models::PlayableItem::Track(track("playing"))),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        for chosen in ["chosen", "playing"] {
+            check(&mut app, chosen, &|app| {
+                app.handle_api(ApiResponse::Remote {
+                    action: RemoteAction::Play,
+                    result: Err(crate::api::ApiError::RateLimited),
+                });
+            });
+        }
+        app.backend.shutdown();
+
+        let mut app = headless_app();
+        app.remote = None;
+        app.selected_device = None;
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track_sequence: 1,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:playing".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        // The engine never loads the song, so its request runs out.
+        for chosen in ["chosen", "playing"] {
+            check(&mut app, chosen, &|app| {
+                app.intent_track.as_mut().unwrap().at = Instant::now() - PLAYBACK_HOLD;
+            });
+        }
+
+        // A song that started keeps its row, paused at once or not.
+        app.expect_track("spotify:track:chosen".into(), 0);
+        app.show_playing_in_recents();
+        let dated = app.recents_view[0].played_at.clone();
+        app.handle_local(LocalState {
+            playback: Playback::Paused,
+            track_sequence: 2,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:chosen".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..app.local.clone()
+        });
+        app.show_playing_in_recents();
+        assert_eq!(app.recents_view[0].track.uri, "spotify:track:chosen");
+        assert_eq!(app.recents_view[0].played_at, dated);
+        app.backend.shutdown();
+    }
+
+    /// On another device, a song chosen while another is held paused leaves
+    /// the Recent tab when it fails to start, and a song chosen again is
+    /// dated anew at once.
+    #[test]
+    fn recent_follows_requests_on_another_device() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.selected_device = Some("speaker".into());
+        app.plays = crate::history::History::default();
+        let track = |id: &str| crate::api::models::Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            ..Default::default()
+        };
+        for id in ["held", "chosen"] {
+            app.track_cache.insert(id.into(), track(id));
+        }
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("speaker".into()),
+                    name: "Speaker".into(),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                item: Some(crate::api::models::PlayableItem::Track(track("held"))),
+                is_playing: false,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        let shown = |app: &App| {
+            app.recents_view
+                .first()
+                .map(|row| (row.track.uri.clone(), row.played_at.clone()))
+        };
+
+        app.expect_track("spotify:track:chosen".into(), 0);
+        app.show_playing_in_recents();
+        assert_eq!(shown(&app).unwrap().0, "spotify:track:chosen");
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Err(crate::api::ApiError::Status {
+                status: 502,
+                message: "Bad Gateway".into(),
+            }),
+        });
+        app.show_playing_in_recents();
+        assert_eq!(shown(&app), None, "the chosen song never started");
+
+        let remote = app.remote.as_mut().unwrap();
+        remote.state.item = Some(crate::api::models::PlayableItem::Track(track("chosen")));
+        remote.state.is_playing = true;
+        app.show_playing_in_recents();
+        let before = "2026-01-01T00:00:00Z";
+        if let Some(row) = app.recent_playing.as_mut() {
+            row.played_at = Some(before.into());
+        }
+        app.rebuild_recents();
+        app.expect_track("spotify:track:chosen".into(), 0);
+        app.show_playing_in_recents();
+        let (uri, at) = shown(&app).unwrap();
+        assert_eq!(uri, "spotify:track:chosen");
+        assert_ne!(at.as_deref(), Some(before), "chosen again");
+        assert_eq!(app.recents_view.len(), 1);
+        app.backend.shutdown();
     }
 
     #[test]

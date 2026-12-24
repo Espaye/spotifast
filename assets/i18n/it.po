@@ -4356,13 +4356,10 @@ msgstr "{day} {month} {year}"
 msgid "{month} {year}"
 msgstr "{month} {year}"
 
-#. Translators: How long ago a song was added. Keep {count}.
-#: src/util.rs:164
-#, rust-format
-msgid "{count} second ago"
-msgid_plural "{count} seconds ago"
-msgstr[0] "{count} secondo fa"
-msgstr[1] "{count} secondi fa"
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Proprio ora"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:174
@@ -4445,10 +4442,6 @@ msgstr ""
 "questo PC o macchina virtuale non lo fornisce. Installa il driver grafico, "
 "oppure attiva l’accelerazione GPU della macchina virtuale. Aprire {url} per "
 "saperne di più?"
-
-#: src/ui/dialogs.rs:387
-msgid "Choose cover"
-msgstr "Scegli copertina"
 
 #~ msgid "Go to anything"
 #~ msgstr "Vai a qualsiasi cosa"

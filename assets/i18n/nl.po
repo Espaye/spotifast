@@ -4352,13 +4352,10 @@ msgstr "{day} {month} {year}"
 msgid "{month} {year}"
 msgstr "{month} {year}"
 
-#. Translators: How long ago a song was added. Keep {count}.
-#: src/util.rs:164
-#, rust-format
-msgid "{count} second ago"
-msgid_plural "{count} seconds ago"
-msgstr[0] "{count} seconde geleden"
-msgstr[1] "{count} seconden geleden"
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Zojuist"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:174
@@ -4441,10 +4438,6 @@ msgstr ""
 "en deze pc of virtuele machine biedt dat niet. Installeer het grafische "
 "stuurprogramma of zet GPU-versnelling aan voor de virtuele machine. {url} "
 "openen voor meer informatie?"
-
-#: src/ui/dialogs.rs:387
-msgid "Choose cover"
-msgstr "Cover kiezen"
 
 #~ msgid "Go to anything"
 #~ msgstr "Ga naar alles"

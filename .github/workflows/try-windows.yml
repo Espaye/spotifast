@@ -1,6 +1,6 @@
-name: PR round (late click, second)
+name: PR round (scroll bar edges, second)
 
-# Fork-only checks of the late click branch on upstream main.
+# Fork-only checks of the scroll bar branch on upstream main.
 on:
   push:
     branches: ["ci/try"]
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [late-click-and-like-order]
+        branch: [scroll-bar-edges]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,8 +67,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - branch: late-click-and-like-order
-            focus: _the_last_one_first
+          - branch: scroll-bar-edges
+            focus: scroll_bars_touch edge_lists
     steps:
       - uses: actions/checkout@v7
         with:
@@ -124,3 +124,63 @@ jobs:
         with:
           name: tests-${{ matrix.branch }}
           path: check/
+
+
+  captures:
+    name: captures (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: after
+            ref: scroll-bar-edges
+            bars: after
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: tools
+      - uses: actions/checkout@v7
+        with:
+          ref: ci/captures
+          path: capture
+          sparse-checkout: .github/capture
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          path: app
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri fonts-noto-cjk \
+            libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 ffmpeg xdotool fonts-noto-color-emoji
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          key: captures-round-${{ matrix.name }}
+      - name: Bright covers
+        run: python3 capture/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
+      - name: Build
+        working-directory: app
+        run: cargo build --locked --features demo
+      - name: Scroll bars
+        if: ${{ matrix.bars != 'none' }}
+        run: DRAW_MOUSE=0 bash capture/.github/capture/shoot-live.sh app/target/debug/spotifast shots tools/scroll-bars-${{ matrix.bars }}.txt
+      - name: Skins in Settings
+        if: ${{ matrix.name != 'after' }}
+        run: |
+          mkdir -p shots
+          for page in settings-skins settings-player-skins; do
+            home=$(mktemp -d)
+            XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache \
+              timeout 120 xvfb-run -a -s "-screen 0 1920x1200x24" app/target/debug/spotifast --demo-page settings \
+              --demo-size 1280x1100 --demo-show $page --demo-shot shots/$page.png --demo-shot-delay 8000
+          done
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: shots-${{ matrix.name }}
+          path: shots

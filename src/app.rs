@@ -9284,6 +9284,20 @@ impl App {
                         .generation = self.load_generation;
                 }
                 let page = self.playlist_pages.entry(id.clone()).or_default();
+                // A playlist created with songs shows its header at once. When
+                // the read of those songs failed, opening it asks again.
+                if self.network_reachable
+                    && page.playlist.get().is_some()
+                    && page.optimistic_snapshot.is_some()
+                    && page.pending_writes == 0
+                    && page.items.loaded_once
+                    && !page.items.loading
+                    && page.items.items.is_empty()
+                    && page.items.total.is_none()
+                {
+                    self.reload(Page::Playlist(id));
+                    return;
+                }
                 let generation = page.generation;
                 if page.playlist.needs_load() && self.network_reachable {
                     page.playlist = Loadable::Loading;
@@ -13771,15 +13785,17 @@ impl App {
                         page.snapshot_recheck_at = Some(Instant::now() + PLAYLIST_SNAPSHOT_RECHECK);
                         return;
                     }
-                    if !page.items.items.is_empty() || page.playlist.get().is_some() {
+                    if !page.items.items.is_empty()
+                        || (page.playlist.get().is_some() && page.items.total.is_some())
+                    {
                         // Still lagging: keep the rows the write shows.
                         page.refresh_after_write = false;
                         page.items.loading = false;
                         return;
                     }
-                    // A page that shows neither rows nor a header, such as a
-                    // playlist just created with its songs, has nothing to
-                    // keep: stop waiting and show what Spotify reports.
+                    // A page whose rows were never read, such as a playlist
+                    // just created with songs this app cannot name, has none
+                    // to keep: stop waiting and show what Spotify reports.
                     page.optimistic_snapshot = None;
                     page.snapshot_rechecks = 0;
                     page.snapshot_recheck_at = None;
@@ -40136,6 +40152,8 @@ mod tests {
             let (ctx, mut app) = listening_on_soloist("soloist-over-built-in");
             app.on_soloist(Update::Status(Status::Starting));
             app.local_ready = true;
+            // With Autoplay on, a lone song first waits for its radio.
+            app.settings.autoplay = false;
             app.local_device_id = Some("built-in".into());
             app.local = LocalState {
                 connected: true,
@@ -40359,6 +40377,8 @@ mod tests {
     fn a_bound_soloist_is_the_fallback_instead_of_the_built_in_player() {
         let (_ctx, mut app) = listening_on_soloist("soloist-fallback");
         app.local_ready = true;
+        // With Autoplay on, a lone song first waits for its radio.
+        app.settings.autoplay = false;
         app.local_device_id = Some("built-in".into());
         app.selected_device = None;
         app.remote = None;
@@ -46470,8 +46490,9 @@ mod tests {
                 };
 
                 // Let the initial one-shot positioning and any scroll animation settle.
+                // Long enough for full screen to put its controls away.
                 let mut time = 0.0;
-                for _ in 0..8 {
+                for _ in 0..20 {
                     let _ = run_frame(&mut app, time);
                     time += 0.2;
                 }
@@ -46582,8 +46603,9 @@ mod tests {
                     output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
                 };
 
+                // Long enough for full screen to put its controls away.
                 let mut time = 0.0;
-                for _ in 0..8 {
+                for _ in 0..20 {
                     let _ = run_frame(&mut app, time);
                     time += 0.2;
                 }
@@ -51516,7 +51538,7 @@ mod tests {
         });
         assert!(app.playlist_pages["radio"].items.loaded_once);
         app.open(Page::Playlist("radio".into()));
-        assert!(app.playlist_pages["radio"].playlist.is_loading());
+        assert!(app.playlist_pages["radio"].items.loading);
         for _ in 0..4 {
             let generation = app.playlist_pages["radio"].generation;
             app.handle_api(ApiResponse::Playlist {
@@ -51530,9 +51552,16 @@ mod tests {
                 }),
             });
         }
+        let page = &app.playlist_pages["radio"];
+        assert!(page.playlist.get().is_some(), "the header is shown");
+        assert_eq!(page.optimistic_snapshot, None);
         assert!(
-            app.playlist_pages["radio"].playlist.get().is_some(),
-            "the header is shown"
+            app.backend.take_playlist_item_requests().contains(&(
+                "radio".into(),
+                0,
+                page.generation
+            )),
+            "the songs are asked for"
         );
         app.backend.shutdown();
     }

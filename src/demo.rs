@@ -8093,6 +8093,8 @@ mod tests {
         let (ctx, mut app) = accessible_app("player-bar-badge-tooltip");
         apply_flags(&mut app, None, Some("soloist-playing"));
         app.soloist_audio = true;
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Spectrum;
+        app.settings.player_bar_vis_click = true;
         ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
         let mut time = 0.0;
         let mut draw = |app: &mut App, pos: egui::Pos2| {
@@ -8112,7 +8114,7 @@ mod tests {
             output.textures_delta.clear();
             menu_text(&output)
         };
-        let tip = "Click to change the visualizer";
+        let tip = "Click to change the visualiser";
         let shows = |found: &[(String, egui::Rect)], words: &str| {
             found.iter().any(|(text, _)| text.contains(words))
         };

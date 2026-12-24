@@ -215,6 +215,37 @@ fn stand_in(
         .then(|| std::sync::Arc::clone(&shown.url))
 }
 
+/// Whether [`playing_cover`] under `key` shows the last song's cover in
+/// place of `url`'s, which is still being made.
+pub fn playing_cover_stands_in(
+    ui: &Ui,
+    art: &crate::images::ArtLoader,
+    key: &str,
+    url: Option<&str>,
+) -> bool {
+    let id = egui::Id::unique(("playing-cover", key));
+    let now = ui.input(|input| input.time);
+    let shown = ui.ctx().data(|data| data.get_temp::<ShownCover>(id));
+    stand_in(shown.as_ref(), url, now).is_some() && !url.is_some_and(|url| art.has_copy(url))
+}
+
+/// Called after [`playing_cover`] painted `url`'s in a place laid out while
+/// the last song's cover stood in for it (`stood_in`, from
+/// [`playing_cover_stands_in`]). The new cover can be made while it paints,
+/// and would then show in the last one's place, so that frame is drawn again
+/// with the new cover in its own.
+pub fn settle_playing_cover(
+    ui: &Ui,
+    art: &crate::images::ArtLoader,
+    url: Option<&str>,
+    stood_in: bool,
+) {
+    if stood_in && url.is_some_and(|url| art.has_copy(url)) {
+        ui.ctx()
+            .request_discard("the new song's cover takes its own place");
+    }
+}
+
 /// Paints the playing song's cover. A new song's cover still being made
 /// keeps the last song's in its place for a moment, so a change of song
 /// does not pass through the placeholder. `key` tells apart the places that
@@ -400,7 +431,7 @@ pub fn virtual_rows(
         ui.allocate_space(vec2(width, first as f32 * row_height));
     }
     for index in first..last {
-        row(ui, index);
+        edge_faded(ui, row_height, |ui| row(ui, index));
     }
     if last < count {
         ui.allocate_space(vec2(width, (count - last) as f32 * row_height));
@@ -551,6 +582,70 @@ fn rows_ahead(
 /// The side of a song row's cover.
 fn row_cover_size(compact: bool) -> f32 {
     if compact { 36.0 } else { 40.0 }
+}
+
+fn list_edge_id() -> egui::Id {
+    egui::Id::unique("spotifast-list-edge-fade")
+}
+
+/// Draws the scroll area `add` makes with its rows fading out from `band`
+/// points before its top and bottom edges, for a list on a rounded pane:
+/// a row the area's square edge cuts shows what of it is inside, faint, and
+/// the list reads as part of the pane rather than a box inside it. Rows from
+/// [`virtual_rows`] fade on their own; anything else in the list goes through
+/// [`edge_faded`].
+pub fn fade_list_edges<R>(ui: &mut Ui, band: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = list_edge_id();
+    ui.ctx().data_mut(|data| data.insert_temp(id, band));
+    let shown = add(ui);
+    ui.ctx().data_mut(|data| data.remove::<f32>(id));
+    shown
+}
+
+/// Draws `add`, `height` points tall at the cursor, faded by how near it is
+/// to an edge of the visible list while [`fade_list_edges`] is on, and as it
+/// is otherwise.
+pub fn edge_faded<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some(band) = ui.ctx().data(|data| data.get_temp::<f32>(list_edge_id())) else {
+        return add(ui);
+    };
+    let item = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+    let opacity = ui.opacity();
+    ui.set_opacity(opacity * list_edge_opacity(item, ui.clip_rect(), band));
+    let shown = add(ui);
+    ui.set_opacity(opacity);
+    shown
+}
+
+/// How visible `item` is near the edges of `view`. It fades by whichever of
+/// its edges is nearer the edge of `view`, over `band` points, and is gone
+/// before that edge reaches it, so the clip never cuts it in half. An item
+/// too tall to clear the band at both ends at once fades over the room it
+/// has, so it still shows whole in the middle, and one taller than `view`
+/// does not fade at all.
+pub fn edge_opacity(item: Rect, view: Rect, band: f32) -> f32 {
+    let band = band.min((view.height() - item.height()) / 2.0);
+    if band <= 0.0 {
+        return 1.0;
+    }
+    let room = (item.top() - view.top()).min(view.bottom() - item.bottom());
+    let edge = (room / band).clamp(0.0, 1.0);
+    edge * edge * (3.0 - 2.0 * edge)
+}
+
+/// How visible a list row `item` is near the edges of `view`: whole while it
+/// is `band` points inside them, then fading as it nears and crosses the
+/// nearer edge until it has left `view`. A row the edge cuts still shows what
+/// of it is inside, so a list never ends in an empty strip where its next row
+/// is waiting for room.
+pub fn list_edge_opacity(item: Rect, view: Rect, band: f32) -> f32 {
+    let band = band.min((view.height() - item.height()) / 2.0);
+    if band <= 0.0 {
+        return 1.0;
+    }
+    let room = (item.top() - view.top()).min(view.bottom() - item.bottom());
+    let edge = ((room + item.height()) / (band + item.height())).clamp(0.0, 1.0);
+    edge * edge * (3.0 - 2.0 * edge)
 }
 
 /// A wrapping grid of cards, laid out row by row so only visible cards are
@@ -903,20 +998,16 @@ fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableIte
     }
 }
 
-/// The heart's choices while its menu is open: whether the song is in
-/// Liked Songs and which playlists should hold it. Nothing changes until
-/// Done.
+/// The heart's choices while its menu is open: whether the playing song
+/// stays in Liked Songs and which playlists should hold it. Nothing changes
+/// until Done.
 #[derive(Clone)]
 pub(crate) struct PlaylistChecks {
     /// The song the menu opened for.
     pub uri: String,
     pub liked: bool,
-    /// Whether the song was in Liked Songs when the menu opened.
-    liked_before: bool,
-    /// The playlists known to hold the song.
+    /// The playlists known to hold the song when the menu opened.
     holding: std::collections::BTreeSet<String>,
-    /// Those known when the menu opened, which its list shows first.
-    first: std::collections::BTreeSet<String>,
     /// The playlists not read far enough to tell. Done never takes the song
     /// out of one, and adding to one first looks for it there.
     unread: std::collections::BTreeSet<String>,
@@ -933,41 +1024,33 @@ pub(crate) enum Mark {
 }
 
 impl PlaylistChecks {
-    /// A check on Liked Songs when the song is liked, and on each playlist
-    /// known to hold it. `containing` is the playlist the heart's row sits
-    /// in, which holds the song whatever the index has read.
-    pub(crate) fn new(app: &App, item: &PlayableItem, containing: Option<&str>) -> Self {
+    /// A liked song, with a check on each playlist known to hold it.
+    pub(crate) fn new(app: &App, item: &PlayableItem) -> Self {
         let mut holding = std::collections::BTreeSet::new();
         let mut unread = std::collections::BTreeSet::new();
         for (id, _) in app.editable_playlists() {
-            let held = if containing == Some(id.as_str()) {
-                Some(true)
-            } else {
-                app.playlist_holds(&id, item.uri()).or_else(|| {
-                    app.local_playlist_duplicates(&id, std::slice::from_ref(item))
-                        .map(|found| !found.is_empty())
-                })
-            };
-            match held {
-                Some(true) => {
+            match app.local_playlist_duplicates(&id, std::slice::from_ref(item)) {
+                Some(found) if found.is_empty() => {}
+                Some(_) => {
                     holding.insert(id);
                 }
-                Some(false) => {}
                 None => {
                     unread.insert(id);
                 }
             }
         }
-        let liked = app.is_saved(item.uri()) == Some(true);
         Self {
             uri: item.uri().to_string(),
-            liked,
-            liked_before: liked,
+            liked: true,
             chosen: holding.clone(),
-            first: holding.clone(),
             holding,
             unread,
         }
+    }
+
+    /// Whether some playlist is not read far enough to tell.
+    pub(crate) fn has_unread(&self) -> bool {
+        !self.unread.is_empty()
     }
 
     /// Takes in what has been learned of the unread playlists since. One
@@ -988,11 +1071,6 @@ impl PlaylistChecks {
         });
     }
 
-    /// Whether any check differs from when the menu opened.
-    pub(crate) fn changed(&self) -> bool {
-        self.liked != self.liked_before || self.chosen != self.holding
-    }
-
     pub(crate) fn mark(&self, id: &str) -> Mark {
         if self.chosen.contains(id) {
             Mark::Checked
@@ -1007,26 +1085,6 @@ impl PlaylistChecks {
         if !self.chosen.remove(id) {
             self.chosen.insert(id.to_string());
         }
-    }
-
-    /// What Done asks: Liked Songs changed when its check did, then the
-    /// playlists. Unliking takes out every saved copy of the song, as the
-    /// heart does, since any of them shows it as liked.
-    pub(crate) fn done(&self, app: &App, item: &PlayableItem) -> Vec<Action> {
-        let mut actions = Vec::new();
-        if self.liked != self.liked_before {
-            let uris = if self.liked {
-                vec![self.uri.clone()]
-            } else {
-                app.saved_toggle_targets(&self.uri)
-            };
-            actions.push(Action::SetSavedMany {
-                uris,
-                saved: self.liked,
-            });
-        }
-        actions.extend(self.changes(app, item));
-        actions
     }
 
     /// What Done asks of the playlists, as one action: `item` added to each
@@ -1053,107 +1111,6 @@ impl PlaylistChecks {
     }
 }
 
-const HEART_MENU_OPEN: &str = "heart-menu-open";
-const HEART_MENU_WHEEL: &str = "heart-menu-wheel";
-
-/// Takes the wheel from every list while a heart's menu is open, so the
-/// page under the menu stays put; the menu hands it to its own list. Runs
-/// once a frame, before anything is drawn.
-pub(crate) fn hold_wheel_for_heart_menu(ctx: &egui::Context) {
-    let open = ctx
-        .data(|data| data.get_temp::<egui::Id>(egui::Id::unique(HEART_MENU_OPEN)))
-        .is_some_and(|id| egui::Popup::is_id_open(ctx, id));
-    let wheel = open.then(|| {
-        ctx.input_mut(|input| std::mem::replace(&mut input.smooth_scroll_delta, Vec2::ZERO))
-    });
-    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(HEART_MENU_WHEEL), wheel));
-}
-
-/// A heart's menu for `item`, opened by the heart's `response`: a
-/// checklist of Liked Songs and the account's playlists, as Spotify's
-/// phone app has. Checks change nothing until Done, and a click outside
-/// drops them; the button reads Cancel until something is checked or
-/// unchecked. `containing` is the playlist the heart's row sits in.
-/// Returns whether the menu is open.
-pub(crate) fn heart_menu(
-    ui: &mut Ui,
-    app: &mut App,
-    response: &egui::Response,
-    popup_id: egui::Id,
-    item: &PlayableItem,
-    containing: Option<&str>,
-) -> bool {
-    let palette = app.palette;
-    let query_id = popup_id.with("query");
-    let checks_id = popup_id.with("checks");
-    let shown = fastframe_ui::Menu::new()
-        .id(popup_id)
-        .close_on_click_outside(true)
-        .show(response, |menu| {
-            let ui = menu.ui();
-            ui.data_mut(|data| data.insert_temp(egui::Id::unique(HEART_MENU_OPEN), popup_id));
-            let wheel = ui
-                .data(|data| data.get_temp::<Option<Vec2>>(egui::Id::unique(HEART_MENU_WHEEL)))
-                .flatten();
-            if let Some(wheel) = wheel {
-                ui.input_mut(|input| input.smooth_scroll_delta = wheel);
-            }
-            let stored = ui.data(|data| data.get_temp::<String>(query_id));
-            let fresh = stored.is_none();
-            let mut query = stored.unwrap_or_default();
-            let mut checks = ui
-                .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
-                .filter(|checks| checks.uri == item.uri())
-                .unwrap_or_else(|| PlaylistChecks::new(app, item, containing));
-            checks.learn(app);
-            let before = app.actions.len();
-            let field = playlist_picker(
-                ui,
-                app,
-                std::slice::from_ref(item),
-                &mut query,
-                Some(&mut checks),
-            );
-            if fresh {
-                field.request_focus();
-            }
-            picker_separator(ui, &palette);
-            let changed = checks.changed();
-            let label = if changed {
-                gettext(app.locale, "Done")
-            } else {
-                gettext(app.locale, "Cancel")
-            };
-            let done = ui
-                .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    theme::pill_button(ui, &palette, &label, changed)
-                })
-                .inner
-                .clicked();
-            if done && changed {
-                let actions = checks.done(app, item);
-                app.actions.extend(actions);
-            }
-            ui.data_mut(|data| {
-                data.insert_temp(query_id, query);
-                data.insert_temp(checks_id, checks);
-            });
-            // What the menu's list left of the wheel stays out of the page.
-            ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
-            // Done, Cancel or New playlist closes it.
-            if done || app.actions.len() > before {
-                menu.close();
-            }
-        });
-    if shown.is_none() {
-        ui.data_mut(|data| {
-            data.remove::<String>(query_id);
-            data.remove::<PlaylistChecks>(checks_id);
-        });
-    }
-    shown.is_some()
-}
-
 /// Shared by single-item and selection menus. Filtering is local and keeps
 /// the existing playlist edit permissions and library order. With `checks`,
 /// as the heart's menu, Liked Songs leads the list and a click or Enter
@@ -1167,37 +1124,27 @@ pub(crate) fn playlist_picker(
 ) -> egui::Response {
     let palette = app.palette;
     let locale = app.locale;
-    ui.set_min_width(260.0);
-    ui.set_max_width(340.0);
+    ui.set_min_width(220.0);
+    ui.set_max_width(300.0);
     let width = ui.available_width();
     let field_id = ui.make_persistent_id("playlist-filter");
     let highlight_id = ui.make_persistent_id("playlist-highlight");
     let playlists = app.editable_playlists();
-    // Liked Songs, pinned as in the library, joins the checklist's rows.
-    // The filter matches it like any playlist.
-    let liked_name = gettext(locale, "Liked Songs");
-    let with_liked = checks.is_some();
-    let liked_matches = |needle: &str| with_liked && liked_name.to_lowercase().contains(needle);
     let matching = |query: &str| {
         let needle = query.trim().to_lowercase();
-        let found = playlists
+        playlists
             .iter()
-            .filter(|(_, name)| name.to_lowercase().contains(&needle))
-            .count();
-        found + usize::from(liked_matches(&needle))
+            .filter(move |(_, name)| name.to_lowercase().contains(&needle))
+            .count()
     };
     // The keyboard's choice among the matches, for the filter it was made
     // under. Typing chooses the first match; Up and Down move the choice
     // and Enter adds to it. The keys are taken before the field sees them.
     // Like the filter itself, the choice lasts while the menu is drawn.
     let frame = ui.ctx().cumulative_frame_nr();
-    let last_drawn = ui
+    let (mut highlighted, chosen_for) = ui
         .data(|data| data.get_temp::<(u64, Option<usize>, String)>(highlight_id))
-        .filter(|(last_frame, _, _)| frame.saturating_sub(*last_frame) <= 1);
-    // Not drawn last frame: the menu has just opened, so its list starts
-    // at the top, however far it was scrolled when it last closed.
-    let opened = last_drawn.is_none();
-    let (mut highlighted, chosen_for) = last_drawn
+        .filter(|(last_frame, _, _)| frame.saturating_sub(*last_frame) <= 1)
         .map(|(_, highlighted, query)| (highlighted, query))
         .unwrap_or_default();
     let mut moved = false;
@@ -1253,67 +1200,42 @@ pub(crate) fn playlist_picker(
     }
     picker_separator(ui, &palette);
     let needle = query.trim().to_lowercase();
-    let mut matches: Vec<_> = playlists
+    let matches: Vec<_> = playlists
         .iter()
         .filter(|(_, name)| name.to_lowercase().contains(&needle))
         .collect();
-    // The playlists that held the song when the menu opened come first, so
-    // its own are found at once. The rest follow, the one a song was last
-    // added to first, in the order taken when the menu opened, so neither
-    // a check nor a read landing meanwhile moves a row.
-    let held = |id: &String| {
-        checks
-            .as_deref()
-            .is_some_and(|checks| checks.first.contains(id))
-    };
-    let order_id = ui.make_persistent_id("playlist-order");
-    if opened {
-        let order = app
-            .membership
-            .by_last_added(playlists.iter().map(|(id, _)| id.as_str()));
-        ui.data_mut(|data| data.insert_temp(order_id, order));
-    }
-    let order: Vec<String> = ui.data(|data| data.get_temp(order_id)).unwrap_or_default();
-    let place: std::collections::HashMap<&str, usize> = order
-        .iter()
-        .enumerate()
-        .map(|(place, id)| (id.as_str(), place))
-        .collect();
-    matches.sort_by_key(|(id, _)| {
-        if held(id) {
-            (false, 0)
-        } else {
-            (true, place.get(id.as_str()).copied().unwrap_or(usize::MAX))
-        }
-    });
-    let held_count = matches.iter().take_while(|(id, _)| held(id)).count();
-    let found = matches.len();
-    // Every row in order, Liked Songs as `None`. It leads the other
-    // playlists, and the song's own too when the song is liked.
-    let mut rows: Vec<Option<&(String, String)>> = matches.into_iter().map(Some).collect();
-    let liked_shown = liked_matches(&needle);
-    if liked_shown {
-        let liked_before = checks.as_deref().is_some_and(|checks| checks.liked_before);
-        rows.insert(if liked_before { 0 } else { held_count }, None);
-    }
-    highlighted = highlighted.filter(|index| *index < rows.len());
+    highlighted = highlighted.filter(|index| *index < matches.len());
     ui.data_mut(|data| data.insert_temp(highlight_id, (frame, highlighted, query.clone())));
-    if enter && let Some(row) = highlighted.and_then(|index| rows.get(index).copied()) {
-        match (row, checks.as_deref_mut()) {
-            (None, Some(checks)) => checks.liked = !checks.liked,
-            (Some((id, _)), Some(checks)) => checks.toggle(id),
-            (Some((id, name)), None) => {
-                app.actions.push(Action::AddToPlaylist {
-                    playlist_id: id.clone(),
-                    playlist_name: name.clone(),
-                    items: items.to_vec(),
-                });
-                ui.close();
-            }
-            (None, None) => {}
+    if enter && let Some((id, name)) = highlighted.and_then(|index| matches.get(index)) {
+        if let Some(checks) = checks.as_deref_mut() {
+            checks.toggle(id);
+        } else {
+            app.actions.push(Action::AddToPlaylist {
+                playlist_id: id.clone(),
+                playlist_name: name.clone(),
+                items: items.to_vec(),
+            });
+            ui.close();
         }
     }
-    if found == 0 && (needle.is_empty() || !liked_shown) {
+    if let Some(checks) = checks.as_deref_mut() {
+        let (_, clicked) = picker_row(
+            ui,
+            &palette,
+            |ui, rect| super::sidebar::liked_cover(ui, rect, 4.0),
+            &gettext(locale, "Liked Songs"),
+            false,
+            Some(if checks.liked {
+                Mark::Checked
+            } else {
+                Mark::Unchecked
+            }),
+        );
+        if clicked {
+            checks.liked = !checks.liked;
+        }
+    }
+    if matches.is_empty() {
         theme::subtle(
             ui,
             &palette,
@@ -1327,7 +1249,7 @@ pub(crate) fn playlist_picker(
     // The popup lays out within last frame's size, so a list a filter has
     // shrunk would stay that short once the filter is cleared. Asking for
     // the full height lets it grow back; it still shrinks to fit its rows.
-    let list_height = 360.0;
+    let list_height = 320.0;
     let art = app.backend.art().clone();
     // Every row's cover, read in one pass over the library.
     let covers: std::collections::HashMap<String, String> = app
@@ -1341,30 +1263,17 @@ pub(crate) fn playlist_picker(
             Some((playlist.id.clone(), image.to_string()))
         })
         .collect();
-    let mut list = egui::ScrollArea::vertical()
-        .max_height(list_height)
-        .min_scrolled_height(list_height);
-    if opened {
-        list = list.vertical_scroll_offset(0.0);
-    }
     crate::autoscroll::show(
         ui,
         "filtered-playlists",
-        list,
+        egui::ScrollArea::vertical()
+            .max_height(list_height)
+            .min_scrolled_height(list_height),
         egui::Vec2b::new(false, true),
         |ui| {
-            for (index, row) in rows.into_iter().enumerate() {
-                let chosen = highlighted == Some(index);
-                let Some((id, name)) = row else {
-                    if let Some(checks) = checks.as_deref_mut() {
-                        let row = liked_picker_row(ui, &palette, &liked_name, chosen, checks);
-                        if chosen && moved {
-                            row.scroll_to_me(None);
-                        }
-                    }
-                    continue;
-                };
+            for (index, (id, name)) in matches.into_iter().enumerate() {
                 ui.push_id(id, |ui| {
+                    let chosen = highlighted == Some(index);
                     let image = covers.get(id).map(String::as_str);
                     let (row, clicked) = picker_row(
                         ui,
@@ -1373,7 +1282,6 @@ pub(crate) fn playlist_picker(
                             paint_cover(ui, &palette, image, rect, 4.0, Icon::Music, Some(&art))
                         },
                         name,
-                        false,
                         chosen,
                         checks.as_deref().map(|checks| checks.mark(id)),
                     );
@@ -1398,118 +1306,66 @@ pub(crate) fn playlist_picker(
     field
 }
 
-/// Liked Songs in the picker's checklist, with the library's pin.
-fn liked_picker_row(
-    ui: &mut Ui,
-    palette: &Palette,
-    name: &str,
-    highlighted: bool,
-    checks: &mut PlaylistChecks,
-) -> egui::Response {
-    ui.push_id("liked-songs", |ui| {
-        let (row, clicked) = picker_row(
-            ui,
-            palette,
-            |ui, rect| super::sidebar::liked_cover(ui, rect, 4.0),
-            name,
-            true,
-            highlighted,
-            Some(if checks.liked {
-                Mark::Checked
-            } else {
-                Mark::Unchecked
-            }),
-        );
-        if clicked {
-            checks.liked = !checks.liked;
-        }
-        row
-    })
-    .inner
-}
-
-/// The check at the end of a checklist row, centred on `center`.
-fn paint_mark(ui: &Ui, palette: &Palette, center: egui::Pos2, mark: Mark) {
-    match mark {
-        Mark::Checked => {
-            ui.painter().circle_filled(center, 9.0, palette.accent);
-            Icon::Check
-                .image(palette.on_accent, 12.0)
-                .paint_at(ui, Rect::from_center_size(center, Vec2::splat(12.0)));
-        }
-        Mark::Unchecked => {
-            ui.painter()
-                .circle_stroke(center, 8.5, Stroke::new(1.5, palette.secondary));
-        }
-        Mark::Unknown => {
-            let faint = palette.secondary.gamma_multiply(0.4);
-            ui.painter()
-                .circle_stroke(center, 8.5, Stroke::new(1.5, faint));
-        }
-    }
-}
-
-/// The pin beside a pinned row's name, as the library list shows it.
-const PICKER_PIN: f32 = 13.0;
-
-/// A playlist in the picker, with its cover. A `pinned` row shows the
-/// library's pin beside its name. A row with a `mark` shows a check that a
-/// click turns on or off, leaving the menu open; otherwise a click closes
-/// the menu.
+/// A playlist in the picker, with its cover. A row with a `mark` shows a
+/// check that a click turns on or off, leaving the menu open; otherwise a
+/// click closes the menu.
 fn picker_row(
     ui: &mut Ui,
     palette: &Palette,
     cover: impl FnOnce(&Ui, Rect),
     label: &str,
-    pinned: bool,
     highlighted: bool,
     mark: Option<Mark>,
 ) -> (egui::Response, bool) {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() || highlighted {
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
         }
         let cover_rect =
-            Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(40.0));
+            Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(28.0));
         cover(ui, cover_rect);
-        let x = cover_rect.right() + 12.0;
+        let x = cover_rect.right() + 10.0;
         let right = rect.right() - if mark.is_some() { 36.0 } else { 10.0 };
-        let pin_room = if pinned { PICKER_PIN + 6.0 } else { 0.0 };
         let galley = crate::bidi::layout(
             ui.painter(),
             label,
-            theme::regular(15.0),
+            theme::regular(13.5),
             palette.text,
-            (right - x - pin_room).max(0.0),
+            (right - x).max(0.0),
             1,
             Some(crate::bidi::ELLIPSIS),
         );
         let text_rect = Rect::from_min_max(
             pos2(x, rect.center().y - galley.size().y / 2.0),
-            pos2(right - pin_room, rect.center().y + galley.size().y / 2.0),
+            pos2(right, rect.center().y + galley.size().y / 2.0),
         );
-        let text_pos = crate::bidi::galley_pos(text_rect, &galley);
-        let text_right = text_pos.x + galley.rect.right();
-        ui.painter().galley(text_pos, galley, palette.text);
-        if pinned {
-            Icon::Pin.image(palette.secondary, PICKER_PIN).paint_at(
-                ui,
-                Rect::from_center_size(
-                    pos2(text_right + 6.0 + PICKER_PIN / 2.0, rect.center().y),
-                    Vec2::splat(PICKER_PIN),
-                ),
-            );
-        }
+        ui.painter().galley(
+            crate::bidi::galley_pos(text_rect, &galley),
+            galley,
+            palette.text,
+        );
         if let Some(mark) = mark {
-            paint_mark(
-                ui,
-                palette,
-                pos2(rect.right() - 20.0, rect.center().y),
-                mark,
-            );
+            let center = pos2(rect.right() - 20.0, rect.center().y);
+            match mark {
+                Mark::Checked => {
+                    ui.painter().circle_filled(center, 9.0, palette.accent);
+                    Icon::Check
+                        .image(palette.on_accent, 12.0)
+                        .paint_at(ui, Rect::from_center_size(center, Vec2::splat(12.0)));
+                }
+                Mark::Unchecked => {
+                    ui.painter()
+                        .circle_stroke(center, 8.5, Stroke::new(1.5, palette.secondary));
+                }
+                Mark::Unknown => {
+                    let faint = palette.secondary.gamma_multiply(0.4);
+                    ui.painter()
+                        .circle_stroke(center, 8.5, Stroke::new(1.5, faint));
+                }
+            }
         }
     }
     response.widget_info(|| match mark {
@@ -2073,10 +1929,6 @@ pub struct TrackRow<'a> {
     pub picked_positions: &'a [u32],
     /// This row's position in its playlist, whatever the view's order.
     pub position: Option<u32>,
-    /// Whether a song in Liked Songs or one of the account's playlists
-    /// shows its green heart without the pointer: an artist's popular
-    /// songs. Other lists show the heart only under the pointer.
-    pub show_saved_heart: bool,
 }
 
 /// Draw each credited artist separately so its Spotify id remains clickable.
@@ -2989,12 +2841,11 @@ pub(crate) fn plays_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
     }
 }
 
-/// The heart, in its cell, `heart_rect`: sensed as `id` over the whole
-/// cell and drawn in its middle, as a centred child Ui over the cell once
-/// held it. Green when the song is in Liked Songs or any of the account's
-/// playlists, and a click opens the checklist of them.
+/// The Like button, shown on a hovered or liked row, in its cell,
+/// `heart_rect`: sensed as `id` over the whole cell and drawn in its
+/// middle, as a centred child Ui over the cell once held it.
 pub(crate) fn heart_cell(
-    ui: &mut Ui,
+    ui: &Ui,
     app: &mut App,
     row: &TrackRow<'_>,
     look: &RowLook,
@@ -3004,21 +2855,24 @@ pub(crate) fn heart_cell(
     if !row.item.is_track() {
         return;
     }
-    let saved = app.saved_anywhere(row.item.uri());
-    let popup_id = id.with("row-heart");
-    let hidden = heart_hidden(ui, row, look, saved, id, popup_id);
+    let saved = app.is_saved(row.item.uri());
+    let hidden = heart_hidden(ui, look, saved, id);
     let (icon, color, hover, tooltip) = heart_look(app, saved);
-    let response = theme::icon_button_in_cell(
+    if theme::icon_button_in_cell(
         ui, id, heart_rect, icon, 16.0, color, hover, hidden, &tooltip,
-    );
-    heart_menu(ui, app, &response, popup_id, row.item, row_playlist(row));
+    )
+    .clicked()
+    {
+        app.actions
+            .push(Action::ToggleSaved(row.item.uri().to_string()));
+    }
 }
 
-/// The heart centred in `rect`, sensed as `id`, for a painted table
+/// The Like button centred in `rect`, sensed as `id`, for a painted table
 /// cell: no Ui of its own, so a row moved aside for a drop only moves
-/// `rect`. A click opens the playlist checklist, as [`heart_cell`].
+/// `rect`.
 pub(crate) fn heart_button_at(
-    ui: &mut Ui,
+    ui: &Ui,
     id: egui::Id,
     rect: Rect,
     app: &mut App,
@@ -3028,27 +2882,12 @@ pub(crate) fn heart_button_at(
     if !row.item.is_track() {
         return;
     }
-    let saved = app.saved_anywhere(row.item.uri());
-    let popup_id = id.with("row-heart");
-    let hidden = heart_hidden(ui, row, look, saved, id, popup_id);
+    let saved = app.is_saved(row.item.uri());
+    let hidden = heart_hidden(ui, look, saved, id);
     let (icon, color, hover, tooltip) = heart_look(app, saved);
-    let response = theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip);
-    heart_menu(ui, app, &response, popup_id, row.item, row_playlist(row));
-}
-
-/// The editable playlist a song row sits in, which its heart's checklist
-/// names as the one holding it.
-fn row_playlist<'a>(row: &TrackRow<'a>) -> Option<&'a str> {
-    match row.context {
-        RowContext::Context {
-            editable_playlist: Some((id, _)),
-            ..
-        }
-        | RowContext::View {
-            editable_playlist: Some((id, _)),
-            ..
-        } => Some(id.as_str()),
-        _ => None,
+    if theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip).clicked() {
+        app.actions
+            .push(Action::ToggleSaved(row.item.uri().to_string()));
     }
 }
 
@@ -3074,37 +2913,30 @@ fn row_button_name(locale: Locale, msgid: &'static str) -> std::rc::Rc<str> {
     })
 }
 
-/// Whether the heart `id` hides: off hover, its checklist `popup_id`
-/// shut and without the focus, unless the list shows a saved song's
-/// green heart without the pointer (`TrackRow::show_saved_heart`).
-fn heart_hidden(
-    ui: &Ui,
-    row: &TrackRow<'_>,
-    look: &RowLook,
-    saved: bool,
-    id: egui::Id,
-    popup_id: egui::Id,
-) -> bool {
-    !look.hovered
-        && !(saved && row.show_saved_heart)
-        && !egui::Popup::is_id_open(ui.ctx(), popup_id)
-        && !ui.memory(|memory| memory.has_focus(id))
+/// Whether the Like button `id` hides: off hover, unliked and without
+/// the focus.
+fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> bool {
+    !look.hovered && saved != Some(true) && !ui.memory(|memory| memory.has_focus(id))
 }
 
-/// The heart's icon, colour, hover colour and name.
-fn heart_look(app: &App, saved: bool) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
+/// The Like button's icon, colour, hover colour and name.
+fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
     let palette = app.palette;
-    let name = row_button_name(app.locale, "Add to playlist");
-    // A green heart stays green under the pointer.
-    if saved {
+    // A liked heart stays green under the pointer.
+    if saved == Some(true) {
         (
             Icon::HeartFilled,
             palette.accent,
             palette.accent_hover,
-            name,
+            row_button_name(app.locale, "Remove from Liked Songs"),
         )
     } else {
-        (Icon::Heart, palette.secondary, palette.text, name)
+        (
+            Icon::Heart,
+            palette.secondary,
+            palette.text,
+            row_button_name(app.locale, "Save to Liked Songs"),
+        )
     }
 }
 
@@ -5537,7 +5369,6 @@ mod tests {
                                     picked_songs: &[],
                                     picked_positions: &[],
                                     position: None,
-                                    show_saved_heart: false,
                                 },
                             );
                             rect = response.rect;
@@ -5995,5 +5826,63 @@ mod tests {
             .unwrap();
         assert_eq!(meta.options, crate::images::COVER_TEXTURE);
         assert_eq!(meta.options.mipmap_mode, Some(egui::TextureFilter::Linear));
+    }
+}
+
+#[cfg(test)]
+mod list_edge_tests {
+    use super::*;
+
+    fn item(top: f32) -> Rect {
+        Rect::from_min_size(pos2(0.0, top), vec2(100.0, 20.0))
+    }
+
+    #[test]
+    fn a_row_fades_out_by_its_nearer_edge_of_the_list() {
+        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 200.0));
+        assert_eq!(edge_opacity(item(0.0), view, 12.0), 0.0, "at the top");
+        assert_eq!(edge_opacity(item(6.0), view, 12.0), 0.5, "half way in");
+        assert_eq!(edge_opacity(item(12.0), view, 12.0), 1.0, "a band inside");
+        assert_eq!(edge_opacity(item(90.0), view, 12.0), 1.0, "in the middle");
+        assert_eq!(edge_opacity(item(180.0), view, 12.0), 0.0, "at the bottom");
+        assert_eq!(edge_opacity(item(-30.0), view, 12.0), 0.0, "scrolled past");
+    }
+
+    #[test]
+    fn a_list_row_the_edge_cuts_still_shows_what_is_inside() {
+        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 200.0));
+        let at = |top: f32| list_edge_opacity(item(top), view, 12.0);
+        assert_eq!(at(12.0), 1.0, "a band inside");
+        assert_eq!(at(90.0), 1.0, "in the middle");
+        assert_eq!(at(168.0), 1.0, "a band above the bottom");
+        assert_eq!(at(0.0), at(180.0), "both edges alike");
+        assert!(at(180.0) > 0.5 && at(180.0) < 1.0, "whole at the bottom");
+        assert!(at(190.0) > 0.0 && at(190.0) < at(180.0), "half cut");
+        assert!(at(-10.0) > 0.0 && at(-10.0) < at(0.0), "half gone");
+        assert_eq!(at(200.0), 0.0, "below the list");
+        assert_eq!(at(-20.0), 0.0, "scrolled past");
+    }
+
+    #[test]
+    fn only_a_list_that_asks_for_it_fades_its_edges() {
+        let ctx = egui::Context::default();
+        let mut seen = Vec::new();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            seen.clear();
+            ui.set_clip_rect(Rect::from_min_size(ui.cursor().min, vec2(200.0, 100.0)));
+            seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+            fade_list_edges(ui, 12.0, |ui| {
+                seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+                ui.add_space(12.0);
+                seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+            });
+            seen.push(ui.opacity());
+            seen.push(edge_faded(ui, 20.0, |ui| ui.opacity()));
+        });
+        output.textures_delta.clear();
+        let view = Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 100.0));
+        let at_edge = list_edge_opacity(item(0.0), view, 12.0);
+        assert!(at_edge < 1.0);
+        assert_eq!(seen, [1.0, at_edge, 1.0, 1.0, 1.0]);
     }
 }

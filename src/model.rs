@@ -1506,6 +1506,8 @@ pub enum Action {
     SaveQueueAsPlaylist,
     /// Save a radio page's songs to a new playlist, by the seed's URI.
     SaveRadio(String),
+    /// Find out which playlists hold a song, for the heart's checklist.
+    FindInPlaylists(String),
     /// Hide a song in one of Spotify's playlists, or show it again (#779).
     SetHiddenInPlaylist {
         playlist_uri: String,
@@ -1577,7 +1579,12 @@ pub enum Action {
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),
-    LyricsLineShown(LyricsPosition),
+    /// The lyrics view that drew this position, full screen or the panel, has
+    /// it in place.
+    LyricsLineShown {
+        position: LyricsPosition,
+        fullscreen: bool,
+    },
     FollowLyrics,
     PauseLyricsFollow,
     RetryLyrics,

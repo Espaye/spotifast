@@ -687,7 +687,7 @@ pub async fn remove_playlist_rows(
     rows: &[RemovedRow],
 ) -> anyhow::Result<Option<String>> {
     const CHANGED: &str = "The playlist changed meanwhile. Check it and try again.";
-    let (revision, uris, _) = playlist_uris(session, id).await?;
+    let (revision, uris) = playlist_uris(session, id).await?;
     let indices = removal_indices(&uris, rows).ok_or_else(|| anyhow::anyhow!(CHANGED))?;
     let changes = removal_changes(
         &revision,
@@ -722,7 +722,7 @@ pub async fn playlist_duplicates(
     if uris.is_empty() {
         return Ok(Vec::new());
     }
-    let (_, present, _) = playlist_uris(session, id).await?;
+    let (_, present) = playlist_uris(session, id).await?;
     Ok(duplicates_among(&present, uris))
 }
 
@@ -736,13 +736,9 @@ fn duplicates_among(present: &[String], wanted: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The list's revision, every row's URI, and when its newest row was added
-/// (milliseconds since the epoch, `None` when no row says), read page by
-/// page from the same revision.
-pub(crate) async fn playlist_uris(
-    session: &Session,
-    id: &str,
-) -> anyhow::Result<(Vec<u8>, Vec<String>, Option<i64>)> {
+/// The list's revision and every row's URI, read page by page from the
+/// same revision.
+async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, Vec<String>)> {
     const PAGE: u32 = 1000;
     let failed = |failure: Failure| match failure {
         Failure::Definitive(error) => anyhow::anyhow!("{error}"),
@@ -750,7 +746,6 @@ pub(crate) async fn playlist_uris(
     };
     let mut revision = None;
     let mut uris = Vec::new();
-    let mut last_added = None;
     loop {
         let from = uris.len() as u32;
         let list = window(session, id, from, PAGE).await.map_err(failed)?;
@@ -762,20 +757,12 @@ pub(crate) async fn playlist_uris(
             ),
         }
         let page = rows(&list, from, PAGE);
-        let total = total(&list);
-        complete(page.len(), from, PAGE, total).map_err(failed)?;
         uris.extend(page.iter().map(|row| row.id.to_uri()));
-        let newest = page
-            .iter()
-            .map(|row| row.attributes.timestamp.as_timestamp_ms())
-            .filter(|at| *at > 0)
-            .max();
-        last_added = last_added.max(newest);
-        if scan_done(page.len(), uris.len(), total)? {
+        if scan_done(page.len(), uris.len(), total(&list))? {
             break;
         }
     }
-    Ok((revision.unwrap_or_default(), uris, last_added))
+    Ok((revision.unwrap_or_default(), uris))
 }
 
 /// Whether two playlist row URIs name the same item. Local files compare by

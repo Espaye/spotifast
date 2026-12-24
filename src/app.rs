@@ -32997,7 +32997,8 @@ mod tests {
             ),
             "{sent:?}"
         );
-        assert_eq!(app.now_playing().unwrap().position_ms, 0);
+        // The song plays on from its start while the test reads it.
+        assert!(app.now_playing().unwrap().position_ms < 1_000);
 
         app.pending_remote_position = None;
         app.remote = Some(playing(1_000));

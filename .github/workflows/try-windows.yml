@@ -1,77 +1,32 @@
-name: Taskbar test, many times (Windows)
-
-# Fork-only: runs one settings test many times on two trees and prints what
-# became of its click. Builds the test binary only.
+name: Late skin list and the taskbar switch (Linux)
 on:
   push:
     branches: ["ci/try"]
-
 permissions:
   contents: read
-
 concurrency:
-  group: taskbar-${{ github.sha }}
+  group: late-${{ github.sha }}
   cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: never
-  CMAKE_GENERATOR: Ninja
-
 jobs:
-  repeat:
-    name: repeat (${{ matrix.name }})
-    runs-on: windows-latest
-    timeout-minutes: 80
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: main, ref: 89b34646b81d066e4f58d0471b37095b2cdb967f }
-          - { name: heart-checklist, ref: c43adbafdf617df3412f192756973bdd1d74e02b }
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: tools
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
-          path: app
-      - run: python -I tools/.github/taskbar-patch.py app/src/demo.rs
+      - run: python3 -I .github/late-list.py test src/demo.rs src/ui/settings.rs
       - uses: dtolnay/rust-toolchain@stable
-      - run: vcpkg install glew:x64-windows-static
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: test-v1-msvc-${{ env.VCToolsVersion }}
-      - name: Build the tests
-        working-directory: app
-        shell: pwsh
+          cache-generation: try-pr-linux-v1
+      - name: On main
+        run: cargo test --all-features --lib -- a_late_skin_list_and_the_taskbar_switch --nocapture 2>&1 | tail -30
+      - name: With the fix
         run: |
-          mbx test --locked --lib --no-run 2>&1 | Tee-Object ../build.log | Select-Object -Last 40
-          if (-not (Select-String -Quiet -Path ../build.log -Pattern 'unittests src.lib')) { throw "the tests did not build" }
-          exit 0
-      - name: Repeat
-        continue-on-error: true
-        working-directory: app
-        shell: bash
-        run: |
-          set +e +o pipefail
-          mkdir -p ../out
-          exe=$(tr '\\' '/' < ../build.log | sed -nE 's/.*unittests src.lib\.rs \(([^)]*)\).*/\1/p' | tr -d '\r' | head -1)
-          [ -f "$exe" ] || exe=$(ls -t target/debug/deps/spotifast-*.exe | head -1)
-          echo "exe: $exe"; ls -l "$exe"
-          t=demo::tests::the_windows_taskbar_setting_keeps_its_choice_without_closing_settings
-          bad=0; for i in $(seq 1 60); do "$exe" --exact $t > ../out/alone-$i.log 2>&1 || bad=$((bad+1)); done
-          echo "alone: $bad of 60 failed" | tee ../out/sum.txt
-          bad=0; for i in $(seq 1 10); do "$exe" > ../out/suite-$i.log 2>&1; grep -q "$t ... FAILED" ../out/suite-$i.log && bad=$((bad+1)); done
-          echo "suite: $bad of 10 failed" | tee -a ../out/sum.txt
-          grep -hE "\.\.\. FAILED" ../out/*.log | sort | uniq -c | tee -a ../out/sum.txt || true
-          for f in $(grep -lE "^DIAG" ../out/*.log | head -3); do echo "== $f"; grep -E "^DIAG" $f | head -60; done
-          exit 0
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: taskbar-${{ matrix.name }}
-          path: out/
+          python3 -I .github/late-list.py fix src/demo.rs src/ui/settings.rs
+          cargo test --all-features --lib -- a_late_skin_list_and_the_taskbar_switch --nocapture 2>&1 | tail -30
+          cargo test --all-features --lib -- settings skin 2>&1 | tail -15

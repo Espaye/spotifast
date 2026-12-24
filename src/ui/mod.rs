@@ -238,6 +238,18 @@ pub(crate) fn panel_dragged(ui: &egui::Ui, id: &str) -> bool {
         .is_being_dragged(ui.make_persistent_id(id).with("__resize"))
 }
 
+/// Keeps the resize handle of the left panel `id`, just drawn in `ui`, to
+/// its half outside the panel, so a scroll bar that touches the panel's edge
+/// takes every press on it. egui lays the handle over both sides of the edge
+/// and above the panel's contents.
+pub(crate) fn resize_from_outside(ui: &egui::Ui, id: &str) {
+    let handle = ui.make_persistent_id(id).with("__resize");
+    if let Some(drawn) = ui.ctx().read_response(handle) {
+        let outside = drawn.rect.with_min_x(drawn.rect.center().x);
+        ui.interact(outside, handle, egui::Sense::click_and_drag());
+    }
+}
+
 /// Whether a panel's new width is one the person chose: it moved while not
 /// held back by the page, or by their own drag.
 pub(crate) fn panel_width_chosen(ui: &egui::Ui, id: &str, fit: &PanelFit) -> bool {

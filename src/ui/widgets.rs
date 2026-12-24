@@ -599,10 +599,10 @@ pub fn edge_faded<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -
 }
 
 /// A side panel's list that reaches across the padding its panel's frame
-/// leaves on the right, so its scroll bar runs along the panel's edge
-/// instead of floating inside the padding. The rows stay where the padding
-/// put them: the list pads them by the reach, and the panel lays out as if
-/// the list ended at its padding, so the reach never widens the panel.
+/// leaves on the right, so its scroll bar touches the panel's edge instead
+/// of floating inside the padding. The rows stay where the padding put
+/// them: the list pads them by the reach, and the panel lays out as if the
+/// list ended at its padding, so the reach never widens the panel.
 pub struct EdgeList {
     room: Rect,
     reach: i8,
@@ -610,16 +610,13 @@ pub struct EdgeList {
 
 impl EdgeList {
     /// The rest of `ui`'s room, reaching across `padding`, the right margin
-    /// of the panel's frame, to `gap` points from the panel's edge. The
-    /// scroll bar's own outer margin is the least gap there is.
-    pub fn new(ui: &Ui, padding: i8, gap: f32) -> Self {
-        let padding = f32::from(padding.max(0));
-        let bar_margin = ui.spacing().scroll.bar_outer_margin;
-        let reach = (padding + bar_margin - gap).clamp(0.0, padding).round();
+    /// of the panel's frame, to the panel's edge.
+    pub fn new(ui: &Ui, padding: i8) -> Self {
+        let reach = padding.max(0);
         let room = ui.available_rect_before_wrap();
         Self {
-            room: room.with_max_x(room.max.x + reach),
-            reach: reach as i8,
+            room: room.with_max_x(room.max.x + f32::from(reach)),
+            reach,
         }
     }
 
@@ -5631,8 +5628,9 @@ mod tests {
     }
 
     /// A side panel's list reaches across the panel's padding: its scroll
-    /// bar runs along the panel's edge, clear of a resize handle there, its
-    /// rows keep their place, and the panel keeps its width.
+    /// bar touches the panel's edge and takes every press on it, a resize
+    /// handle there works from just outside, the rows keep their place, and
+    /// the panel keeps its width.
     #[test]
     fn edge_lists_put_their_scroll_bars_at_the_panel_edges() {
         use egui::accesskit::{Role, TreeUpdate};
@@ -5642,11 +5640,11 @@ mod tests {
         // The app's scroll bars, not egui's.
         theme::apply(&ctx, &Palette::dark());
         let grip = ctx.global_style().interaction.resize_grab_radius_side;
-        let list = |ui: &mut Ui, padding: i8, gap: f32, name: &str| {
+        let list = |ui: &mut Ui, padding: i8, name: &str| {
             let area = egui::ScrollArea::vertical()
                 .id_salt(name)
                 .auto_shrink([false, false]);
-            EdgeList::new(ui, padding, gap).show(ui, area, |ui| {
+            EdgeList::new(ui, padding).show(ui, area, |ui| {
                 for row in 0..60 {
                     let width = ui.available_width();
                     ui.add_sized([width, 24.0], egui::Button::new(format!("{name} {row}")));
@@ -5655,12 +5653,13 @@ mod tests {
         };
         // A quarter of a second a frame, so the bars' fade-in has settled.
         let time = std::cell::Cell::new(0.0);
-        let frame = || {
+        let frame_with = |events: Vec<egui::Event>| {
             time.set(time.get() + 0.25);
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 400.0))),
                     time: Some(time.get()),
+                    events,
                     ..Default::default()
                 },
                 |ui| {
@@ -5674,22 +5673,31 @@ mod tests {
                             top: 0,
                             bottom: 0,
                         }))
-                        .show(ui, |ui| list(ui, 8, grip, "left"));
+                        .show(ui, |ui| list(ui, 8, "left"));
+                    crate::ui::resize_from_outside(ui, "edge-list-left");
                     egui::Panel::right("edge-list-right")
                         .resizable(true)
                         .default_size(300.0)
                         .show_separator_line(false)
                         .frame(Frame::new().inner_margin(Margin::same(12)))
-                        .show(ui, |ui| list(ui, 12, 0.0, "right"));
+                        .show(ui, |ui| list(ui, 12, "right"));
                     egui::CentralPanel::default().show(ui, |_| {});
                 },
             );
             output.textures_delta.clear();
+            assert!(
+                !output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::Shape::Text(text) if text.galley.job.text.contains('\u{1f525}')
+                )),
+                "egui warns about two widgets with one id"
+            );
             output
                 .platform_output
                 .accesskit_update
                 .expect("screen-reader tree")
         };
+        let frame = || frame_with(Vec::new());
         let rights = |tree: &TreeUpdate, role: Role| {
             let mut rights: Vec<f64> = tree
                 .nodes
@@ -5736,14 +5744,13 @@ mod tests {
         assert!((edges[1] - 600.0).abs() < 0.6, "right panel: {edges:?}");
         let bars = rights(&tree, Role::ScrollBar);
         assert_eq!(bars.len(), 2, "both lists scroll: {bars:?}");
-        let bar_margin = f64::from(ctx.global_style().spacing.scroll.bar_outer_margin);
         assert!(
-            (bars[0] - (250.0 - f64::from(grip))).abs() < 0.6,
-            "the left bar runs along the panel's edge, clear of its handle: {layout}"
+            (bars[0] - edges[0]).abs() < 0.1,
+            "the left bar touches the panel's edge: {layout}"
         );
         assert!(
-            (bars[1] - (900.0 - bar_margin)).abs() < 0.6,
-            "the right list's bar runs along the window's edge: {layout}"
+            (bars[1] - 900.0).abs() < 0.1,
+            "the right list's bar touches the window's edge: {layout}"
         );
         let left_row = row_right(&tree, "left 0");
         assert!((left_row - 242.0).abs() < 0.6, "{layout}");
@@ -5759,6 +5766,26 @@ mod tests {
             later.iter().zip(&first).all(|(a, b)| (a - b).abs() < 0.6),
             "panels keep their widths: {first:?} then {later:?}"
         );
+        // The bar takes a press right up to the panel's edge, and the
+        // panel's handle one just past it.
+        let handle = crate::ui::root_panel_id("edge-list-left").with("__resize");
+        for (x, resizes) in [(247.5, false), (249.5, false), (251.5, true)] {
+            let button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            let from = egui::pos2(x, 200.0);
+            let to = egui::pos2(x + 20.0, 240.0);
+            frame_with(vec![egui::Event::PointerMoved(from)]);
+            frame_with(vec![button(from, true)]);
+            frame_with(vec![egui::Event::PointerMoved(to)]);
+            assert!(ctx.dragged_id().is_some(), "a press at {x} drags something");
+            assert_eq!(ctx.is_being_dragged(handle), resizes, "a press at {x}");
+            frame_with(vec![button(to, false)]);
+            frame_with(vec![egui::Event::PointerGone]);
+        }
     }
 
     fn test_app() -> App {

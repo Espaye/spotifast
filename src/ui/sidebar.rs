@@ -615,6 +615,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    super::resize_from_outside(ui, "sidebar");
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
@@ -1411,10 +1412,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
-    // The scroll bar runs along the sidebar's edge, just clear of its
-    // resize handle.
-    let grip = ui.style().interaction.resize_grab_radius_side;
-    let list = super::widgets::EdgeList::new(ui, RIGHT_PADDING, grip);
+    // The scroll bar touches the sidebar's edge; the resize handle works
+    // from just outside it.
+    let list = super::widgets::EdgeList::new(ui, RIGHT_PADDING);
     list.autoscroll(
         ui,
         "sidebar-list",

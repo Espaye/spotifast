@@ -75,7 +75,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         let area = egui::ScrollArea::vertical()
             .id_salt("friends-panel-scroll")
             .auto_shrink([false, false]);
-        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING, 0.0);
+        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
         list.show(ui, area, |ui| contents(app, ui));
     });
     // The Listening activity panel shares the Queue panel's width, so switching

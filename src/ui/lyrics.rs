@@ -365,7 +365,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     let position = lyrics_position(lyrics.synced, active, now.position_ms, now.duration_ms);
     // The scroll bar runs along the window's edge, clear of the words, and
     // a hand on it scrolls the words as much as a hand on them does.
-    let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING, 0.0);
+    let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
     let gesture = scroll_gesture(ui, list.room());
     let following = app.lyrics_following && !gesture;
     let follow = following && app.lyrics_line_shown != Some(position);

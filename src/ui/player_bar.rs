@@ -98,36 +98,15 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // Its empty space is the visualizer's control, as Winamp's
     // visualizer was: a click moves to the next mode. The controls
     // drawn after it take their own clicks.
-    if app.settings.player_bar_vis_click && app.visualizers_available() {
-        let empty = ui.interact(
+    let empty = (app.settings.player_bar_vis_click && app.visualizers_available()).then(|| {
+        ui.interact(
             behind,
             ui.scope_id().with("player-bar-visualizer"),
             Sense::click(),
-        );
-        // An open tooltip stays while the pointer is inside its widget's
-        // rect, and this one spans the bar: offer it only while the empty
-        // space itself is hovered, not the controls over it, and only
-        // while a visualiser is showing. A click still turns it on.
-        // Music on a speaker or another device never reaches it, so it
-        // says so rather than offering a change that shows nothing.
-        let showing = app.settings.player_bar_vis != crate::settings::PlayerBarVis::Off;
-        let elsewhere = now.as_ref().is_some_and(|now| !now.local)
-            && !(app.soloist_audio && app.targets_own_soloist());
-        let empty = if showing && empty.hovered() {
-            empty.on_hover_text_at_pointer(if elsewhere {
-                gettext(
-                    app.locale,
-                    "The visualiser shows only music playing on this computer",
-                )
-            } else {
-                gettext(app.locale, "Click to change the visualiser")
-            })
-        } else {
-            empty
-        };
-        if empty.clicked() {
-            app.actions.push(Action::CyclePlayerBarVis);
-        }
+        )
+    });
+    if empty.as_ref().is_some_and(egui::Response::clicked) {
+        app.actions.push(Action::CyclePlayerBarVis);
     }
     ui.painter().hline(
         rect.x_range(),
@@ -157,7 +136,32 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             .layout(Layout::right_to_left(Align::Center)),
     );
     let transport_right = center.center().x + transport_width(app.dj_playing()) / 2.0;
-    extras(app, &mut right_ui, now.as_ref(), transport_right);
+    let badge = extras(app, &mut right_ui, now.as_ref(), transport_right);
+    // An open tooltip stays while the pointer is inside its widget's
+    // rect, and this one spans the bar: offer it only while the empty
+    // space itself is hovered, not the controls over it, and only
+    // while a visualiser is showing. A click still turns it on. The format
+    // badge takes no clicks, so egui also calls the space behind it
+    // hovered; its own tooltip is the one to show there (#1512).
+    // Music on a speaker or another device never reaches it, so it
+    // says so rather than offering a change that shows nothing.
+    let showing = app.settings.player_bar_vis != crate::settings::PlayerBarVis::Off;
+    if let Some(empty) = empty
+        && showing
+        && empty.hovered()
+        && !badge.is_some_and(|badge| badge.hovered())
+    {
+        let elsewhere = now.as_ref().is_some_and(|now| !now.local)
+            && !(app.soloist_audio && app.targets_own_soloist());
+        empty.on_hover_text_at_pointer(if elsewhere {
+            gettext(
+                app.locale,
+                "The visualiser shows only music playing on this computer",
+            )
+        } else {
+            gettext(app.locale, "Click to change the visualiser")
+        });
+    }
 }
 
 /// Draws the chosen spectrum or waveform of the song playing on this
@@ -1023,7 +1027,14 @@ fn full_screen_button_fits(room: f32) -> bool {
     room >= EXTRAS_WIDTH + 18.0 + theme::ICON_BUTTON_PAD + 6.0 + TRANSPORT_GAP
 }
 
-fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
+/// The controls at the bar's right end. Gives the format badge, which has a
+/// tooltip but takes no clicks, when it is drawn.
+fn extras(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    transport_right: f32,
+) -> Option<egui::Response> {
     let palette = app.palette;
     ui.spacing_mut().item_spacing.x = 6.0;
     let volume = now
@@ -1214,6 +1225,44 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     if dj {
         dj_button(app, ui);
     }
+    stream_badge(app, ui, now, transport_right)
+}
+
+fn stream_badge(
+    app: &App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    transport_right: f32,
+) -> Option<egui::Response> {
+    let stream = now.and_then(|now| app.soloist_stream(&now.uri))?;
+    let palette = app.palette;
+    let colour = if stream.lossless() {
+        palette.accent
+    } else {
+        palette.secondary
+    };
+    let font = theme::semibold(12.0);
+    let galley = ui.painter().layout_no_wrap(stream.label(), font, colour);
+    let padding = vec2(6.0, 2.0);
+    let size = galley.size() + padding * 2.0;
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - size.x;
+    if left - transport_right < TRANSPORT_GAP {
+        return None;
+    }
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, colour),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + padding, galley, colour);
+    Some(response.on_hover_text(stream_detail(
+        app.locale,
+        stream,
+        app.settings.soloist_normalize,
+    )))
 }
 
 /// Spotify's DJ button, left of Lyrics while the DJ plays, where Shuffle

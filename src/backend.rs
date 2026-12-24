@@ -6681,7 +6681,10 @@ fn held_duplicates(
         .map(PlayableItem::uri)
         .filter(|uri| {
             found.iter().any(|held| {
-                held == uri || known_uris.get(*uri).is_some_and(|known| known.contains(held))
+                held == uri
+                    || known_uris
+                        .get(*uri)
+                        .is_some_and(|known| known.contains(held))
             })
         })
         .map(str::to_owned)

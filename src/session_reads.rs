@@ -24,8 +24,8 @@ use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::api::ApiError;
 use crate::api::models::{
-    Album, Artist, ArtistRef, BlendMember, Episode, Image, Owner, Page, PlayableItem,
-    Playlist, PlaylistItem, Show, Track, TrackCount, UserRef,
+    Album, Artist, ArtistRef, BlendMember, Episode, Image, Owner, Page, PlayableItem, Playlist,
+    PlaylistItem, Show, Track, TrackCount, UserRef,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";

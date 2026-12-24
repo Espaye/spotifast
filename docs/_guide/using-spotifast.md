@@ -741,17 +741,17 @@ through Spotifast, which Spotify does not record.
 
 Since 0.8.0, choosing any Recent row starts that song on its own,
 and the player bar shows the selection immediately while playback starts.
+With Autoplay on, music Spotify suggests follows it, so playback does not stop
+after the one song. On another device, Soloist included, that is the song's
+radio, which shows in the queue from the start.
 
-The song playing now leads the list as soon as it starts, as it does in the
-queue. It stays in the history once it has played for about 30 seconds, or
-halfway through a shorter song. Paused time and seeking do not count.
+A song is added after about 30 seconds, or halfway through a shorter song.
+Paused time and seeking do not count.
 
-Since 0.8.0, each repeat remains a separate play in the history, including
-songs shorter than a minute. A newly loaded local repeat earns its own
-listening time; pausing or seeking the current play does not create another
-entry. The same play reported both locally and by Spotify appears once.
-Recent never lists a song twice in a row: a song heard again straight away
-is one row, and it is listed again once another song has played between.
+Since 0.8.0, each repeat remains a separate play, including songs
+shorter than a minute. A newly loaded local repeat earns its own listening
+time; pausing or seeking the current play does not create another entry.
+The same play reported both locally and by Spotify appears once.
 
 The local list is stored in `history.json` and is never uploaded. Settings →
 Storage shows its location and has a **Clear history** button.
@@ -847,6 +847,13 @@ after the radio with the songs on the page.
 
 Radio comes from Spotify's playback service, so it needs playback on this
 computer to be set up; the page can then play on any device.
+
+With Autoplay on and Repeat off, a single (an album of one song) played on
+Soloist is followed by its song's radio, so the queue shows the radio under
+**Next up** from the start rather than only once the song ends. The queue
+still says it is playing from the single. A single started from a card in
+Search or Home before its page has loaded may not name its song yet; it then
+plays as an album, and Spotify's Autoplay follows it once it ends.
 
 ## Play counts
 

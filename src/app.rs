@@ -5621,6 +5621,12 @@ impl App {
         self.takeover_origin = None;
         self.drop_held_requests();
         self.remote_plays_pending = 0;
+        // A switch still on its way was the signed-out account's.
+        self.transfer_away = None;
+        self.transfer_choice = None;
+        self.transfer_unanswered = false;
+        self.selected_device = None;
+        self.soloist_handback = false;
         self.dj_song = None;
         self.dj_next_asked = None;
         self.dj_clicked = None;
@@ -12999,9 +13005,9 @@ impl App {
                             self.play_failed(check.error);
                         } else if self.waking_device.is_none() && (!warm || self.show_devices) {
                             // A switch still being tried is tried again
-                            // whatever the list says. A rest on the button asked, not the listener:
-                            // that failure stays quiet, and the click asks
-                            // again.
+                            // whatever the list says. A rest on the button
+                            // asked, not the listener: that failure stays
+                            // quiet, and the click asks again.
                             self.toast_error(
                                 // Translators: {error} is an error message.
                                 gettext(self.locale, "Couldn't list devices: {error}")
@@ -16683,7 +16689,10 @@ impl App {
     }
 
     fn start_play(&mut self, request: PlayRequest, shuffle_first: bool) {
-        self.soloist_handback = false;
+        // During a handback the play waits for its answer, refused or not.
+        if !self.transfer_unanswered() {
+            self.soloist_handback = false;
+        }
         // A newer play outranks a song still waiting for its radio, or a
         // Next up row waiting for a move of playback.
         self.song_radio = None;

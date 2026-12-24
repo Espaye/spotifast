@@ -274,6 +274,23 @@ A song picked from the search results plays on its own, and, with Autoplay on,
 Spotify continues with songs it suggests after it, as in the Spotify apps. The other results are
 not queued after it.
 
+## Profiles
+
+Choose **Profile** in the account menu to see your public playlists and your
+top artists and tracks this month. Only you can see those two rankings.
+Choose **More → Edit profile in Spotify** to change your picture or name.
+
+Select a name in Listening activity, a playlist's owner or an **Added by**
+name to open that person's profile. Spotify profile links open here too.
+With Spotify playback access connected, select **Followers** or **Following**
+to open the public list. A list containing both kinds of entry offers
+**All**, **Artists** and **Profiles** filters. When a list cannot be read,
+the profile and the list's page say so and offer **Retry**.
+
+On someone else's profile, press **Follow** to follow them, or **Following**
+to stop. **More → Open in Spotify** opens their profile in Spotify.
+**Follows you** next to the counts means that person follows you.
+
 ## Opening a Spotify link
 
 Paste a link to a song, album, artist, playlist or podcast into the search box
@@ -742,16 +759,13 @@ through Spotifast, which Spotify does not record.
 Since 0.8.0, choosing any Recent row starts that song on its own,
 and the player bar shows the selection immediately while playback starts.
 
-The song playing now leads the list as soon as it starts, as it does in the
-queue. It stays in the history once it has played for about 30 seconds, or
-halfway through a shorter song. Paused time and seeking do not count.
+A song is added after about 30 seconds, or halfway through a shorter song.
+Paused time and seeking do not count.
 
-Since 0.8.0, each repeat remains a separate play in the history, including
-songs shorter than a minute. A newly loaded local repeat earns its own
-listening time; pausing or seeking the current play does not create another
-entry. The same play reported both locally and by Spotify appears once.
-Recent never lists a song twice in a row: a song heard again straight away
-is one row, and it is listed again once another song has played between.
+Since 0.8.0, each repeat remains a separate play, including songs
+shorter than a minute. A newly loaded local repeat earns its own listening
+time; pausing or seeking the current play does not create another entry.
+The same play reported both locally and by Spotify appears once.
 
 The local list is stored in `history.json` and is never uploaded. Settings →
 Storage shows its location and has a **Clear history** button.

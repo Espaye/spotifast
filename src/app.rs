@@ -943,9 +943,6 @@ pub struct App {
     playlist_cache_write_in_flight: bool,
     load_generation: u64,
     pub album_pages: HashMap<String, AlbumPage>,
-    pub profile: crate::model::ProfilePage,
-    #[cfg(any(test, feature = "demo"))]
-    pub demo_profiles: bool,
     pub artist_pages: HashMap<String, ArtistPage>,
     /// Never reset on page eviction or account reset, so old replies cannot match.
     artist_top_tracks_generation: u64,
@@ -997,9 +994,6 @@ pub struct App {
 
     pub saved: HashMap<String, bool>,
     saved_pending: HashSet<String>,
-    /// People whose membership ask was on its way when their Follow button
-    /// was pressed: its answer is from before the press.
-    stale_asks: HashSet<String>,
     /// Spotify may expose one recording under several market-specific track
     /// URIs. Map those URIs to the recording identity returned by the API.
     track_recordings: HashMap<String, String>,
@@ -1015,16 +1009,6 @@ pub struct App {
     saved_recordings: HashSet<String>,
     /// Optimistic library writes that a stale contains response must not undo.
     saved_writes: HashMap<String, bool>,
-    /// Library writes on their way to Spotify, by URI, with the state each
-    /// asked for. A press meanwhile waits for that answer: two writes at
-    /// once could be taken, or answered, in either order.
-    saved_sent: HashMap<String, bool>,
-    /// What Spotify last held for each item with presses on their way,
-    /// so a failure goes back to it rather than to the press before.
-    saved_accepted: HashMap<String, Option<bool>>,
-    /// What the presses on a profile left behind added to its count while
-    /// Spotify has yet to take them, by user URI.
-    follow_changes: HashMap<String, i64>,
     pub accents: HashMap<String, Color32>,
     /// Each cover's colours, as read from the art, by the same URL.
     art_palettes: HashMap<String, Vec<[u8; 3]>>,
@@ -1042,6 +1026,9 @@ pub struct App {
     cover_uploads: HashMap<String, u64>,
     /// Successful uploads stay visible while Spotify propagates the new image.
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
+    /// A cover that failed to upload with no Edit details open, as New
+    /// playlist's does, and why. The next Edit details offers it again.
+    failed_covers: HashMap<String, (crate::playlist_cover::Cover, String)>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
     /// Friend activity takes the right panel's place, so at most one of the
@@ -1236,6 +1223,7 @@ pub struct App {
     /// `queue_start_mark` when the held `queued_play` was started.
     queued_play_mark: u64,
     pub playlist_busy: bool,
+    creating_playlist: Option<(Vec<String>, Option<crate::playlist_cover::Cover>)>,
     pub quit_requested: bool,
     /// Wheel step, Linux touchpad scale and glide, and the axis a gesture
     /// holds, for the window on screen.
@@ -1834,9 +1822,6 @@ impl App {
             playlist_cache_write_in_flight: false,
             load_generation: 0,
             album_pages: HashMap::new(),
-            profile: Default::default(),
-            #[cfg(any(test, feature = "demo"))]
-            demo_profiles: false,
             artist_pages: HashMap::new(),
             artist_top_tracks_generation: 0,
             show_pages: HashMap::new(),
@@ -1864,15 +1849,11 @@ impl App {
             history_index: 0,
             saved: HashMap::new(),
             saved_pending: HashSet::new(),
-            stale_asks: HashSet::new(),
             track_recordings: HashMap::new(),
             recording_uris: HashMap::new(),
             playlist_availability: HashMap::new(),
             saved_recordings: HashSet::new(),
             saved_writes: HashMap::new(),
-            saved_sent: HashMap::new(),
-            saved_accepted: HashMap::new(),
-            follow_changes: HashMap::new(),
             accents: HashMap::new(),
             art_palettes: HashMap::new(),
             accent_pending: HashSet::new(),
@@ -1883,6 +1864,7 @@ impl App {
             cover_request: 0,
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
+            failed_covers: HashMap::new(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
             show_friends_panel: false,
@@ -1982,6 +1964,7 @@ impl App {
             queue_start_mark: 0,
             queued_play_mark: 0,
             playlist_busy: false,
+            creating_playlist: None,
             quit_requested: false,
             scrolling: fastframe_scroll::Scrolling::default(),
             autoscroll: crate::autoscroll::Autoscroll::default(),
@@ -2290,6 +2273,11 @@ impl App {
         &self.history[self.history_index]
     }
 
+    /// Whether a new playlist is waiting for Spotify to make it.
+    pub(crate) fn creating_playlist(&self) -> bool {
+        self.creating_playlist.is_some()
+    }
+
     pub fn is_connected(&self) -> bool {
         matches!(self.auth, AuthStatus::Connected { .. })
     }
@@ -2340,12 +2328,6 @@ impl App {
 
     pub fn user_id(&self) -> Option<&str> {
         self.user.as_ref().map(|user| user.id.as_str())
-    }
-
-    /// Whether `id`, as a page keeps it, is the listener's own account.
-    pub fn is_me(&self, id: &str) -> bool {
-        self.user_id()
-            .is_some_and(|me| crate::link::encode_user_id(me) == id)
     }
 
     /// The library list's entry for a playlist, when it holds one.
@@ -2443,21 +2425,6 @@ impl App {
         }
         if self.recording_saved(&key) {
             self.saved_recordings.insert(key);
-        }
-    }
-
-    /// Moves the open profile's followers count with its Follow button when
-    /// `uri` is that person and the listener's following them becomes `now`.
-    fn move_profile_follow(&mut self, uri: &str, now: bool) {
-        if self.profile.id.is_empty() || uri != self.profile.user_uri() {
-            return;
-        }
-        let saved = self.is_saved(uri);
-        let before = self.profile.followed_by(self.user_id(), saved);
-        if before != now {
-            self.profile.follow_change += if now { 1 } else { -1 };
-            // Spotify has yet to take this press.
-            self.profile.follow_counted_from = None;
         }
     }
 
@@ -3487,36 +3454,6 @@ impl App {
             })
     }
 
-    /// A playlist as the open profile shows it: its name and the card's
-    /// cover, so its page opens on the picture already on screen instead
-    /// of an empty header. The owner stays unknown, as the card does not
-    /// say it.
-    pub fn profile_playlist(&self, id: &str) -> Option<Playlist> {
-        let page = Page::Playlist(id.to_owned());
-        let entry = self
-            .profile
-            .view
-            .get()?
-            .playlists
-            .as_ref()?
-            .iter()
-            .find(|entry| entry.page == page)?;
-        Some(Playlist {
-            id: id.to_owned(),
-            uri: format!("spotify:playlist:{id}"),
-            name: entry.name.clone(),
-            images: entry
-                .image
-                .iter()
-                .map(|url| crate::api::models::Image {
-                    url: url.clone(),
-                    ..Default::default()
-                })
-                .collect(),
-            ..Default::default()
-        })
-    }
-
     pub fn known_album(&self, id: &str) -> Option<&Album> {
         self.library
             .albums
@@ -3927,50 +3864,6 @@ impl App {
                     home,
                 } => {
                     self.receive_account_caches(&account_id, generation, playlists, home);
-                }
-                Event::Profile(generation, result) => {
-                    if self.profile.generation == generation {
-                        self.profile.rereading = false;
-                        match result {
-                            Ok(view) => {
-                                let mut view = *view;
-                                // A list on show stays when this read missed
-                                // it, as a profile on show does when a read
-                                // fails: there is nothing better to put there.
-                                if let Some(shown) = self.profile.view.get() {
-                                    if view.followers_failed && !shown.followers_failed {
-                                        view.followers = shown.followers.clone();
-                                        view.followers_failed = false;
-                                    }
-                                    if view.following_failed && !shown.following_failed {
-                                        view.following = shown.following.clone();
-                                        view.following_failed = false;
-                                    }
-                                }
-                                // Names go under the raw id, as the other
-                                // lookups file them.
-                                let id = crate::link::shown_user_id(&self.profile.id).into_owned();
-                                if view.user.name.is_some() {
-                                    // The name is known, so an earlier failed
-                                    // read of it no longer holds the next back.
-                                    self.user_name_failures.remove(&id);
-                                }
-                                self.set_user_name(id.clone(), view.user.name.clone());
-                                self.set_user_image(id, view.user.image_url.clone());
-                                self.profile.view = Loadable::Loaded(view);
-                                self.profile.settle_follow_change();
-                            }
-                            // The page says the read failed and offers it
-                            // again. An empty profile in its place would
-                            // pass for a person with nothing to show; one
-                            // already on show stays.
-                            Err(error) => {
-                                if self.profile.view.get().is_none() {
-                                    self.profile.view = Loadable::Failed(error);
-                                }
-                            }
-                        }
-                    }
                 }
                 Event::FriendActivity { generation, result } => {
                     self.receive_friends(generation, result)
@@ -4441,12 +4334,6 @@ impl App {
                     self.load_made_for_you(false);
                 }
                 if became_ready {
-                    if matches!(
-                        self.page(),
-                        Page::User(_) | Page::Followers(_) | Page::Following(_)
-                    ) {
-                        self.ensure_loaded(self.page().clone());
-                    }
                     self.reread_playlists_over_session();
                     let artists: Vec<_> = self
                         .artist_pages
@@ -4753,9 +4640,6 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
-            Page::User(id) | Page::Followers(id) | Page::Following(id) => {
-                self.load_profile(id, true)
-            }
             Page::Settings => {}
         }
     }
@@ -4789,6 +4673,11 @@ impl App {
         self.last_album_queue = None;
         self.cover_uploads.clear();
         self.uploaded_covers.clear();
+        self.failed_covers.clear();
+        // The signed-out account's playlist requests are cancelled with it,
+        // so none of them is still on its way.
+        self.creating_playlist = None;
+        self.playlist_busy = false;
         // Questions about the signed-out account's playlists go with it.
         self.duplicate_prompts.clear();
         if matches!(self.dialog, Some(Dialog::ConfirmPlaylistDuplicates { .. })) {
@@ -4834,7 +4723,6 @@ impl App {
         self.hidden_songs_revision = self.hidden_songs_revision.wrapping_add(1);
         self.hidden_songs_requested = false;
         self.prerelease_request = None;
-        self.profile = Default::default();
         self.artist_pages.clear();
         self.artist_prereleases.clear();
         self.artist_metadata_reads.clear();
@@ -4853,14 +4741,11 @@ impl App {
         self.confirmed_ep_albums.clear();
         self.saved.clear();
         self.saved_pending.clear();
-        self.stale_asks.clear();
         self.track_recordings.clear();
         self.recording_uris.clear();
         self.playlist_availability.clear();
         self.saved_recordings.clear();
         self.saved_writes.clear();
-        self.saved_sent.clear();
-        self.saved_accepted.clear();
         self.queue = Loadable::NotLoaded;
         self.queue_shuffle_pending = None;
         self.queue_reorder_pending = None;
@@ -7684,133 +7569,6 @@ impl App {
             )));
     }
 
-    fn load_profile(&mut self, id: String, force: bool) {
-        let own = self.is_me(&id);
-        let has_session = self.local_ready;
-        if !self.network_reachable {
-            return;
-        }
-        let page = &self.profile;
-        // The session coming or going is no other profile: what is on show
-        // stays and is read again through it.
-        let same = page.id == id && page.own == own;
-        let session_changed = page.has_session != has_session;
-        // What is on show stays on show while it is read again.
-        let view_shown = page
-            .view
-            .get()
-            .is_some_and(|view| !view.followers_failed && !view.following_failed);
-        // A part that failed is asked again on coming back.
-        let view_failed = match &page.view {
-            Loadable::Failed(_) => true,
-            Loadable::Loaded(_) => !view_shown && !page.rereading,
-            _ => false,
-        };
-        let ranking_failed = own
-            && (matches!(page.top_artists, Loadable::Failed(_))
-                || matches!(page.top_tracks, Loadable::Failed(_)));
-        let view_current = view_shown && !page.rereading;
-        if same && !force && !session_changed && !view_failed && !ranking_failed {
-            return;
-        }
-        let fresh = force || !same;
-        self.load_generation += 1;
-        let generation = self.load_generation;
-        if same {
-            // Answers to the earlier asks are dropped from here, so whatever
-            // is not on show yet is asked again below.
-            self.profile.generation = generation;
-            self.profile.has_session = has_session;
-        } else {
-            // A name and thumbnail on the previous profile already identify
-            // the selected person while the destination's own read is
-            // pending. A card without a name shows the id, which is no name.
-            if let Some(entry) = self
-                .profile
-                .view
-                .get()
-                .and_then(|view| {
-                    view.followers
-                        .iter()
-                        .chain(&view.following)
-                        .find(|e| matches!(&e.page, Page::User(user) if user == &id))
-                })
-                .cloned()
-            {
-                // Names and pictures go under the raw id, as Spotify's
-                // other answers give it.
-                let raw = crate::link::shown_user_id(&id).into_owned();
-                if entry.name != raw {
-                    self.set_user_name(raw.clone(), Some(entry.name));
-                }
-                self.set_user_image(raw, entry.image);
-            }
-            // Presses still on their way to Spotify move the count until a
-            // read counts them: by what they added up to on the profile, or
-            // by the one press made elsewhere.
-            let left = self.profile.user_uri();
-            if self.saved_writes.contains_key(&left) {
-                self.follow_changes.insert(left, self.profile.follow_change);
-            }
-            let uri = format!("spotify:user:{id}");
-            let kept = self.follow_changes.remove(&uri);
-            let follow_change = match (self.saved_writes.get(&uri), kept) {
-                (None, _) => 0,
-                (Some(_), Some(change)) => change,
-                (Some(true), None) => 1,
-                (Some(false), None) => -1,
-            };
-            self.profile = crate::model::ProfilePage {
-                id: id.clone(),
-                generation,
-                own,
-                has_session,
-                follow_change,
-                ..Default::default()
-            };
-        }
-        #[cfg(any(test, feature = "demo"))]
-        if self.demo_profiles {
-            crate::demo::load_profile(self);
-            return;
-        }
-        if fresh && !own && self.user.is_some() {
-            // Whether the listener follows this person, asked afresh: they
-            // may have changed it elsewhere since the last answer. The last
-            // answer stays on the button meanwhile.
-            let uri = self.profile.user_uri();
-            if self.saved_pending.insert(uri.clone()) {
-                if self.saved_writes.contains_key(&uri) {
-                    // The answer may tell of before that write lands.
-                    self.stale_asks.insert(uri.clone());
-                }
-                self.backend.api(ApiRequest::Contains { uris: vec![uri] });
-            }
-        }
-        if has_session && (fresh || session_changed || !view_current) {
-            if self.profile.view.get().is_some() {
-                self.profile.rereading = true;
-            } else {
-                self.profile.view = Loadable::Loading;
-            }
-            self.backend.send(Command::Profile(id, generation));
-        }
-        if own {
-            if fresh || self.profile.top_artists.get().is_none() {
-                if self.profile.top_artists.get().is_none() {
-                    self.profile.top_artists = Loadable::Loading;
-                }
-                self.backend.api(ApiRequest::ProfileArtists(generation));
-            }
-            if fresh || self.profile.top_tracks.get().is_none() {
-                if self.profile.top_tracks.get().is_none() {
-                    self.profile.top_tracks = Loadable::Loading;
-                }
-                self.backend.api(ApiRequest::ProfileTracks(generation));
-            }
-        }
-    }
-
     pub fn ensure_loaded(&mut self, page: Page) {
         if !self.is_connected() {
             return;
@@ -7994,9 +7752,6 @@ impl App {
                 if self.network_reachable {
                     self.refresh_queue(true);
                 }
-            }
-            Page::User(id) | Page::Followers(id) | Page::Following(id) => {
-                self.load_profile(id, false)
             }
             Page::Settings => self.refresh_autostart(),
         }
@@ -8787,10 +8542,6 @@ impl App {
 
     fn reload(&mut self, page: Page) {
         match &page {
-            Page::User(id) | Page::Followers(id) | Page::Following(id) => {
-                self.load_profile(id.clone(), true);
-                return;
-            }
             Page::Home => self.load_home(true),
             Page::TopSongs => self.load_top_songs(true),
             Page::NewReleases => {
@@ -9241,11 +8992,8 @@ impl App {
             return;
         }
         let name = self.queue_playlist_name();
-        self.actions.push(Action::CreatePlaylist {
-            name,
-            public: false,
-            add_uris: uris,
-        });
+        self.actions
+            .push(Action::ShowDialog(Dialog::new_playlist(name, uris)));
     }
 
     /// Shows the head of Next up as playing before the engine confirms it.
@@ -9714,10 +9462,10 @@ impl App {
         request: u64,
         result: Result<Option<crate::playlist_cover::Cover>, String>,
     ) {
-        if let Some(Dialog::EditPlaylist {
-            id: current, cover, ..
-        }) = &mut self.dialog
-            && current == id
+        if let Some(cover) = self
+            .dialog
+            .as_mut()
+            .and_then(|dialog| dialog.cover_draft(id))
             && cover.request == Some(request)
         {
             cover.request = None;
@@ -10471,16 +10219,6 @@ impl App {
                     }
                 }
             }
-            ApiResponse::ProfileArtists(generation, result) => {
-                if generation == self.profile.generation && self.profile.own {
-                    self.profile.top_artists.refresh(result);
-                }
-            }
-            ApiResponse::ProfileTracks(generation, result) => {
-                if generation == self.profile.generation && self.profile.own {
-                    self.profile.top_tracks.refresh(result);
-                }
-            }
             ApiResponse::TopArtists { generation, result } => {
                 if generation != self.home.generation {
                     return;
@@ -10953,6 +10691,7 @@ impl App {
                 self.request_user_names(adders);
             }
             ApiResponse::PlaylistCreated(result) => {
+                let creation = self.creating_playlist.take();
                 self.playlist_busy = false;
                 match result {
                     Ok(playlist) => {
@@ -10970,21 +10709,40 @@ impl App {
                         self.saved.insert(playlist.uri.clone(), true);
                         self.store_library_cache();
                         self.open(Page::Playlist(playlist.id.clone()));
-                        if let Some(Dialog::CreatePlaylist { add_uris, .. }) = self.dialog.take()
-                            && !add_uris.is_empty()
-                        {
-                            // The page has no rows for these songs, so it
-                            // reads them once Spotify confirms the write.
-                            if let Some(page) = self.playlist_pages.get_mut(&playlist.id) {
-                                page.refresh_after_write = true;
+                        if matches!(self.dialog, Some(Dialog::CreatePlaylist { .. })) {
+                            self.dialog = None;
+                        }
+                        if let Some((uris, selected)) = creation {
+                            if !uris.is_empty() {
+                                // The page has no rows for these songs, so it
+                                // reads them once Spotify confirms the write.
+                                if let Some(page) = self.playlist_pages.get_mut(&playlist.id) {
+                                    page.refresh_after_write = true;
+                                }
+                                self.prepare_playlist_mutation(&playlist.id);
+                                self.backend.api(ApiRequest::AddToPlaylist {
+                                    playlist_id: playlist.id.clone(),
+                                    playlist_name: playlist.name.clone(),
+                                    uris,
+                                    position: None,
+                                });
                             }
-                            self.prepare_playlist_mutation(&playlist.id);
-                            self.backend.api(ApiRequest::AddToPlaylist {
-                                playlist_id: playlist.id,
-                                playlist_name: playlist.name,
-                                uris: add_uris,
-                                position: None,
-                            });
+                            if let Some(cover) = selected {
+                                self.cover_request = self.cover_request.wrapping_add(1);
+                                self.cover_uploads
+                                    .insert(playlist.id.clone(), self.cover_request);
+                                let previous_urls = playlist
+                                    .images
+                                    .iter()
+                                    .map(|image| image.url.clone())
+                                    .collect();
+                                self.backend.api(ApiRequest::UploadPlaylistCover {
+                                    id: playlist.id.clone(),
+                                    request: self.cover_request,
+                                    previous_urls,
+                                    cover,
+                                });
+                            }
                         }
                     }
                     Err(error) => {
@@ -11008,7 +10766,7 @@ impl App {
                     return;
                 }
                 self.cover_uploads.remove(&id);
-                if let Some(Dialog::EditPlaylist {
+                let in_dialog = if let Some(Dialog::EditPlaylist {
                     id: current,
                     cover: draft,
                     ..
@@ -11023,10 +10781,18 @@ impl App {
                         .map(|error| cover_error(self.locale, error));
                     if result.is_ok() {
                         draft.selection = None;
+                    } else if draft.selection.is_none() {
+                        // Opened while New playlist's cover was uploading:
+                        // the image comes back to retry.
+                        draft.selection = Some(cover.clone());
                     }
-                }
+                    true
+                } else {
+                    false
+                };
                 match result {
                     Ok(()) => {
+                        self.failed_covers.remove(&id);
                         self.set_playlist_cover(&id, &cover);
                         self.uploaded_covers.insert(
                             id.clone(),
@@ -11047,7 +10813,15 @@ impl App {
                         }
                         self.toast(gettext(self.locale, "Playlist cover updated"));
                     }
-                    Err(error) => self.toast_error(cover_error(self.locale, &error)),
+                    Err(error) => {
+                        let message = cover_error(self.locale, &error);
+                        // No dialog holds the chosen image, so it waits for
+                        // the next Edit details instead of being lost.
+                        if !in_dialog {
+                            self.failed_covers.insert(id, (cover, message.clone()));
+                        }
+                        self.toast_error(message);
+                    }
                 }
             }
             ApiResponse::PlaylistUpdated { id, result } => {
@@ -11447,42 +11221,16 @@ impl App {
                     })
                     .cloned()
                     .collect();
-                // Presses made meanwhile waited for this answer: send the
-                // listener's last choice where it differs from this one.
-                let mut again = Vec::new();
-                for uri in &uris {
-                    self.saved_sent.remove(uri);
-                    if self.saved_writes.get(uri) == Some(&!saved) {
-                        again.push(uri.clone());
-                    }
-                }
-                self.write_saved(again, !saved);
-                // Batches Spotify took before one failed stay changed.
-                let taken: HashSet<&String> = uris.iter().take(done).collect();
-                let mut accepted = HashMap::new();
                 for uri in &uris {
                     if self.saved_writes.get(uri) == Some(&saved) {
                         self.saved_writes.remove(uri);
-                        self.follow_changes.remove(uri);
-                        if let Some(held) = self.saved_accepted.remove(uri) {
-                            accepted.insert(uri.clone(), held);
-                        }
-                    } else if (result.is_ok() || taken.contains(uri))
-                        && self.saved_writes.contains_key(uri)
-                    {
-                        self.saved_accepted.insert(uri.clone(), Some(saved));
                     }
                 }
-                let profile_uri = self.profile.user_uri();
-                let profile_settled =
-                    uris.contains(&profile_uri) && !self.saved_writes.contains_key(&profile_uri);
+                // Batches Spotify took before one failed stay changed.
+                let taken: HashSet<&String> = uris.iter().take(done).collect();
                 for uri in &current_uris {
                     if result.is_err() && !taken.contains(uri) {
-                        // Back to what Spotify last took: a press before
-                        // this one may have been taken, or failed too.
-                        let back = accepted.get(uri).copied().flatten().unwrap_or(!saved);
-                        self.move_profile_follow(uri, back);
-                        self.set_saved_state(uri.clone(), back);
+                        self.set_saved_state(uri.clone(), !saved);
                         self.liked_songs.confirm(uri, saved, false);
                         continue;
                     }
@@ -11520,12 +11268,7 @@ impl App {
                             (_, true) => gettext(self.locale, "Saved to Your Library"),
                             (_, false) => gettext(self.locale, "Removed from Your Library"),
                         };
-                        // A person's Follow button already says what changed;
-                        // following them puts nothing in the library.
-                        let person = current_uris
-                            .first()
-                            .is_some_and(|uri| util::uri_kind(uri) == Some("user"));
-                        if !current_uris.is_empty() && !person {
+                        if !current_uris.is_empty() {
                             self.toast(message);
                         }
                     }
@@ -11539,11 +11282,6 @@ impl App {
                         }
                     }
                 }
-                // Spotify now holds what the open profile shows of the
-                // listener's presses, so a read asked from now on counts it.
-                if profile_settled && self.profile.follow_change != 0 {
-                    self.profile.follow_counted_from = Some(self.load_generation + 1);
-                }
                 if self.liked_songs.cache_checked && self.liked_songs.has_confirmed_changes() {
                     self.sync_liked_songs();
                     self.checkpoint_liked_songs(true);
@@ -11551,20 +11289,13 @@ impl App {
                 }
             }
             ApiResponse::Contains { uris, result } => {
-                let mut stale = HashSet::new();
                 for uri in &uris {
                     self.saved_pending.remove(uri);
-                    // An answer from before a press on a Follow button is
-                    // stale.
-                    if self.stale_asks.remove(uri) {
-                        stale.insert(uri.clone());
-                    }
                 }
                 if let Ok(flags) = result {
                     for (uri, flag) in uris.into_iter().zip(flags) {
                         if !self.saved_writes.contains_key(&uri)
                             && self.liked_songs.intent(&uri).is_none()
-                            && !stale.contains(&uri)
                         {
                             self.set_saved_state(uri, flag);
                         }
@@ -15973,40 +15704,16 @@ impl App {
                 .api(ApiRequest::FollowPlaylist { id, follow: saved });
             return;
         }
-        self.press_saved(&uri, saved);
+        self.set_saved_state(uri.clone(), saved);
+        self.saved_writes.insert(uri.clone(), saved);
         if self.change_liked_song(&uri, saved) {
             self.sync_liked_songs();
             self.ensure_liked_songs();
         }
-        self.write_saved(vec![uri], saved);
-    }
-
-    /// Shows a press on `uri` at once and notes it as a write Spotify has
-    /// yet to take, keeping what Spotify held before the first such press.
-    fn press_saved(&mut self, uri: &str, saved: bool) {
-        if !self.saved_writes.contains_key(uri) {
-            let before = self.is_saved(uri);
-            self.saved_accepted.insert(uri.to_owned(), before);
-        }
-        self.set_saved_state(uri.to_owned(), saved);
-        self.saved_writes.insert(uri.to_owned(), saved);
-    }
-
-    /// Asks Spotify to save or remove `uris`, one write per item at a time.
-    /// An item with a write still out waits for its answer, which then
-    /// sends the listener's last choice if it differs, so a late answer or
-    /// a write taken out of order cannot leave an earlier press standing.
-    fn write_saved(&mut self, uris: Vec<String>, saved: bool) {
-        let uris: Vec<String> = uris
-            .into_iter()
-            .filter(|uri| !self.saved_sent.contains_key(uri))
-            .collect();
-        for uri in &uris {
-            self.saved_sent.insert(uri.clone(), saved);
-        }
-        if !uris.is_empty() {
-            self.backend.api(ApiRequest::SetSaved { uris, saved });
-        }
+        self.backend.api(ApiRequest::SetSaved {
+            uris: vec![uri],
+            saved,
+        });
     }
 
     // ---- actions -----------------------------------------------------------------
@@ -16580,18 +16287,17 @@ impl App {
             Action::SetSavedMany { uris, saved } => {
                 let mut changed_tracks = false;
                 for uri in &uris {
-                    self.move_profile_follow(uri, saved);
-                    if util::uri_kind(uri) == Some("user") && self.saved_pending.contains(uri) {
-                        self.stale_asks.insert(uri.clone());
-                    }
-                    self.press_saved(uri, saved);
+                    self.set_saved_state(uri.clone(), saved);
+                    self.saved_writes.insert(uri.clone(), saved);
                     changed_tracks |= self.change_liked_song(uri, saved);
                 }
                 if changed_tracks {
                     self.sync_liked_songs();
                     self.ensure_liked_songs();
                 }
-                self.write_saved(uris, saved);
+                if !uris.is_empty() {
+                    self.backend.api(ApiRequest::SetSaved { uris, saved });
+                }
             }
             Action::ToggleSaved(uri) => {
                 let saved = self.is_saved(&uri).unwrap_or(false);
@@ -16764,13 +16470,16 @@ impl App {
                 });
             }
             Action::ChoosePlaylistCover(id) => {
-                if self.cover_uploads.contains_key(&id) {
+                // A new playlist being made has its cover already; one picked
+                // now would be lost with the dialog.
+                let creating = id.is_empty() && self.creating_playlist();
+                if creating || self.cover_uploads.contains_key(&id) {
                     return;
                 }
-                if let Some(Dialog::EditPlaylist {
-                    id: current, cover, ..
-                }) = &mut self.dialog
-                    && *current == id
+                if let Some(cover) = self
+                    .dialog
+                    .as_mut()
+                    .and_then(|dialog| dialog.cover_draft(&id))
                     && cover.request.is_none()
                     && cover.uploading.is_none()
                 {
@@ -16827,10 +16536,14 @@ impl App {
                 }
             }
             Action::ShowDialog(mut dialog) => {
-                if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog
-                    && let Some(request) = self.cover_uploads.get(id)
-                {
-                    cover.uploading = Some(*request);
+                if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog {
+                    if let Some(request) = self.cover_uploads.get(id) {
+                        cover.uploading = Some(*request);
+                    } else if let Some((selected, error)) = self.failed_covers.remove(id) {
+                        // A cover that failed to upload is offered again.
+                        cover.selection = Some(selected);
+                        cover.error = Some(error);
+                    }
                 }
                 self.dialog = Some(dialog);
             }
@@ -16860,16 +16573,26 @@ impl App {
                 public,
                 add_uris,
             } => {
+                if self.creating_playlist.is_some() {
+                    return;
+                }
+                let (description, cover) = match self.dialog.as_ref() {
+                    Some(Dialog::CreatePlaylist {
+                        description, cover, ..
+                    }) => {
+                        if cover.request.is_some() {
+                            return;
+                        }
+                        (description.clone(), cover.selection.clone())
+                    }
+                    _ => (String::new(), None),
+                };
+                self.creating_playlist = Some((add_uris, cover));
                 self.playlist_busy = true;
-                self.dialog = Some(Dialog::CreatePlaylist {
-                    name: name.clone(),
-                    public,
-                    add_uris,
-                });
                 self.backend.api(ApiRequest::CreatePlaylist {
                     name,
                     public,
-                    description: String::new(),
+                    description,
                 });
             }
             Action::UpdatePlaylist {
@@ -17525,7 +17248,6 @@ impl App {
                     }
                 }
             }
-            Action::FilterPeople(filter) => self.profile.filter = filter,
             Action::OpenUrl(url) => {
                 // Open links off the UI thread with the platform-specific
                 // launcher used elsewhere in the app.
@@ -23271,694 +22993,6 @@ mod tests {
         assert_eq!(app.device_history, Default::default());
     }
 
-    #[test]
-    fn profile_navigation_keeps_monthly_rankings_private_and_rejects_late_reads() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        // Demo mode drops backend events; the profile replies are under test.
-        app.offline = false;
-        app.open(Page::User("demo".into()));
-        assert!(app.profile.top_tracks.get().is_some());
-        let old = app.profile.generation;
-        app.open(Page::Following("demo".into()));
-        assert_eq!(app.profile.generation, old);
-        app.open(Page::User("ana".into()));
-        assert!(app.profile.top_tracks.get().is_none());
-        app.handle_backend_events(vec![Event::Profile(old, Err("late".into()))]);
-        assert!(app.profile.view.get().unwrap().following_count.is_some());
-        let current = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(current, Err("refused".into()))]);
-        assert!(
-            app.profile.view.get().is_some(),
-            "a failed read keeps the profile on show"
-        );
-        assert_eq!(
-            app.user_names.get("ana").and_then(Option::as_deref),
-            Some("Ana")
-        );
-        app.local_ready = false;
-        app.open(Page::User("demo".into()));
-        assert!(app.profile.view.get().is_none());
-        assert!(app.profile.top_artists.get().is_some());
-    }
-
-    /// A profile whose read failed says so, is read again on coming back
-    /// to it, and takes only the answer to the newest read.
-    #[test]
-    fn a_failed_profile_read_is_shown_and_asked_again() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        // Demo mode drops backend events and fills profiles itself; the
-        // session's replies are under test.
-        app.offline = false;
-        app.demo_profiles = false;
-        app.open(Page::User("ana".into()));
-        assert!(app.profile.view.is_loading());
-        let first = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(
-            first,
-            Err("Spotify took too long to answer.".into()),
-        )]);
-        assert!(
-            matches!(&app.profile.view, Loadable::Failed(error) if error.contains("too long")),
-            "the page says why, with Retry"
-        );
-
-        app.open(Page::Followers("ana".into()));
-        assert!(app.profile.view.is_loading(), "coming back asks again");
-        let second = app.profile.generation;
-        assert_ne!(second, first);
-        app.handle_backend_events(vec![Event::Profile(first, Ok(Box::default()))]);
-        assert!(app.profile.view.is_loading(), "the first read is late");
-        app.handle_backend_events(vec![Event::Profile(
-            second,
-            Ok(Box::new(crate::session_reads::ProfileView {
-                followers_count: Some(3),
-                ..Default::default()
-            })),
-        )]);
-        assert_eq!(
-            app.profile.view.get().and_then(|view| view.followers_count),
-            Some(3)
-        );
-
-        app.open(Page::Following("ana".into()));
-        assert_eq!(
-            app.profile.generation, second,
-            "a profile that loaded is not read again between its pages"
-        );
-
-        app.apply(
-            Action::Reload(Page::User("ana".into())),
-            &egui::Context::default(),
-        );
-        assert!(app.profile.rereading, "Retry reads it again");
-        let third = app.profile.generation;
-        assert_ne!(third, second);
-        app.handle_backend_events(vec![Event::Profile(third, Err("refused".into()))]);
-        assert!(!app.profile.rereading);
-        assert_eq!(
-            app.profile.view.get().and_then(|view| view.followers_count),
-            Some(3),
-            "a failed read again keeps what is on show"
-        );
-    }
-
-    /// Ana's profile, whose followers and following lists both hold the
-    /// listener.
-    fn followed_profile_app() -> App {
-        let mut app = listener_app();
-        let alice = crate::session_reads::ProfileEntry {
-            page: Page::User("alice".into()),
-            name: "Alice".into(),
-            image: None,
-        };
-        app.profile = crate::model::ProfilePage {
-            id: "ana".into(),
-            view: Loadable::Loaded(crate::session_reads::ProfileView {
-                followers_count: Some(10),
-                followers: vec![alice.clone()],
-                following: vec![alice],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        app
-    }
-
-    #[test]
-    fn a_profile_says_whether_it_follows_the_listener() {
-        let app = followed_profile_app();
-        assert!(app.profile.follows(Some("alice")));
-        assert!(!app.profile.follows(Some("bob")));
-        assert!(!app.profile.follows(None));
-        assert!(
-            app.profile.followed_by(Some("alice"), None),
-            "until Spotify answers, the followers list says"
-        );
-        assert!(!app.profile.followed_by(Some("alice"), Some(false)));
-        let hidden = crate::model::ProfilePage {
-            id: "ana".into(),
-            view: Loadable::Loaded(Default::default()),
-            ..Default::default()
-        };
-        assert!(!hidden.follows(Some("alice")), "a hidden list says nothing");
-        assert!(!hidden.followed_by(Some("alice"), None));
-    }
-
-    #[test]
-    fn following_a_profile_shows_at_once_and_a_failure_puts_it_back() {
-        let mut app = followed_profile_app();
-        let uri = "spotify:user:ana";
-        app.handle_api(ApiResponse::Contains {
-            uris: vec![uri.into()],
-            result: Ok(vec![false]),
-        });
-        assert!(!app.profile.followed_by(app.user_id(), app.is_saved(uri)));
-
-        app.apply(
-            Action::SetSavedMany {
-                uris: vec![uri.into()],
-                saved: true,
-            },
-            &egui::Context::default(),
-        );
-        assert_eq!(app.is_saved(uri), Some(true), "the button flips at once");
-        assert_eq!(app.profile.follow_change, 1, "and the count with it");
-
-        app.handle_api(ApiResponse::SavedChanged {
-            uris: vec![uri.into()],
-            saved: true,
-            done: 1,
-            result: Err(crate::api::ApiError::Network("offline".into())),
-        });
-        assert_eq!(app.is_saved(uri), Some(false));
-        assert_eq!(app.profile.follow_change, 0);
-    }
-
-    /// Follow, then Following, before Spotify answers: the second press
-    /// waits for the first, so Spotify ends on the listener's last choice
-    /// whichever order it would have taken two writes in.
-    #[test]
-    fn quick_follow_presses_reach_spotify_in_order() {
-        let mut app = followed_profile_app();
-        let uri = "spotify:user:ana";
-        app.handle_api(ApiResponse::Contains {
-            uris: vec![uri.into()],
-            result: Ok(vec![false]),
-        });
-        let press = |app: &mut App, saved: bool| {
-            app.apply(
-                Action::SetSavedMany {
-                    uris: vec![uri.into()],
-                    saved,
-                },
-                &egui::Context::default(),
-            );
-        };
-        press(&mut app, true);
-        press(&mut app, false);
-        assert_eq!(app.is_saved(uri), Some(false), "the last press shows");
-        assert_eq!(app.saved_sent.get(uri), Some(&true), "the unfollow waits");
-
-        app.handle_api(ApiResponse::SavedChanged {
-            uris: vec![uri.into()],
-            saved: true,
-            done: 1,
-            result: Ok(()),
-        });
-        assert_eq!(app.is_saved(uri), Some(false), "nor the first answer");
-        assert_eq!(app.saved_sent.get(uri), Some(&false), "then it goes");
-        assert_eq!(app.profile.follow_change, 0);
-
-        app.handle_api(ApiResponse::SavedChanged {
-            uris: vec![uri.into()],
-            saved: false,
-            done: 1,
-            result: Ok(()),
-        });
-        assert_eq!(app.is_saved(uri), Some(false));
-        assert!(app.saved_sent.is_empty());
-        assert!(!app.saved_writes.contains_key(uri));
-    }
-
-    /// Presses that fail go back to what Spotify last took: to no follow
-    /// when a Follow and the Unfollow after it both fail, to the Follow
-    /// when only the Unfollow does.
-    #[test]
-    fn failed_quick_follow_presses_go_back_to_what_spotify_took() {
-        let ctx = egui::Context::default();
-        let uri = "spotify:user:ana";
-        let press = |app: &mut App, saved: bool| {
-            app.apply(
-                Action::SetSavedMany {
-                    uris: vec![uri.into()],
-                    saved,
-                },
-                &ctx,
-            );
-        };
-        let answer = |app: &mut App, saved: bool, taken: bool| {
-            app.handle_api(ApiResponse::SavedChanged {
-                uris: vec![uri.into()],
-                saved,
-                done: 1,
-                result: if taken {
-                    Ok(())
-                } else {
-                    Err(crate::api::ApiError::Network("offline".into()))
-                },
-            });
-        };
-        for taken in [false, true] {
-            let mut app = followed_profile_app();
-            app.handle_api(ApiResponse::Contains {
-                uris: vec![uri.into()],
-                result: Ok(vec![false]),
-            });
-            press(&mut app, true);
-            press(&mut app, false);
-            answer(&mut app, true, taken);
-            answer(&mut app, false, false);
-            assert_eq!(app.is_saved(uri), Some(taken));
-            assert_eq!(app.profile.follow_change, i64::from(taken));
-            assert_eq!(app.profile.follow_counted_from.is_some(), taken);
-            assert!(app.saved_sent.is_empty());
-        }
-    }
-
-    #[test]
-    fn a_stale_membership_answer_does_not_undo_a_follow_press() {
-        let mut app = followed_profile_app();
-        let uri = "spotify:user:ana";
-        // Unfollowed before Spotify answered; the followers list held the
-        // listener, so the button said Following.
-        app.saved_pending.insert(uri.into());
-        app.apply(
-            Action::SetSavedMany {
-                uris: vec![uri.into()],
-                saved: false,
-            },
-            &egui::Context::default(),
-        );
-        assert_eq!(app.profile.follow_change, -1);
-        app.handle_api(ApiResponse::SavedChanged {
-            uris: vec![uri.into()],
-            saved: false,
-            done: 1,
-            result: Ok(()),
-        });
-        app.handle_api(ApiResponse::Contains {
-            uris: vec![uri.into()],
-            result: Ok(vec![true]),
-        });
-        assert_eq!(app.is_saved(uri), Some(false));
-        assert_eq!(app.profile.follow_change, -1);
-        assert!(app.stale_asks.is_empty());
-    }
-
-    /// Coming back to a profile keeps its Follow button as last answered
-    /// while Spotify is asked again, and a press still on its way moves the
-    /// count of a profile opened anew.
-    #[test]
-    fn a_reopened_profile_keeps_its_follow_answer_while_asking_again() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        let ctx = egui::Context::default();
-        let uri = "spotify:user:ana";
-        app.open(Page::User("ana".into()));
-        assert!(
-            app.saved_pending.contains(uri),
-            "whether the listener follows is asked"
-        );
-        app.handle_api(ApiResponse::Contains {
-            uris: vec![uri.into()],
-            result: Ok(vec![true]),
-        });
-        app.open(Page::User("bo".into()));
-        app.open(Page::User("ana".into()));
-        assert_eq!(app.is_saved(uri), Some(true), "the answer stays");
-        assert!(app.saved_pending.contains(uri), "and is asked again");
-
-        app.apply(
-            Action::SetSavedMany {
-                uris: vec![uri.into()],
-                saved: false,
-            },
-            &ctx,
-        );
-        assert!(app.stale_asks.contains(uri), "its answer is stale");
-        app.open(Page::User("bo".into()));
-        app.open(Page::User("ana".into()));
-        assert_eq!(app.profile.follow_change, -1, "the press still counts");
-    }
-
-    /// The listener's press stays on the count until a read asked after
-    /// Spotify took it answers. An earlier read may predate the press, and
-    /// its lists, read apart from the count, cannot tell: a hidden list
-    /// holds nobody, and a list that holds the listener may still come with
-    /// a count from before.
-    #[test]
-    fn a_read_that_counts_a_follow_press_takes_it_off_the_count() {
-        use crate::session_reads::{ProfileEntry, ProfileView};
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        let uri = "spotify:user:ana";
-        let read = |count: u64, followers: Vec<ProfileEntry>| -> Result<_, String> {
-            Ok(Box::new(ProfileView {
-                followers_count: Some(count),
-                followers,
-                ..Default::default()
-            }))
-        };
-        app.open(Page::User("ana".into()));
-        let first = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(first, read(10, Vec::new()))]);
-        app.handle_api(ApiResponse::Contains {
-            uris: vec![uri.into()],
-            result: Ok(vec![false]),
-        });
-        app.apply(
-            Action::SetSavedMany {
-                uris: vec![uri.into()],
-                saved: true,
-            },
-            &egui::Context::default(),
-        );
-        assert_eq!(app.profile.follow_change, 1);
-
-        // Asked before Spotify took the press.
-        app.load_profile("ana".into(), true);
-        let before = app.profile.generation;
-        app.handle_api(ApiResponse::SavedChanged {
-            uris: vec![uri.into()],
-            saved: true,
-            done: 1,
-            result: Ok(()),
-        });
-        let alice = ProfileEntry {
-            page: Page::User("alice".into()),
-            name: "Alice".into(),
-            image: None,
-        };
-        app.handle_backend_events(vec![Event::Profile(before, read(10, vec![alice]))]);
-        assert_eq!(app.profile.follow_change, 1, "the count may predate it");
-
-        // Asked after, with the list hidden.
-        app.load_profile("ana".into(), true);
-        let after = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(after, read(11, Vec::new()))]);
-        assert_eq!(app.profile.follow_change, 0, "the count holds it");
-
-        // A press Spotify has yet to take is not settled by a later read.
-        app.apply(
-            Action::SetSavedMany {
-                uris: vec![uri.into()],
-                saved: false,
-            },
-            &egui::Context::default(),
-        );
-        assert_eq!(app.profile.follow_change, -1);
-        app.load_profile("ana".into(), true);
-        let pending = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(pending, read(11, Vec::new()))]);
-        assert_eq!(app.profile.follow_change, -1);
-    }
-
-    /// Presses Spotify has yet to take move the count by what they add up
-    /// to, also when their profile opens again in the meantime.
-    #[test]
-    fn presses_on_their_way_count_the_same_when_the_profile_opens_again() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        let uri = "spotify:user:ana";
-        let press = |app: &mut App, saved: bool| {
-            app.apply(
-                Action::SetSavedMany {
-                    uris: vec![uri.into()],
-                    saved,
-                },
-                &egui::Context::default(),
-            );
-        };
-        let reopen = |app: &mut App| {
-            app.open(Page::User("sam".into()));
-            app.open(Page::User("ana".into()));
-        };
-        app.open(Page::User("ana".into()));
-        app.handle_api(ApiResponse::Contains {
-            uris: vec![uri.into()],
-            result: Ok(vec![true]),
-        });
-        press(&mut app, false);
-        press(&mut app, true);
-        assert_eq!(app.profile.follow_change, 0);
-        reopen(&mut app);
-        assert_eq!(app.profile.follow_change, 0, "they still cancel out");
-
-        press(&mut app, false);
-        reopen(&mut app);
-        assert_eq!(app.profile.follow_change, -1, "the press still counts");
-        app.handle_api(ApiResponse::SavedChanged {
-            uris: vec![uri.into()],
-            saved: false,
-            done: 1,
-            result: Ok(()),
-        });
-        reopen(&mut app);
-        assert_eq!(app.profile.follow_change, 0, "a read asked now counts it");
-    }
-
-    /// The playback session coming or going is no other profile: what is
-    /// on show stays, and is read again through the session once it is back.
-    #[test]
-    fn a_profile_stays_on_show_while_the_session_comes_and_goes() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        app.open(Page::User("ana".into()));
-        let first = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(
-            first,
-            Ok(Box::new(crate::session_reads::ProfileView {
-                followers_count: Some(3),
-                ..Default::default()
-            })),
-        )]);
-        let shown = |app: &App| app.profile.view.get().and_then(|v| v.followers_count);
-
-        app.local_ready = false;
-        app.ensure_loaded(Page::User("ana".into()));
-        assert!(!app.profile.has_session);
-        assert_eq!(shown(&app), Some(3), "kept while the session is away");
-
-        app.local_ready = true;
-        app.ensure_loaded(Page::User("ana".into()));
-        assert!(app.profile.has_session);
-        assert!(app.profile.rereading, "read again through the session");
-        assert_eq!(shown(&app), Some(3), "with the profile still on show");
-        let second = app.profile.generation;
-        assert_ne!(second, first);
-        app.ensure_loaded(Page::User("ana".into()));
-        assert_eq!(app.profile.generation, second, "once");
-    }
-    /// A list Spotify did not give is no empty list: its page offers it
-    /// again, and coming back asks for it with the profile still on show.
-    #[test]
-    fn a_list_that_was_not_read_is_asked_again_while_the_profile_stays() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        app.open(Page::User("ana".into()));
-        let first = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(
-            first,
-            Ok(Box::new(crate::session_reads::ProfileView {
-                followers_count: Some(3),
-                followers_failed: true,
-                ..Default::default()
-            })),
-        )]);
-        app.open(Page::Followers("ana".into()));
-        assert!(app.profile.rereading, "the list is asked again");
-        let second = app.profile.generation;
-        assert_ne!(second, first);
-        assert_eq!(
-            app.profile.view.get().and_then(|view| view.followers_count),
-            Some(3),
-            "with the profile still on show"
-        );
-        app.open(Page::User("ana".into()));
-        assert_eq!(app.profile.generation, second, "once");
-        app.handle_backend_events(vec![Event::Profile(second, Err("refused".into()))]);
-        assert!(!app.profile.rereading);
-        assert!(
-            app.profile
-                .view
-                .get()
-                .is_some_and(|view| view.followers_failed),
-            "the page offers the list again"
-        );
-    }
-
-    /// A list on show stays when a later read of the profile misses it,
-    /// rather than give way to an error the earlier read had not.
-    #[test]
-    fn a_list_on_show_stays_when_a_later_read_misses_it() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        let alice = crate::session_reads::ProfileEntry {
-            page: Page::User("alice".into()),
-            name: "Alice".into(),
-            image: None,
-        };
-        app.open(Page::User("ana".into()));
-        let first = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(
-            first,
-            Ok(Box::new(crate::session_reads::ProfileView {
-                followers_count: Some(1),
-                followers: vec![alice.clone()],
-                following: vec![alice.clone()],
-                ..Default::default()
-            })),
-        )]);
-        app.load_profile("ana".into(), true);
-        let second = app.profile.generation;
-        assert_ne!(second, first);
-        app.handle_backend_events(vec![Event::Profile(
-            second,
-            Ok(Box::new(crate::session_reads::ProfileView {
-                followers_count: Some(2),
-                followers_failed: true,
-                ..Default::default()
-            })),
-        )]);
-        let view = app.profile.view.get().unwrap();
-        assert_eq!(view.followers, vec![alice], "the list stays");
-        assert!(!view.followers_failed);
-        assert_eq!(view.followers_count, Some(2), "the rest is the new read");
-        assert!(view.following.is_empty(), "a list read empty is empty");
-    }
-
-    #[test]
-    fn a_monthly_ranking_that_failed_is_asked_again_on_its_own() {
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        let me = app.user_id().unwrap().to_owned();
-        app.open(Page::User(me.clone()));
-        assert!(app.profile.own);
-        let first = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(first, Ok(Box::default()))]);
-        app.handle_api(ApiResponse::ProfileArtists(
-            first,
-            Err(crate::api::ApiError::Network("offline".into())),
-        ));
-        app.handle_api(ApiResponse::ProfileTracks(first, Ok(Vec::new())));
-        assert!(matches!(app.profile.top_artists, Loadable::Failed(_)));
-
-        app.open(Page::Following(me));
-        assert!(app.profile.top_artists.is_loading(), "asked again");
-        assert!(app.profile.top_tracks.get().is_some(), "the other stays");
-        assert!(!app.profile.rereading, "and so does the profile");
-        let second = app.profile.generation;
-        assert_ne!(second, first);
-        app.handle_api(ApiResponse::ProfileArtists(second, Ok(Vec::new())));
-        assert!(app.profile.top_artists.get().is_some());
-    }
-
-    /// A card without a name shows the id, which is no name to keep; a
-    /// name the profile read gives settles an earlier failure to read it.
-    #[test]
-    fn a_card_without_a_name_does_not_name_its_profile() {
-        use crate::session_reads::{ProfileEntry, ProfileView, UserProfile};
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        app.open(Page::User("ana".into()));
-        let first = app.profile.generation;
-        let bo = ProfileEntry {
-            page: Page::User("bo".into()),
-            name: "bo".into(),
-            image: None,
-        };
-        app.handle_backend_events(vec![Event::Profile(
-            first,
-            Ok(Box::new(ProfileView {
-                followers: vec![bo],
-                ..Default::default()
-            })),
-        )]);
-        app.user_name_failures
-            .insert("bo".into(), (1, std::time::Instant::now()));
-        app.open(Page::User("bo".into()));
-        assert_eq!(app.user_names.get("bo").and_then(Option::as_deref), None);
-
-        let second = app.profile.generation;
-        app.handle_backend_events(vec![Event::Profile(
-            second,
-            Ok(Box::new(ProfileView {
-                user: UserProfile {
-                    name: Some("Bo".into()),
-                    image_url: None,
-                },
-                ..Default::default()
-            })),
-        )]);
-        assert!(!app.user_name_failures.contains_key("bo"));
-        assert_eq!(
-            app.user_names.get("bo").and_then(Option::as_deref),
-            Some("Bo")
-        );
-    }
-
-    /// A card without a name shows the id as people read it, which is no
-    /// name either.
-    #[test]
-    fn a_card_named_by_its_encoded_id_does_not_name_its_profile() {
-        use crate::session_reads::{ProfileEntry, ProfileView};
-        let mut app = listener_app();
-        crate::demo::populate(&mut app);
-        app.offline = false;
-        app.demo_profiles = false;
-        app.open(Page::User("ana".into()));
-        let first = app.profile.generation;
-        let zoe = ProfileEntry {
-            page: Page::User("zo%C3%A9".into()),
-            name: "zoé".into(),
-            image: None,
-        };
-        app.handle_backend_events(vec![Event::Profile(
-            first,
-            Ok(Box::new(ProfileView {
-                followers: vec![zoe],
-                ..Default::default()
-            })),
-        )]);
-        app.open(Page::User("zo%C3%A9".into()));
-        let named = app.user_names.get("zoé").and_then(Option::as_deref);
-        assert_eq!(named, None);
-    }
-    #[test]
-    fn an_account_id_with_any_letter_is_the_listener() {
-        let mut app = listener_app();
-        app.user = Some(User {
-            id: "zoé".into(),
-            ..Default::default()
-        });
-        assert!(app.is_me("zo%C3%A9"));
-        assert!(!app.is_me("zoé"), "pages keep ids encoded");
-        let zoe = crate::session_reads::ProfileEntry {
-            page: Page::User("zo%C3%A9".into()),
-            name: "Zoé".into(),
-            image: None,
-        };
-        let page = crate::model::ProfilePage {
-            id: "ana".into(),
-            view: Loadable::Loaded(crate::session_reads::ProfileView {
-                followers: vec![zoe.clone()],
-                following: vec![zoe],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert!(page.followed_by(app.user_id(), None));
-        assert!(page.follows(app.user_id()));
-    }
-
     fn listener_app() -> App {
         let mut app = headless_app();
         app.backend.set_offline(true);
@@ -26157,6 +25191,8 @@ mod tests {
             name: "Road trip".into(),
             public: false,
             add_uris: vec!["spotify:track:new".into()],
+            cover: Default::default(),
+            description: String::new(),
         });
         let empty = Playlist {
             id: "road".into(),
@@ -32012,6 +31048,160 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// New playlist keeps the cover picked in it until Spotify has made the
+    /// playlist, then uploads it, and a second Create meanwhile is ignored.
+    #[test]
+    fn a_new_playlist_uploads_its_cover_once_created() {
+        let mut app = test_app("new-playlist-cover");
+        let ctx = egui::Context::default();
+        let songs = vec!["spotify:track:a".to_string()];
+        let mut dialog = Dialog::new_playlist("Road trip".into(), songs.clone());
+        if let Dialog::CreatePlaylist {
+            cover, description, ..
+        } = &mut dialog
+        {
+            cover.selection = Some(test_cover());
+            *description = "Night drive".into();
+        }
+        app.dialog = Some(dialog);
+        let create = || Action::CreatePlaylist {
+            name: "Road trip".into(),
+            public: false,
+            add_uris: vec!["spotify:track:a".into()],
+        };
+        app.apply(create(), &ctx);
+        assert!(app.playlist_busy);
+        assert!(matches!(
+            &app.creating_playlist,
+            Some((uris, Some(_))) if *uris == songs
+        ));
+        assert!(app.cover_uploads.is_empty(), "no playlist to upload to yet");
+        app.creating_playlist.as_mut().unwrap().1 = None;
+        app.apply(create(), &ctx);
+        assert!(
+            matches!(&app.creating_playlist, Some((_, None))),
+            "a second Create does not start another playlist"
+        );
+        let request = app.cover_request;
+        app.apply(Action::ChoosePlaylistCover(String::new()), &ctx);
+        assert_eq!(app.cover_request, request, "too late for another cover");
+        app.creating_playlist.as_mut().unwrap().1 = Some(test_cover());
+
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(Playlist {
+            id: "n".into(),
+            uri: "spotify:playlist:n".into(),
+            name: "Road trip".into(),
+            ..Playlist::default()
+        })));
+        assert!(app.creating_playlist.is_none());
+        assert!(!app.playlist_busy);
+        assert!(app.dialog.is_none());
+        assert!(app.cover_uploads.contains_key("n"));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn signing_out_while_creating_lets_the_next_playlist_be_created() {
+        let mut app = test_app("new-playlist-sign-out");
+        let ctx = egui::Context::default();
+        let create = || Action::CreatePlaylist {
+            name: "Road trip".into(),
+            public: false,
+            add_uris: Vec::new(),
+        };
+        app.apply(create(), &ctx);
+        assert!(app.creating_playlist.is_some());
+        // Signing out cancels the request, so no answer comes back.
+        app.reset_data();
+        assert!(app.creating_playlist.is_none());
+        assert!(!app.playlist_busy);
+        app.apply(create(), &ctx);
+        assert!(
+            app.creating_playlist.is_some(),
+            "the next Create starts a playlist"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_new_playlist_cover_that_fails_to_upload_waits_for_edit_details() {
+        let mut app = test_app("new-playlist-cover-failed");
+        let ctx = egui::Context::default();
+        let cover = test_cover();
+        // New playlist has closed by the time its cover uploads.
+        app.cover_uploads.insert("n".into(), 1);
+        app.handle_api(ApiResponse::PlaylistCoverUploaded {
+            id: "n".into(),
+            request: 1,
+            previous_urls: vec![],
+            cover: cover.clone(),
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error".into(),
+            }),
+        });
+        assert!(app.dialog.is_none());
+        app.apply(
+            Action::ShowDialog(Dialog::EditPlaylist {
+                cover: Default::default(),
+                id: "n".into(),
+                name: "Road trip".into(),
+                description: String::new(),
+                public: Some(false),
+            }),
+            &ctx,
+        );
+        let Some(Dialog::EditPlaylist { cover: draft, .. }) = &app.dialog else {
+            panic!("Edit details is open")
+        };
+        assert_eq!(
+            draft.selection.as_ref().map(|selected| &selected.uri),
+            Some(&cover.uri)
+        );
+        assert!(draft.error.is_some());
+        assert!(draft.uploading.is_none());
+        assert!(app.failed_covers.is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn edit_details_opened_during_a_new_playlist_upload_keeps_a_failed_cover() {
+        let mut app = test_app("new-playlist-cover-failed-open");
+        let ctx = egui::Context::default();
+        let cover = test_cover();
+        app.cover_uploads.insert("n".into(), 1);
+        app.apply(
+            Action::ShowDialog(Dialog::EditPlaylist {
+                cover: Default::default(),
+                id: "n".into(),
+                name: "Road trip".into(),
+                description: String::new(),
+                public: Some(false),
+            }),
+            &ctx,
+        );
+        app.handle_api(ApiResponse::PlaylistCoverUploaded {
+            id: "n".into(),
+            request: 1,
+            previous_urls: vec![],
+            cover: cover.clone(),
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error".into(),
+            }),
+        });
+        let Some(Dialog::EditPlaylist { cover: draft, .. }) = &app.dialog else {
+            panic!("Edit details is open")
+        };
+        assert_eq!(
+            draft.selection.as_ref().map(|selected| &selected.uri),
+            Some(&cover.uri)
+        );
+        assert!(draft.error.is_some());
+        assert!(draft.uploading.is_none());
+        app.backend.shutdown();
+    }
+
     #[test]
     fn cover_picker_cancellation_and_stale_completion_preserve_the_dialog() {
         let mut app = test_app("cover-picker");
@@ -36902,6 +36092,7 @@ mod tests {
                 name,
                 public: false,
                 add_uris,
+                ..
             }) => {
                 assert_eq!(name, "Song 3JA9Jsuxr4xgHXEawAdCp4 Radio");
                 assert_eq!(add_uris, &expected);
@@ -37176,7 +36367,7 @@ mod tests {
         assert!(
             app.actions.iter().any(|action| matches!(
                 action,
-                Action::CreatePlaylist { name, public: false, add_uris }
+                Action::ShowDialog(Dialog::CreatePlaylist { name, public: false, add_uris, .. })
                     if name == "Wish You Were Here Radio"
                         && add_uris == &["spotify:track:b".to_string(), "spotify:track:a".into()]
             )),
@@ -43371,11 +42562,10 @@ mod tests {
             .playable()
             .unwrap()
             .clone();
-        app.dialog = Some(Dialog::CreatePlaylist {
-            name: "Road trip".into(),
-            public: false,
-            add_uris: vec!["spotify:track:new".into()],
-        });
+        app.dialog = Some(Dialog::new_playlist(
+            "Road trip".into(),
+            vec!["spotify:track:new".into()],
+        ));
 
         app.handle_api(ApiResponse::PlaylistDuplicatesChecked {
             position: None,

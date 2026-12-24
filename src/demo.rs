@@ -354,7 +354,6 @@ pub fn populate(app: &mut App) {
     app.local_playback = crate::backend::LocalPlayback::Ready {
         device_id: "local-demo".into(),
     };
-    app.demo_profiles = true;
     app.user = Some(User {
         id: "demo".into(),
         display_name: Some("Carmine".into()),
@@ -891,82 +890,9 @@ fn sample_lyrics() -> crate::lyrics::Lyrics {
     }
 }
 
-pub(crate) fn load_profile(app: &mut App) {
-    use crate::session_reads::{ProfileEntry, ProfileView, UserProfile};
-    let listener = app.user.as_ref().map(|user| ProfileEntry {
-        page: Page::User(user.id.clone()),
-        name: user.display_name.clone().unwrap_or_default(),
-        image: user.images.first().map(|i| i.url.clone()),
-    });
-    let page = &mut app.profile;
-    if page.own {
-        page.top_tracks = Loadable::Loaded((0..6).map(track).collect());
-        page.top_artists = Loadable::Loaded((0..6).map(artist).collect());
-    }
-    if !page.has_session {
-        return;
-    }
-    let people: Vec<_> = demo_friends()
-        .into_iter()
-        .filter_map(|friend| {
-            Some(ProfileEntry {
-                page: Page::from_uri(&friend.user_uri)?,
-                name: friend.user_name,
-                image: friend.image_url,
-            })
-        })
-        .collect();
-    // Nobody is on their own lists, and everyone else follows the
-    // listener, so their profiles say Follows you.
-    let viewed = Page::User(page.id.clone());
-    let followers: Vec<_> = people
-        .iter()
-        .filter(|entry| entry.page != viewed)
-        .cloned()
-        .collect();
-    let mut following = followers.clone();
-    if !page.own {
-        following.extend(listener);
-    }
-    let artist = artist(0);
-    following.push(ProfileEntry {
-        page: Page::Artist(artist.id),
-        name: artist.name,
-        image: artist.images.first().map(|i| i.url.clone()),
-    });
-    let playlists = (0..3)
-        .map(playlist)
-        .map(|p| ProfileEntry {
-            page: Page::Playlist(p.id),
-            name: p.name,
-            image: p.images.first().map(|i| i.url.clone()),
-        })
-        .collect();
-    let user = if page.own {
-        UserProfile::default()
-    } else {
-        UserProfile {
-            name: people
-                .iter()
-                .find(|e| e.page == viewed)
-                .map(|e| e.name.clone()),
-            image_url: None,
-        }
-    };
-    page.view = Loadable::Loaded(ProfileView {
-        user,
-        playlist_count: Some(3),
-        playlists: Some(playlists),
-        followers_count: Some(followers.len() as u64),
-        following_count: Some(following.len() as u64),
-        followers,
-        following,
-        ..Default::default()
-    });
-}
-
 /// Invented friends for `--demo-show friends`: one listening now, long
 /// titles in two scripts, and each kind of place a song plays from.
+#[cfg(feature = "demo")]
 fn demo_friends() -> Vec<crate::session_reads::FriendActivity> {
     let now = jiff::Timestamp::now().as_millisecond();
     let friend = |name: &str,
@@ -1806,11 +1732,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 });
             }
             "create" => {
-                app.dialog = Some(Dialog::CreatePlaylist {
-                    name: "Autumn drives".into(),
-                    public: false,
-                    add_uris: vec!["spotify:track:trk1".into()],
-                })
+                app.dialog = Some(Dialog::new_playlist(
+                    "Autumn drives".into(),
+                    vec!["spotify:track:trk1".into()],
+                ))
             }
             "duplicate" | "duplicates-mixed" | "duplicates-all" | "duplicates-unchecked" => {
                 app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
@@ -2562,6 +2487,33 @@ mod tests {
             .expect("screen-reader tree")
     }
 
+    /// A long description scrolls inside New playlist, so Create and Cancel
+    /// stay in a short window.
+    #[test]
+    fn a_long_description_keeps_new_playlist_buttons_in_the_window() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("new-playlist-long-description");
+        let mut dialog = Dialog::new_playlist("Road trip".into(), Vec::new());
+        if let Dialog::CreatePlaylist { description, .. } = &mut dialog {
+            *description = "A line of the description.\n".repeat(60);
+        }
+        app.dialog = Some(dialog);
+        let height = 480.0;
+        accessible_frame_height(&ctx, &mut app, vec![], height);
+        let tree = accessible_frame_height(&ctx, &mut app, vec![], height);
+        for label in ["Create", "Cancel"] {
+            let button = accessible_node(&tree, label, Role::Button);
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == button)
+                .and_then(|(_, node)| node.bounds())
+                .unwrap();
+            assert!(bounds.y1 <= f64::from(height), "{label} at {bounds:?}");
+        }
+        app.backend.shutdown();
+    }
+
     #[test]
     fn artist_upcoming_card_opens_countdown_without_saving_or_playing() {
         let (ctx, mut app) = accessible_app("artist-upcoming");
@@ -3252,6 +3204,7 @@ mod tests {
                 name,
                 public,
                 add_uris,
+                ..
             }) = &app.dialog
             else {
                 panic!("saving the translated queue must open the existing playlist dialog");
@@ -9539,18 +9492,18 @@ mod tests {
                                 cover: Default::default(),
                             }
                         } else {
-                            Dialog::CreatePlaylist {
-                                name: "Peak Masculinity".into(),
-                                public: false,
-                                add_uris: vec!["spotify:track:trk1".into()],
-                            }
+                            Dialog::new_playlist(
+                                "Peak Masculinity".into(),
+                                vec!["spotify:track:trk1".into()],
+                            )
                         });
                         for _ in 0..3 {
                             let mut output = ctx.run_ui(input.clone(), |ui| app.frame_ui(ui));
                             output.textures_delta.clear();
                         }
                         let dialog = app.dialog_rect.expect("playlist dialog");
-                        let limit = if edit { 600.0 } else { 360.0 };
+                        // New playlist has Edit's cover and description too.
+                        let limit = 600.0;
                         assert!(
                             dialog.height() <= limit,
                             "edit={edit}, busy={busy}, light={light}, size={size:?}: {dialog:?}"
@@ -11119,6 +11072,8 @@ mod tests {
                 name: "x".into(),
                 public: true,
                 add_uris: vec![],
+                cover: Default::default(),
+                description: String::new(),
             },
             Dialog::EditPlaylist {
                 cover: Default::default(),

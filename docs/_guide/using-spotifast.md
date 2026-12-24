@@ -274,23 +274,6 @@ A song picked from the search results plays on its own, and, with Autoplay on,
 Spotify continues with songs it suggests after it, as in the Spotify apps. The other results are
 not queued after it.
 
-## Profiles
-
-Choose **Profile** in the account menu to see your public playlists and your
-top artists and tracks this month. Only you can see those two rankings.
-Choose **More → Edit profile in Spotify** to change your picture or name.
-
-Select a name in Listening activity, a playlist's owner or an **Added by**
-name to open that person's profile. Spotify profile links open here too.
-With Spotify playback access connected, select **Followers** or **Following**
-to open the public list. A list containing both kinds of entry offers
-**All**, **Artists** and **Profiles** filters. When a list cannot be read,
-the profile and the list's page say so and offer **Retry**.
-
-On someone else's profile, press **Follow** to follow them, or **Following**
-to stop. **More → Open in Spotify** opens their profile in Spotify.
-**Follows you** next to the counts means that person follows you.
-
 ## Opening a Spotify link
 
 Paste a link to a song, album, artist, playlist or podcast into the search box
@@ -856,8 +839,10 @@ keeps both songs. Shuffle still decides what plays first.
 Spotify mixes a radio afresh each time it is asked, so the page keeps the
 songs it shows: **Play**, **Shuffle**, and a double-clicked row play those
 songs, and the queue names the radio. Choose **Refresh** in the page's **…**
-menu for a new mix. **Save as playlist** creates a private playlist named
-after the radio with the songs on the page.
+menu for a new mix. **Save as playlist** opens **New playlist**, named after
+the radio, for the songs on the page: change the name, add a cover or a
+description, then choose **Create**. The queue's **Save as a playlist**
+button works the same way.
 
 Radio comes from Spotify's playback service, so it needs playback on this
 computer to be set up; the page can then play on any device.
@@ -939,6 +924,9 @@ preview so you can try again. Uploading the cover is separate from **Save**,
 which saves the playlist name, description, and visibility. Spotify doesn't
 let apps remove a description, so clearing the field keeps the current one.
 You can replace it with other text instead.
+
+**New playlist** offers the same cover picker. The cover uploads as soon as
+Spotify has made the playlist.
 
 If Spotify refuses permission, sign in again and approve image uploads. If you
 use your own Client ID, authorize it again in Settings as well.

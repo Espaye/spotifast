@@ -49,7 +49,9 @@ people updating see this choice once after sign-in on supported platforms.
 **Use the built-in player** keeps librespot, with Spotifast's EQ, visualizers,
 local files and full queue editing. The choice is remembered.
 On Linux with PipeWire, Soloist also supports Spotifast’s EQ and visualizers
-through a private audio route. [Native audio support](https://spotifast.rocks/soloist/#native-audio)
+through a private audio route. If your screen-sharing app lets you choose an
+audio stream, select **Spotifast** to share playback at the level set in the app.
+[Native audio support](https://spotifast.rocks/soloist/#native-audio)
 adds EQ and visualizers on macOS 14.2 or newer, and visualizers on Windows 11,
 including MilkDrop. Windows Soloist playback does not support audible EQ.
 The Mac route keeps Soloist at full volume after redirecting its output,
@@ -77,24 +79,26 @@ listening activity and Spotify lyrics without changing players.
 | **Profiles** | Open your profile from the account menu or another listener's from a playlist or Listening activity. Browse public playlists, followers and following. Your profile also shows your monthly top artists and tracks. Drag shelves or use the arrows that stay visible wherever more cards are available, just as on Home, in Search and on artist pages. |
 | **Local files** | Play the local files your playlists list from a folder you choose in Settings, at any sample rate. Names show spaces and accents correctly, including in cached playlists. |
 | **Lyrics** | Spotify lyrics when the playback session is signed in, with LRCLIB as fallback. Temporary LRCLIB overloads retry and try search; older cached lyrics remain available during outages. Full screen lyrics keep the current line in view when the queue opens or closes. While Spotify DJ speaks, full screen uses the higher-resolution DJ cover when available. With lyrics open, Spotifast prepares the next queued song on unmetered connections. |
-| **Spotify Connect** | Play on this computer or control playback on your other devices, including Google Cast speakers and groups. Cast devices appear as they are discovered; frequently and recently chosen outputs rise to the top. Remote volume keeps your chosen level while Spotify updates. |
-| **Queue** | Use **Add to queue** from a playlist's or Liked Songs' menu to append all playable items in their saved sort order. Drag songs between editable playlists and the queue. When dragging into a sorted or filtered playlist, the drag label shows that the songs will be added at the end. With the built-in player and compatible Spotify Connect devices, reorder or move songs between **Next in queue** and **Next up** without waiting between drops. On the built-in player, queue editing also refreshes when playback returns to this computer. Long queues fill in song details as they arrive. **Save as a playlist** saves the current and upcoming songs outside DJ sessions. Hover ahead of the current level on the seek or volume bar to preview where a click would land. Right-click an upcoming song to remove it from the play order. Choose **Play next** to put a song or selection first when using the built-in player. |
+| **Spotify Connect** | Play on this computer or control playback on your other devices, including Google Cast speakers and groups. Cast devices appear as they are discovered; frequently and recently chosen outputs rise to the top. Remote volume keeps your chosen level while Spotify updates. On Sonos, you can hear the volume change as you drag the slider, and the song you select stays highlighted while the speaker catches up. When playback moves from the selected device to another one, the controls follow it. If the selected device has left Spotify, Play can continue on this computer. The progress bar starts moving when the other device accepts a song. |
+| **Queue** | Use **Add to queue** from a playlist's or Liked Songs' menu to append all playable items in their saved sort order. Drag songs between editable playlists and the queue. When dragging into a sorted or filtered playlist, the drag label shows that the songs will be added at the end. With the built-in player and compatible Spotify Connect devices, reorder or move songs between **Next in queue** and **Next up** without waiting between drops. On the built-in player, queue editing also refreshes when playback returns to this computer. Long queues fill in song details as they arrive. **Save as a playlist** saves the current and upcoming songs outside DJ sessions. Hover ahead of the current level on the seek or volume bar to preview where a click would land. Right-click an upcoming song to remove it from the play order. Choose **Play next** to put a song or selection first when using the built-in player. Previous highlights the song you are going back to as soon as you press it when the built-in player knows the history. |
 | **Themes** | Choose light, dark, system appearance, or custom colours, with one theme for light mode and one for dark mode that switch with the system. On Omarchy, follow your desktop theme, in the panel, selection and muted shades each theme defines ([details](https://spotifast.rocks/settings-and-files/#follow-an-omarchy-theme)). |
-| **Desktop controls** | Use keyboard shortcuts and media keys. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
+| **Desktop controls** | Use keyboard shortcuts and media keys. In the built-in player, **Previous** restarts the first song when there is no earlier song. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
 | **Winamp mini player** | Use classic skins with an equalizer, playlist, and animated sound displays. |
 | **MilkDrop** | Watch music-reactive visuals in a separate window, full screen, or behind full screen lyrics. See platform availability below. |
 
 ## Install
 
-| Platform | Installation |
-|---|---|
-| **macOS** | `brew install --cask crmne/tap/spotifast`, or [download the Mac app](https://spotifast.rocks/download/#macos). |
-| **Arch Linux** | `yay -S spotifast-bin` |
-| **Windows** | The installer or a portable ZIP, for x64 and ARM, from the [Download page](https://spotifast.rocks/download/#windows). |
-| **Debian, Ubuntu** | The [DEB package](https://spotifast.rocks/download/#debian-and-ubuntu), then `sudo apt install ./spotifast_*.deb` |
-| **Fedora** | The [RPM package](https://spotifast.rocks/download/#fedora), then `sudo dnf install ./spotifast-*.rpm` |
-| **Other Linux** | Find Flatpak, AppImage, Nix, and other options on the [Download page](https://spotifast.rocks/download/#linux). |
-| **From source** | Follow [Build from source](https://spotifast.rocks/getting-started/#build-from-source) for dependencies and commands. |
+On Linux and macOS, run:
+
+```sh
+curl -fsSL https://spotifast.rocks/install | sh
+```
+
+On Linux it adds Plenty's signed package repository and installs Spotifast,
+so it updates with your system; on a Mac it uses Homebrew. On Windows, run
+the installer from the [Download page](https://spotifast.rocks/download/#windows).
+If none of that fits, the Download page has
+[every other way to install](https://spotifast.rocks/download/#if-the-installer-doesnt-work).
 
 ## Start listening
 
@@ -103,7 +107,8 @@ listening activity and Spotify lyrics without changing players.
    click **Create app**, Spotify's name for this registration, with the
    redirect URI `http://127.0.0.1:8989/login` and **Web API** ticked. It takes
    about two minutes and gives you a Client ID. Spotify requires Premium on the
-   account that registers, so a Free account can't do this step itself.
+   account that registers, so a Free account can't do this step itself and
+   needs a Client ID from someone with Premium who adds the account to theirs.
    [Getting started](https://spotifast.rocks/getting-started/#make-a-spotify-app)
    has the steps.
 2. Paste the Client ID into Spotifast and choose **Sign in with Spotify**.

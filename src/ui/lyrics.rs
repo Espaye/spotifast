@@ -4,7 +4,7 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, 
 
 use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
-use crate::model::{Action, Loadable, Page};
+use crate::model::{Action, Loadable, LyricsPosition, Page};
 use crate::theme::{self, Icon};
 
 use super::widgets;
@@ -35,6 +35,74 @@ fn show_sung_line(ui: &egui::Ui, line: Rect, animation: Option<egui::style::Scro
     match animation {
         Some(animation) => ui.scroll_to_rect_animation(target, Some(Align::Min), animation),
         None => ui.scroll_to_rect(target, Some(Align::Min)),
+    }
+}
+
+fn lyrics_position(
+    synced: bool,
+    active: Option<usize>,
+    position_ms: u32,
+    duration_ms: u32,
+) -> LyricsPosition {
+    if synced {
+        LyricsPosition::Line(active)
+    } else {
+        LyricsPosition::Clock {
+            position_ms,
+            duration_ms,
+        }
+    }
+}
+
+/// Target vertical coordinate to centre for untimed lyrics at `position_ms`
+/// within `duration_ms`, clamped to the reachable scroll range. Returns `None`
+/// when the lyrics already fit inside the viewport or duration is zero.
+fn unsynced_scroll_center(
+    content_top: f32,
+    content_height: f32,
+    viewport_height: f32,
+    position_ms: u32,
+    duration_ms: u32,
+) -> Option<f32> {
+    if duration_ms == 0 {
+        return None;
+    }
+    let total_height = content_height + UNSYNCED_END_ROOM;
+    if total_height <= viewport_height {
+        return None;
+    }
+    let fraction = (f64::from(position_ms) / f64::from(duration_ms)).clamp(0.0, 1.0) as f32;
+    let max_offset = total_height - viewport_height;
+    let target_offset = (content_height * fraction - viewport_height * 0.5).clamp(0.0, max_offset);
+    Some(content_top + target_offset + viewport_height * 0.5)
+}
+
+/// Scrolls so the estimated reading position for untimed lyrics sits in view,
+/// without asking egui to animate past the ends of the scroll range.
+fn show_unsynced_position(
+    ui: &egui::Ui,
+    viewport_height: f32,
+    position_ms: u32,
+    duration_ms: u32,
+    animation: Option<egui::style::ScrollAnimation>,
+) {
+    let content = ui.min_rect();
+    let Some(y) = unsynced_scroll_center(
+        content.top(),
+        content.height(),
+        viewport_height,
+        position_ms,
+        duration_ms,
+    ) else {
+        return;
+    };
+    let target = Rect::from_min_max(
+        pos2(content.left(), y - 0.5),
+        pos2(content.right(), y + 0.5),
+    );
+    match animation {
+        Some(animation) => ui.scroll_to_rect_animation(target, Some(Align::Center), animation),
+        None => ui.scroll_to_rect(target, Some(Align::Center)),
     }
 }
 
@@ -294,12 +362,13 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     };
 
     let active = lyrics.active_line(now.position_ms);
+    let position = lyrics_position(lyrics.synced, active, now.position_ms, now.duration_ms);
     // The scroll bar runs along the window's edge, clear of the words, and
     // a hand on it scrolls the words as much as a hand on them does.
     let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING, 0.0);
     let gesture = scroll_gesture(ui, list.room());
     let following = app.lyrics_following && !gesture;
-    let follow = following && app.lyrics_line_shown != Some(active);
+    let follow = following && app.lyrics_line_shown != Some(position);
     // The line being sung is bold and in the accent colour; every other
     // line is quiet, regular text, the same before and after it has been
     // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
@@ -386,17 +455,13 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             }
             // Words without timing can only be followed by the clock: sit
             // at the part of the text the song is probably at.
-            if following && !lyrics.synced && now.duration_ms > 0 {
-                let fraction =
-                    (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
-                let content = ui.min_rect();
-                let y = content.top() + content.height() * fraction as f32;
-                ui.scroll_to_rect(
-                    egui::Rect::from_min_max(
-                        egui::pos2(content.left(), y),
-                        egui::pos2(content.right(), y + 1.0),
-                    ),
-                    Some(Align::Center),
+            if follow && !lyrics.synced {
+                show_unsynced_position(
+                    ui,
+                    ui.clip_rect().height(),
+                    now.position_ms,
+                    now.duration_ms,
+                    None,
                 );
             }
             // Room for the last line to rise to where a sung line sits, only
@@ -422,7 +487,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             .any(|action| matches!(action, Action::FollowLyrics))
     {
         app.actions.push(Action::LyricsLineShown {
-            line: active,
+            position,
             fullscreen: false,
         });
     }
@@ -1316,6 +1381,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
     };
 
     let active = lyrics.active_line(now.position_ms);
+    let position = lyrics_position(lyrics.synced, active, now.position_ms, now.duration_ms);
     let column_rect = ui.available_rect_before_wrap();
     let viewport = Rect::from_min_max(
         column_rect.min,
@@ -1345,8 +1411,8 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
             );
             std::mem::replace(previous, layout) != layout
         });
-    // A Follow click resets the remembered line after drawing. Other frames
-    // record the shown line before any line-click action restores following,
+    // A Follow click resets the remembered position after drawing. Other frames
+    // record the shown position before any line-click action restores following,
     // except a scroll that moved nothing: the next quiet frame scrolls to it.
     if !manual_scroll
         && !app
@@ -1355,7 +1421,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
             .any(|action| matches!(action, Action::FollowLyrics))
     {
         app.actions.push(Action::LyricsLineShown {
-            line: active,
+            position,
             fullscreen: true,
         });
     }
@@ -1374,7 +1440,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
     let anchor = ui
         .data(|data| data.get_temp::<(usize, f32)>(sung_id))
         .filter(|(line, _)| {
-            realign && active == Some(*line) && app.lyrics_line_shown == Some(active)
+            realign && active == Some(*line) && app.lyrics_line_shown == Some(position)
         })
         .map(|(_, middle)| middle);
     let refollow = ui
@@ -1382,7 +1448,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
         .unwrap_or(false);
     let follow = following
         && anchor.is_none()
-        && (realign || refollow || app.lyrics_line_shown != Some(active));
+        && (realign || refollow || app.lyrics_line_shown != Some(position));
     let mut sung = None;
     // The offset the lines are laid out at this pass. egui may clamp the
     // offset it hands back to content that got shorter, so realigning
@@ -1515,18 +1581,13 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
             }
             // Words without timing can only be followed by the clock: sit
             // at the part of the text the song is probably at.
-            if following && !lyrics.synced && now.duration_ms > 0 {
-                let fraction =
-                    (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
-                let content = ui.min_rect();
-                let y = content.top() + content.height() * fraction as f32;
-                ui.scroll_to_rect_animation(
-                    egui::Rect::from_min_max(
-                        egui::pos2(content.left(), y),
-                        egui::pos2(content.right(), y + 1.0),
-                    ),
-                    Some(Align::Center),
-                    animation,
+            if follow && !lyrics.synced {
+                show_unsynced_position(
+                    ui,
+                    viewport.height(),
+                    now.position_ms,
+                    now.duration_ms,
+                    Some(animation),
                 );
             }
             // Room for the last line to rise to where a sung line sits, only
@@ -2122,5 +2183,39 @@ mod tests {
         // #then the bar stays away
         assert_eq!(at(13.0, 320.0, Vec::new()), 0.0);
         assert_eq!(at(20.0, 320.0, Vec::new()), 0.0);
+    }
+
+    #[test]
+    fn unsynced_scroll_center_clamps_to_the_reachable_scroll_range() {
+        let top = 12.0;
+        let height = 2000.0;
+        let viewport = 600.0;
+        let max_offset = height + super::UNSYNCED_END_ROOM - viewport;
+
+        // Start of track clamps to offset 0 (centre of first viewport).
+        assert_eq!(
+            super::unsynced_scroll_center(top, height, viewport, 0, 200_000),
+            Some(top + viewport * 0.5)
+        );
+        // Middle of track centres the estimated reading point.
+        assert_eq!(
+            super::unsynced_scroll_center(top, height, viewport, 100_000, 200_000),
+            Some(top + height * 0.5)
+        );
+        // End of track clamps to max_offset instead of overshooting past it.
+        assert_eq!(
+            super::unsynced_scroll_center(top, height, viewport, 200_000, 200_000),
+            Some(top + max_offset + viewport * 0.5)
+        );
+        // Short lyrics that already fit in the viewport need no scroll.
+        assert_eq!(
+            super::unsynced_scroll_center(top, 300.0, viewport, 100_000, 200_000),
+            None
+        );
+        // Unknown duration needs no scroll.
+        assert_eq!(
+            super::unsynced_scroll_center(top, height, viewport, 0, 0),
+            None
+        );
     }
 }

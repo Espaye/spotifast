@@ -1164,6 +1164,29 @@ impl PlaylistChecks {
         self.liked != self.liked_before || self.chosen != self.holding
     }
 
+    /// Whether some playlist is not read far enough to tell.
+    pub(crate) fn has_unread(&self) -> bool {
+        !self.unread.is_empty()
+    }
+
+    /// Takes in what has been learned of the unread playlists since. One
+    /// found to hold the song is checked, also when the listener had just
+    /// checked it themselves: it is not added again.
+    pub(crate) fn learn(&mut self, app: &App) {
+        let uri = &self.uri;
+        let (holding, chosen) = (&mut self.holding, &mut self.chosen);
+        self.unread.retain(|id| match app.playlist_holds(id, uri) {
+            Some(holds) => {
+                if holds {
+                    holding.insert(id.clone());
+                    chosen.insert(id.clone());
+                }
+                false
+            }
+            None => true,
+        });
+    }
+
     pub(crate) fn mark(&self, id: &str) -> Mark {
         if self.chosen.contains(id) {
             Mark::Checked
@@ -1277,7 +1300,15 @@ pub(crate) fn heart_menu(
             let mut checks = ui
                 .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
                 .filter(|checks| checks.uri == item.uri())
-                .unwrap_or_else(|| PlaylistChecks::new(app, item, containing));
+                .unwrap_or_else(|| {
+                    let checks = PlaylistChecks::new(app, item, containing);
+                    if checks.has_unread() {
+                        app.actions
+                            .push(Action::FindInPlaylists(checks.uri.clone()));
+                    }
+                    checks
+                });
+            checks.learn(app);
             let before = app.actions.len();
             let field = playlist_picker(
                 ui,
@@ -3129,10 +3160,8 @@ fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &
     let now = jiff::Timestamp::now();
     let label = util::format_relative_date(locale, added, now);
     line.text(&label, theme::regular(12.0), palette.secondary);
-    if util::is_relative_date(added, now) {
-        line.ui()
-            .ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
+    if let Some(wait) = util::relative_date_refresh_after(added, now) {
+        line.ui().ctx().request_repaint_after(wait);
     }
 }
 
@@ -3384,10 +3413,9 @@ pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             app.palette.secondary,
         );
         // Relative labels cross a boundary while the table is idle, so
-        // keep the visible value in step with the clock.
-        if util::is_relative_date(added, now) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
+        // wake at the next boundary rather than every second.
+        if let Some(wait) = util::relative_date_refresh_after(added, now) {
+            ui.ctx().request_repaint_after(wait);
         }
     }
 }

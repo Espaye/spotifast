@@ -15183,6 +15183,50 @@ mod tests {
         }
     }
 
+    /// The Library's scroll bar touches the Library's edge, and the page's
+    /// the window's.
+    #[test]
+    fn scroll_bars_touch_the_edges_they_run_along() {
+        let (ctx, mut app) = accessible_app("scroll-bars-touch-edges");
+        app.open(Page::Playlist("pl1".into()));
+        let mut bars: Vec<f64> = Vec::new();
+        for _ in 0..4 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 480.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            bars = output
+                .platform_output
+                .accesskit_update
+                .expect("screen-reader tree")
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == egui::accesskit::Role::ScrollBar)
+                .filter_map(|(_, node)| node.bounds())
+                .map(|bounds| bounds.x1)
+                .collect();
+        }
+        let library =
+            egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id("sidebar"))
+                .expect("the Library was drawn")
+                .outer_rect
+                .right();
+        for (name, edge) in [("Library", f64::from(library)), ("page", 1280.0)] {
+            assert!(
+                bars.iter().any(|bar| (bar - edge).abs() < 0.1),
+                "the {name}'s bar must end at {edge}: {bars:?}"
+            );
+        }
+        app.backend.shutdown();
+    }
+
     #[test]
     fn side_panels_keep_their_full_height_beside_the_page_toolbar() {
         for theme in ["dark", "light"] {

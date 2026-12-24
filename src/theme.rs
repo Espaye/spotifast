@@ -511,7 +511,8 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         floating_allocated_width: 0.0,
         handle_min_length: 28.0,
         bar_inner_margin: 3.0,
-        bar_outer_margin: 2.0,
+        // Every bar touches the edge it runs along.
+        bar_outer_margin: 0.0,
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,

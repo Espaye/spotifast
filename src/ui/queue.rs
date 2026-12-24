@@ -119,7 +119,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         }
         // The scroll bar runs along the window's edge, where it stays clear
         // of the rows and headings.
-        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING, 0.0);
+        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
         list.autoscroll(
             ui,
             "queue-panel-scroll",

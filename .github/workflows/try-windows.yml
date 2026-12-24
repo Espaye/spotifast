@@ -47,12 +47,15 @@ jobs:
           cache-generation: test-v1-msvc-${{ env.VCToolsVersion }}
       - name: Build the tests
         working-directory: app
-        shell: bash
+        shell: pwsh
         run: |
-          set -o pipefail
-          mbx test --locked --lib --no-run 2>&1 | tee ../build.log | tail -40
-          grep -oE 'unittests src.lib\.rs \([^)]*' ../build.log | sed 's/.*(//' | tr '\\' '/' > ../exe.txt
-          cat ../exe.txt
+          mbx test --locked --lib --no-run 2>&1 | Tee-Object ../build.log | Select-Object -Last 40
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $found = Select-String -Path ../build.log -Pattern 'unittests src.lib\.rs \(([^)]*)\)' | Select-Object -First 1
+          if (-not $found) { throw "no test binary in the build log" }
+          $exe = (Resolve-Path $found.Matches[0].Groups[1].Value).Path.Replace('\', '/')
+          Set-Content -NoNewline ../exe.txt $exe
+          Write-Host "exe $exe"
       - name: Repeat
         working-directory: app
         shell: bash

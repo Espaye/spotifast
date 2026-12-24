@@ -1,0 +1,19 @@
+# after: pointer in the list, wheel, then on the bar's middle.
+library-list playlist:pl0 1280x800 - mousemove 120 400 sleep 0.4 click 5 sleep 1
+library-bar playlist:pl0 1280x800 - mousemove 120 400 sleep 0.4 click 5 sleep 0.6 mousemove 246 400 sleep 0.8
+activity-list playlist:pl0 1280x800 friends mousemove 1130 400 sleep 0.4 click 5 sleep 1
+activity-bar playlist:pl0 1280x800 friends mousemove 1130 400 sleep 0.4 click 5 sleep 0.6 mousemove 1276 400 sleep 0.8
+queue-list playlist:pl0 1280x800 queue mousemove 1130 400 sleep 0.4 click 5 sleep 1
+queue-bar playlist:pl0 1280x800 queue mousemove 1130 400 sleep 0.4 click 5 sleep 0.6 mousemove 1276 400 sleep 0.8
+lyrics-list playlist:pl0 1280x800 lyrics mousemove 1130 400 sleep 0.4 click 5 sleep 1
+lyrics-bar playlist:pl0 1280x800 lyrics mousemove 1130 400 sleep 0.4 click 5 sleep 0.6 mousemove 1276 400 sleep 0.8
+page-bar playlist:pl0 1280x800 - mousemove 980 400 sleep 0.4 click 5 sleep 0.6 mousemove 1276 400 sleep 0.8
+library-list playlist:pl0 860x640 - mousemove 120 320 sleep 0.4 click 5 sleep 1
+library-bar playlist:pl0 860x640 - mousemove 120 320 sleep 0.4 click 5 sleep 0.6 mousemove 246 320 sleep 0.8
+activity-list playlist:pl0 860x640 friends mousemove 710 320 sleep 0.4 click 5 sleep 1
+activity-bar playlist:pl0 860x640 friends mousemove 710 320 sleep 0.4 click 5 sleep 0.6 mousemove 856 320 sleep 0.8
+queue-list playlist:pl0 860x640 queue mousemove 710 320 sleep 0.4 click 5 sleep 1
+queue-bar playlist:pl0 860x640 queue mousemove 710 320 sleep 0.4 click 5 sleep 0.6 mousemove 856 320 sleep 0.8
+lyrics-list playlist:pl0 860x640 lyrics mousemove 710 320 sleep 0.4 click 5 sleep 1
+lyrics-bar playlist:pl0 860x640 lyrics mousemove 710 320 sleep 0.4 click 5 sleep 0.6 mousemove 856 320 sleep 0.8
+page-bar playlist:pl0 860x640 - mousemove 560 320 sleep 0.4 click 5 sleep 0.6 mousemove 856 320 sleep 0.8

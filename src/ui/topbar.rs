@@ -663,8 +663,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::Open(Page::Settings));
                 }
-                if app.visualizers_available() && shows(Yielding::Visualizer) {
-                    let milkdrop = theme::icon_button(
+                if app.visualizers_available()
+                    && shows(Yielding::Visualizer)
+                    && theme::icon_button(
                         ui,
                         Icon::AudioLines,
                         ICON_BUTTON_ICON,
@@ -678,21 +679,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             &gettext(locale, "MilkDrop visualiser (Ctrl+Shift+K)"),
                             &gettext(locale, "MilkDrop visualiser (Cmd+Shift+K)"),
                         ),
-                    );
-                    if milkdrop.clicked() {
-                        app.actions.push(Action::ToggleWinampMilkdrop);
-                    }
-                    #[cfg(feature = "milkdrop")]
-                    fastframe_ui::Menu::new().show_context(&milkdrop, |ui| {
-                        if super::widgets::menu_item(
-                            ui,
-                            &palette,
-                            None,
-                            &gettext(locale, "Show MilkDrop only"),
-                        ) {
-                            app.actions.push(Action::EnterImmersive);
-                        }
-                    });
+                    )
+                    .clicked()
+                {
+                    app.actions.push(Action::ToggleWinampMilkdrop);
                 }
                 if shows(Yielding::MiniPlayer)
                     && theme::icon_button(

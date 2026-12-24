@@ -1,114 +1,73 @@
-name: PR check (Linux compile, format and library tests)
+name: Taskbar test, many times (Windows)
 
-# Fork-only check of a PR branch on upstream main (no DJ patch): compiles,
-# checks formatting and runs the library tests on Linux, with no exe.
+# Fork-only: runs one settings test many times on two trees and prints what
+# became of its click. Builds the test binary only.
 on:
   push:
     branches: ["ci/try"]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-check-${{ github.sha }}
+  group: taskbar-${{ github.sha }}
   cancel-in-progress: true
 
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
+  CMAKE_GENERATOR: Ninja
 
 jobs:
-  linux-check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  repeat:
+    name: repeat (${{ matrix.name }})
+    runs-on: windows-latest
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: main, ref: 89b34646b81d066e4f58d0471b37095b2cdb967f }
+          - { name: heart-checklist, ref: c43adbafdf617df3412f192756973bdd1d74e02b }
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: tools
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          path: app
+      - run: python -I tools/.github/taskbar-patch.py app/src/demo.rs
       - uses: dtolnay/rust-toolchain@stable
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
+      - run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-pr-linux-v1
-          save-on-protected-branch: true
-      - name: Check formatting
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
-      - name: Check the app
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cargo check --features demo --message-format short 2>&1 | tee check/app.log
-      - name: Check the tests
-        if: ${{ !cancelled() }}
-        continue-on-error: true
+          cache-generation: test-v1-msvc-${{ env.VCToolsVersion }}
+      - name: Build the tests
+        working-directory: app
+        shell: bash
         run: |
           set -o pipefail
-          cargo check --all-features --all-targets --message-format short 2>&1 | tee check/tests.log
-      - name: Test the app's library
-        if: ${{ !cancelled() }}
-        continue-on-error: true
+          mbx test --locked --lib --no-run 2>&1 | tee ../build.log | tail -40
+          grep -oE 'unittests src.lib\.rs \([^)]*' ../build.log | sed 's/.*(//' | tr '\\' '/' > ../exe.txt
+          cat ../exe.txt
+      - name: Repeat
+        working-directory: app
+        shell: bash
         run: |
-          mkdir -p check
-          set -o pipefail
-          cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
+          exe=$(cat ../exe.txt); mkdir -p ../out
+          t=demo::tests::the_windows_taskbar_setting_keeps_its_choice_without_closing_settings
+          bad=0; for i in $(seq 1 60); do "$exe" --exact $t > ../out/alone-$i.log 2>&1 || bad=$((bad+1)); done
+          echo "alone: $bad of 60 failed" | tee ../out/sum.txt
+          bad=0; for i in $(seq 1 10); do "$exe" > ../out/suite-$i.log 2>&1; grep -q "$t ... FAILED" ../out/suite-$i.log && bad=$((bad+1)); done
+          echo "suite: $bad of 10 failed" | tee -a ../out/sum.txt
+          grep -hE "\.\.\. FAILED" ../out/*.log | sort | uniq -c | tee -a ../out/sum.txt || true
+          for f in $(grep -lE "^DIAG" ../out/*.log | head -3); do echo "== $f"; grep -E "^DIAG" $f | head -60; done
+          exit 0
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: check-logs
-          path: |
-            check/
-            Cargo.lock
-  linux-lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-generation: try-pr-lint-v1
-          save-on-protected-branch: true
-      - name: Policy checks
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p lint
-          python3 .github/scripts/check-dependency-sources.py 2>&1 | tee lint/policy.log
-          python3 .github/scripts/check-review-evidence.py 2>&1 | tee -a lint/policy.log
-      - name: Clippy (default features)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p lint
-          set -o pipefail
-          mbx clippy --locked --all-targets --message-format short -- -D warnings 2>&1 | tee lint/clippy.log
-      - name: Clippy (all features)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          mbx clippy --locked --all-targets --all-features --message-format short -- -D warnings 2>&1 | tee lint/clippy-all.log
-      - name: Rustdoc
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: |
-          set -o pipefail
-          mbx doc --locked --all-features --no-deps 2>&1 | tee lint/doc.log
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: lint-logs
-          path: lint/
+          name: taskbar-${{ matrix.name }}
+          path: out/

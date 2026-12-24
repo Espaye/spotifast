@@ -592,17 +592,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         });
                         let ui = menu;
                         super::widgets::menu_separator(ui, &palette);
-                        if let Some(id) = app.user_id().map(str::to_owned)
-                            && super::widgets::menu_item(
-                                ui,
-                                &palette,
-                                Some(Icon::User),
-                                &gettext(locale, "Profile"),
-                            )
-                        {
-                            let id = crate::link::encode_user_id(&id);
-                            app.actions.push(Action::Open(Page::User(id)));
-                        }
                         if super::widgets::menu_item(
                             ui,
                             &palette,
@@ -674,9 +663,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::Open(Page::Settings));
                 }
-                if app.visualizers_available()
-                    && shows(Yielding::Visualizer)
-                    && theme::icon_button(
+                if app.visualizers_available() && shows(Yielding::Visualizer) {
+                    let milkdrop = theme::icon_button(
                         ui,
                         Icon::AudioLines,
                         ICON_BUTTON_ICON,
@@ -690,10 +678,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             &gettext(locale, "MilkDrop visualiser (Ctrl+Shift+K)"),
                             &gettext(locale, "MilkDrop visualiser (Cmd+Shift+K)"),
                         ),
-                    )
-                    .clicked()
-                {
-                    app.actions.push(Action::ToggleWinampMilkdrop);
+                    );
+                    if milkdrop.clicked() {
+                        app.actions.push(Action::ToggleWinampMilkdrop);
+                    }
+                    #[cfg(feature = "milkdrop")]
+                    fastframe_ui::Menu::new().show_context(&milkdrop, |ui| {
+                        if super::widgets::menu_item(
+                            ui,
+                            &palette,
+                            None,
+                            &gettext(locale, "Show MilkDrop only"),
+                        ) {
+                            app.actions.push(Action::EnterImmersive);
+                        }
+                    });
                 }
                 if shows(Yielding::MiniPlayer)
                     && theme::icon_button(

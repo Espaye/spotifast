@@ -17,7 +17,6 @@ pub mod new_releases;
 pub mod palette;
 pub mod player_bar;
 mod prerelease;
-mod profile;
 pub mod queue;
 pub mod radio;
 pub mod search;
@@ -42,6 +41,9 @@ use crate::theme::{self, Icon};
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
+    // Read before the shortcuts below take their keys: a held seek key
+    // keeps full screen lyrics' controls up like any other key.
+    let typed = lyrics::typed(ctx);
     keys::handle(app, ctx);
     for path in winamp::dropped_skins(ctx) {
         app.actions.push(Action::InstallSkin(path));
@@ -75,6 +77,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     #[cfg(feature = "milkdrop")]
     if app.immersive() {
+        // The click that leaves is input too: full screen lyrics come back
+        // with their controls showing.
+        lyrics::forget_fullscreen_controls(ctx);
         if lyrics::immersive(app, ui) {
             player_bar::show(app, ui);
         }
@@ -98,10 +103,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
-    player_bar::show(app, ui);
+    let mut hide_cursor = false;
     if app.lyrics_fullscreen.is_some() {
-        lyrics::fullscreen(app, ui);
+        // The player bar slides away while nothing happens and comes back
+        // with any input, over the lyrics rather than beside them.
+        let controls = lyrics::fullscreen_controls(app, ctx, typed);
+        hide_cursor = lyrics::fullscreen_controls_idle(ctx) && app.dialog.is_none();
+        lyrics::fullscreen(app, ui, controls);
+        player_bar::overlay(app, ui, 1.0 - controls);
     } else {
+        lyrics::forget_fullscreen_controls(ctx);
+        player_bar::show(app, ui);
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
         }
@@ -125,6 +137,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
     caption_buttons(ui, &app.palette, app.locale);
     fastframe_titlebar::resize(ui);
+    if hide_cursor {
+        ctx.set_cursor_icon(egui::CursorIcon::None);
+    }
 }
 
 /// Everything drawn over the page, whichever view is under it: the device
@@ -303,11 +318,7 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .and_then(|page| page.playlist.get())
             .or_else(|| app.known_playlist(id))
             .and_then(|playlist| pick_image(&playlist.images, 64))
-            .map(str::to_string)
-            .or_else(|| {
-                let playlist = app.profile_playlist(id)?;
-                pick_image(&playlist.images, 64).map(str::to_string)
-            }),
+            .map(str::to_string),
         Page::Album(id) => app
             .album_pages
             .get(id)
@@ -422,9 +433,6 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 }
                                 Page::Playlist(id) => collection::playlist(app, ui, &id),
                                 Page::Album(id) => collection::album(app, ui, &id),
-                                Page::User(ref id)
-                                | Page::Followers(ref id)
-                                | Page::Following(ref id) => profile::show(app, ui, id, &page),
                                 Page::Artist(id) => artist::show(app, ui, &id),
                                 Page::ArtistLikedSongs(id) => artist::liked_songs(app, ui, &id),
                                 Page::Show(id) => show::show(app, ui, &id),

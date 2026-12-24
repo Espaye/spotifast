@@ -4,7 +4,7 @@
 //! concurrency, honors `Retry-After`, and formats API errors. The gateway
 //! handles capability differences before dispatch.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,6 +30,8 @@ struct PlaylistImages {
 const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
+/// How many items one library change may name.
+const LIBRARY_BATCH: usize = 40;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Error)]
@@ -917,26 +919,15 @@ impl ApiClient {
 
     /// Spotify appends one song per request. Await each write to keep an
     /// album's order, including repeated tracks, and stop on the first error.
-    /// Writes take their turns in the account's write budget, `writes`: at
-    /// full speed a long playlist reaches Spotify's rate limit within
-    /// seconds, and every other request then waits behind it. A
-    /// `Retry-After` met here holds back batches on the Connect route too.
     pub async fn add_many_to_queue(
         &self,
         uris: &[String],
         device_id: Option<&str>,
-        writes: &crate::write_budget::WriteBudget,
     ) -> (usize, Result<()>) {
         let _write = self.queue_writes.lock().await;
         for (added, uri) in uris.iter().enumerate() {
-            writes.batch_turn().await;
-            let limited_until = *self.cooldown_until.lock().await;
             if let Err(error) = self.append_to_queue(uri, device_id).await {
                 return (added, Err(error));
-            }
-            let until = *self.cooldown_until.lock().await;
-            if until > limited_until {
-                writes.note_limited(until.saturating_duration_since(Instant::now()));
             }
         }
         (uris.len(), Ok(()))
@@ -985,67 +976,27 @@ impl ApiClient {
     /// Requested songs already present in a playlist.
     ///
     /// Spotify has no membership endpoint for playlists, so walk its pages
-    /// until every requested recording has been found or the playlist ends.
-    pub async fn playlist_duplicates(
-        &self,
-        id: &str,
-        items: &[PlayableItem],
-        known_uris: &HashMap<String, HashSet<String>>,
-    ) -> Result<PlaylistDuplicates> {
-        if items.is_empty() {
-            return Ok(PlaylistDuplicates::default());
+    /// until every requested URI has been found or the playlist ends.
+    pub async fn playlist_duplicates(&self, id: &str, uris: &[String]) -> Result<Vec<String>> {
+        let wanted: HashSet<&str> = uris.iter().map(String::as_str).collect();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
         }
-        let mut wanted: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, item) in items.iter().enumerate() {
-            let known = known_uris.get(item.uri()).into_iter().flatten().cloned();
-            for key in item.recording_match_keys().chain(known) {
-                wanted.entry(key).or_default().push(index);
-            }
-        }
-        let mut found = vec![false; items.len()];
-        let mut similar = vec![false; items.len()];
-        let mut recording_details = HashMap::new();
+        let mut found = HashSet::new();
         let mut offset = 0;
         loop {
             let page = self.playlist_items(id, offset, 50).await?;
-            for row in page.items.iter().filter_map(PlaylistItem::playable) {
-                for key in row.recording_match_keys() {
-                    if let Some(matches) = wanted.remove(&key) {
-                        for index in matches {
-                            found[index] = true;
-                        }
-                    }
-                }
-                let PlayableItem::Track(candidate) = row else {
-                    continue;
-                };
-                for (index, item) in items.iter().enumerate() {
-                    let PlayableItem::Track(track) = item else {
-                        continue;
-                    };
-                    if !found[index] && !similar[index] && track.similar_release(candidate) {
-                        similar[index] = true;
-                    }
-                    if found[index]
-                        || (track.recording_key().is_some() && candidate.recording_key().is_some())
-                        || !track.could_be_same_recording(candidate)
-                    {
-                        continue;
-                    }
-                    if let Some(key) = self
-                        .duplicate_recording_key(track, &mut recording_details)
-                        .await
-                        && self
-                            .duplicate_recording_key(candidate, &mut recording_details)
-                            .await
-                            .as_ref()
-                            == Some(&key)
-                    {
-                        found[index] = true;
-                    }
+            for uri in page
+                .items
+                .iter()
+                .filter_map(PlaylistItem::playable)
+                .map(PlayableItem::uri)
+            {
+                if wanted.contains(uri) {
+                    found.insert(uri.to_string());
                 }
             }
-            if found.iter().all(|found| *found) {
+            if found.len() == wanted.len() {
                 break;
             }
             let Some(next) = page.next_offset() else {
@@ -1053,38 +1004,11 @@ impl ApiClient {
             };
             offset = next;
         }
-        let mut result = PlaylistDuplicates::default();
-        for ((item, confirmed), similar) in items.iter().zip(found).zip(similar) {
-            if confirmed {
-                result.confirmed.push(item.uri().to_owned());
-            } else if similar {
-                result.similar.push(item.uri().to_owned());
-            }
-        }
-        Ok(result)
-    }
-
-    /// Complete missing details only for a plausible duplicate, at most
-    /// once per ID within a check of the destination playlist.
-    async fn duplicate_recording_key(
-        &self,
-        track: &Track,
-        details: &mut HashMap<String, Option<String>>,
-    ) -> Option<String> {
-        if let Some(key) = track.recording_key() {
-            return Some(key);
-        }
-        let id = track.uri.strip_prefix("spotify:track:")?;
-        if let Some(known) = details.get(id) {
-            return known.clone();
-        }
-        let key = self
-            .track(id)
-            .await
-            .ok()
-            .and_then(|details| details.recording_key());
-        details.insert(id.to_owned(), key.clone());
-        key
+        Ok(uris
+            .iter()
+            .filter(|uri| found.contains(uri.as_str()))
+            .cloned()
+            .collect())
     }
 
     pub async fn create_playlist(
@@ -1152,19 +1076,26 @@ impl ApiClient {
         uris: &[String],
         position: Option<u32>,
     ) -> Result<Option<String>> {
-        let mut body = json!({ "uris": uris });
-        if let Some(position) = position {
-            body["position"] = json!(position);
+        let mut snapshot = None;
+        let mut next_position = position;
+        for items in uris.chunks(100) {
+            let mut body = json!({ "uris": items });
+            if let Some(position) = next_position {
+                body["position"] = json!(position);
+            }
+            let value = self
+                .write(
+                    Method::POST,
+                    &format!("/playlists/{id}/items"),
+                    &[],
+                    Some(&body),
+                )
+                .await?;
+            snapshot = Self::snapshot(value);
+            next_position =
+                next_position.map(|position| position.saturating_add(items.len() as u32));
         }
-        let value = self
-            .write(
-                Method::POST,
-                &format!("/playlists/{id}/items"),
-                &[],
-                Some(&body),
-            )
-            .await?;
-        Ok(Self::snapshot(value))
+        Ok(snapshot)
     }
 
     pub async fn remove_playlist_items(
@@ -1189,30 +1120,36 @@ impl ApiClient {
         Ok(Self::snapshot(value))
     }
 
+    /// Makes `moves` one after another, each on the snapshot the one before
+    /// made, since its positions count the list as that one left it. The
+    /// first refusal stops the rest; the moves before it stay made.
     pub async fn reorder_playlist(
         &self,
         id: &str,
-        range_start: u32,
-        insert_before: u32,
+        moves: &[RangeMove],
         snapshot_id: Option<&str>,
     ) -> Result<Option<String>> {
-        let mut body = json!({
-            "range_start": range_start,
-            "insert_before": insert_before,
-            "range_length": 1,
-        });
-        if let Some(snapshot) = snapshot_id {
-            body["snapshot_id"] = json!(snapshot);
+        let mut snapshot = snapshot_id.map(str::to_string);
+        for moved in moves {
+            let mut body = json!({
+                "range_start": moved.start,
+                "insert_before": moved.before,
+                "range_length": moved.length,
+            });
+            if let Some(snapshot) = &snapshot {
+                body["snapshot_id"] = json!(snapshot);
+            }
+            let value = self
+                .write(
+                    Method::PUT,
+                    &format!("/playlists/{id}/items"),
+                    &[],
+                    Some(&body),
+                )
+                .await?;
+            snapshot = Self::snapshot(value);
         }
-        let value = self
-            .write(
-                Method::PUT,
-                &format!("/playlists/{id}/items"),
-                &[],
-                Some(&body),
-            )
-            .await?;
-        Ok(Self::snapshot(value))
+        Ok(snapshot)
     }
 
     fn snapshot(value: Option<Value>) -> Option<String> {
@@ -1318,19 +1255,28 @@ impl ApiClient {
         .await
     }
 
-    async fn library_write(&self, method: Method, uris: &[String]) -> Result<()> {
-        self.write(method, "/me/library", &[("uris", uris.join(","))], None)
+    async fn library_write(&self, method: Method, uris: &[String], done: &mut usize) -> Result<()> {
+        for batch in uris.chunks(LIBRARY_BATCH) {
+            self.write(
+                method.clone(),
+                "/me/library",
+                &[("uris", batch.join(","))],
+                None,
+            )
             .await?;
+            *done += batch.len();
+        }
         Ok(())
     }
 
-    /// Saves tracks, albums, artists, shows, episodes, or playlists.
-    pub async fn save(&self, uris: &[String]) -> Result<()> {
-        self.library_write(Method::PUT, uris).await
+    /// Saves tracks, albums, artists, shows, episodes, or playlists, in
+    /// order. `done` counts the ones Spotify took, should a later batch fail.
+    pub async fn save(&self, uris: &[String], done: &mut usize) -> Result<()> {
+        self.library_write(Method::PUT, uris, done).await
     }
 
-    pub async fn unsave(&self, uris: &[String]) -> Result<()> {
-        self.library_write(Method::DELETE, uris).await
+    pub async fn unsave(&self, uris: &[String], done: &mut usize) -> Result<()> {
+        self.library_write(Method::DELETE, uris, done).await
     }
 
     /// Whether each URI is in the library, in the same order as `uris`.
@@ -2044,6 +1990,164 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn playlist_add_splits_large_batches_without_changing_track_order() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for (batch, expected_count, expected_position) in [(0, 100, 10), (1, 1, 110)] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut received = Vec::new();
+                let mut buffer = [0; 4096];
+                let body_start = loop {
+                    let count = socket.read(&mut buffer).await.unwrap();
+                    assert!(count > 0);
+                    received.extend_from_slice(&buffer[..count]);
+                    if let Some(end) = received.windows(4).position(|part| part == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&received[..end]).to_lowercase();
+                        let length: usize = headers
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length: "))
+                            .unwrap()
+                            .parse()
+                            .unwrap();
+                        if received.len() >= end + 4 + length {
+                            break end + 4;
+                        }
+                    }
+                };
+                let headers_end = body_start - 4;
+                let headers = String::from_utf8_lossy(&received[..headers_end]);
+                assert!(headers.starts_with("POST /playlists/playlist/items "));
+                let body: serde_json::Value =
+                    serde_json::from_slice(&received[body_start..]).unwrap();
+                let uris = body["uris"].as_array().unwrap();
+                assert_eq!(body["position"].as_u64(), Some(expected_position));
+                let expected_uris: Vec<_> = (batch * 100..batch * 100 + expected_count)
+                    .map(|index| serde_json::Value::String(format!("spotify:track:{index}")))
+                    .collect();
+                assert_eq!(uris, &expected_uris);
+                let response = format!("{{\"snapshot_id\":\"snapshot-{batch}\"}}");
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            response.len(),
+                            response
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..101)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        assert_eq!(
+            client
+                .add_playlist_items("playlist", &uris, Some(10))
+                .await
+                .unwrap(),
+            Some("snapshot-1".into())
+        );
+        server.await.unwrap();
+    }
+
+    /// Answers one request with each of `statuses`, in turn, and returns
+    /// the request lines it got.
+    async fn answer_with(
+        listener: tokio::net::TcpListener,
+        statuses: &'static [&'static str],
+    ) -> Vec<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut lines = Vec::new();
+        for status in statuses {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut received = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let count = socket.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                received.extend_from_slice(&buffer[..count]);
+                let Some(end) = received.windows(4).position(|part| part == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&received[..end]).to_lowercase();
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .map_or(0, |length| length.parse().unwrap());
+                if received.len() >= end + 4 + length {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&received);
+            lines.push(text.lines().next().unwrap().to_string());
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+        lines
+    }
+
+    /// Spotify takes a limited number of songs in one library change, so a
+    /// large album is saved in several, in order. One that fails part way
+    /// says so and tells how many songs are in.
+    #[tokio::test]
+    async fn a_large_save_goes_in_batches_and_tells_how_far_it_got() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(answer_with(listener, &["200 OK", "400 Bad Request"]));
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..90)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        let mut done = 0;
+        assert!(client.save(&uris, &mut done).await.is_err());
+        assert_eq!(done, 40);
+
+        let lines = server.await.unwrap();
+        for (line, batch) in lines.iter().zip(uris.chunks(40)) {
+            assert!(line.starts_with("PUT /me/library?uris="), "{line}");
+            let line = line.replace("%3A", ":").replace("%2C", ",");
+            assert!(line.contains(&format!("={} ", batch.join(","))), "{line}");
+        }
+    }
+
+    /// A large album added to a playlist goes in several requests too, and a
+    /// later one that fails is not taken for success.
+    #[tokio::test]
+    async fn a_playlist_add_that_fails_part_way_is_an_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(answer_with(listener, &["200 OK", "400 Bad Request"]));
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..101)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        assert!(
+            client
+                .add_playlist_items("playlist", &uris, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(server.await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
     async fn a_request_queued_for_a_permit_waits_out_a_cooldown_set_meanwhile() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2183,21 +2287,16 @@ mod tests {
                 "spotify:track:b".into(),
                 "spotify:track:a".into(),
             ];
-            let writes = crate::write_budget::WriteBudget::default();
             let (added, result) = if fail {
-                client
-                    .add_many_to_queue(&uris, Some("phone"), &writes)
-                    .await
+                client.add_many_to_queue(&uris, Some("phone")).await
             } else {
-                let (album, later_song) = tokio::join!(
-                    client.add_many_to_queue(&uris, Some("phone"), &writes),
-                    async {
+                let (album, later_song) =
+                    tokio::join!(client.add_many_to_queue(&uris, Some("phone")), async {
                         first_request.notified().await;
                         client
                             .add_to_queue("spotify:track:later", Some("phone"))
                             .await
-                    }
-                );
+                    });
                 later_song.unwrap();
                 uris.push("spotify:track:later".into());
                 album
@@ -2423,5 +2522,109 @@ mod tests {
         shared.extend_cooldown(Duration::from_secs(10)).await;
         assert!(*shared.cooldown_until.lock().await > Instant::now());
         assert!(*personal.cooldown_until.lock().await <= Instant::now());
+    }
+
+    /// #646: the range moves of one drag reach Spotify one after another,
+    /// each on the snapshot the one before made, and a refusal stops the
+    /// rest rather than sending them against a list they no longer fit.
+    #[tokio::test]
+    async fn range_moves_follow_each_other_on_their_snapshots() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn answer(
+            listener: &tokio::net::TcpListener,
+            status: &str,
+            body: &str,
+        ) -> (String, Value) {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            let mut request = vec![0; length];
+            socket.read_exact(&mut request).await.unwrap();
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let line = head.lines().next().unwrap().to_string();
+            (line, serde_json::from_slice(&request).unwrap())
+        }
+        let moves = [
+            RangeMove {
+                start: 3,
+                length: 1,
+                before: 6,
+            },
+            RangeMove {
+                start: 1,
+                length: 2,
+                before: 5,
+            },
+        ];
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = client_with_token(
+            Some(format!("http://{}", listener.local_addr().unwrap())),
+            "test-only",
+        );
+        let server = tokio::spawn(async move {
+            let first = answer(&listener, "200 OK", r#"{"snapshot_id":"after-first"}"#).await;
+            let second = answer(&listener, "200 OK", r#"{"snapshot_id":"after-second"}"#).await;
+            (first, second)
+        });
+        let result = client.reorder_playlist("pl1", &moves, Some("before")).await;
+        assert_eq!(result.unwrap().as_deref(), Some("after-second"));
+        let ((first_line, first), (second_line, second)) = server.await.unwrap();
+        assert!(
+            first_line.starts_with("PUT /playlists/pl1/items "),
+            "{first_line}"
+        );
+        assert!(
+            second_line.starts_with("PUT /playlists/pl1/items "),
+            "{second_line}"
+        );
+        assert_eq!(
+            first,
+            json!({ "range_start": 3, "range_length": 1, "insert_before": 6, "snapshot_id": "before" })
+        );
+        assert_eq!(
+            second,
+            json!({ "range_start": 1, "range_length": 2, "insert_before": 5, "snapshot_id": "after-first" })
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = client_with_token(
+            Some(format!("http://{}", listener.local_addr().unwrap())),
+            "test-only",
+        );
+        let server = tokio::spawn(async move {
+            answer(
+                &listener,
+                "403 Forbidden",
+                r#"{"error":{"status":403,"message":"Forbidden"}}"#,
+            )
+            .await;
+            // Nothing else may arrive after the refusal.
+            tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                .await
+                .is_err()
+        });
+        assert!(client.reorder_playlist("pl1", &moves, None).await.is_err());
+        assert!(server.await.unwrap(), "a move was sent after a refusal");
     }
 }

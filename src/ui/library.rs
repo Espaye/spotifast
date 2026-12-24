@@ -60,6 +60,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                     &subtitle,
                     widgets::CardCover::square(playing_here),
                 );
+                widgets::set_album_drag(
+                    ui.ctx(),
+                    &card.response,
+                    &album.uri,
+                    &album.name,
+                    pick_image(&album.images, card_art),
+                );
                 if card.play {
                     if context_here {
                         app.actions.push(Action::TogglePlay);
@@ -73,8 +80,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 }
                 if card.clicked {
                     app.actions.push(Action::Open(Page::Album(id)));
-                } else if widgets::rested_on(ui, &card.response) {
-                    app.actions.push(Action::PreloadAlbum(id));
                 }
                 fastframe_ui::Menu::new()
                     .id(ui.make_persistent_id(("library-album-menu", &album.uri)))

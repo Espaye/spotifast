@@ -15,6 +15,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         cover_art(app, ctx, url, shown.as_deref(), title);
         return;
     }
+    // The palette draws its own modal, in `super::palette`. An ordinary
+    // dialog's frame here would put a second dimmed backdrop and an empty
+    // panel underneath it.
+    if matches!(dialog, Dialog::Palette) {
+        return;
+    }
     let palette = app.palette;
     let locale = app.locale;
     // fastframe-ui's dialog: the look's surface, scrim, Escape and
@@ -44,6 +50,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             match dialog {
                 // Drawn by cover_art above.
                 Dialog::CoverArt { .. } => {}
+                // Unreachable: returned early above. `super::palette` draws it.
+                Dialog::Palette => {}
                 Dialog::PersonalAppIntro => {
                     theme::text(ui, gettext(locale, "Register Spotifast with Spotify"), theme::bold(20.0), palette.text);
                     ui.add_space(12.0);
@@ -116,14 +124,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     items,
                     position,
                     duplicate_uris,
-                    similar_uris,
+                    duplicate_check_complete,
                 } => {
                     let multiple = items.len() > 1;
                     theme::text(
                         ui,
-                        if !similar_uris.is_empty() {
-                            gettext(locale, "A similar version is already in this playlist")
-                        } else if multiple {
+                        if multiple {
                             gettext(locale, "Songs already in this playlist")
                         } else {
                             gettext(locale, "Song already in this playlist")
@@ -132,15 +138,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         palette.text,
                     );
                     ui.add_space(8.0);
-                    let body = if similar_uris.is_empty() {
-                        duplicate_message(locale, &playlist_name, &items, &duplicate_uris)
-                    } else {
-                        let names = items.iter()
-                            .filter(|item| similar_uris.iter().chain(&duplicate_uris).any(|uri| uri == item.uri()))
-                            .map(crate::api::models::PlayableItem::name)
-                            .collect::<Vec<_>>().join(", ");
-                        format!("{playlist_name}\n{names}")
-                    };
+                    let body = duplicate_message(locale, &playlist_name, &items, &duplicate_uris);
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(body)
@@ -150,13 +148,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         .wrap(),
                     );
                     ui.add_space(20.0);
-                    buttons(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                        Layout::right_to_left(Align::Center).with_main_wrap(true),
+                        |ui| {
                         if theme::pill_button(ui, &palette, &gettext(locale, "Add anyway"), true).clicked() {
                             app.actions.push(Action::ConfirmAddToPlaylist {
                                 playlist_id: playlist_id.clone(),
                                 playlist_name: playlist_name.clone(),
                                 items: items.clone(),
                                 position,
+                            });
+                        }
+                        if ui.add_enabled_ui(duplicate_check_complete, |ui| {
+                            theme::pill_button(ui, &palette, &gettext(locale, "Skip duplicates"), false)
+                        }).inner.clicked() {
+                            app.actions.push(Action::SkipPlaylistDuplicates {
+                                playlist_id: playlist_id.clone(),
+                                playlist_name: playlist_name.clone(),
+                                items: items.clone(),
+                                position,
+                                duplicate_uris: duplicate_uris.clone(),
                             });
                         }
                         if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {

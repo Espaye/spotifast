@@ -265,8 +265,6 @@ pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
 /// take the same edge and swap places there, so a width that suits one
 /// has to suit the other, or the window would jump on the swap.
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 280.0;
-/// The padding inside each right-hand panel's edges.
-pub const SIDE_PANEL_PADDING: i8 = 12;
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 48.0;
 
@@ -511,8 +509,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         floating_allocated_width: 0.0,
         handle_min_length: 28.0,
         bar_inner_margin: 3.0,
-        // Every bar touches the edge it runs along.
-        bar_outer_margin: 0.0,
+        bar_outer_margin: 2.0,
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,
@@ -596,7 +593,6 @@ fastframe_icons::icons! {
         Lock => lucide "lock",
         LogOut => lucide "log-out",
         Mic => lucide "mic",
-        MicVocal => "mic-vocal",
         Minus => lucide "minus",
         Monitor => lucide "monitor",
         Moon => lucide "moon",
@@ -692,30 +688,6 @@ pub fn icon_button(
     hover: Color32,
     tooltip: &str,
 ) -> Response {
-    icon_button_in_ui(ui, icon, size, color, Some(hover), tooltip)
-}
-
-/// A toggle keeps its state colour under the pointer and grows a little
-/// instead of lifting to a hover colour ([`crate::look::ToggleIconStyle`]).
-pub fn toggle_icon_button(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    size: f32,
-    color: Color32,
-    tooltip: &str,
-) -> Response {
-    icon_button_in_ui(ui, icon, size, color, None, tooltip)
-}
-
-/// An icon button in `ui`'s layout; `hover` as [`show_icon_button`].
-fn icon_button_in_ui(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    size: f32,
-    color: Color32,
-    hover: Option<Color32>,
-    tooltip: &str,
-) -> Response {
     // A hidden row button (a song row's heart and More off hover) keeps its
     // place, focus and name but paints nothing anyway.
     let hidden = ui.opacity() == 0.0;
@@ -746,7 +718,7 @@ pub fn icon_button_at(
     hidden: bool,
     tooltip: &str,
 ) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, Some(hover), hidden, |button| {
+    let response = show_icon_button(ui.ctx(), icon, size, color, hover, hidden, |button| {
         button.show_at(ui, id, rect)
     });
     name_icon_button(ui, response, tooltip)
@@ -770,43 +742,19 @@ pub fn icon_button_in_cell(
     hidden: bool,
     tooltip: &str,
 ) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, Some(hover), hidden, |button| {
+    let response = show_icon_button(ui.ctx(), icon, size, color, hover, hidden, |button| {
         button.show_in_cell(ui, id, cell)
     });
     name_icon_button(ui, response, tooltip)
 }
 
-/// A [`toggle_icon_button`] in `cell`, as [`icon_button_in_cell`] draws an
-/// [`icon_button`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "toggle_icon_button's own arguments and where to draw it"
-)]
-pub fn toggle_icon_button_in_cell(
-    ui: &egui::Ui,
-    id: egui::Id,
-    cell: Rect,
-    icon: Icon,
-    size: f32,
-    color: Color32,
-    hidden: bool,
-    tooltip: &str,
-) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, None, hidden, |button| {
-        button.show_in_cell(ui, id, cell)
-    });
-    name_icon_button(ui, response, tooltip)
-}
-
-/// Builds an icon button and hands it to `show`. `hover` is its colour
-/// under the pointer; without one it is a toggle, which keeps `color` and
-/// grows instead.
+/// Builds an icon button and hands it to `show`.
 fn show_icon_button(
     ctx: &egui::Context,
     icon: Icon,
     size: f32,
     color: Color32,
-    hover: Option<Color32>,
+    hover: Color32,
     hidden: bool,
     show: impl FnOnce(fastframe_ui::Button<'_>) -> Response,
 ) -> Response {
@@ -824,19 +772,16 @@ fn show_icon_button(
         // Hidden, it would paint nothing anyway: skip loading its icon,
         // which every row would pay every frame.
         show(button.style(&Unpainted))
-    } else if let Some(hover) = hover.filter(|_| frameless) {
+    } else if frameless {
         let style = fastframe_ui::button_styles::FramelessIcon { color, hover };
         show(button.style(&style))
-    } else if let Some(hover) = hover {
+    } else {
         let style = crate::look::PlayIconStyle {
             icon,
             size,
             color,
             hover,
         };
-        show(button.style(&style))
-    } else {
-        let style = crate::look::ToggleIconStyle { icon, size, color };
         show(button.style(&style))
     }
 }
@@ -1004,6 +949,10 @@ fn paint_circle_button(
 
 /// A disc the size of a [`circle_button`] whose icon is replaced by a
 /// spinner: the pressed play button itself shows that Spotify is reacting.
+///
+/// The arc fades in over [`crate::motion::ANIMATION_TIME`], so an answer that
+/// comes in a frame or two leaves only a faint trace instead of a dark arc
+/// flashing across the disc. It is gone the frame the button returns.
 pub fn circle_spinner(
     ui: &mut egui::Ui,
     diameter: f32,
@@ -1015,19 +964,34 @@ pub fn circle_spinner(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, ui.is_enabled(), tooltip)
     });
+    let strength = spinner_strength(ui.ctx(), response.id.with("spinner-strength"));
     if ui.is_rect_visible(rect) {
         ui.painter()
             .circle_filled(rect.center(), diameter / 2.0, fill);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(
             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
         ));
-        spinner(&mut child, diameter * 0.55, spin);
+        spinner(&mut child, diameter * 0.55, spin.gamma_multiply(strength));
     }
     if tooltip.is_empty() {
         response
     } else {
         response.on_hover_text(tooltip)
     }
+}
+
+/// How strongly the spinner kept under `id` is drawn, from 0 on the frame it
+/// first shows to 1 after [`crate::motion::ANIMATION_TIME`]. A spinner
+/// missing for a frame starts over, so each wait fades in its own arc.
+fn spinner_strength(ctx: &egui::Context, id: egui::Id) -> f32 {
+    let now = ctx.input(|input| input.time);
+    let frame = ctx.cumulative_frame_nr();
+    let started = ctx
+        .data(|data| data.get_temp::<(f64, u64)>(id))
+        .filter(|(_, seen)| frame.saturating_sub(*seen) <= 1)
+        .map_or(now, |(started, _)| started);
+    ctx.data_mut(|data| data.insert_temp(id, (started, frame)));
+    ((now - started) / f64::from(crate::motion::ANIMATION_TIME)).clamp(0.0, 1.0) as f32
 }
 
 /// A pill-shaped text button: filled for the primary action, outlined
@@ -1248,6 +1212,25 @@ pub fn text(
     font: egui::FontId,
     color: Color32,
 ) -> Response {
+    text_with_sense(ui, text, font, color, Sense::hover())
+}
+
+pub fn draggable_text(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+) -> Response {
+    text_with_sense(ui, text, font, color, Sense::click_and_drag())
+}
+
+fn text_with_sense(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+    sense: Sense,
+) -> Response {
     let text = text.into();
     if crate::bidi::is_rtl(&text) {
         // Laid out here so a cut lands at the reading end, on the left.
@@ -1260,12 +1243,13 @@ pub fn text(
             1,
             Some(crate::bidi::ELLIPSIS),
         );
-        return ui.add(egui::Label::new(galley).selectable(false));
+        return ui.add(egui::Label::new(galley).selectable(false).sense(sense));
     }
     ui.add(
         egui::Label::new(egui::RichText::new(text).font(font).color(color))
             .truncate()
-            .selectable(false),
+            .selectable(false)
+            .sense(sense),
     )
 }
 
@@ -1275,6 +1259,25 @@ pub fn link(
     text: impl Into<String>,
     font: egui::FontId,
     color: Color32,
+) -> Response {
+    link_with_sense(ui, text, font, color, Sense::click())
+}
+
+pub fn draggable_link(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+) -> Response {
+    link_with_sense(ui, text, font, color, Sense::click_and_drag())
+}
+
+fn link_with_sense(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+    sense: Sense,
 ) -> Response {
     let text = text.into();
     let response = if crate::bidi::is_rtl(&text) {
@@ -1287,17 +1290,13 @@ pub fn link(
             1,
             Some(crate::bidi::ELLIPSIS),
         );
-        ui.add(
-            egui::Label::new(galley)
-                .selectable(false)
-                .sense(Sense::click()),
-        )
+        ui.add(egui::Label::new(galley).selectable(false).sense(sense))
     } else {
         ui.add(
             egui::Label::new(egui::RichText::new(text.clone()).font(font).color(color))
                 .truncate()
                 .selectable(false)
-                .sense(Sense::click()),
+                .sense(sense),
         )
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &text));
@@ -1941,5 +1940,68 @@ pub(crate) mod tests {
             out.textures_delta.clear();
         }
         assert_eq!(load_id(hover), hover_id);
+    }
+
+    /// Draws a play disc's spinner in one frame at `time` (or nothing, for a
+    /// frame that shows the button instead), and answers the alpha its arc is
+    /// drawn with, or `None` when it draws no arc.
+    fn spinner_alpha(ctx: &egui::Context, time: f64, drawn: bool) -> Option<u8> {
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            if drawn {
+                circle_spinner(ui, 36.0, Color32::WHITE, Color32::BLACK, "");
+            }
+        });
+        output.textures_delta.clear();
+        fn arc_alpha(shape: &egui::Shape) -> Option<u8> {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(arc_alpha),
+                egui::Shape::Path(path) => match path.stroke.color {
+                    egui::epaint::ColorMode::Solid(color) => Some(color.a()),
+                    egui::epaint::ColorMode::UV(_) => None,
+                },
+                _ => None,
+            }
+        }
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| arc_alpha(&clipped.shape))
+    }
+
+    /// A play button's spinner fades its arc in, so an answer that comes
+    /// within a frame or two never flashes a dark arc on the disc.
+    #[test]
+    fn a_play_spinner_fades_its_arc_in() {
+        // #given a spinner that first shows at 10 s
+        let ctx = egui::Context::default();
+
+        // #then its arc is invisible on that frame, faint soon after, and
+        // fully drawn once it has had time to fade in
+        assert_eq!(spinner_alpha(&ctx, 10.0, true), Some(0), "first frame");
+        let partway = spinner_alpha(&ctx, 10.06, true).expect("an arc");
+        assert!(
+            (1..255).contains(&partway),
+            "a faint arc, got alpha {partway}"
+        );
+        assert_eq!(spinner_alpha(&ctx, 10.2, true), Some(255), "faded in");
+        assert_eq!(spinner_alpha(&ctx, 11.0, true), Some(255), "stays drawn");
+    }
+
+    /// Each wait fades in its own arc: a spinner that went away for a frame
+    /// starts again from nothing rather than coming back fully drawn.
+    #[test]
+    fn a_play_spinner_starts_over_after_the_button_returns() {
+        // #given a spinner that faded in fully, then gave way to the button
+        let ctx = egui::Context::default();
+        spinner_alpha(&ctx, 10.0, true);
+        assert_eq!(spinner_alpha(&ctx, 10.5, true), Some(255));
+        spinner_alpha(&ctx, 10.6, false);
+
+        // #then the next wait starts with an invisible arc again
+        assert_eq!(spinner_alpha(&ctx, 10.7, true), Some(0));
     }
 }

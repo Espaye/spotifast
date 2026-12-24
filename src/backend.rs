@@ -278,11 +278,6 @@ pub enum ApiRequest {
         offset: u32,
         generation: u64,
     },
-    /// Every song in one of the account's own playlists, read over the
-    /// playback session for the hearts' playlist index.
-    PlaylistUris {
-        id: String,
-    },
     CreatePlaylist {
         name: String,
         public: bool,
@@ -305,6 +300,13 @@ pub enum ApiRequest {
         playlist_name: String,
         items: Vec<PlayableItem>,
         position: Option<u32>,
+    },
+    /// Whether a playlist holds a song, answered by the playback session
+    /// alone: paging a long playlist for a check mark is not worth Web API
+    /// quota.
+    PlaylistHolds {
+        id: String,
+        uri: String,
     },
     AddToPlaylist {
         playlist_id: String,
@@ -481,7 +483,6 @@ impl ApiRequest {
                 | Self::MyPlaylists { .. }
                 | Self::PlaylistCover { .. }
                 | Self::PlaylistSample { .. }
-                | Self::PlaylistUris { .. }
                 | Self::Contains { .. }
         )
     }
@@ -581,17 +582,17 @@ pub enum ApiResponse {
         id: String,
         result: ApiResult<()>,
     },
+    PlaylistHolds {
+        id: String,
+        uri: String,
+        result: ApiResult<bool>,
+    },
     PlaylistDuplicatesChecked {
         playlist_id: String,
         playlist_name: String,
         items: Vec<PlayableItem>,
         position: Option<u32>,
         result: ApiResult<Vec<String>>,
-    },
-    PlaylistUris {
-        id: String,
-        /// Every row's song, and when the newest row was added.
-        result: ApiResult<(Vec<String>, Option<i64>)>,
     },
     PlaylistItemsChanged {
         id: String,
@@ -1166,12 +1167,17 @@ pub enum Event {
     },
     Local(Box<LocalState>),
     /// Playback on another device changed; poll it now rather than later.
-    RemoteChanged,
+    /// It names the device, the song playing there and the songs Previous
+    /// steps back through.
+    RemoteChanged {
+        device: String,
+        history: crate::player::SongHistory,
+    },
     RemoteTakeover {
         from: String,
         device: String,
     },
-    LocalHistory(crate::player::LocalHistory),
+    LocalHistory(crate::player::SongHistory),
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
     RemoteVolume {
@@ -1348,6 +1354,8 @@ pub struct Backend {
     #[cfg(test)]
     saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
     #[cfg(test)]
+    remote_step_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     queue_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1458,6 +1466,8 @@ impl Backend {
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             saved_tracks_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            remote_step_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1626,6 +1636,19 @@ impl Backend {
             self.saved_tracks_requests.lock().unwrap().push(*offset);
         }
         #[cfg(test)]
+        if matches!(
+            request,
+            ApiRequest::Remote {
+                action: RemoteAction::Previous | RemoteAction::Seek,
+                ..
+            }
+        ) {
+            self.remote_step_requests
+                .lock()
+                .unwrap()
+                .push(request.clone());
+        }
+        #[cfg(test)]
         if matches!(request, ApiRequest::Transfer { .. }) {
             self.transfer_requests.lock().unwrap().push(request.clone());
         }
@@ -1634,6 +1657,7 @@ impl Backend {
             request,
             ApiRequest::AddToPlaylist { .. }
                 | ApiRequest::CheckPlaylistDuplicates { .. }
+                | ApiRequest::PlaylistHolds { .. }
                 | ApiRequest::UpdatePlaylist { .. }
                 | ApiRequest::ReorderPlaylist { .. }
         ) {
@@ -1838,6 +1862,12 @@ impl Backend {
     #[cfg(test)]
     pub fn take_remote_shuffle_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
+    }
+
+    /// Previous and seek commands sent to another device.
+    #[cfg(test)]
+    pub(crate) fn take_remote_step_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.remote_step_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -4032,8 +4062,8 @@ impl Worker {
                 EngineEvent::LocalHistory(history) => {
                     let _ = events.send(Event::LocalHistory(history));
                 }
-                EngineEvent::RemoteChanged => {
-                    let _ = events.send(Event::RemoteChanged);
+                EngineEvent::RemoteChanged { device, history } => {
+                    let _ = events.send(Event::RemoteChanged { device, history });
                     waker.wake();
                 }
                 EngineEvent::RemoteVolume { device_id, volume } => {
@@ -5712,7 +5742,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         }
         ApiRequest::PlaylistItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
-        | ApiRequest::PlaylistUris { id }
+        | ApiRequest::PlaylistHolds { id, .. }
         | ApiRequest::CheckPlaylistDuplicates {
             playlist_id: id, ..
         } => Operation::PlaylistItems(api.playlist_access(id)),
@@ -6145,27 +6175,21 @@ async fn handle(
         };
         return (ApiResponse::HiddenSongs { generation, result }, Vec::new());
     }
-    if let ApiRequest::PlaylistUris { id } = request {
-        // Only the session reads a whole playlist in one request; paging
-        // through the Web API for every playlist would spend its rate
-        // limit, so without a session the index waits for one.
+    if let ApiRequest::PlaylistHolds { id, uri } = request {
         let result = match playback_session(api, engine) {
             Ok(session) => {
                 let _permit = background_session.acquire().await.ok();
-                match tokio::time::timeout(
-                    SESSION_READ_TIMEOUT,
-                    session_reads::playlist_uris(session, &id),
-                )
-                .await
-                {
-                    Ok(Ok((_, uris, last_added))) => Ok((uris, last_added)),
+                let wanted = std::slice::from_ref(&uri);
+                let read = session_reads::playlist_duplicates(session, &id, wanted);
+                match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
+                    Ok(Ok(found)) => Ok(!found.is_empty()),
                     Ok(Err(error)) => Err(ApiError::Network(format!("{error:#}"))),
-                    Err(_) => Err(ApiError::Network("The playlist read timed out.".into())),
+                    Err(_) => Err(ApiError::Network("The read timed out.".into())),
                 }
             }
             Err(error) => Err(error),
         };
-        return (ApiResponse::PlaylistUris { id, result }, Vec::new());
+        return (ApiResponse::PlaylistHolds { id, uri, result }, Vec::new());
     }
     if let ApiRequest::SetHiddenInPlaylist {
         playlist_uri,
@@ -6379,7 +6403,7 @@ async fn handle(
         | ApiRequest::NewReleases { .. }
         | ApiRequest::NewReleaseTracks { .. }
         | ApiRequest::HiddenSongs { .. }
-        | ApiRequest::PlaylistUris { .. }
+        | ApiRequest::PlaylistHolds { .. }
         | ApiRequest::SetHiddenInPlaylist { .. } => unreachable!("handled before Web API routing"),
         ApiRequest::MyPlaylists { offset, generation } => ApiResponse::MyPlaylists {
             offset,

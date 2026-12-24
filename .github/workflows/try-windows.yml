@@ -50,17 +50,18 @@ jobs:
         shell: pwsh
         run: |
           mbx test --locked --lib --no-run 2>&1 | Tee-Object ../build.log | Select-Object -Last 40
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $found = Select-String -Path ../build.log -Pattern 'unittests src.lib\.rs \(([^)]*)\)' | Select-Object -First 1
-          if (-not $found) { throw "no test binary in the build log" }
-          $exe = (Resolve-Path $found.Matches[0].Groups[1].Value).Path.Replace('\', '/')
-          Set-Content -NoNewline ../exe.txt $exe
-          Write-Host "exe $exe"
+          if (-not (Select-String -Quiet -Path ../build.log -Pattern 'unittests src.lib')) { throw "the tests did not build" }
+          exit 0
       - name: Repeat
+        continue-on-error: true
         working-directory: app
         shell: bash
         run: |
-          exe=$(cat ../exe.txt); mkdir -p ../out
+          set +e +o pipefail
+          mkdir -p ../out
+          exe=$(tr '\\' '/' < ../build.log | sed -nE 's/.*unittests src.lib\.rs \(([^)]*)\).*/\1/p' | tr -d '\r' | head -1)
+          [ -f "$exe" ] || exe=$(ls -t target/debug/deps/spotifast-*.exe | head -1)
+          echo "exe: $exe"; ls -l "$exe"
           t=demo::tests::the_windows_taskbar_setting_keeps_its_choice_without_closing_settings
           bad=0; for i in $(seq 1 60); do "$exe" --exact $t > ../out/alone-$i.log 2>&1 || bad=$((bad+1)); done
           echo "alone: $bad of 60 failed" | tee ../out/sum.txt

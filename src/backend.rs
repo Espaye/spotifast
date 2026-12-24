@@ -195,6 +195,8 @@ pub enum RecentsFor {
 
 #[derive(Clone, Debug)]
 pub enum ApiRequest {
+    ProfileArtists(u64),
+    ProfileTracks(u64),
     Me,
     Devices,
     PlaybackState {
@@ -490,6 +492,8 @@ impl ApiRequest {
 
 #[derive(Debug)]
 pub enum ApiResponse {
+    ProfileArtists(u64, ApiResult<Vec<Artist>>),
+    ProfileTracks(u64, ApiResult<Vec<Track>>),
     Me(ApiResult<User>),
     Devices(ApiResult<Vec<Device>>),
     PlaybackState {
@@ -1001,6 +1005,7 @@ pub enum Command {
     /// Read what friends are listening to through the streaming session,
     /// for the app's request generation.
     FriendActivity(u64),
+    Profile(String, u64),
     LoadLikedSongsCache {
         generation: u64,
     },
@@ -1101,6 +1106,7 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    Profile(u64, Result<Box<session_reads::ProfileView>, String>),
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
@@ -3150,6 +3156,7 @@ impl Worker {
                 }
                 Command::UserNames(ids) => self.fetch_user_names(ids),
                 Command::PlayCounts { uri, generation } => self.fetch_play_counts(uri, generation),
+                Command::Profile(id, generation) => self.fetch_profile(id, generation),
                 Command::FriendActivity(generation) => self.fetch_friend_activity(generation),
                 Command::LoadLikedSongsCache { generation } => {
                     if let Some(account) = self.api.account() {
@@ -5468,6 +5475,70 @@ impl Worker {
         });
     }
 
+    /// Reads a person's profile over the streaming session. A read that
+    /// fails is asked again a few times before the page hears of it: right
+    /// after the session comes up Spotify may not have confirmed the
+    /// account yet, and one refused request should not cost the page. The
+    /// log says why each try failed, without naming the person.
+    fn fetch_profile(&self, id: String, generation: u64) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let send = move |result: Result<session_reads::ProfileView, String>| {
+            let _ = events.send(Event::Profile(generation, result.map(Box::new)));
+            waker.wake();
+        };
+        let Some(engine) = self.engine.clone() else {
+            log::warn!("profile not read: no streaming session");
+            send(Err(PROFILE_NO_SESSION.into()));
+            return;
+        };
+        let api = self.api.clone();
+        let mut cancelled = self.session.subscribe();
+        tokio::spawn(async move {
+            let read = async {
+                let mut failure = String::new();
+                for (attempt, wait) in PROFILE_TRIES.into_iter().enumerate() {
+                    tokio::time::sleep(wait).await;
+                    let session = engine.session();
+                    if !same_account(&session.username(), api.account().as_ref()) {
+                        log::warn!(
+                            "profile not read (try {}): Spotify has not confirmed the session's account",
+                            attempt + 1
+                        );
+                        failure = PROFILE_UNCONFIRMED.into();
+                        continue;
+                    }
+                    match session_reads::profile_view(session, &id).await {
+                        Ok(view) => {
+                            if attempt > 0 {
+                                log::info!("profile read on try {}", attempt + 1);
+                            }
+                            return Ok(view);
+                        }
+                        Err(error) => {
+                            log::warn!("profile not read (try {}): {}", attempt + 1, error.message);
+                            failure = error.message;
+                            if error.definitive {
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(failure)
+            };
+            let result = tokio::select! {
+                biased;
+                // The account changed under the read: its page says so
+                // rather than wait for an answer that will not come.
+                _ = cancelled.changed() => Err(PROFILE_NO_SESSION.into()),
+                result = tokio::time::timeout(Duration::from_secs(25), read) => {
+                    result.unwrap_or_else(|_| Err("Spotify took too long to answer.".into()))
+                }
+            };
+            send(result);
+        });
+    }
+
     /// Ask the streaming session what friends are listening to. Without one
     /// there is nobody to ask, which the panel says.
     /// A read still running when the session ends is dropped, so nothing
@@ -5674,6 +5745,8 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::RecentlyPlayed { .. }
         | ApiRequest::TopTracks { .. }
         | ApiRequest::TopArtists { .. }
+        | ApiRequest::ProfileArtists(_)
+        | ApiRequest::ProfileTracks(_)
         | ApiRequest::SavedTracks { .. }
         | ApiRequest::SavedAlbums { .. }
         | ApiRequest::FollowedArtists { .. }
@@ -6322,6 +6395,14 @@ async fn handle(
     // another app is steering, say), and then refuses its player commands.
     let retry = command_device(&request).map(|_| request.clone());
     let response = match request {
+        ApiRequest::ProfileArtists(generation) => ApiResponse::ProfileArtists(
+            generation,
+            routed!(top_artists("short_term", 20)).map(|p| p.items),
+        ),
+        ApiRequest::ProfileTracks(generation) => ApiResponse::ProfileTracks(
+            generation,
+            routed!(top_tracks("short_term", 20, 0)).map(|p| p.items),
+        ),
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
         ApiRequest::PlaybackState { seq } => ApiResponse::PlaybackState {
@@ -6970,6 +7051,17 @@ fn stalled_bulk_page(request: &ApiRequest, paused: bool) -> bool {
 /// Whether a session signed in as `username` answers for the Web API's
 /// account. Local playback is approved separately, and another account's
 /// view of a playlist is not this one's.
+/// The wait before each try at a profile; the first goes at once.
+const PROFILE_TRIES: [Duration; 4] = [
+    Duration::ZERO,
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(6),
+];
+const PROFILE_NO_SESSION: &str = "Playback is reconnecting. Try again once it is ready.";
+const PROFILE_UNCONFIRMED: &str =
+    "Spotify hasn't confirmed your sign-in yet. Try again in a moment.";
+
 fn same_account(username: &str, account: Option<&AccountId>) -> bool {
     account.is_some_and(|account| account.as_str() == username)
 }
@@ -7161,24 +7253,18 @@ async fn spotify_lyrics(
     cache_dir: &std::path::Path,
 ) -> Option<crate::lyrics::Lyrics> {
     let id = uri.strip_prefix("spotify:track:")?;
-    // Older answers left out the instrumental breaks, so they are asked
-    // again, and only what they found stands in while Spotify cannot be
-    // reached. Nearly all the first version's "none"s were the request's
-    // doing, as it did not name the cover.
-    let path = cache_dir.join(format!("spotify-v3-{id}.json"));
-    let older = [
-        cache_dir.join(format!("spotify-v2-{id}.json")),
-        cache_dir.join(format!("spotify-{id}.json")),
-    ];
+    // Answers from before the request named the cover are kept only for what
+    // they found: nearly all their "none"s were the request's doing.
+    let path = cache_dir.join(format!("spotify-v2-{id}.json"));
+    let before = cache_dir.join(format!("spotify-{id}.json"));
     if let Some(cached) = crate::lyrics::cached(&path) {
         return cached;
     }
+    if let Some(Some(found)) = crate::lyrics::cached(&before) {
+        return Some(found);
+    }
     let found_before = || {
-        crate::lyrics::previously_found(&path).or_else(|| {
-            older
-                .iter()
-                .find_map(|before| crate::lyrics::previously_found(before))
-        })
+        crate::lyrics::previously_found(&path).or_else(|| crate::lyrics::previously_found(&before))
     };
     let Some(engine) = engine else {
         return found_before();
@@ -11035,13 +11121,12 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Old "none"s stop counting, old finds stand in while Spotify cannot be
-    /// reached, the current version's answer wins, and a new "none" asks
-    /// again after a week.
+    /// Old "none"s stop counting, old finds keep working, and a new "none"
+    /// asks again after a week.
     #[tokio::test]
     async fn spotify_lyrics_answers_are_versioned_and_a_none_is_short_lived() {
         let root = std::env::temp_dir().join(format!(
-            "spotifast-spotify-lyrics-v3-{}",
+            "spotifast-spotify-lyrics-v2-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11053,19 +11138,6 @@ mod tests {
             found
         );
 
-        let older = crate::lyrics::from_text("[00:02.00] An older line");
-        crate::lyrics::store(&root.join("spotify-v2-older.json"), &older);
-        assert_eq!(
-            spotify_lyrics(None, "spotify:track:older", &root).await,
-            older
-        );
-        let current = crate::lyrics::from_text("[00:03.00] A current line");
-        crate::lyrics::store(&root.join("spotify-v3-older.json"), &current);
-        assert_eq!(
-            spotify_lyrics(None, "spotify:track:older", &root).await,
-            current
-        );
-
         let old_none = root.join("spotify-gone.json");
         crate::lyrics::store(&old_none, &None);
         assert_eq!(crate::lyrics::cached(&old_none), Some(None), "as it was");
@@ -11075,7 +11147,7 @@ mod tests {
                 .is_none()
         );
 
-        let none = root.join("spotify-v3-none.json");
+        let none = root.join("spotify-v2-none.json");
         crate::lyrics::store(&none, &None);
         assert_eq!(crate::lyrics::cached(&none), Some(None), "fresh");
         let eight_days = std::time::SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 8);

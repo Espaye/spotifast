@@ -60841,6 +60841,64 @@ mod tests {
     }
 
     #[test]
+    fn soloist_dj_keeps_playing_after_the_welcome_until_a_pause_is_requested() {
+        let (ctx, mut app) = dj_on_soloist("soloist-dj-welcome");
+        app.soloist_status = crate::soloist::Status::Ready {
+            name: "owned".into(),
+            version: "2.1.1.16".into(),
+            expires: u64::MAX,
+        };
+        app.apply(Action::OpenUri(DJ_PLAYLIST.into()), &ctx);
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+
+        // Soloist first reports a welcome with a zero media id, then the
+        // first song. Neither the transition nor a later poll is a toggle.
+        let song = "spotify:track:pick";
+        for (item, position) in [
+            (dj_line("spotify:media:0000000000000000000000"), 0),
+            (queued_song(song), 0),
+            (queued_song(song), 1_898),
+        ] {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(app.devices[0].clone()),
+                    context: Some(crate::api::models::Context {
+                        uri: DJ_PLAYLIST.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(item),
+                    progress_ms: Some(position),
+                    is_playing: true,
+                    ..Default::default()
+                })),
+            });
+            app.refresh_frame_now();
+            app.tick_sleep_timer(Instant::now());
+            app.apply_actions(&ctx);
+            assert!(app.believed_playing());
+            assert!(app.backend.take_remote_step_requests().is_empty());
+            assert!(app.backend.take_remote_play_requests().is_empty());
+        }
+        assert_eq!(app.now_playing().unwrap().uri, song);
+        app.apply(Action::TogglePlay, &ctx);
+        assert!(matches!(
+            app.backend.take_remote_step_requests().as_slice(),
+            [ApiRequest::Remote {
+                action: RemoteAction::Pause,
+                device_id: Some(device),
+                ..
+            }] if device == "own"
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn a_rollback_to_old_soloist_keeps_the_session_start() {
         let (_ctx, mut app) = listening_on_soloist("soloist-dj-rollback");
         app.selected_device = Some("own".into());

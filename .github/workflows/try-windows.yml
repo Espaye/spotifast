@@ -1,6 +1,6 @@
-name: Scroll bar edges and late click
+name: Scroll bar edges
 
-# Fork-only checks of two PR branches on upstream main.
+# Fork-only checks of the scroll bar branch on upstream main.
 on:
   push:
     branches: ["ci/try"]
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [scroll-bar-edges, late-click-and-like-order]
+        branch: [scroll-bar-edges]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,9 +68,7 @@ jobs:
       matrix:
         include:
           - branch: scroll-bar-edges
-            focus: scroll_bars_touch edge_lists
-          - branch: late-click-and-like-order
-            focus: _the_last_one_first
+            focus: scroll_bars_touch edge_lists the_library_resizes
     steps:
       - uses: actions/checkout@v7
         with:
@@ -121,8 +119,68 @@ jobs:
           esac
           cargo test --locked --all-features --lib --no-fail-fast -- $names 2>&1 | tee check/on-main.log | tail -40 || true
           test "$(grep -cE '^test .* FAILED$' check/on-main.log)" = "$(echo $names | wc -w)"
+      - name: The Library's test fails without the grip over the page
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q HEAD -- src
+          grep -c 'resize_over_page(ui, "sidebar");' src/ui/mod.rs
+          sed -i 's/resize_over_page(ui, "sidebar");//' src/ui/mod.rs
+          cargo test --locked --all-features --lib --no-fail-fast -- the_library_resizes 2>&1 | tee check/no-grip.log | tail -30 || true
+          grep -qE '^test .* FAILED$' check/no-grip.log
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: tests-${{ matrix.branch }}
           path: check/
+
+  full-screen:
+    name: full screen restart (${{ matrix.name }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CMAKE_GENERATOR: Ninja
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: main
+            ref: 89b34646b81d066e4f58d0471b37095b2cdb967f
+          - name: v0.18.0
+            ref: fbda30df6d7420b8bb07d1541c69455cc2005bdd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: tools
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          path: app
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          key: full-screen-${{ matrix.name }}
+      - name: GLEW for libprojectM
+        run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build the demo
+        working-directory: app
+        run: cargo build --locked --features demo
+      - name: Software OpenGL
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -O mesa.7z
+          7z x mesa.7z -omesa -y | Select-Object -Last 3
+          Copy-Item mesa\x64\*.dll app\target\debug\
+      - name: Start with a saved full screen
+        shell: pwsh
+        run: |
+          .\tools\restart-full-screen.ps1 -Exe (Resolve-Path app\target\debug\spotifast.exe) -Out shots
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: full-screen-${{ matrix.name }}
+          path: shots

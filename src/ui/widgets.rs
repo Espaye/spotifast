@@ -2878,7 +2878,7 @@ fn track_row_contents(
     }
     let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
     let text_right =
-        rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
+        rect.right() - right_fixed - cols.plays - cols.added - cols.released - cols.added_by - cols.album;
     let title_rect = Rect::from_min_max(
         pos2(x, rect.top()),
         pos2((text_right - 12.0).max(x), rect.bottom()),
@@ -2913,6 +2913,11 @@ fn track_row_contents(
         x += cols.added;
     }
     // Plays.
+    if cols.released > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.released, row_height));
+        released_cell(ui, app, &row, cell);
+        x += cols.released;
+    }
     if cols.plays > 0.0 {
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.plays, row_height));
         plays_cell(ui, app, &row, cell);

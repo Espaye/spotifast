@@ -13962,8 +13962,11 @@ mod tests {
                 egui::pos2(from_row.left() + 80.0, from_row.center().y),
                 egui::pos2(to_row.left() + 130.0, to_row.bottom() - 1.0),
             );
-            assert!(payload.queue_origin.is_some() || payload.from.as_ref().is_some_and(|(id, _)| matches!(id.as_str(), crate::model::QUEUED_ROW | crate::model::UPCOMING_ROW | crate::model::NOW_PLAYING_ROW)), "{from} is a row of the queue");
-            assert_eq!(payload.from, None, "not reorderable, so no move source");
+            assert!(payload.queue_origin.is_some(), "{from} is a row of the queue");
+            let (kind, index) = payload.from.as_ref().unwrap();
+            assert_eq!(rows[*index as usize], payload.items[0].uri());
+            assert_eq!(kind, if from == "Otomo" { crate::model::UPCOMING_ROW } else { crate::model::QUEUED_ROW });
+            assert!(!app.can_edit_play_order());
             assert_eq!(
                 app.manual_queue, uris,
                 "{from} dropped on {to} queues no second copy"
@@ -13980,13 +13983,11 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// "Next up" plays from the current context, so its rows cannot move
-    /// into "Playing next". Dropping one there used to insert it like a
-    /// song from elsewhere, leaving the song in the queue twice. It now
-    /// does nothing; the player bar's Queue button still queues a copy,
-    /// the same as the row's "Add to queue" menu item.
+    /// Dragging from Next up moves a single occurrence into the manual
+    /// queue, whether by row or by the player bar's Queue button.
     #[test]
     fn dragging_a_next_up_row_into_playing_next_adds_no_copy() {
+        for slot in [Some(1), Some(3), None] {
         let (ctx, mut app) = accessible_app("queue-next-up-row-drag");
         app.show_queue_panel = true;
         let uris = seed_queued_songs(&mut app);
@@ -14004,22 +14005,6 @@ mod tests {
         // slots a song from elsewhere would be inserted at.
         let target_row = queue_panel_row(&tree, "Queued 1");
         let last_row = queue_panel_row(&tree, "Queued 2");
-        for end in [
-            egui::pos2(target_row.left() + 130.0, target_row.top() + 1.0),
-            egui::pos2(last_row.left() + 130.0, last_row.bottom() - 1.0),
-        ] {
-            let payload = drag_row(&ctx, &mut app, start, end);
-            assert_eq!(payload.items[0].uri(), otomo);
-            assert!(payload.queue_origin.is_some() || payload.from.as_ref().is_some_and(|(id, _)| matches!(id.as_str(), crate::model::QUEUED_ROW | crate::model::UPCOMING_ROW | crate::model::NOW_PLAYING_ROW)), "a Next up row is a row of the queue");
-            assert_eq!(payload.from, None, "Next up rows have no move source");
-            assert_eq!(
-                app.manual_queue, uris,
-                "a Next up row is not queued again (dropped at {end:?})"
-            );
-            assert_eq!(queue_row_uris(&app), rows, "dropped at {end:?}");
-        }
-
-        // The player bar's Queue button, not the queue panel's Queue tab.
         let button = tree
             .nodes
             .iter()
@@ -14036,13 +14021,26 @@ mod tests {
             (button.x0 + button.x1) as f32 / 2.0,
             (button.y0 + button.y1) as f32 / 2.0,
         );
-        drag_row(&ctx, &mut app, start, button);
-        assert_eq!(
-            app.manual_queue,
-            [uris.as_slice(), std::slice::from_ref(&otomo)].concat(),
-            "the Queue button still queues the dropped row's song"
-        );
+        let end = match slot {
+            Some(1) => egui::pos2(target_row.left() + 130.0, target_row.top() + 1.0),
+            Some(_) => egui::pos2(last_row.left() + 130.0, last_row.bottom() - 1.0),
+            None => button,
+        };
+        let payload = drag_row(&ctx, &mut app, start, end);
+        assert_eq!(payload.items[0].uri(), otomo);
+        assert_eq!(payload.from, Some((crate::model::UPCOMING_ROW.into(), uris.len() as u32)));
+        // A queue editor can move this occurrence. The queue button moves
+        // it to the end of the manual rows. Neither adds a second copy.
+        let mut expected = rows.clone();
+        let mut manual = uris.clone();
+        let at = slot.unwrap_or(uris.len());
+        expected.remove(uris.len());
+        expected.insert(at, otomo.clone());
+        manual.insert(at, otomo);
+        assert_eq!(queue_row_uris(&app), expected, "drop {slot:?}");
+        assert_eq!(app.manual_queue, manual, "drop {slot:?}");
         app.backend.shutdown();
+        }
     }
 
     /// The queue can empty while its last row is held: the song starts
@@ -14092,7 +14090,7 @@ mod tests {
                 vec![egui::Event::PointerMoved(start + egui::vec2(15.0, -10.0))],
             );
             let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("a queue row drags");
-            assert!(payload.queue_origin.is_some() || payload.from.as_ref().is_some_and(|(id, _)| matches!(id.as_str(), crate::model::QUEUED_ROW | crate::model::UPCOMING_ROW | crate::model::NOW_PLAYING_ROW)), "{name} is a row of the queue");
+            assert!(payload.queue_origin.is_some(), "{name} is a row of the queue");
 
             // The held song starts mid-drag, so its row leaves the queue.
             app.manual_queue.clear();

@@ -17895,6 +17895,7 @@ impl App {
                     self.set_play_pending(vec!["::toggle".into()]);
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
+                    self.set_play_pending(vec!["::toggle".into()]);
                     self.note_dj_line_resume();
                     self.note_dj_line_skip(device_id.as_deref());
                     if device_id.is_some() || self.remote_fresh().is_some() {
@@ -20248,7 +20249,7 @@ impl App {
     ) -> Option<PlaylistDuplicates> {
         let page = self.playlist_pages.get(id)?;
         let duplicates = self.cached_playlist_duplicates(id, items);
-        if duplicates.confirmed.len() == items.len() {
+        if duplicates.confirmed.len() + duplicates.similar.len() == items.len() {
             return Some(duplicates);
         }
         if !page.items.is_complete() {
@@ -21512,6 +21513,8 @@ impl App {
             }
             Action::Previous => {
                 self.drop_held_play();
+                // The sleep timer can hold a restart at zero below.
+                let position = self.previous_position();
                 if matches!(self.sleep_timer, Some(SleepTimer::Track { .. }))
                     && !self.changes_song_by_hand(&Action::Previous)
                 {
@@ -21523,7 +21526,6 @@ impl App {
                     }
                 }
                 self.resume_load = None;
-                let position = self.previous_position();
                 let target = self.play_target();
                 // Previous skips the DJ's spoken lines: on one, an item of
                 // its own on another device, it steps back however long

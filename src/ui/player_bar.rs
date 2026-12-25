@@ -603,7 +603,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     // The DJ speaking is nothing to open: its name and what it says it is
     // doing are plain words, not links.
     let dj_line = crate::dj::is_dj_line(&now.uri);
-    let title_response = if dj_line {
+    let title_response = if dj_line || (now.album_id.is_none() && now.show_id.is_none()) {
         theme::text(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
     } else {
         theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
@@ -618,7 +618,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
     let mut responses = vec![cover_response, title_response];
     text_ui.horizontal_top(|ui| {
-        if dj_line {
+        if dj_line || (now.artists.is_empty() && now.show_id.is_none()) {
             let response = theme::text(ui, &now.subtitle, theme::regular(12.0), palette.secondary);
             responses.push(response);
         } else if now.artists.is_empty() {

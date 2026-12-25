@@ -1493,6 +1493,7 @@ pub struct Backend {
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     remote_step_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
     #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1607,6 +1608,7 @@ impl Backend {
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_step_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
             saved_tracks_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),

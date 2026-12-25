@@ -723,7 +723,7 @@ mod tests {
         );
         assert_eq!(format_episode_ms(Locale::Indonesian, 2_280_000), "38 mnt");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "1 detik lalu"),
+            ("2026-08-31T11:59:59Z", "Baru saja"),
             ("2026-08-31T11:58:00Z", "2 menit lalu"),
             ("2026-08-31T11:00:00Z", "1 jam lalu"),
             ("2026-08-30T12:00:00Z", "1 hari lalu"),
@@ -745,7 +745,7 @@ mod tests {
         );
         assert_eq!(format_episode_ms(Locale::Vietnamese, 2_280_000), "38 phút");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "1 giây trước"),
+            ("2026-08-31T11:59:59Z", "Vừa xong"),
             ("2026-08-31T11:58:00Z", "2 phút trước"),
             ("2026-08-31T07:00:00Z", "5 giờ trước"),
             ("2026-08-30T12:00:00Z", "1 ngày trước"),

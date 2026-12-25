@@ -123,6 +123,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             friends::side_panel(app, ui);
         }
         central(app, ui);
+        if app.settings.sidebar_visible {
+            resize_over_page(ui, "sidebar");
+        }
     }
     keep_room_for_panels(app, ctx);
     devices::popup(app, ctx);
@@ -247,6 +250,27 @@ pub(crate) fn resize_from_outside(ui: &egui::Ui, id: &str) {
     if let Some(drawn) = ui.ctx().read_response(handle) {
         let outside = drawn.rect.with_min_x(drawn.rect.center().x);
         ui.interact(outside, handle, egui::Sense::click_and_drag());
+    }
+}
+
+/// Lets a press just outside the left panel `id` resize it where the page
+/// takes drags too, as every scrolled one does on a touch screen: the page is
+/// drawn later, so it covers the half [`resize_from_outside`] left. Call it
+/// once the page is drawn. It hands the drag to the panel's handle instead of
+/// raising that one, which would put the handle in the Tab order twice and
+/// send Tab from the page's last control back to it.
+pub(crate) fn resize_over_page(ui: &egui::Ui, id: &str) {
+    let handle = ui.make_persistent_id(id).with("__resize");
+    let ctx = ui.ctx();
+    let Some(drawn) = ctx.read_response(handle) else {
+        return;
+    };
+    let grip = ui.interact(drawn.rect, handle.with("over-page"), egui::Sense::DRAG);
+    if grip.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if grip.drag_started() {
+        ctx.set_dragged_id(handle);
     }
 }
 

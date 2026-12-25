@@ -5634,6 +5634,7 @@ mod tests {
     #[test]
     fn edge_lists_put_their_scroll_bars_at_the_panel_edges() {
         use egui::accesskit::{Role, TreeUpdate};
+        use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         theme::install(&ctx);
@@ -5651,6 +5652,7 @@ mod tests {
                 }
             });
         };
+        let page_button = std::cell::Cell::new(egui::Id::NULL);
         // A quarter of a second a frame, so the bars' fade-in has settled.
         let time = std::cell::Cell::new(0.0);
         let frame_with = |events: Vec<egui::Event>| {
@@ -5681,7 +5683,21 @@ mod tests {
                         .show_separator_line(false)
                         .frame(Frame::new().inner_margin(Margin::same(12)))
                         .show(ui, |ui| list(ui, 12, "right"));
-                    egui::CentralPanel::default().show(ui, |_| {});
+                    // The page takes drags, as it does on a touch screen.
+                    egui::CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("page")
+                                .auto_shrink([false, false])
+                                .scroll_source(ScrollSource::ALL)
+                                .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+                                .show(ui, |ui| {
+                                    page_button.set(ui.button("page").id);
+                                    ui.allocate_space(vec2(100.0, 2000.0));
+                                });
+                        });
+                    crate::ui::resize_over_page(ui, "edge-list-left");
                 },
             );
             output.textures_delta.clear();
@@ -5786,6 +5802,22 @@ mod tests {
             frame_with(vec![button(to, false)]);
             frame_with(vec![egui::Event::PointerGone]);
         }
+        // Tab goes from the page's last control to the first list, not back
+        // to the handle beside the page.
+        ctx.memory_mut(|memory| memory.request_focus(page_button.get()));
+        frame();
+        frame_with(vec![egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }]);
+        frame();
+        let focused = ctx.memory(|memory| memory.focused());
+        assert!(focused.is_some(), "Tab moves on from the page");
+        assert_ne!(focused, Some(handle), "Tab skips the first list");
+        assert_ne!(focused, Some(page_button.get()));
     }
 
     fn test_app() -> App {

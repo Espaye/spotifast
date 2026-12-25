@@ -1789,7 +1789,7 @@ impl Backend {
         if matches!(
             request,
             ApiRequest::Remote {
-                action: RemoteAction::Previous | RemoteAction::Seek,
+                action: RemoteAction::Previous | RemoteAction::Seek | RemoteAction::Pause,
                 ..
             }
         ) {
@@ -2025,7 +2025,7 @@ impl Backend {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
     }
 
-    /// Previous and seek commands sent to another device.
+    /// Previous, seek and pause commands sent to another device.
     #[cfg(test)]
     pub(crate) fn take_remote_step_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_step_requests.lock().unwrap())

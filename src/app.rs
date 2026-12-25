@@ -8505,7 +8505,10 @@ impl App {
                         Action::ToggleWinampWindow
                     }
                 }
-                Event::Menu(TRAY_PLAY_PAUSE) => Action::TogglePlay,
+                Event::Menu(TRAY_PLAY_PAUSE) => {
+                    log::info!("Tray requested play/pause");
+                    Action::TogglePlay
+                }
                 Event::Menu(TRAY_NEXT) => Action::Next,
                 Event::Menu(TRAY_PREVIOUS) => Action::Previous,
                 Event::Menu(TRAY_QUIT) => Action::Quit,
@@ -8625,13 +8628,12 @@ impl App {
         let commands: Vec<ControlCommand> =
             std::mem::take(&mut *queue.lock().unwrap_or_else(|p| p.into_inner()));
         for command in commands {
-            let playing = self.now_playing().is_some_and(|now| now.playing);
             let action = match command {
                 ControlCommand::Show => Some(Action::ShowWindow),
                 ControlCommand::ReloadThemes => Some(Action::ReloadThemes),
                 ControlCommand::PlayPause => Some(Action::TogglePlay),
-                ControlCommand::Play => (!playing).then_some(Action::TogglePlay),
-                ControlCommand::Pause => playing.then_some(Action::TogglePlay),
+                ControlCommand::Play => Some(Action::SetPlaying(true)),
+                ControlCommand::Pause => Some(Action::SetPlaying(false)),
                 ControlCommand::Next => Some(Action::Next),
                 ControlCommand::Previous => Some(Action::Previous),
                 ControlCommand::SeekBy(offset) => Some(Action::SeekBy(offset)),
@@ -8661,6 +8663,9 @@ impl App {
                 ControlCommand::RefreshDevices => Some(Action::RefreshDevices),
             };
             if let Some(action) = action {
+                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing() {
+                    log::info!("DJ transport: control {action:?}");
+                }
                 self.actions.push(action);
             }
         }
@@ -8679,10 +8684,9 @@ impl App {
             return;
         };
         for command in commands {
-            let playing = self.now_playing().is_some_and(|now| now.playing);
             let action = match command {
-                MediaCommand::Play => (!playing).then_some(Action::TogglePlay),
-                MediaCommand::Pause | MediaCommand::Stop => playing.then_some(Action::TogglePlay),
+                MediaCommand::Play => Some(Action::SetPlaying(true)),
+                MediaCommand::Pause | MediaCommand::Stop => Some(Action::SetPlaying(false)),
                 MediaCommand::PlayPause => Some(Action::TogglePlay),
                 MediaCommand::Next => Some(Action::Next),
                 MediaCommand::Previous => Some(Action::Previous),
@@ -8716,6 +8720,9 @@ impl App {
                 _ => None,
             };
             if let Some(action) = action {
+                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing() {
+                    log::info!("DJ transport: media {action:?}");
+                }
                 self.actions.push(action);
             }
         }
@@ -16527,7 +16534,8 @@ impl App {
         self.optimistic_playing = None;
         match play.request {
             Some(request) => self.start_play(request, false),
-            None => self.toggle_play(),
+            None if !self.believed_playing() => self.toggle_play(),
+            None => {}
         }
     }
 
@@ -17895,6 +17903,11 @@ impl App {
                     // so the engine connecting afterwards must not start it.
                     self.cancel_queued_play();
                     self.set_play_pending(vec!["::toggle".into()]);
+                    log::info!(
+                        "Pause sent: DJ {}, Soloist {}, pending start {starting}",
+                        self.dj_playing(),
+                        self.targets_own_soloist()
+                    );
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
                     self.set_play_pending(vec!["::toggle".into()]);
@@ -17949,6 +17962,7 @@ impl App {
             matches!(
                 action,
                 Action::TogglePlay
+                    | Action::SetPlaying(_)
                     | Action::Next
                     | Action::Previous
                     | Action::PlayContext { .. }
@@ -17974,6 +17988,7 @@ impl App {
             && !transport_pending
             && playback.is_some_and(|state| state.playing && state.can_control)
         {
+            log::info!("Sleep timer requested pause");
             self.toggle_play();
         }
     }
@@ -21043,6 +21058,9 @@ impl App {
             let Some(action) = self.dj_click() else {
                 return;
             };
+            if matches!(action, Action::TogglePlay) {
+                log::info!("DJ transport: opening DJ again toggled playback");
+            }
             action
         } else {
             action
@@ -21432,6 +21450,14 @@ impl App {
                         end: None,
                     });
                 ctx.request_repaint();
+            }
+            // The first DJ song can start between reading a Play command
+            // and applying it. A Play must never become a Pause (or vice
+            // versa), even for two commands drained in one frame.
+            Action::SetPlaying(wanted) => {
+                if self.believed_playing() != wanted {
+                    self.apply(Action::TogglePlay, ctx);
+                }
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
@@ -60841,6 +60867,72 @@ mod tests {
     }
 
     #[test]
+    fn soloist_dj_keeps_playing_after_the_welcome_until_a_pause_is_requested() {
+        let (ctx, mut app) = dj_on_soloist("soloist-dj-welcome");
+        app.soloist_status = crate::soloist::Status::Ready {
+            name: "owned".into(),
+            version: "2.1.1.16".into(),
+            expires: u64::MAX,
+        };
+        // An explicit Play arrives while the previous item is stopped.
+        // The player starts DJ before that command is applied.
+        app.control_commands = Some(std::sync::Arc::new(std::sync::Mutex::new(vec![
+            ControlCommand::Play,
+        ])));
+        app.handle_control_commands();
+        app.apply(Action::OpenUri(DJ_PLAYLIST.into()), &ctx);
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+
+        // Soloist first reports a welcome with a zero media id, then the
+        // first song. Neither the transition nor a later poll is a toggle.
+        let song = "spotify:track:pick";
+        for (item, position) in [
+            (dj_line("spotify:media:0000000000000000000000"), 0),
+            (queued_song(song), 0),
+            (queued_song(song), 1_898),
+        ] {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(app.devices[0].clone()),
+                    context: Some(crate::api::models::Context {
+                        uri: DJ_PLAYLIST.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(item),
+                    progress_ms: Some(position),
+                    is_playing: true,
+                    ..Default::default()
+                })),
+            });
+            app.refresh_frame_now();
+            app.tick_sleep_timer(Instant::now());
+            app.apply_actions(&ctx);
+            assert!(app.believed_playing());
+            assert!(app.backend.take_remote_step_requests().is_empty());
+            assert!(app.backend.take_remote_play_requests().is_empty());
+        }
+        assert_eq!(app.now_playing().unwrap().uri, song);
+        app.actions.extend([Action::SetPlaying(false), Action::SetPlaying(false)]);
+        app.apply_actions(&ctx);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(matches!(
+            app.backend.take_remote_step_requests().as_slice(),
+            [ApiRequest::Remote {
+                action: RemoteAction::Pause,
+                device_id: Some(device),
+                ..
+            }] if device == "own"
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn a_rollback_to_old_soloist_keeps_the_session_start() {
         let (_ctx, mut app) = listening_on_soloist("soloist-dj-rollback");
         app.selected_device = Some("own".into());
@@ -63207,8 +63299,8 @@ mod tests {
         let queue: std::sync::Arc<std::sync::Mutex<Vec<ControlCommand>>> = Default::default();
         app.control_commands = Some(std::sync::Arc::clone(&queue));
 
-        // Nothing is playing in a headless app, so `pause` has nothing to do
-        // and `play` asks for the toggle.
+        // Preserve the requested states until application. An intervening
+        // update from the device may change which command has work to do.
         queue
             .lock()
             .expect("the queue")
@@ -63216,7 +63308,10 @@ mod tests {
         app.handle_control_commands();
 
         assert!(
-            matches!(app.actions.as_slice(), [Action::TogglePlay]),
+            matches!(
+                app.actions.as_slice(),
+                [Action::SetPlaying(false), Action::SetPlaying(true)]
+            ),
             "{:?}",
             app.actions
         );

@@ -419,7 +419,11 @@ pub(crate) async fn jump(
     cancelled: &AtomicBool,
     repeat: Option<&str>,
 ) -> bool {
-    let wait = if repeat.is_some() { SONG_WAIT } else { UNSEEN_WAIT };
+    let wait = if repeat.is_some() {
+        SONG_WAIT
+    } else {
+        UNSEEN_WAIT
+    };
     let asked = Instant::now();
     let jump = loop {
         if cancelled.load(Ordering::Relaxed) {

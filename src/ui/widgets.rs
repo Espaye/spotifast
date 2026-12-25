@@ -4002,6 +4002,7 @@ fn drag_label(locale: Locale, track: &DragTrack) -> String {
 }
 
 const PLAYLIST_APPEND_HINT: &str = "playlist-append-hint";
+const DRAGGING_SHELF: &str = "dragging-card-shelf";
 
 /// Mark a valid append target for the drag preview drawn at the end of this pass.
 pub fn show_playlist_append_hint(ctx: &egui::Context) {
@@ -4013,6 +4014,11 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
     let append = ctx
         .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(PLAYLIST_APPEND_HINT)))
         .unwrap_or(false);
+    // Keep an album available to drop outside its row without showing a
+    // floating copy over the cards while the row follows the pointer.
+    if ctx.data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(DRAGGING_SHELF))).is_some() {
+        return;
+    }
     // A song and a sidebar row ride the pointer the same way.
     let chip = egui::DragAndDrop::payload::<DragTrack>(ctx)
         .map(|track| (drag_label(locale, &track), track.image.clone()))
@@ -4362,7 +4368,7 @@ fn keyboard_within(ui: &Ui, area: Rect) -> bool {
 /// while the pointer is over the row, or the keyboard is in it, a round arrow
 /// over each edge with more beyond it glides the shelf a page that way. The
 /// cards also scroll when dragged, as on a touch screen, and with a sideways
-/// wheel, a trackpad, or Shift and the wheel.
+/// wheel, a trackpad, or Shift or Ctrl and the wheel.
 pub(super) fn shelf_cards(
     ui: &mut Ui,
     palette: &Palette,
@@ -4387,10 +4393,11 @@ pub(super) fn shelf_cards(
             if let Some(delta) = paged {
                 ui.scroll_with_delta(vec2(-delta, 0.0));
             }
-            ui.horizontal(|ui| {
+            let row = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = CARD_GAP / 2.0;
                 add_contents(ui);
             });
+            shelf_input(ui, row.response.rect);
         },
     );
     let mut view = shelf.inner_rect;
@@ -4453,6 +4460,51 @@ pub(super) fn shelf_cards(
         }
     }
     ui.add_space(12.0);
+}
+
+/// A card senses drags itself so albums can be dropped on a playlist.
+/// While the pointer stays in its row, pass that drag to the shelf.
+/// Drags starting in the gaps already reach the scroll area directly.
+fn shelf_input(ui: &Ui, row: Rect) {
+    let view = row.intersect(ui.clip_rect());
+    if !ui.is_enabled() || row.width() <= view.width() || !ui.rect_contains_pointer(view) {
+        return;
+    }
+    if let Some(id) = ui.ctx().dragged_id() {
+        if let Some(card) = ui.ctx().read_response(id)
+            && card.layer_id == ui.layer_id()
+            && card.sense.senses_click()
+            && row.contains(card.rect.center())
+            && card.dragged_by(egui::PointerButton::Primary)
+        {
+            ui.scroll_with_delta_animation(
+                vec2(card.drag_delta().x, 0.0),
+                egui::style::ScrollAnimation::none(),
+            );
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(DRAGGING_SHELF), true));
+        }
+        return;
+    }
+    // egui routes Ctrl+wheel to zoom, so it contributes no scroll delta.
+    // Read just that gesture here. Shift and trackpads use the native path.
+    let line = ui.ctx().options(|options| options.input_options.line_scroll_speed);
+    let delta = ui.input(|input| {
+        input.events.iter().map(|event| match event {
+            egui::Event::MouseWheel { unit, delta, modifiers, .. }
+                if modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd =>
+            {
+                delta.y * match unit {
+                    egui::MouseWheelUnit::Point => 1.0,
+                    egui::MouseWheelUnit::Line => line,
+                    egui::MouseWheelUnit::Page => view.width(),
+                }
+            }
+            _ => 0.0,
+        }).sum::<f32>()
+    });
+    if delta != 0.0 {
+        ui.scroll_with_delta(vec2(delta, 0.0));
+    }
 }
 
 /// A wrapping grid of cards.

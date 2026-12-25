@@ -8663,7 +8663,8 @@ impl App {
                 ControlCommand::RefreshDevices => Some(Action::RefreshDevices),
             };
             if let Some(action) = action {
-                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing() {
+                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing()
+                {
                     log::info!("DJ transport: control {action:?}");
                 }
                 self.actions.push(action);
@@ -8720,7 +8721,8 @@ impl App {
                 _ => None,
             };
             if let Some(action) = action {
-                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing() {
+                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing()
+                {
                     log::info!("DJ transport: media {action:?}");
                 }
                 self.actions.push(action);
@@ -21157,7 +21159,12 @@ impl App {
         // repeated opening must not skip the song they chose.
         if matches!(
             &action,
-            Action::Next | Action::Previous | Action::PlayFromRow { context: RowContext::Queue, .. }
+            Action::Next
+                | Action::Previous
+                | Action::PlayFromRow {
+                    context: RowContext::Queue,
+                    ..
+                }
         ) && self.dj_direct.is_none()
             && self.dj_handoff.is_none()
             && (self.dj_start.is_some() || self.dj_jump.is_some() || self.dj_playing())
@@ -26985,7 +26992,7 @@ mod tests {
         assert_eq!(page_offset, 0.0, "the enclosing page must stay put");
     }
 
-    /// One frame of a 1600 point shelf on a 600 point page, as the app draws
+    /// One frame of a shelf of real cards on a 600 point page, as the app draws
     /// it: the shelf's content, the page's rect, and how far the page has
     /// scrolled.
     fn shelf_frame(
@@ -27010,14 +27017,26 @@ mod tests {
             app.scrolling.apply(ui.ctx());
             let page = egui::ScrollArea::vertical().show(ui, |ui| {
                 page_rect = ui.available_rect_before_wrap();
-                crate::ui::widgets::shelf(
+                use crate::ui::widgets;
+                let palette = app.palette;
+                widgets::shelf(
                     ui,
-                    &app.palette,
+                    &palette,
                     app.locale,
                     "paged-test-shelf",
                     "Shelf",
                     |ui| {
-                        content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
+                        for index in 0..9 {
+                            let card = widgets::card(
+                                ui, app, None, "A title", "Artist", widgets::CardCover::square(false),
+                            );
+                            if index == 1 {
+                                widgets::set_album_drag(
+                                    ui.ctx(), &card.response, "spotify:album:one", "A title", None,
+                                );
+                            }
+                            content = content.union(card.response.rect);
+                        }
                     },
                 );
                 ui.allocate_space(egui::vec2(100.0, 1200.0));
@@ -27237,6 +27256,58 @@ mod tests {
             start.left() - shelf.left()
         );
         assert_eq!(page_offset, 0.0, "the page must stay put");
+    }
+
+    #[test]
+    fn ctrl_wheel_over_cards_scrolls_only_the_shelf() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        let at = egui::pos2(page.center().x, start.center().y);
+        let wheel = |modifiers| vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, -3.0),
+                phase: egui::TouchPhase::Move,
+                modifiers,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ];
+        let zoom = ctx.zoom_factor();
+        shelf_frame(&mut app, &ctx, 1, wheel(egui::Modifiers::CTRL | egui::Modifiers::COMMAND));
+        let mut shelf = start;
+        for frame in 2..32 {
+            let (row, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+            assert_eq!(offset, 0.0);
+            shelf = row;
+        }
+        assert!(shelf.left() < start.left());
+        assert_eq!(ctx.zoom_factor(), zoom);
+        shelf_frame(&mut app, &ctx, 32, wheel(egui::Modifiers::NONE));
+        let (row, _, offset) = shelf_frame(&mut app, &ctx, 33, vec![]);
+        assert!(offset > 0.0, "plain wheel scrolls the page");
+        assert!((row.left() - shelf.left()).abs() < 1.0);
+    }
+
+    #[test]
+    fn an_album_dragged_out_of_a_shelf_can_still_be_dropped() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        let at = egui::pos2(page.center().x, start.center().y);
+        let outside = egui::pos2(at.x, start.bottom() + 30.0);
+        shelf_frame(&mut app, &ctx, 1, vec![egui::Event::PointerMoved(at)]);
+        shelf_frame(&mut app, &ctx, 2, vec![primary(at, true)]);
+        shelf_frame(&mut app, &ctx, 3, vec![egui::Event::PointerMoved(outside)]);
+        let (row, _, offset) = shelf_frame(&mut app, &ctx, 4, vec![]);
+        let album = egui::DragAndDrop::payload::<crate::model::DragAlbum>(&ctx).unwrap();
+        assert_eq!(album.uri, "spotify:album:one");
+        assert_eq!(row.left(), start.left());
+        assert_eq!(offset, 0.0);
+        shelf_frame(&mut app, &ctx, 5, vec![primary(outside, false)]);
     }
 
     /// A song playing from one playlist is an ordinary row in another that
@@ -60942,7 +61013,8 @@ mod tests {
             assert!(app.backend.take_remote_play_requests().is_empty());
         }
         assert_eq!(app.now_playing().unwrap().uri, song);
-        app.actions.extend([Action::SetPlaying(false), Action::SetPlaying(false)]);
+        app.actions
+            .extend([Action::SetPlaying(false), Action::SetPlaying(false)]);
         app.apply_actions(&ctx);
         assert!(app.backend.take_remote_play_requests().is_empty());
         assert!(matches!(

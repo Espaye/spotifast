@@ -3470,8 +3470,16 @@ impl Worker {
                 } => {
                     if let Some(engine) = self.engine.clone() {
                         tokio::spawn(async move {
-                            if crate::dj::soloist_plays(&engine, &device_id, sent, &cancelled).await {
-                                crate::dj::skip_heard(&engine, &device_id, &heard, &cancelled, None::<fn()>).await;
+                            if crate::dj::soloist_plays(&engine, &device_id, sent, &cancelled).await
+                            {
+                                crate::dj::skip_heard(
+                                    &engine,
+                                    &device_id,
+                                    &heard,
+                                    &cancelled,
+                                    None::<fn()>,
+                                )
+                                .await;
                             }
                         });
                     }
@@ -5328,7 +5336,9 @@ impl Worker {
                 cancelled: cancelled.clone(),
                 played,
             });
-            if answer == DirectAnswer::Plays && let Some(heard) = heard {
+            if answer == DirectAnswer::Plays
+                && let Some(heard) = heard
+            {
                 Self::skip_dj_repeat(&engine, device_id, heard, &cancelled, commands).await;
             }
         });

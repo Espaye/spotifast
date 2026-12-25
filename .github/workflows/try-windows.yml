@@ -1,6 +1,5 @@
-name: Scroll bar edges
+name: Scroll bar captures
 
-# Fork-only checks of the scroll bar branch on upstream main.
 on:
   push:
     branches: ["ci/try"]
@@ -10,177 +9,57 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  MAIN: 89b34646b81d066e4f58d0471b37095b2cdb967f
-  SCROLL: 9a728cda
-  LATE: 5acdeefe
 
 jobs:
-  lint:
-    name: lint (${{ matrix.branch }})
+  captures:
+    name: captures (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        branch: [scroll-bar-edges]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.branch }}
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-generation: try-pr-lint-v1
-          save-on-protected-branch: true
-      - name: Formatting
-        if: ${{ !cancelled() }}
-        run: cargo fmt --all -- --check
-      - name: Policy checks
-        if: ${{ !cancelled() }}
-        run: |
-          python3 .github/scripts/check-dependency-sources.py
-          python3 .github/scripts/check-review-evidence.py
-      - name: Clippy (default features)
-        if: ${{ !cancelled() }}
-        run: mbx clippy --locked --all-targets --message-format short -- -D warnings
-      - name: Clippy (all features)
-        if: ${{ !cancelled() }}
-        run: mbx clippy --locked --all-targets --all-features --message-format short -- -D warnings
-      - name: Rustdoc
-        if: ${{ !cancelled() }}
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: mbx doc --locked --all-features --no-deps
-
-  tests:
-    name: tests (${{ matrix.branch }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
         include:
-          - branch: scroll-bar-edges
-            focus: scroll_bars_touch edge_lists the_library_resizes
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.branch }}
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-generation: try-pr-linux-v1
-          save-on-protected-branch: true
-      - name: Test the library
-        run: |
-          set -o pipefail
-          mkdir -p check
-          cargo test --locked --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
-      - name: Repeat the focused tests
-        if: ${{ !cancelled() }}
-        run: |
-          set -o pipefail
-          for n in $(seq 1 15); do
-            cargo test --locked --all-features --lib -- ${{ matrix.focus }} skins_listed_late the_windows_taskbar_setting 2>&1 | grep -E "^test |test result" | tee -a check/repeat.log
-          done
-          ! grep -q FAILED check/repeat.log
-      # The new tests have to fail on main's code.
-      - name: The new tests fail on main's code
-        if: ${{ !cancelled() }}
-        run: |
-          case ${{ matrix.branch }} in
-            scroll-bar-edges)
-              git checkout -q $MAIN -- src
-              git checkout -q HEAD -- src/demo.rs
-              names="scroll_bars_touch_the_edges_they_run_along" ;;
-            *)
-              git checkout -q $MAIN -- src/ui/settings.rs
-              python3 - <<'P'
-          import re
-          p = "src/liked.rs"
-          s = open(p, encoding="utf-8").read()
-          s, n = re.subn(r"additions\.sort_by_cached_key\(\|change\| \{.*?\n        \}\);", "additions.sort_by(|a, b| b.item.added_at.cmp(&a.item.added_at));", s, flags=re.S)
-          assert n == 1
-          open(p, "w", encoding="utf-8").write(s)
-          P
-              names="skins_listed_late songs_liked_in_one_moment" ;;
-          esac
-          cargo test --locked --all-features --lib --no-fail-fast -- $names 2>&1 | tee check/on-main.log | tail -40 || true
-          test "$(grep -cE '^test .* FAILED$' check/on-main.log)" = "$(echo $names | wc -w)"
-      - name: The Library's test fails without the grip over the page
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout -q HEAD -- src
-          grep -c 'resize_over_page(ui, "sidebar");' src/ui/mod.rs
-          sed -i 's/resize_over_page(ui, "sidebar");//' src/ui/mod.rs
-          cargo test --locked --all-features --lib --no-fail-fast -- the_library_resizes 2>&1 | tee check/no-grip.log | tail -30 || true
-          grep -qE '^test .* FAILED$' check/no-grip.log
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: tests-${{ matrix.branch }}
-          path: check/
-
-  full-screen:
-    name: full screen restart (${{ matrix.name }})
-    runs-on: windows-latest
-    timeout-minutes: 90
-    env:
-      CMAKE_GENERATOR: Ninja
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: main
+          - name: before
             ref: 89b34646b81d066e4f58d0471b37095b2cdb967f
-          - name: v0.18.0
-            ref: fbda30df6d7420b8bb07d1541c69455cc2005bdd
+            bars: before
+          - name: after
+            ref: scroll-bar-edges
+            bars: after
     steps:
       - uses: actions/checkout@v7
         with:
           path: tools
       - uses: actions/checkout@v7
         with:
+          ref: ci/captures
+          path: capture
+          sparse-checkout: .github/capture
+      - uses: actions/checkout@v7
+        with:
           ref: ${{ matrix.ref }}
           path: app
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri fonts-noto-cjk \
+            libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 ffmpeg xdotool fonts-noto-color-emoji
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
-          key: full-screen-${{ matrix.name }}
-      - name: GLEW for libprojectM
-        run: vcpkg install glew:x64-windows-static
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Build the demo
+          key: captures-round-${{ matrix.name }}
+      - name: Bright covers
+        run: python3 capture/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
+      - name: Ten friends, so the list scrolls
+        run: python3 -I tools/ten-friends.py app/src/demo.rs
+      - name: Build
         working-directory: app
         run: cargo build --locked --features demo
-      - name: Software OpenGL
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -O mesa.7z
-          7z x mesa.7z -omesa -y | Select-Object -Last 3
-          Copy-Item mesa\x64\*.dll app\target\debug\
-      - name: Start with a saved full screen
-        shell: pwsh
-        run: |
-          .\tools\restart-full-screen.ps1 -Exe (Resolve-Path app\target\debug\spotifast.exe) -Out shots
+      - name: Scroll bars
+        run: DRAW_MOUSE=0 bash capture/.github/capture/shoot-live.sh app/target/debug/spotifast shots tools/scroll-bars-${{ matrix.bars }}.txt
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: full-screen-${{ matrix.name }}
+          name: shots-${{ matrix.name }}
           path: shots

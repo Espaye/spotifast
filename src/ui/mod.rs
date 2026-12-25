@@ -14,9 +14,9 @@ mod line;
 pub mod login;
 mod lyrics;
 pub mod new_releases;
+pub mod palette;
 pub mod player_bar;
 mod prerelease;
-mod profile;
 pub mod queue;
 pub mod radio;
 pub mod search;
@@ -54,6 +54,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if !signed_in {
         player_bar::end_tint_session(ctx);
         login::show(app, ui, connecting);
+        keep_room_for_panels(app, ctx);
         update::show(app, ctx);
         toasts(app, ctx, 20.0);
         caption_buttons(ui, &app.palette, app.locale);
@@ -68,6 +69,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         } else {
             soloist::onboarding(app, ui);
         }
+        keep_room_for_panels(app, ctx);
         toasts(app, ctx, 20.0);
         caption_buttons(ui, &app.palette, app.locale);
         fastframe_titlebar::resize(ui);
@@ -82,8 +84,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             player_bar::show(app, ui);
         }
         lyrics::immersive_click(app, ui);
-        devices::popup(app, ctx);
-        dialogs::show(app, ctx);
+        // The same overlays the ordinary window draws, from the same function:
+        // full screen MilkDrop and lyrics take the whole window, but Cmd+K and
+        // every dialog still open over them.
+        modals(app, ctx);
         toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
         return;
     }
@@ -123,13 +127,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             friends::side_panel(app, ui);
         }
         central(app, ui);
-        if app.settings.sidebar_visible {
-            resize_over_page(ui, "sidebar");
-        }
     }
     keep_room_for_panels(app, ctx);
-    devices::popup(app, ctx);
-    dialogs::show(app, ctx);
+    // The same overlays the immersive branch draws. Both call this one
+    // function, so neither can be missing an overlay the other has.
+    modals(app, ctx);
     update::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette, app.locale);
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
@@ -140,16 +142,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// The main window's narrowest width with these panels open: their least
-/// widths and the page's.
-fn main_min_width(page: f32, sidebar: bool, right_panel: bool) -> f32 {
+/// Everything drawn over the page, whichever view is under it: the device
+/// picker, a dialog, and the Go to palette. Both the ordinary window and the
+/// immersive one call this, so an overlay cannot be present in one and missing
+/// from the other.
+pub(crate) fn modals(app: &mut App, ctx: &Context) {
+    devices::popup(app, ctx);
+    // `dialogs::show` steps aside for the palette, which draws its own modal.
+    dialogs::show(app, ctx);
+    palette::show(app, ctx);
+}
+
+/// Prefer room for the panels and page without demanding a window wider
+/// than its monitor. Keep the base minimum on very small screens.
+fn main_min_width(page: f32, sidebar: bool, right_panel: bool, monitor: Option<f32>) -> f32 {
     let sidebar = if sidebar { SIDEBAR_MIN_WIDTH } else { 0.0 };
     let right = if right_panel {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {
         0.0
     };
-    (sidebar + right + page).max(crate::window::MAIN_MIN_SIZE[0])
+    let desired = sidebar + right + page;
+    // Keep room for the native window frame on a portrait display, even
+    // when open panels would prefer more width than the screen can hold.
+    let available = monitor
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .map_or(f32::INFINITY, |width| (width - 16.0).floor());
+    desired.min(available).max(crate::window::MAIN_MIN_SIZE[0])
 }
 
 /// The sidebar's narrowest width.
@@ -159,6 +178,7 @@ pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 /// so even at its narrowest the page beside the panels keeps the room its
 /// top bar needs (#624), and lower it again once they close. Window managers
 /// that tile ignore the minimum; the panels still give way there.
+/// The monitor's width caps this request so portrait displays can hold it.
 ///
 /// Full-screen lyrics draw no sidebar or side panel (an open queue becomes a
 /// column inside them), so they ask for no room for them. A screen narrower
@@ -168,19 +188,23 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
     if crate::window::fixed_size() {
         return;
     }
-    let panels = app.lyrics_fullscreen.is_none();
+    let panels = app.lyrics_fullscreen.is_none()
+        && app.is_connected()
+        && app.user.is_some()
+        && app.soloist_view() == crate::app::SoloistView::App;
     let width = main_min_width(
         topbar::least_width(ctx),
         panels && app.settings.sidebar_visible,
         panels && (app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel),
+        ctx.input(|input| input.viewport().monitor_size.map(|size| size.x)),
     )
     .round();
     let id = Id::unique("main-min-width");
-    let sent = ctx.data(|data| data.get_temp::<f32>(id));
-    // The window starts at MAIN_MIN_SIZE, so there is nothing to send until
-    // the panels need more.
-    if sent.unwrap_or(crate::window::MAIN_MIN_SIZE[0]) != width {
-        ctx.data_mut(|data| data.insert_temp(id, width));
+    let target = (width, ctx.pixels_per_point());
+    // The backend stores a physical minimum. Apply it on startup and again
+    // after a DPI or zoom change, even when the logical width stays the same.
+    if ctx.data(|data| data.get_temp::<(f32, f32)>(id)) != Some(target) {
+        ctx.data_mut(|data| data.insert_temp(id, target));
         ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(vec2(
             width,
             crate::window::MAIN_MIN_SIZE[1],
@@ -241,39 +265,6 @@ pub(crate) fn panel_dragged(ui: &egui::Ui, id: &str) -> bool {
         .is_being_dragged(ui.make_persistent_id(id).with("__resize"))
 }
 
-/// Keeps the resize handle of the left panel `id`, just drawn in `ui`, to
-/// its half outside the panel, so a scroll bar that touches the panel's edge
-/// takes every press on it. egui lays the handle over both sides of the edge
-/// and above the panel's contents.
-pub(crate) fn resize_from_outside(ui: &egui::Ui, id: &str) {
-    let handle = ui.make_persistent_id(id).with("__resize");
-    if let Some(drawn) = ui.ctx().read_response(handle) {
-        let outside = drawn.rect.with_min_x(drawn.rect.center().x);
-        ui.interact(outside, handle, egui::Sense::click_and_drag());
-    }
-}
-
-/// Lets a press just outside the left panel `id` resize it where the page
-/// takes drags too, as every scrolled one does on a touch screen: the page is
-/// drawn later, so it covers the half [`resize_from_outside`] left. Call it
-/// once the page is drawn. It hands the drag to the panel's handle instead of
-/// raising that one, which would put the handle in the Tab order twice and
-/// send Tab from the page's last control back to it.
-pub(crate) fn resize_over_page(ui: &egui::Ui, id: &str) {
-    let handle = ui.make_persistent_id(id).with("__resize");
-    let ctx = ui.ctx();
-    let Some(drawn) = ctx.read_response(handle) else {
-        return;
-    };
-    let grip = ui.interact(drawn.rect, handle.with("over-page"), egui::Sense::DRAG);
-    if grip.hovered() {
-        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-    }
-    if grip.drag_started() {
-        ctx.set_dragged_id(handle);
-    }
-}
-
 /// Whether a panel's new width is one the person chose: it moved while not
 /// held back by the page, or by their own drag.
 pub(crate) fn panel_width_chosen(ui: &egui::Ui, id: &str, fit: &PanelFit) -> bool {
@@ -327,11 +318,7 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .and_then(|page| page.playlist.get())
             .or_else(|| app.known_playlist(id))
             .and_then(|playlist| pick_image(&playlist.images, 64))
-            .map(str::to_string)
-            .or_else(|| {
-                let playlist = app.profile_playlist(id)?;
-                pick_image(&playlist.images, 64).map(str::to_string)
-            }),
+            .map(str::to_string),
         Page::Album(id) => app
             .album_pages
             .get(id)
@@ -339,7 +326,7 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .or_else(|| app.known_album(id))
             .and_then(|album| pick_image(&album.images, 64))
             .map(str::to_string),
-        Page::Artist(id) => app
+        Page::Artist(id) | Page::ArtistLikedSongs(id) => app
             .artist_pages
             .get(id)
             .and_then(|page| page.artist.get())
@@ -446,10 +433,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 }
                                 Page::Playlist(id) => collection::playlist(app, ui, &id),
                                 Page::Album(id) => collection::album(app, ui, &id),
-                                Page::User(ref id)
-                                | Page::Followers(ref id)
-                                | Page::Following(ref id) => profile::show(app, ui, id, &page),
                                 Page::Artist(id) => artist::show(app, ui, &id),
+                                Page::ArtistLikedSongs(id) => artist::liked_songs(app, ui, &id),
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Queue => queue::page(app, ui),
@@ -958,6 +943,23 @@ mod window_chrome_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_minimum_fits_a_portrait_monitor() {
+        let desired = main_min_width(600.0, true, true, None);
+        assert!(desired > 1080.0);
+        for monitor in [1080.0, 864.0] {
+            let width = main_min_width(600.0, true, true, Some(monitor));
+            assert_eq!(width, desired.min(monitor - 16.0));
+            assert!(width < monitor);
+        }
+        assert_eq!(main_min_width(600.0, true, true, Some(2560.0)), desired);
+        for monitor in [0.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(main_min_width(600.0, true, true, Some(monitor)), desired);
+        }
+        assert_eq!(main_min_width(0.0, false, false, None), 760.0);
+        assert_eq!(main_min_width(600.0, true, true, Some(720.0)), 760.0);
+    }
 
     /// A page fades from its cover's colour while art tints the interface,
     /// otherwise from the palette's own wash, and from nothing when the

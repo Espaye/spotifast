@@ -7,10 +7,7 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, UiBuilder};
 use crate::api::models::PlayableItem;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
-use crate::model::{
-    Action, DragTrack, Loadable, NOW_PLAYING_ROW, QUEUE_TAIL_ROW, QUEUED_ROW, QueueRefusal,
-    QueueTab, RowContext, UPCOMING_ROW,
-};
+use crate::model::{Action, DragTrack, Loadable, QueueTab, RowContext};
 use crate::theme::{self, Icon};
 
 use super::widgets::{self, TrackRow};
@@ -54,7 +51,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::same(theme::SIDE_PANEL_PADDING)),
+                .inner_margin(Margin::symmetric(12, 12)),
         );
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
@@ -117,13 +114,18 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         {
             app.actions.push(Action::LoadMoreRecents);
         }
-        // The scroll bar runs along the window's edge, where it stays clear
-        // of the rows and headings.
-        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
-        list.autoscroll(
+        crate::autoscroll::show(
             ui,
             "queue-panel-scroll",
-            egui::ScrollArea::vertical().auto_shrink([false, false]),
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                // Keep rows and headings clear of the scroll bar.
+                .content_margin(egui::Margin {
+                    left: 0,
+                    right: 12,
+                    top: 0,
+                    bottom: 0,
+                }),
             egui::Vec2b::new(false, true),
             |ui| match app.queue_tab {
                 QueueTab::Queue => contents(app, ui, true),
@@ -356,227 +358,78 @@ fn save_button(
         .clicked()
 }
 
-/// Clears the songs under Next in queue, leaving the context's rows.
+/// Clears manual rows from the active local queue.
 fn clear_button(app: &mut App, ui: &mut egui::Ui) {
     if !app.can_clear_queue() {
         return;
     }
     let palette = app.palette;
-    let label = gettext(app.locale, "Clear queue");
-    if theme::soft_button(ui, &palette, None, &label, false).clicked() {
+    if theme::icon_button(
+        ui,
+        Icon::Trash,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(app.locale, "Clear queue"),
+    )
+    .clicked()
+    {
         app.actions.push(Action::ClearQueue);
     }
 }
 
-/// What dropping the song being dragged on the open queue would do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Landing {
-    /// The dragged row of Next in queue moves to the slot under the pointer.
-    Move,
-    /// Songs from elsewhere go in at the slot under the pointer. Only this
-    /// computer's player takes an insert at a chosen row.
-    Insert,
-    /// Songs from elsewhere join the end of Next in queue, as Add to queue
-    /// does: a device playing elsewhere takes no insert.
-    Append,
-    /// A positional edit of the device's upcoming tracks.
-    Edit,
-    /// Nothing moves, for the reason given.
-    Refused(QueueRefusal),
-}
-
-/// How the active player can handle the dragged song.
-fn landing_of(app: &App, track: &DragTrack) -> Landing {
-    let insert = !matches!(
-        track.from.as_ref().map(|(origin, _)| origin.as_str()),
-        Some(NOW_PLAYING_ROW | QUEUED_ROW | QUEUE_TAIL_ROW | UPCOMING_ROW)
-    );
-    match track.from.as_ref().map(|(origin, _)| origin.as_str()) {
-        Some(NOW_PLAYING_ROW) => Landing::Refused(QueueRefusal::NowPlaying),
-        // The tail is Spotifast's own list, so its order is always ours.
-        Some(QUEUE_TAIL_ROW) => Landing::Move,
-        Some(QUEUED_ROW | UPCOMING_ROW) if app.can_edit_play_order() => Landing::Edit,
-        _ if app.queue_edit_in_flight() && !app.can_insert_in_play_order() => {
-            Landing::Refused(QueueRefusal::Locked { insert })
-        }
-        Some(QUEUED_ROW) if app.can_use_demo_queue_fallback() && app.queue_reorderable() => {
-            Landing::Move
-        }
-        Some(QUEUED_ROW) => Landing::Refused(QueueRefusal::Locked { insert }),
-        Some(UPCOMING_ROW) => Landing::Refused(QueueRefusal::Locked { insert }),
-        _ if app.can_insert_in_play_order() => Landing::Edit,
-        _ if app.can_use_demo_queue_fallback() => Landing::Insert,
-        _ if app.can_append_dropped_tracks() => Landing::Append,
-        _ => Landing::Refused(QueueRefusal::Locked { insert }),
-    }
-}
-
-/// Where the dragged row of Next in queue sits now. Playback can advance
-/// mid-drag and shift the rows, so the recorded index counts only while it
-/// still holds the dragged song; otherwise the song is looked up, and one
-/// that left the queue has nothing left to move.
-fn dragged_queued_row(app: &App, track: &DragTrack) -> Option<usize> {
-    let from = track.from.as_ref()?.1 as usize;
-    let uri = track.items.first()?.uri();
-    if app.queue_locally_reorderable() {
-        if app.manual_queue.get(from).map(String::as_str) == Some(uri) {
-            Some(from)
-        } else {
-            app.manual_queue.iter().position(|queued| queued == uri)
-        }
+/// A song was dropped on the queue this frame: the primary button was
+/// released while a drag was over the given rect.
+fn queue_drop(ui: &egui::Ui, rect: egui::Rect) -> Option<Arc<DragTrack>> {
+    if ui.rect_contains_pointer(rect)
+        && ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
+    {
+        egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
     } else {
-        // Elsewhere a move names the shown rows.
-        let queue = app.queue.get()?;
-        let shown = &queue.queue[..app.queued_rows_len().min(queue.queue.len())];
-        if shown.get(from).map(PlayableItem::uri) == Some(uri) {
-            Some(from)
-        } else {
-            shown.iter().position(|item| item.uri() == uri)
-        }
+        None
     }
 }
 
-/// Whether the song being dragged left the queue's tail.
-fn from_tail(track: &DragTrack) -> bool {
-    track
-        .from
-        .as_ref()
-        .is_some_and(|(origin, _)| origin == QUEUE_TAIL_ROW)
-}
+/// Space below the now-playing row and below Playing next, before the next
+/// section's heading.
+const SECTION_GAP: f32 = 14.0;
 
-/// Where the dragged row of the tail sits now: the tail sends its first
-/// songs as the queued ones play, which shifts the rest.
-fn dragged_tail_row(app: &App, track: &DragTrack) -> Option<usize> {
-    let from = track.from.as_ref()?.1 as usize;
-    let uri = track.items.first()?.uri();
-    if app.queue_tail.get(from).map(PlayableItem::uri) == Some(uri) {
-        Some(from)
-    } else {
-        app.queue_tail.iter().position(|item| item.uri() == uri)
-    }
-}
-
-/// Draws the line a dragged song would land on, as the playlist table does.
-fn drop_line(ui: &egui::Ui, color: Color32, y: f32) {
-    ui.painter().hline(
-        ui.max_rect().x_range().shrink(8.0),
-        y,
-        egui::Stroke::new(2.0, color),
-    );
-}
-
-#[derive(Clone, Copy)]
-struct QueueSlot {
-    index: usize,
-    manual: bool,
-}
-
-/// Dispatches only the action advertised at the pointer.
-fn drop_on_queue(app: &mut App, ui: &egui::Ui, landing: Landing, slot: Option<QueueSlot>) {
-    let context = slot.is_some_and(|slot| !slot.manual);
-    let landing = if context && matches!(landing, Landing::Move | Landing::Insert) {
-        Landing::Refused(QueueRefusal::Locked {
-            insert: matches!(landing, Landing::Insert),
-        })
-    } else {
-        landing
-    };
-    // An append needs no row, so it also lands while the queue loads or
-    // after its read failed.
-    if slot.is_none() && !matches!(landing, Landing::Refused(_) | Landing::Append) {
-        return;
-    }
-    let slot = slot.map_or(0, |slot| slot.index);
-    let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx()) else {
-        return;
-    };
-    match landing {
-        // The slot counts the queued rows above the tail.
-        Landing::Move if from_tail(&track) => {
-            let queued_len = app.queued_rows_len().min(app.shown_queue_len());
-            if let Some(from) = dragged_tail_row(app, &track) {
-                app.actions.push(Action::MoveInQueueTail {
-                    from,
-                    to: slot.saturating_sub(queued_len),
-                });
-            }
-        }
-        Landing::Move => {
-            // A row dropped back on its own edges moves nothing.
-            if let Some(from) = dragged_queued_row(app, &track)
-                && slot != from
-                && slot != from + 1
-            {
-                app.actions.push(Action::MoveInQueue { from, to: slot });
-            }
-        }
-        Landing::Edit => app.actions.push(Action::DropInPlaybackQueue {
-            track: Box::new((*track).clone()),
-            slot,
-            manual: !context,
-        }),
-        Landing::Insert => app.actions.push(Action::InsertInQueue {
-            items: track.items.clone(),
-            position: slot,
-        }),
-        Landing::Append => app.actions.push(Action::QueueMany {
+fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
+    let palette = app.palette;
+    // Neither the Web API nor librespot can reorder or insert into a live
+    // remote queue, so without local playback active a song dropped from
+    // elsewhere just appends, same as the "Add to queue" menu item.
+    let reorderable = app.queue_locally_reorderable();
+    if !reorderable
+        && let Some(track) = queue_drop(ui, ui.clip_rect())
+        // A row of the queue itself is queued already and cannot move
+        // here, so appending it would only queue the song a second time.
+        && !track.from_queue
+    {
+        app.actions.push(Action::QueueMany {
             songs: track
                 .items
                 .iter()
                 .map(|item| (item.uri().to_string(), item.name().to_string()))
                 .collect(),
-        }),
-        Landing::Refused(refusal) => app.actions.push(Action::RefuseQueueDrop(refusal)),
+        });
     }
-}
-
-/// Space below the now-playing row and below Next in queue, before the next
-/// section's heading.
-const SECTION_GAP: f32 = 14.0;
-
-fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
-    let dragging =
-        egui::DragAndDrop::payload::<DragTrack>(ui.ctx()).map(|track| landing_of(app, &track));
-    let landing = dragging.filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
-    let slot = rows(app, ui, compact, dragging, landing);
-    if let Some(landing) = landing
-        && ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
-    {
-        drop_on_queue(app, ui, landing, slot);
-    }
-}
-
-/// Draws the queue's sections. `dragging` is what the song being dragged
-/// would do on the queue, and `landing` the same while it is over the
-/// panel; the answer is the slot in Next in queue the drop line marks.
-fn rows(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    compact: bool,
-    dragging: Option<Landing>,
-    landing: Option<Landing>,
-) -> Option<QueueSlot> {
-    let palette = app.palette;
-    let mut slot = None;
     match &app.queue {
         Loadable::Loaded(_) => {}
         Loadable::Loading | Loadable::NotLoaded => {
             widgets::loading_row(ui, &palette, app.locale);
-            return None;
+            return;
         }
         Loadable::Failed(error) => {
             let error = error.clone();
             widgets::error_row(ui, app, &error, Some(crate::model::Page::Queue));
-            return None;
+            return;
         }
     };
     let now = app.now_playing();
     // Prefer the player's current track because the Web API can lag after a
     // skip.
     let current: Option<PlayableItem> = match &now {
-        // While the DJ speaks no song plays: the song it introduces shows
-        // once it starts.
-        Some(now) if crate::dj::is_dj_line(&now.uri) => None,
         Some(now) => app
             .queue
             .get()
@@ -587,13 +440,38 @@ fn rows(
             .queue
             .get()
             .and_then(|queue| queue.currently_playing.clone()),
-    }
-    .filter(|item| !crate::dj::is_dj_line(item.uri()));
+    };
     let row_height = if compact {
         theme::COMPACT_ROW_HEIGHT
     } else {
         theme::ROW_HEIGHT
     };
+    // Where the songs come from, above the song itself. A radio has no
+    // page, so its name is plain text.
+    if let Some(from) = app.playing_from().filter(|_| current.is_some()) {
+        widgets::edge_faded(ui, HEADING_HEIGHT, |ui| {
+            ui.horizontal(|ui| {
+                theme::text(
+                    ui,
+                    gettext(app.locale, "Playing from"),
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
+                match from.page {
+                    Some(page) => {
+                        if theme::link(ui, from.name, theme::semibold(13.0), palette.text).clicked()
+                        {
+                            app.actions.push(Action::Open(page));
+                        }
+                    }
+                    None => {
+                        theme::text(ui, from.name, theme::semibold(13.0), palette.text);
+                    }
+                }
+            });
+        });
+        ui.add_space(10.0);
+    }
     if let Some(current) = current.as_ref() {
         widgets::edge_faded(ui, HEADING_HEIGHT, |ui| {
             theme::text(
@@ -614,10 +492,9 @@ fn rows(
             show_album: !compact,
             added_at: None,
             added_by: None,
+            added_by_id: None,
             show_added_by: false,
             show_plays: false,
-            show_released: false,
-            show_duration: true,
             compact,
             thin: false,
             shift: 0.0,
@@ -625,60 +502,41 @@ fn rows(
             picked_songs: &[],
             picked_positions: &[],
             position: None,
-            show_saved_heart: false,
         };
-        let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
-        widgets::edge_faded(ui, row_height, |ui| widgets::queue_track_row(ui, app, row));
-        // A drag that started on this row names it, so dropping the playing
-        // song back on the queue does not queue it again.
-        if !dragging && let Some(payload) = egui::DragAndDrop::payload::<DragTrack>(ui.ctx()) {
-            let mut payload = (*payload).clone();
-            payload.from = Some((NOW_PLAYING_ROW.to_string(), 0));
-            egui::DragAndDrop::set_payload(ui.ctx(), payload);
-        }
+        widgets::edge_faded(ui, row_height, |ui| widgets::track_row(ui, app, row));
         ui.add_space(SECTION_GAP);
     }
-    // Where Next in queue starts while it has no rows: halfway down the gap
-    // under Now playing, or at the top without one.
-    let start_line = ui.cursor().top()
-        - if current.is_some() {
-            SECTION_GAP / 2.0
-        } else {
-            0.0
-        };
-    if queue_is_empty(app) && dragging.is_none() {
-        // The DJ lines up its own songs out of sight: something is
-        // queued, so nothing says otherwise. The same holds while the
-        // list started after it has no rows yet.
-        if !app.hides_dj_rows() {
-            widgets::empty_state(
-                ui,
-                &palette,
-                Icon::ListVideo,
-                &gettext(app.locale, "Nothing queued"),
-                &gettext(app.locale, "Queued songs appear here."),
-            );
+    if queue_is_empty(app) {
+        // Nothing queued at all yet: the only slot a drop could land on is
+        // the first one.
+        if reorderable
+            && let Some(track) = queue_drop(ui, ui.clip_rect())
+            // A queue row still held once the queue has emptied is the
+            // song that just started, not a song to queue again.
+            && !track.from_queue
+        {
+            app.actions.push(Action::InsertInQueue {
+                items: track.items.clone(),
+                position: 0,
+            });
         }
-        return None;
+        widgets::empty_state(
+            ui,
+            &palette,
+            Icon::ListVideo,
+            &gettext(app.locale, "Nothing queued"),
+            &gettext(app.locale, "Queued songs appear here."),
+        );
+        return;
     }
-    // While the DJ plays, the rows it lines up stay out of sight.
-    let queue_len = app.shown_queue_len();
+    let queue_len = app.queue.get().map(|queue| queue.queue.len()).unwrap_or(0);
     // The user's own songs get their own section on top; the playing
     // context's rows follow under the usual heading. One numbering runs
     // through both, because that is the order things play.
     let queued_len = app.queued_rows_len().min(queue_len);
-    // Songs Spotifast has still to send to a device elsewhere follow those
-    // queued there, in the same section: they play next all the same.
-    let tail_len = app.queue_tail.len();
-    let section_len = queued_len + tail_len;
-    let tail_drag =
-        egui::DragAndDrop::payload::<DragTrack>(ui.ctx()).is_some_and(|track| from_tail(&track));
-    if dragging.is_some() {
-        widgets::scroll_during_drag(ui);
-    }
-    if section_len > 0 {
-        // Clear sits with the songs it removes: only this section is the
-        // user's to clear, the context below plays itself.
+    if queued_len > 0 {
+        // The trash sits with the songs it removes: only this section is
+        // the user's to clear, the context below plays itself.
         widgets::edge_faded(ui, HEADING_HEIGHT, |ui| {
             ui.horizontal(|ui| {
                 theme::text(
@@ -686,7 +544,7 @@ fn rows(
                     gettext(
                         app.locale,
                         // Translators: Songs added manually, before the current playlist or album continues.
-                        "Next in queue",
+                        "Playing next",
                     ),
                     theme::semibold(14.0),
                     palette.text,
@@ -697,172 +555,129 @@ fn rows(
             });
         });
         ui.add_space(4.0);
+        if reorderable && egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx()) {
+            widgets::scroll_during_drag(ui);
+        }
         let gap = ui.spacing().item_spacing.y;
         // Calculate the nearest drop slot from fixed row height because
         // virtualized rows are not all available during drawing.
         let list_top = ui.cursor().top();
-        // Include the manual heading and half the gap below the last manual row.
+        // Bound the hit test to Playing next's own rows and the space below
+        // them, where the append-at-the-end slot sits. The scroll area's
+        // clip rect also covers Next up below, which is never a drop target.
         let section_rect = egui::Rect::from_min_max(
-            egui::pos2(ui.clip_rect().left(), start_line),
+            egui::pos2(ui.clip_rect().left(), list_top),
             egui::pos2(
                 ui.clip_rect().right(),
-                list_top + section_len as f32 * (row_height + gap) + SECTION_GAP * 0.5,
+                list_top + queued_len as f32 * (row_height + gap) + SECTION_GAP,
             ),
         );
-        slot = match landing {
-            Some(Landing::Move | Landing::Insert | Landing::Edit) => ui
-                .ctx()
-                .pointer_latest_pos()
-                .filter(|pos| ui.rect_contains_pointer(section_rect) && section_rect.contains(*pos))
-                .map(|pos| {
-                    let row = ((pos.y - list_top) / (row_height + gap)).round() as usize;
-                    // A song of the tail moves within the tail. Others land
-                    // among the songs the device holds.
-                    if tail_drag {
-                        row.clamp(queued_len, section_len)
-                    } else {
-                        row.min(queued_len)
-                    }
-                }),
-            // A receiver with append-only support takes the end of the manual section.
-            Some(Landing::Append) => Some(section_len),
-            _ => None,
-        };
+        let move_slot = reorderable
+            .then(|| {
+                let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx())?;
+                // A queue row that carries no place to move from is a
+                // Next up row, or one picked up while another device was
+                // playing. It cannot move, and inserting it would queue a
+                // second copy of its song, so it gets no slot.
+                if held.from_queue && held.from.is_none() {
+                    return None;
+                }
+                if !ui.rect_contains_pointer(section_rect) {
+                    return None;
+                }
+                let pos = ui
+                    .ctx()
+                    .pointer_latest_pos()
+                    .filter(|pos| section_rect.contains(*pos))?;
+                let row = (pos.y - list_top) / (row_height + gap);
+                (row >= 0.0).then(|| (row.round() as usize).min(queued_len))
+            })
+            .flatten();
         warm_queue_covers(ui, app, 0, queued_len, row_height + gap, compact);
-        widgets::virtual_rows(ui, section_len, row_height + gap, |ui, index| {
+        widgets::virtual_rows(ui, queued_len, row_height + gap, |ui, index| {
             let width = ui.available_width();
             let shift = ui.ctx().animate_value_with_time(
                 ui.scope_id().with(("queue-move-shift", index)),
-                match slot {
+                match move_slot {
                     Some(slot) if index < slot => -4.0,
                     Some(_) => 4.0,
                     None => 0.0,
                 },
                 crate::motion::seconds(ui.ctx(), 0.12),
             );
-            let row = if index < queued_len {
-                QueueRow::Queue(index)
-            } else {
-                QueueRow::Tail(index - queued_len)
-            };
-            queue_row(app, ui, row, index + 1, compact, shift);
+            queue_row(app, ui, index, compact, shift);
             ui.allocate_space(egui::vec2(width, gap));
         });
-        if let Some(slot) = slot {
-            // The line between the parted rows, where the song will land.
-            drop_line(
-                ui,
-                palette.accent,
-                list_top + slot as f32 * (row_height + gap),
+        if let Some(slot) = move_slot {
+            let y = list_top + slot as f32 * (row_height + gap);
+            ui.painter().hline(
+                ui.max_rect().x_range().shrink(8.0),
+                y,
+                egui::Stroke::new(2.0, palette.accent),
             );
+            if ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
+                && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
+            {
+                match track.from.as_ref() {
+                    Some((origin, from)) if origin == "queue" => {
+                        let from = *from as usize;
+                        let uri = track.items[0].uri();
+                        // Playback can advance mid-drag and shift queue
+                        // indices; trust the recorded one only if it still
+                        // names the dragged song, otherwise find where that
+                        // song actually sits now. Not there at all means it
+                        // left the queue, so there is nothing left to move.
+                        let from = if app.manual_queue.get(from).map(String::as_str) == Some(uri) {
+                            Some(from)
+                        } else {
+                            app.manual_queue.iter().position(|queued| queued == uri)
+                        };
+                        // A row dropped back on its own edges moves nothing.
+                        if let Some(from) = from
+                            && slot != from
+                            && slot != from + 1
+                        {
+                            app.actions.push(Action::MoveInQueue { from, to: slot });
+                        }
+                    }
+                    _ => {
+                        app.actions.push(Action::InsertInQueue {
+                            items: track.items.clone(),
+                            position: slot,
+                        });
+                    }
+                }
+            }
         }
         ui.add_space(SECTION_GAP);
     }
-    // The gap above Next up accepts the first manually queued song.
-    if section_len == 0
-        && landing.is_some_and(|land| !matches!(land, Landing::Refused(_)))
-        && (landing == Some(Landing::Append)
-            || queue_len == 0
-            || ui
-                .ctx()
-                .pointer_latest_pos()
-                .is_some_and(|pos| pos.y < ui.cursor().top()))
-    {
-        slot = Some(0);
-        drop_line(ui, palette.accent, start_line);
-    }
-    let mut target = slot.map(|index| QueueSlot {
-        index,
-        manual: true,
-    });
-    if queue_len > queued_len || (dragging.is_some() && section_len > 0 && !app.dj_playing()) {
-        let heading_top = ui.cursor().top();
-        // Named after where its songs come from, which opens on a click. A
-        // radio has no page, so its name is plain text.
-        let from = app.playing_from();
-        widgets::edge_faded(ui, HEADING_HEIGHT, |ui| match from {
-            Some(from) => {
-                ui.horizontal(|ui| {
-                    theme::text(
-                        ui,
-                        gettext(
-                            app.locale,
-                            // Translators: Followed by the name of the playlist, album or radio the next songs come from.
-                            "Next from:",
-                        ),
-                        theme::semibold(14.0),
-                        palette.text,
-                    );
-                    let name = from.name;
-                    match from.page {
-                        Some(page) => {
-                            if theme::link(ui, name, theme::semibold(14.0), palette.text).clicked()
-                            {
-                                app.actions.push(Action::Open(page));
-                            }
-                        }
-                        None => {
-                            theme::text(ui, name, theme::semibold(14.0), palette.text);
-                        }
-                    }
-                });
-            }
-            // Spotify's recommendations follow a finished playlist or album
-            // under their own heading, as in Spotify's apps.
-            None if app.recommended_next() => {
-                theme::text(
-                    ui,
-                    gettext(
-                        app.locale,
-                        // Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
-                        "Next up: Recommended tracks",
-                    ),
-                    theme::semibold(14.0),
-                    palette.text,
-                );
-            }
-            None => {
-                theme::text(
-                    ui,
-                    gettext(
-                        app.locale,
-                        // Translators: Upcoming songs after manually queued songs, when they come from no named playlist or album.
-                        "Next up",
-                    ),
-                    theme::semibold(14.0),
-                    palette.text,
-                );
-            }
+    // With Playing next empty, the panel holds no drop target at all: every
+    // row on it belongs to Next up, which plays from the context and is never
+    // rewritten. The player bar's Queue button still takes the drop.
+    if queue_len > queued_len {
+        widgets::edge_faded(ui, HEADING_HEIGHT, |ui| {
+            theme::text(
+                ui,
+                gettext(
+                    app.locale,
+                    // Translators: Upcoming songs from the current playlist or album, after manually queued songs.
+                    "Next up",
+                ),
+                theme::semibold(14.0),
+                palette.text,
+            );
         });
         ui.add_space(4.0);
         let unqueued = queue_len - queued_len;
         warm_queue_covers(ui, app, queued_len, unqueued, row_height, compact);
-        let top = ui.cursor().top();
-        let next_slot = landing
-            .and_then(|_| ui.ctx().pointer_latest_pos())
-            .filter(|pos| pos.y >= heading_top && target.is_none())
-            .map(|pos| (((pos.y - top) / row_height).round() as usize).min(unqueued));
-        if let Some(index) = next_slot {
-            target = Some(QueueSlot {
-                index: queued_len + index,
-                manual: false,
-            });
-        }
         widgets::virtual_rows(ui, queue_len - queued_len, row_height, |ui, index| {
-            let row = QueueRow::Queue(queued_len + index);
-            queue_row(app, ui, row, section_len + index + 1, compact, 0.0);
+            queue_row(app, ui, queued_len + index, compact, 0.0);
         });
-        if let Some(index) = next_slot
-            && landing == Some(Landing::Edit)
-        {
-            drop_line(ui, palette.accent, top + index as f32 * row_height);
-        }
     }
-    target
 }
 
 fn queue_is_empty(app: &App) -> bool {
-    app.shown_queue_len() == 0 && app.queue_tail.is_empty()
+    app.queue.get().is_none_or(|queue| queue.queue.is_empty())
 }
 
 fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
@@ -941,7 +756,7 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
         // Need owned PlayableItem for track_row; clone track.
         let item = PlayableItem::Track(entry.track.clone());
         let context = RowContext::Uris(Arc::from([entry.track.uri.clone()]));
-        widgets::queue_track_row(
+        widgets::track_row(
             ui,
             app,
             TrackRow {
@@ -953,10 +768,9 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
                 show_album: false,
                 added_at: entry.played_at.as_deref(),
                 added_by: None,
+                added_by_id: None,
                 show_added_by: false,
                 show_plays: false,
-                show_released: false,
-                show_duration: true,
                 compact: true,
                 thin: false,
                 shift: 0.0,
@@ -964,7 +778,6 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
-                show_saved_heart: false,
             },
         );
     });
@@ -1013,53 +826,33 @@ fn warm_queue_covers(
     });
 }
 
-/// Where a row of the open queue comes from.
-#[derive(Clone, Copy)]
-enum QueueRow {
-    /// The row of the device's queue at this index.
-    Queue(usize),
-    /// The song of the queue's tail at this index.
-    Tail(usize),
-}
-
-/// One row of the queue, numbered by its place in the whole queue,
-/// whichever section it sits in. `shift` parts rows around the slot a
-/// dragged row would land in, in the "Next in queue" section only.
-fn queue_row(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    row: QueueRow,
-    number: usize,
-    compact: bool,
-    shift: f32,
-) {
-    let (index, item, context) = match row {
-        QueueRow::Queue(index) => (
-            index,
-            app.queue.get().and_then(|queue| queue.queue.get(index)),
-            RowContext::Queue,
-        ),
-        QueueRow::Tail(index) => (index, app.queue_tail.get(index), RowContext::QueueTail),
-    };
-    let Some(item) = item.cloned() else {
+/// One row of the queue, numbered and indexed by its place in the whole
+/// queue, whichever section it sits in. `shift` parts rows around the slot
+/// a dragged row would land in, in the "Playing next" section only.
+fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shift: f32) {
+    let Some(item) = app
+        .queue
+        .get()
+        .and_then(|queue| queue.queue.get(index))
+        .cloned()
+    else {
         return;
     };
-    widgets::queue_track_row(
+    widgets::track_row(
         ui,
         app,
         TrackRow {
             index,
-            number: Some(number),
+            number: Some(index + 1),
             item: &item,
-            context: &context,
+            context: &RowContext::Queue,
             show_cover: true,
             show_album: !compact,
             added_at: None,
             added_by: None,
+            added_by_id: None,
             show_added_by: false,
             show_plays: false,
-            show_released: false,
-            show_duration: true,
             compact,
             thin: false,
             shift,
@@ -1067,7 +860,6 @@ fn queue_row(
             picked_songs: &[],
             picked_positions: &[],
             position: None,
-            show_saved_heart: false,
         },
     );
 }

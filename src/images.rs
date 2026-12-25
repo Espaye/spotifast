@@ -2059,41 +2059,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Covers further down a list wait for those on screen to settle:
-    /// arrived or failed, never still on their way.
-    #[test]
-    fn artwork_is_settled_once_it_arrives_or_fails() {
-        let dir = std::env::temp_dir().join(format!("spotifast-settled-{}", std::process::id()));
-        let runtime = artwork_test_runtime();
-        let loader = artwork_test_loader(&runtime, dir.clone());
-        let ctx = egui::Context::default();
-        let url = "https://i.scdn.co/image/on-screen";
-        assert!(!loader.is_settled(url), "never asked for");
-        assert!(loader.prefetch(&ctx, url));
-        assert!(!loader.is_settled(url), "still on its way");
-        let entry = |state| {
-            loader
-                .inner
-                .entries
-                .lock()
-                .expect("the entries")
-                .insert(url.to_string(), state);
-        };
-        entry(Entry::Failed("gone".into()));
-        assert!(loader.is_settled(url), "failed");
-        entry(Entry::Ready {
-            bytes: None,
-            last_used: Instant::now(),
-            retained: 0,
-        });
-        assert!(loader.is_settled(url), "arrived");
-        assert!(
-            loader.is_settled("file:///tmp/cover.jpg"),
-            "not art this loader fetches"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// Bytes that do not decode are an error, not a cover without a
     /// colour, and discarding them sends the next read to the network.
     #[test]
@@ -2289,6 +2254,41 @@ mod tests {
         drop(loader);
         runtime.shutdown_timeout(Duration::from_secs(10));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Covers further down a list wait for those on screen to settle:
+    /// arrived or failed, never still on their way.
+    #[test]
+    fn artwork_is_settled_once_it_arrives_or_fails() {
+        let dir = std::env::temp_dir().join(format!("spotifast-settled-{}", std::process::id()));
+        let runtime = artwork_test_runtime();
+        let loader = artwork_test_loader(&runtime, dir.clone());
+        let ctx = egui::Context::default();
+        let url = "https://i.scdn.co/image/on-screen";
+        assert!(!loader.is_settled(url), "never asked for");
+        assert!(loader.prefetch(&ctx, url));
+        assert!(!loader.is_settled(url), "still on its way");
+        let entry = |state| {
+            loader
+                .inner
+                .entries
+                .lock()
+                .expect("the entries")
+                .insert(url.to_string(), state);
+        };
+        entry(Entry::Failed("gone".into()));
+        assert!(loader.is_settled(url), "failed");
+        entry(Entry::Ready {
+            bytes: None,
+            last_used: Instant::now(),
+            retained: 0,
+        });
+        assert!(loader.is_settled(url), "arrived");
+        assert!(
+            loader.is_settled("file:///tmp/cover.jpg"),
+            "not art this loader fetches"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

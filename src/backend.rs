@@ -46,17 +46,13 @@ const MAX_PENDING_ALBUM_TYPES: usize = 200;
 const ALBUM_TYPE_BATCH: usize = 50;
 // Saved shows asked about in one extended-metadata request.
 const AUDIOBOOK_BATCH: usize = 50;
+// Episodes asked about in one extended-metadata request.
+const EPISODE_ACCESS_BATCH: usize = 50;
+/// How long one batch may take. librespot tries a failing request again by
+/// itself, so without a limit one batch could keep asking for minutes.
+const EPISODE_ACCESS_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long resolving a radio station and its songs may take.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
-/// The longest a command waits for the play sent before it. A play is
-/// answered in a second or two, but one to a speaker has no deadline of its
-/// own, and a stalled one must not hold every later control back.
-const PLAY_ORDER_TIMEOUT: Duration = Duration::from_secs(15);
-/// The longest a command for a restricted device waits for the playback
-/// session to reconnect. A reconnect takes about a second; a command still
-/// waiting after this goes the way it would have gone without the wait.
-const SESSION_RECONNECT_WAIT: Duration = Duration::from_secs(10);
-const NO_LOCAL_PLAYBACK: &str = "Local playback isn't set up on this computer yet";
 
 /// The songs in `folder` and its subfolders by the `spotify:local:` URIs
 /// they play for, found exactly as the player finds them, so the songs a
@@ -186,10 +182,7 @@ pub enum RemoteAction {
         request: u64,
     },
     Shuffle,
-    /// Numbered like Volume, so a late failure drops only its own choice.
-    Repeat {
-        request: u64,
-    },
+    Repeat,
 }
 
 /// Which of the two readers of the recently-played endpoint an answer
@@ -202,8 +195,6 @@ pub enum RecentsFor {
 
 #[derive(Clone, Debug)]
 pub enum ApiRequest {
-    ProfileArtists(u64),
-    ProfileTracks(u64),
     Me,
     Devices,
     PlaybackState {
@@ -211,10 +202,6 @@ pub enum ApiRequest {
     },
     Queue {
         seq: u64,
-        transfer_device: Option<String>,
-    },
-    QueueDetails {
-        uris: Vec<String>,
     },
     RecentlyPlayed {
         /// Request owner. Home and Recents use separate generation counters,
@@ -284,22 +271,12 @@ pub enum ApiRequest {
         /// order is not final, nor the matches found, until the last row.
         bulk: bool,
     },
-    PlaylistQueueItems {
-        id: String,
-        offset: u32,
-        request: u64,
-    },
     /// A slice of a playlist read only for who added its songs; the rows
     /// on screen stay untouched.
     PlaylistSample {
         id: String,
         offset: u32,
         generation: u64,
-    },
-    /// Every song in one of the account's own playlists, read over the
-    /// playback session for the hearts' playlist index.
-    PlaylistUris {
-        id: String,
     },
     CreatePlaylist {
         name: String,
@@ -323,7 +300,6 @@ pub enum ApiRequest {
         playlist_name: String,
         items: Vec<PlayableItem>,
         position: Option<u32>,
-        known_uris: HashMap<String, HashSet<String>>,
     },
     /// Whether a playlist holds a song, answered by the playback session
     /// alone: paging a long playlist for a check mark is not worth Web API
@@ -345,8 +321,9 @@ pub enum ApiRequest {
     },
     ReorderPlaylist {
         playlist_id: String,
-        range_start: u32,
-        insert_before: u32,
+        /// Made in order in one task, so each counts the list as the one
+        /// before left it.
+        moves: Vec<RangeMove>,
         snapshot_id: Option<String>,
     },
     FollowPlaylist {
@@ -356,10 +333,6 @@ pub enum ApiRequest {
     SavedTracks {
         offset: u32,
         generation: u64,
-    },
-    LikedQueueTracks {
-        offset: u32,
-        request: u64,
     },
     SavedAlbums {
         offset: u32,
@@ -414,9 +387,6 @@ pub enum ApiRequest {
         id: String,
         generation: u64,
     },
-    RecordingReleases {
-        key: String,
-    },
     ArtistAlbums {
         id: String,
         groups: String,
@@ -428,17 +398,17 @@ pub enum ApiRequest {
     Album {
         id: String,
     },
-    /// The same read as `Album`, made ahead of the click while the pointer
-    /// rests on the album's card, so it yields to what the user asked for.
-    AlbumPreload {
-        id: String,
-    },
     AlbumTracks {
         id: String,
         offset: u32,
         generation: u64,
     },
     AlbumQueueTracks {
+        id: String,
+        offset: u32,
+        request: u64,
+    },
+    AlbumPlaylistTracks {
         id: String,
         offset: u32,
         request: u64,
@@ -474,15 +444,6 @@ pub enum ApiRequest {
         flag: bool,
         repeat: String,
     },
-    /// Skips the device playing elsewhere to a row of its Next up: the
-    /// `occurrence`th copy of `uri`, `skips` rows down. Answered as
-    /// `Remote` with the `Next` action.
-    SkipTo {
-        device_id: Option<String>,
-        uri: String,
-        occurrence: usize,
-        skips: usize,
-    },
     Transfer {
         device_id: String,
         play: bool,
@@ -503,13 +464,6 @@ pub enum ApiRequest {
         uris: Vec<String>,
         device_id: Option<String>,
     },
-    EditQueue {
-        device: String,
-        request: u64,
-        edit: crate::player::QueueEdit,
-        expected: Vec<String>,
-        manual: usize,
-    },
 }
 
 impl ApiRequest {
@@ -529,18 +483,13 @@ impl ApiRequest {
                 | Self::MyPlaylists { .. }
                 | Self::PlaylistCover { .. }
                 | Self::PlaylistSample { .. }
-                | Self::PlaylistUris { .. }
                 | Self::Contains { .. }
-                | Self::AlbumPreload { .. }
-                | Self::RecordingReleases { .. }
         )
     }
 }
 
 #[derive(Debug)]
 pub enum ApiResponse {
-    ProfileArtists(u64, ApiResult<Vec<Artist>>),
-    ProfileTracks(u64, ApiResult<Vec<Track>>),
     Me(ApiResult<User>),
     Devices(ApiResult<Vec<Device>>),
     PlaybackState {
@@ -550,9 +499,6 @@ pub enum ApiResponse {
     Queue {
         seq: u64,
         result: ApiResult<Queue>,
-    },
-    QueueDetails {
-        items: Option<HashMap<String, PlayableItem>>,
     },
     RecentlyPlayed {
         who: RecentsFor,
@@ -619,12 +565,6 @@ pub enum ApiResponse {
         generation: u64,
         result: ApiResult<Page<PlaylistItem>>,
     },
-    PlaylistQueueItems {
-        id: String,
-        offset: u32,
-        request: u64,
-        result: ApiResult<Page<PlaylistItem>>,
-    },
     PlaylistSample {
         id: String,
         generation: u64,
@@ -652,12 +592,7 @@ pub enum ApiResponse {
         playlist_name: String,
         items: Vec<PlayableItem>,
         position: Option<u32>,
-        result: ApiResult<PlaylistDuplicates>,
-    },
-    PlaylistUris {
-        id: String,
-        /// Every row's song, and when the newest row was added.
-        result: ApiResult<(Vec<String>, Option<i64>)>,
+        result: ApiResult<Vec<String>>,
     },
     PlaylistItemsChanged {
         id: String,
@@ -676,11 +611,6 @@ pub enum ApiResponse {
         offset: u32,
         generation: u64,
         account_id: Option<String>,
-        result: ApiResult<Page<SavedTrack>>,
-    },
-    LikedQueueTracks {
-        offset: u32,
-        request: u64,
         result: ApiResult<Page<SavedTrack>>,
     },
     SavedAlbums {
@@ -702,6 +632,8 @@ pub enum ApiResponse {
     SavedChanged {
         uris: Vec<String>,
         saved: bool,
+        /// How many of `uris`, from the first, changed before a failure.
+        done: usize,
         result: ApiResult<()>,
     },
     Contains {
@@ -746,9 +678,6 @@ pub enum ApiResponse {
         generation: u64,
         result: ApiResult<Vec<Track>>,
     },
-    RecordingReleases {
-        result: ApiResult<Vec<Track>>,
-    },
     ArtistAlbums {
         id: String,
         groups: String,
@@ -770,6 +699,11 @@ pub enum ApiResponse {
         result: ApiResult<Page<Track>>,
     },
     AlbumQueueTracks {
+        offset: u32,
+        request: u64,
+        result: ApiResult<Page<Track>>,
+    },
+    AlbumPlaylistTracks {
         offset: u32,
         request: u64,
         result: ApiResult<Page<Track>>,
@@ -804,9 +738,6 @@ pub enum ApiResponse {
         device_id: String,
         result: ApiResult<()>,
     },
-    /// A command for a Sonos still waiting to reach it, dropped because the
-    /// listener chose a device since.
-    SonosControlCancelled(RemoteAction),
     QueueAdded {
         label: String,
         result: ApiResult<()>,
@@ -815,10 +746,6 @@ pub enum ApiResponse {
         request: u64,
         added: usize,
         result: ApiResult<()>,
-    },
-    QueueEdited {
-        request: u64,
-        result: ApiResult<crate::player::RemoteQueueView>,
     },
 }
 
@@ -947,12 +874,6 @@ pub enum Command {
         config: ProxyConfig,
     },
     Player(PlayerCommand),
-    /// The wait of the held transfer to this computer numbered here ran
-    /// out: its play was answered, or took too long.
-    HeldTransferDue(u64),
-    /// The listener stays on this computer: a transfer to another device
-    /// still on its way, and Sonos commands waiting behind it, are dropped.
-    CancelRemoteTransfer,
     Api(ApiRequest),
     ApiFinished {
         generation: u64,
@@ -1080,7 +1001,6 @@ pub enum Command {
     /// Read what friends are listening to through the streaming session,
     /// for the app's request generation.
     FriendActivity(u64),
-    Profile(String, u64),
     LoadLikedSongsCache {
         generation: u64,
     },
@@ -1095,30 +1015,9 @@ pub enum Command {
     AlbumTypes(Vec<String>),
     /// Ask the streaming session which saved shows are audiobooks.
     AudiobookShows(Vec<String>),
-    /// Start DJ on Soloist with plays sent straight to it over the
-    /// streaming session, until `cancelled` is set (DJ test build). A
-    /// start that opens with `heard` again jumps to the next set.
-    DjDirect {
-        device_id: String,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-        heard: Option<String>,
-    },
-    /// Make DJ leave its set for the next one on `device_id`, or on the
-    /// device playing when none is named.
-    DjJump {
-        device_id: Option<String>,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    },
-    /// Internal: the jump asked of DJ ended, made or not.
-    DjJumpDone {
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-        jumped: bool,
-    },
-    /// Internal: the DJ plays sent to Soloist ended, one taken or none.
-    DjDirectDone {
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-        played: bool,
-    },
+    /// Ask the streaming session which episodes only a podcast's paying
+    /// subscribers can play.
+    EpisodeAccess(Vec<String>),
     /// Read the headers of library playlists the Web API listed blank
     /// through the streaming session.
     PlaylistHeaders(Vec<String>),
@@ -1169,6 +1068,12 @@ pub enum Command {
         session_generation: u64,
         audiobooks: Vec<String>,
     },
+    /// Internal: an episode access lookup finished for the session it
+    /// started in.
+    EpisodeAccessResolved {
+        session_generation: u64,
+        locked: Vec<String>,
+    },
     /// Internal: one playlist header read finished for the session and
     /// engine it started on. `None` when the session could not read it.
     PlaylistHeaderResolved {
@@ -1196,7 +1101,6 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
-    Profile(u64, Result<Box<session_reads::ProfileView>, String>),
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
@@ -1263,29 +1167,18 @@ pub enum Event {
     },
     Local(Box<LocalState>),
     /// Playback on another device changed; poll it now rather than later.
-    /// It names the device, the song playing there and the songs Previous
-    /// steps back through, oldest first.
-    RemoteChanged {
-        device: String,
-        track: String,
-        previous: Vec<String>,
-        /// Nothing at all before the song, not even an episode.
-        first: bool,
-    },
+    RemoteChanged,
     RemoteTakeover {
         from: String,
         device: String,
     },
+    LocalHistory(crate::player::LocalHistory),
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
     RemoteVolume {
         device_id: String,
         volume: u16,
     },
-    /// What the device playing elsewhere has queued by hand, as Spotify
-    /// last pushed it.
-    RemoteQueue(crate::player::RemoteQueueView),
-    LocalQueue(crate::player::RemoteQueueView),
     Api(Box<ApiResponse>),
     /// The colours drawn from a cover, the accent first, for the
     /// visualizer: none when it has none to give, so nothing asks again, or
@@ -1357,17 +1250,9 @@ pub enum Event {
     /// Saved shows that Spotify's metadata marks as audiobooks. librespot
     /// cannot play them, so the Podcasts shelf leaves them out.
     AudiobookShows(Vec<String>),
-    /// Whether Soloist took a DJ play sent straight to it, for the start
-    /// that holds `cancelled`.
-    DjDirect {
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-        played: bool,
-    },
-    /// Whether DJ left its set for the next one, as asked.
-    DjJump {
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-        jumped: bool,
-    },
+    /// Episodes only a podcast's paying subscribers can play, which this
+    /// account does not subscribe to. librespot is refused their audio key.
+    SubscriberOnlyEpisodes(Vec<String>),
     /// The header the streaming session read for a library playlist the
     /// Web API listed blank.
     PlaylistHeader(Box<crate::api::models::Playlist>),
@@ -1462,11 +1347,9 @@ pub struct Backend {
     #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
-    remote_step_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
     #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
-    #[cfg(test)]
-    queue_skip_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     queue_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
@@ -1477,6 +1360,8 @@ pub struct Backend {
     album_type_requests: std::sync::Mutex<Vec<Vec<String>>>,
     #[cfg(test)]
     home_episode_requests: std::sync::Mutex<Vec<(Vec<String>, u64)>>,
+    #[cfg(test)]
+    episode_access_requests: std::sync::Mutex<Vec<Vec<String>>>,
     #[cfg(test)]
     library_cache_stores: std::sync::Mutex<Vec<crate::account_cache::Cache<Vec<Playlist>>>>,
     #[cfg(test)]
@@ -1573,11 +1458,9 @@ impl Backend {
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
-            remote_step_requests: std::sync::Mutex::new(Vec::new()),
+            saved_tracks_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),
-            #[cfg(test)]
-            queue_skip_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             queue_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1588,6 +1471,8 @@ impl Backend {
             album_type_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             home_episode_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            episode_access_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             library_cache_stores: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1614,6 +1499,13 @@ impl Backend {
     }
 
     pub fn send(&self, command: Command) {
+        #[cfg(test)]
+        if let Command::EpisodeAccess(uris) = &command {
+            self.episode_access_requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(uris.clone());
+        }
         #[cfg(test)]
         if let Command::StoreLibraryCache(cache) = &command {
             self.library_cache_stores
@@ -1698,8 +1590,7 @@ impl Backend {
         if matches!(
             request,
             ApiRequest::AlbumQueueTracks { .. }
-                | ApiRequest::PlaylistQueueItems { .. }
-                | ApiRequest::LikedQueueTracks { .. }
+                | ApiRequest::AlbumPlaylistTracks { .. }
                 | ApiRequest::AddToQueue { .. }
                 | ApiRequest::AddManyToQueue { .. }
         ) {
@@ -1732,28 +1623,12 @@ impl Backend {
                 .push(request.clone());
         }
         #[cfg(test)]
-        if matches!(
-            request,
-            ApiRequest::Remote {
-                action: RemoteAction::Previous | RemoteAction::Seek,
-                ..
-            }
-        ) {
-            self.remote_step_requests
-                .lock()
-                .unwrap()
-                .push(request.clone());
+        if let ApiRequest::SavedTracks { offset, .. } = &request {
+            self.saved_tracks_requests.lock().unwrap().push(*offset);
         }
         #[cfg(test)]
         if matches!(request, ApiRequest::Transfer { .. }) {
             self.transfer_requests.lock().unwrap().push(request.clone());
-        }
-        #[cfg(test)]
-        if matches!(request, ApiRequest::SkipTo { .. }) {
-            self.queue_skip_requests
-                .lock()
-                .unwrap()
-                .push(request.clone());
         }
         #[cfg(test)]
         if matches!(
@@ -1762,6 +1637,7 @@ impl Backend {
                 | ApiRequest::CheckPlaylistDuplicates { .. }
                 | ApiRequest::PlaylistHolds { .. }
                 | ApiRequest::UpdatePlaylist { .. }
+                | ApiRequest::ReorderPlaylist { .. }
         ) {
             self.playlist_add_requests
                 .lock()
@@ -1870,6 +1746,16 @@ impl Backend {
     }
 
     #[cfg(test)]
+    pub(crate) fn take_episode_access_requests(&self) -> Vec<Vec<String>> {
+        std::mem::take(
+            &mut *self
+                .episode_access_requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn take_home_episode_requests(&self) -> Vec<(Vec<String>, u64)> {
         std::mem::take(
             &mut *self
@@ -1945,20 +1831,15 @@ impl Backend {
         std::mem::take(&mut *self.transfer_requests.lock().unwrap())
     }
 
+    /// The offsets of the Liked Songs pages asked for.
+    #[cfg(test)]
+    pub(crate) fn take_saved_tracks_requests(&self) -> Vec<u32> {
+        std::mem::take(&mut *self.saved_tracks_requests.lock().unwrap())
+    }
+
     #[cfg(test)]
     pub fn take_remote_shuffle_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
-    }
-
-    /// Previous and seek commands sent to another device.
-    #[cfg(test)]
-    pub(crate) fn take_remote_step_requests(&self) -> Vec<ApiRequest> {
-        std::mem::take(&mut *self.remote_step_requests.lock().unwrap())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn take_queue_skip_requests(&self) -> Vec<ApiRequest> {
-        std::mem::take(&mut *self.queue_skip_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -2014,35 +1895,6 @@ impl Backend {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(uris.clone());
         self.send(Command::AlbumTypes(uris));
-    }
-
-    /// Asks the streaming session to start DJ on Soloist itself. Setting
-    /// `cancelled` stops further plays. `heard` is the song DJ was left
-    /// on: a start that opens with it again jumps to the next set.
-    pub(crate) fn dj_direct(
-        &self,
-        device_id: String,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-        heard: Option<String>,
-    ) {
-        self.send(Command::DjDirect {
-            device_id,
-            cancelled,
-            heard,
-        });
-    }
-
-    /// Asks DJ to leave its set for the next one, on `device_id` or on
-    /// the device playing when none is named.
-    pub(crate) fn dj_jump(
-        &self,
-        device_id: Option<String>,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) {
-        self.send(Command::DjJump {
-            device_id,
-            cancelled,
-        });
     }
 
     #[cfg(test)]
@@ -2264,6 +2116,12 @@ struct Worker {
     /// The Soloist key entered this session, kept for later starts in case
     /// the credential store could not save it (#1473). Signing out drops it.
     soloist_session_key: Option<String>,
+    /// What the running Soloist was started with, for the settings Spotify
+    /// keeps for its device.
+    soloist_prefs: crate::soloist::quality::Prefs,
+    /// The running Soloist's Connect id, once it is known.
+    soloist_device: Option<String>,
+    soloist_settings_task: Option<tokio::task::AbortHandle>,
     dirs: AppDirs,
     credentials: CredentialStore,
     web_tokens: [Option<Arc<WebTokens>>; 2],
@@ -2279,9 +2137,6 @@ struct Worker {
     proxy_revision: u64,
     authorization_attempt: u64,
     session: watch::Sender<u64>,
-    /// Signalled on each device choice, which supersedes Sonos commands
-    /// still waiting for a speaker to wake.
-    device_choice: watch::Sender<()>,
     engine_config: EngineConfig,
     /// The resolved proxy handed to the current or in-flight engine connection.
     engine_proxy: Option<reqwest::Url>,
@@ -2302,12 +2157,6 @@ struct Worker {
     commands: mpsc::UnboundedSender<Command>,
     waker: Waker,
     engine: Option<Arc<Engine>>,
-    /// The engine each connection attempt ended with, or none when it
-    /// failed, for commands waiting on a session that reconnects.
-    engine_ready: watch::Sender<std::sync::Weak<Engine>>,
-    /// Commands for the player here asked for while its session reconnects
-    /// or before the new one has picked playback up.
-    held_commands: HeldCommands,
     /// What the engine is heard at, so the engine that replaces it starts
     /// there. `engine_config` alone knows only the level the app launched
     /// with.
@@ -2319,30 +2168,22 @@ struct Worker {
     album_type_lookup: AlbumTypeLookup,
     /// Saved shows waiting for the streaming session to say which are audiobooks.
     audiobook_lookup: BTreeSet<String>,
+    /// Episodes waiting for the streaming session to say which are for
+    /// subscribers only.
+    episode_access_lookup: BTreeSet<String>,
     /// Library playlists the Web API listed blank, waiting for the streaming
     /// session to read their headers.
     playlist_header_lookup: PlaylistHeaderLookup,
     /// Radios asked for before the streaming session was ready, by seed.
     radio_waiting: BTreeMap<String, u64>,
-    prerelease_waiting: Option<(String, u64)>,
+    prerelease_waiting: VecDeque<(String, u64)>,
+    prerelease_in_flight: Option<u64>,
     /// True while a playback grant or engine connection is in flight, so a
     /// second attempt does not pile up.
     engine_busy: bool,
     /// Cached audio is being cleared on the disk worker.
     audio_cache_clearing: bool,
     search_tasks: Vec<tokio::task::AbortHandle>,
-    /// The last play sent to a device, until Spotify answers it.
-    play_unanswered: Option<watch::Receiver<bool>>,
-    /// A transfer to this computer waits for that play, named here until
-    /// it is due. A transfer to another device asked for meanwhile takes
-    /// its place.
-    transfer_held: Option<(u64, watch::Receiver<bool>)>,
-    /// Numbers each held transfer, so the notice for an older one cannot
-    /// send a newer one early.
-    transfer_holds: u64,
-    /// The transfer to another device still on its way, which a newer
-    /// device choice cancels.
-    transfer_task: Option<tokio::task::AbortHandle>,
     /// A user changed engine-affecting settings while the current connection
     /// attempt was in flight. Its result is stale and must not be installed.
     engine_restart_pending: bool,
@@ -2405,6 +2246,32 @@ fn receiver_snapshot(
     }
 }
 
+/// Asks about `uris` one batch at a time and returns the episodes only
+/// subscribers can play. It stops at the first batch that fails or takes too
+/// long, so a session in trouble is not asked over and over; every episode
+/// without an answer stays playable.
+async fn subscriber_only_in_batches<F, Answer>(uris: &[String], ask: F) -> Vec<String>
+where
+    F: Fn(Vec<String>) -> Answer,
+    Answer: std::future::Future<Output = anyhow::Result<Vec<String>>>,
+{
+    let mut locked = Vec::new();
+    for batch in uris.chunks(EPISODE_ACCESS_BATCH) {
+        match tokio::time::timeout(EPISODE_ACCESS_TIMEOUT, ask(batch.to_vec())).await {
+            Ok(Ok(found)) => locked.extend(found),
+            Ok(Err(error)) => {
+                log::debug!("episode access lookup failed: {error:#}");
+                break;
+            }
+            Err(_) => {
+                log::debug!("episode access lookup timed out");
+                break;
+            }
+        }
+    }
+    locked
+}
+
 impl Worker {
     /// Initialize account-scoped dispatch state, Home reader and session background budget.
     #[allow(clippy::too_many_arguments)]
@@ -2424,6 +2291,9 @@ impl Worker {
             soloist: None,
             soloist_generation: 0,
             soloist_session_key: None,
+            soloist_prefs: crate::soloist::quality::Prefs::default(),
+            soloist_device: None,
+            soloist_settings_task: None,
             #[cfg(not(test))]
             credentials: CredentialStore::new(dirs.clone()),
             #[cfg(test)]
@@ -2438,7 +2308,6 @@ impl Worker {
             proxy_revision: 0,
             authorization_attempt: 0,
             session: watch::channel(0).0,
-            device_choice: watch::channel(()).0,
             dirs,
             engine_config,
             engine_proxy: None,
@@ -2456,22 +2325,18 @@ impl Worker {
             commands,
             waker,
             engine: None,
-            engine_ready: watch::channel(std::sync::Weak::new()).0,
-            held_commands: HeldCommands::default(),
             heard: None,
             rootlist_pending: false,
             album_type_lookup: AlbumTypeLookup::default(),
             audiobook_lookup: BTreeSet::new(),
+            episode_access_lookup: BTreeSet::new(),
             playlist_header_lookup: PlaylistHeaderLookup::default(),
             radio_waiting: BTreeMap::new(),
-            prerelease_waiting: None,
+            prerelease_waiting: VecDeque::new(),
+            prerelease_in_flight: None,
             engine_busy: false,
             audio_cache_clearing: false,
             search_tasks: Vec::new(),
-            play_unanswered: None,
-            transfer_held: None,
-            transfer_holds: 0,
-            transfer_task: None,
             engine_restart_pending: false,
             signed_in: false,
             premium: None,
@@ -2698,6 +2563,7 @@ impl Worker {
                         let notify = Arc::new(move |update| {
                             let _ = commands.send(Command::SoloistUpdate { generation, update });
                         });
+                        self.soloist_prefs = prefs;
                         self.soloist =
                             Some(crate::soloist::Handle::start(crate::soloist::Config {
                                 dirs: self.dirs.clone(),
@@ -2715,7 +2581,12 @@ impl Worker {
                 }
                 Command::SoloistDevice(device) => {
                     if let Some(soloist) = &self.soloist {
+                        let id = device.as_ref().and_then(|device| device.id.clone());
                         soloist.client.bind(device);
+                        if self.soloist_device != id {
+                            self.soloist_device = id;
+                            self.store_soloist_settings();
+                        }
                     }
                 }
                 Command::SoloistUpdate { generation, update } => {
@@ -2926,28 +2797,48 @@ impl Worker {
                     self.resume_engine();
                 }
                 Command::ApplyProxy { request, config } => self.change_proxy(request, config, None),
-                Command::Player(command) => self.player_command(command),
-                Command::HeldTransferDue(hold) => self.held_transfer_due(hold),
+                Command::Player(command) => {
+                    if matches!(&command, PlayerCommand::Load(_)) {
+                        self.resume = None;
+                    }
+                    match &self.engine {
+                        // Until the new session picks the song up, it has
+                        // nothing to pause: the player does it (#268).
+                        Some(engine)
+                            if command == PlayerCommand::Toggle
+                                && engine.carrying()
+                                && engine.keep_player().toggle() => {}
+                        Some(engine) => {
+                            if let Err(error) = engine.command(command) {
+                                self.emit(Event::Error(format!("Playback error: {error}")));
+                            }
+                        }
+                        // While the session reconnects, the song it left
+                        // pauses and plays on its own player (#268).
+                        None if command == PlayerCommand::Toggle
+                            && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
+                        None => {
+                            if matches!(&command, PlayerCommand::Load(_)) {
+                                // Something else chosen: the old song stops.
+                                self.stop_kept_player();
+                            }
+                            self.emit(Event::Error(
+                                "Local playback isn't set up on this computer yet".into(),
+                            ))
+                        }
+                    }
+                }
                 Command::Api(ApiRequest::Search { query, serial }) => self.search(query, serial),
                 // A newer search cancels a page still loading for the old one.
                 Command::Api(request @ ApiRequest::SearchMore { .. }) => {
                     let task = self.dispatch(request);
                     self.search_tasks.push(task);
                 }
-                Command::CancelRemoteTransfer => self.cancel_remote_transfer(),
                 Command::Api(request) => {
                     if let ApiRequest::PlaybackState { seq } = &request {
                         self.connect.poll_sent(*seq, self.cluster_playing());
                     }
-                    let transfer = matches!(request, ApiRequest::Transfer { .. });
-                    if transfer {
-                        self.cancel_remote_transfer();
-                    }
-                    let (after, answered) = self.play_order(&request);
-                    let task = self.dispatch_after(request, after, answered);
-                    if transfer {
-                        self.transfer_task = Some(task);
-                    }
+                    self.dispatch(request);
                 }
                 Command::ApiFinished {
                     generation,
@@ -3259,7 +3150,6 @@ impl Worker {
                 }
                 Command::UserNames(ids) => self.fetch_user_names(ids),
                 Command::PlayCounts { uri, generation } => self.fetch_play_counts(uri, generation),
-                Command::Profile(id, generation) => self.fetch_profile(id, generation),
                 Command::FriendActivity(generation) => self.fetch_friend_activity(generation),
                 Command::LoadLikedSongsCache { generation } => {
                     if let Some(account) = self.api.account() {
@@ -3335,24 +3225,13 @@ impl Worker {
                     }
                 }
                 Command::AlbumTypes(uris) => self.fetch_album_types(uris),
-                Command::DjDirect {
-                    device_id,
-                    cancelled,
-                    heard,
-                } => self.start_dj_direct(device_id, cancelled, heard),
-                Command::DjDirectDone { cancelled, played } => {
-                    self.emit(Event::DjDirect { cancelled, played });
-                }
-                Command::DjJump {
-                    device_id,
-                    cancelled,
-                } => self.start_dj_jump(device_id, cancelled),
-                Command::DjJumpDone { jumped, cancelled } => {
-                    self.emit(Event::DjJump { jumped, cancelled })
-                }
                 Command::AudiobookShows(uris) => {
                     self.audiobook_lookup.extend(uris);
                     self.start_audiobook_lookup();
+                }
+                Command::EpisodeAccess(uris) => {
+                    self.episode_access_lookup.extend(uris);
+                    self.start_episode_access_lookup();
                 }
                 Command::PlaylistHeaders(ids) => {
                     self.playlist_header_lookup.enqueue(ids);
@@ -3383,7 +3262,7 @@ impl Worker {
                     }
                 }
                 Command::Prerelease { uri, generation } => {
-                    self.prerelease_waiting = Some((uri, generation));
+                    self.prerelease_waiting.push_back((uri, generation));
                     self.start_prerelease();
                 }
                 Command::PrereleaseResolved {
@@ -3392,6 +3271,9 @@ impl Worker {
                     generation,
                     result,
                 } => {
+                    if self.prerelease_in_flight == Some(generation) {
+                        self.prerelease_in_flight = None;
+                    }
                     if self.signed_in && session_generation == *self.session.borrow() {
                         self.emit(Event::Prerelease {
                             uri,
@@ -3399,6 +3281,7 @@ impl Worker {
                             result,
                         });
                     }
+                    self.start_prerelease();
                 }
                 Command::Radio { seed, generation } => {
                     self.radio_waiting.insert(seed, generation);
@@ -3424,6 +3307,14 @@ impl Worker {
                 } => {
                     if self.signed_in && session_generation == *self.session.borrow() {
                         self.emit(Event::AudiobookShows(audiobooks));
+                    }
+                }
+                Command::EpisodeAccessResolved {
+                    session_generation,
+                    locked,
+                } => {
+                    if self.signed_in && session_generation == *self.session.borrow() {
+                        self.emit(Event::SubscriberOnlyEpisodes(locked));
                     }
                 }
                 Command::PlaylistHeaderResolved {
@@ -3468,9 +3359,74 @@ impl Worker {
 
     async fn stop_soloist(&mut self) {
         self.soloist_generation += 1;
+        self.soloist_device = None;
+        if let Some(task) = self.soloist_settings_task.take() {
+            task.abort();
+        }
         if let Some(soloist) = self.soloist.take() {
             soloist.stop().await;
         }
+    }
+
+    /// Stores a changed audio quality or volume normalization with Spotify,
+    /// for the accounts whose Soloist no longer reads them from its
+    /// preference file (#1630). Called when Soloist's device and when the
+    /// playback session is there, as it needs both.
+    fn store_soloist_settings(&mut self) {
+        const ATTEMPTS: u32 = 3;
+        if let Some(task) = self.soloist_settings_task.take() {
+            task.abort();
+        }
+        let (Some(soloist), Some(device), Some(engine)) =
+            (&self.soloist, self.soloist_device.clone(), &self.engine)
+        else {
+            return;
+        };
+        if engine.session().username() != soloist.account {
+            return;
+        }
+        let data = crate::soloist::account_dir(&self.dirs, &soloist.account);
+        let prefs = self.soloist_prefs;
+        let engine = Arc::clone(engine);
+        let proxy = self.engine_config.proxy.clone();
+        let task = tokio::spawn(async move {
+            let changed = tokio::task::spawn_blocking(move || {
+                crate::soloist::quality::DeviceSettings::changed(&data, &device, &prefs)
+            });
+            let Ok(Some(settings)) = changed.await else {
+                return;
+            };
+            let http = match crate::http::build_collection_client(&proxy) {
+                Ok(http) => http,
+                Err(error) => {
+                    log::warn!("Couldn't store Soloist's playback settings: {error}");
+                    return;
+                }
+            };
+            let request = settings.request();
+            for attempt in 1..=ATTEMPTS {
+                let write = session_reads::store_device_settings(engine.session(), &http, &request);
+                match tokio::time::timeout(RADIO_TIMEOUT, write).await {
+                    Ok(Ok(())) => {
+                        log::info!("Stored Soloist's playback settings with Spotify");
+                        if let Ok(Err(error)) =
+                            tokio::task::spawn_blocking(move || settings.stored()).await
+                        {
+                            log::warn!("Couldn't note Soloist's stored settings: {error}");
+                        }
+                        return;
+                    }
+                    Ok(Err(error)) => {
+                        log::warn!("Couldn't store Soloist's playback settings: {error:#}")
+                    }
+                    Err(_) => log::warn!("Storing Soloist's playback settings timed out"),
+                }
+                if attempt < ATTEMPTS {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                }
+            }
+        });
+        self.soloist_settings_task = Some(task.abort_handle());
     }
 
     // ---- Web API sign-in --------------------------------------------------
@@ -3999,20 +3955,19 @@ impl Worker {
         self.playback_grant = None;
         self.pending_playback_grant = None;
         self.engine_busy = false;
-        self.held_commands.clear();
         self.premium = None;
         self.resume = None;
         self.resume_verify = None;
-        // Its notice may be queued already, and has nothing to run.
-        self.transfer_held = None;
         self.waiting_for_network = false;
         self.cancel_engine_retry();
         self.authorize_if_rejected = false;
         self.album_type_lookup.reset_session();
         self.audiobook_lookup.clear();
+        self.episode_access_lookup.clear();
         self.playlist_header_lookup.clear_engine_work();
         self.radio_waiting.clear();
-        self.prerelease_waiting = None;
+        self.prerelease_waiting.clear();
+        self.prerelease_in_flight = None;
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
             engine.shutdown();
@@ -4076,30 +4031,15 @@ impl Worker {
                     let _ = events.send(Event::RemoteTakeover { from, device });
                     waker.wake();
                 }
-                EngineEvent::RemoteChanged {
-                    device,
-                    track,
-                    previous,
-                    first,
-                } => {
-                    let _ = events.send(Event::RemoteChanged {
-                        device,
-                        track,
-                        previous,
-                        first,
-                    });
+                EngineEvent::LocalHistory(history) => {
+                    let _ = events.send(Event::LocalHistory(history));
+                }
+                EngineEvent::RemoteChanged => {
+                    let _ = events.send(Event::RemoteChanged);
                     waker.wake();
                 }
                 EngineEvent::RemoteVolume { device_id, volume } => {
                     let _ = events.send(Event::RemoteVolume { device_id, volume });
-                    waker.wake();
-                }
-                EngineEvent::RemoteQueue(view) => {
-                    let _ = events.send(Event::RemoteQueue(view));
-                    waker.wake();
-                }
-                EngineEvent::LocalQueue(view) => {
-                    let _ = events.send(Event::LocalQueue(view));
                     waker.wake();
                 }
             }
@@ -4657,7 +4597,6 @@ impl Worker {
                         engine.shutdown();
                         self.fail_waiting_prerelease("Playback was authorized for another Spotify account. Enable playback again with the signed-in account.");
                         self.emit(Event::Playback(LocalPlayback::Failed("Playback was authorized for another Spotify account. Enable playback again with the signed-in account.".into())));
-                        self.settle_session_waiters();
                         return;
                     }
                     self.playback_grant = Some(grant.clone());
@@ -4683,27 +4622,16 @@ impl Worker {
                     self.schedule_resume_check(1_500);
                 }
                 self.engine = Some(engine);
-                // What was asked for during the reconnect: the level now,
-                // the rest with the pickup, or as one would come when there
-                // is nothing to pick up. Not what has waited too long.
-                if self
-                    .held_commands
-                    .drop_stale(Instant::now(), SESSION_RECONNECT_WAIT)
-                {
-                    log::info!("dropped player commands that waited too long for the session");
-                }
-                self.run_held_commands(false);
-                if self.resume_verify.is_none() && !self.held_commands.is_empty() {
-                    self.schedule_resume_check(1_500);
-                }
                 self.start_rootlist();
                 self.reconnects.clear();
                 self.emit(Event::Playback(LocalPlayback::Ready { device_id }));
                 self.start_album_type_lookup();
                 self.start_audiobook_lookup();
+                self.start_episode_access_lookup();
                 self.start_playlist_header_lookup();
                 self.start_radio();
                 self.start_prerelease();
+                self.store_soloist_settings();
             }
             None => {
                 if !self.network_reachable {
@@ -4758,32 +4686,6 @@ impl Worker {
                 }
             }
         }
-        self.settle_session_waiters();
-    }
-
-    /// Commands waiting for the session go on with this one, or, when the
-    /// attempt failed and no other is under way, without one: those for
-    /// the player here fail as they would have without the wait.
-    fn settle_session_waiters(&mut self) {
-        if self.engine_busy {
-            return;
-        }
-        self.engine_ready.send_replace(
-            self.engine
-                .as_ref()
-                .map_or_else(std::sync::Weak::new, Arc::downgrade),
-        );
-        if self.engine.is_none() && self.held_commands.clear() {
-            self.emit(Event::Error(NO_LOCAL_PLAYBACK.into()));
-        }
-    }
-
-    /// A command for a restricted device, such as a Sonos, goes over the
-    /// playback session's Connect service, because the Web API refuses it.
-    /// While the session reconnects there is none, so such a command waits
-    /// for the next one. `None` when no session is on its way.
-    fn session_wait(&self) -> Option<watch::Receiver<std::sync::Weak<Engine>>> {
-        (self.engine.is_none() && self.engine_busy).then(|| self.engine_ready.subscribe())
     }
 
     /// Starts the engine only for Premium accounts. librespot 0.8 calls
@@ -4975,16 +4877,9 @@ impl Worker {
         });
     }
 
-    /// Picks playback up after a reconnect, then runs what was asked for
-    /// meanwhile on what it picked up. Runs on the backend timer.
-    fn verify_resume(&mut self) {
-        self.pick_playback_up();
-        self.run_held_commands(true);
-    }
-
     /// Verifies playback after reconnect and retries loads rejected while
-    /// Spirc is still registering.
-    fn pick_playback_up(&mut self) {
+    /// Spirc is still registering. Runs on the backend timer.
+    fn verify_resume(&mut self) {
         let Some((spec, attempts)) = self.resume_verify.take() else {
             return;
         };
@@ -5083,92 +4978,6 @@ impl Worker {
         self.start_album_type_lookup();
     }
 
-    /// Sends Soloist DJ plays over the streaming session and reports
-    /// whether it took one. Without a session it took none.
-    fn start_dj_direct(
-        &mut self,
-        device_id: String,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-        heard: Option<String>,
-    ) {
-        let Some(engine) = self.engine.clone() else {
-            self.emit(Event::DjDirect {
-                cancelled,
-                played: false,
-            });
-            return;
-        };
-        let commands = self.commands.clone();
-        tokio::spawn(async move {
-            let played = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
-            let _ = commands.send(Command::DjDirectDone {
-                cancelled: cancelled.clone(),
-                played,
-            });
-            // DJ opening with the song it was left on would introduce it
-            // a second time: it goes on to its next set. The Next that
-            // passes over the introduction goes the way the Next button's
-            // does.
-            if played && let Some(heard) = heard {
-                let next = {
-                    let commands = commands.clone();
-                    let device_id = device_id.clone();
-                    move || {
-                        let _ = commands.send(Command::Api(ApiRequest::Remote {
-                            action: RemoteAction::Next,
-                            device_id: Some(device_id),
-                            play: None,
-                            position_ms: 0,
-                            percent: 0,
-                            flag: false,
-                            repeat: String::new(),
-                        }));
-                    }
-                };
-                crate::dj::skip_heard(&engine, &device_id, &heard, &cancelled, next).await;
-            }
-        });
-    }
-
-    /// Makes DJ leave its set for the next one and reports whether it
-    /// did. This computer's own player skips to the next set's first
-    /// song; another device is asked over the streaming session. Without
-    /// a session there is no jump.
-    fn start_dj_jump(
-        &mut self,
-        device_id: Option<String>,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) {
-        let Some(engine) = self.engine.clone() else {
-            self.emit(Event::DjJump {
-                jumped: false,
-                cancelled,
-            });
-            return;
-        };
-        let commands = self.commands.clone();
-        tokio::spawn(async move {
-            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
-            let jumped = match device_id.or_else(|| engine.active_device()) {
-                Some(device) if device == engine.device_id() => match engine.jump_dj() {
-                    Ok(()) => true,
-                    Err(error) => {
-                        log::warn!("DJ jump here: the skip failed: {error}");
-                        false
-                    }
-                },
-                Some(device) => crate::dj::jump(&engine, &device, &cancelled, false).await,
-                None => {
-                    log::warn!("DJ jump: no device plays");
-                    false
-                }
-            };
-            let _ = commands.send(Command::DjJumpDone { jumped, cancelled });
-        });
-    }
-
     /// Asks the streaming session about the waiting shows. Without a
     /// session they wait; a failed answer leaves them shown.
     fn start_audiobook_lookup(&mut self) {
@@ -5194,6 +5003,35 @@ impl Worker {
             let _ = commands.send(Command::AudiobookShowsResolved {
                 session_generation,
                 audiobooks,
+            });
+        });
+    }
+
+    /// Asks the streaming session which waiting episodes are for a podcast's
+    /// subscribers only. Without a session they wait. Episodes a failed
+    /// request asked about, and those after them, stay playable and are not
+    /// asked about again this session.
+    fn start_episode_access_lookup(&mut self) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        if self.episode_access_lookup.is_empty() {
+            return;
+        }
+        let uris: Vec<String> = std::mem::take(&mut self.episode_access_lookup)
+            .into_iter()
+            .collect();
+        let session_generation = *self.session.borrow();
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let locked = subscriber_only_in_batches(&uris, |batch| {
+                let session = engine.session().clone();
+                async move { session_reads::subscriber_only_episodes(&session, &batch).await }
+            })
+            .await;
+            let _ = commands.send(Command::EpisodeAccessResolved {
+                session_generation,
+                locked,
             });
         });
     }
@@ -5319,8 +5157,10 @@ impl Worker {
         };
         let events = self.events.clone();
         let waker = self.waker.clone();
+        let playlist_items_mutation = self.api.playlist_items_mutation_lock();
         let mut cancelled = self.session.subscribe();
         tokio::spawn(async move {
+            let _playlist_items_mutation = playlist_items_mutation.lock_owned().await;
             let result = tokio::select! {
                 biased;
                 _ = cancelled.changed() => return,
@@ -5374,7 +5214,7 @@ impl Worker {
     }
 
     fn fail_waiting_prerelease(&mut self, message: &str) {
-        if let Some((uri, generation)) = self.prerelease_waiting.take() {
+        for (uri, generation) in std::mem::take(&mut self.prerelease_waiting) {
             self.emit(Event::Prerelease {
                 uri,
                 generation,
@@ -5384,7 +5224,7 @@ impl Worker {
     }
 
     fn start_prerelease(&mut self) {
-        if self.prerelease_waiting.is_none() {
+        if self.prerelease_waiting.is_empty() || self.prerelease_in_flight.is_some() {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -5403,9 +5243,10 @@ impl Worker {
             }
             return;
         };
-        let Some((uri, generation)) = self.prerelease_waiting.take() else {
+        let Some((uri, generation)) = self.prerelease_waiting.pop_front() else {
             return;
         };
+        self.prerelease_in_flight = Some(generation);
         let session_generation = *self.session.borrow();
         let mut cancelled = self.session.subscribe();
         let commands = self.commands.clone();
@@ -5627,70 +5468,6 @@ impl Worker {
         });
     }
 
-    /// Reads a person's profile over the streaming session. A read that
-    /// fails is asked again a few times before the page hears of it: right
-    /// after the session comes up Spotify may not have confirmed the
-    /// account yet, and one refused request should not cost the page. The
-    /// log says why each try failed, without naming the person.
-    fn fetch_profile(&self, id: String, generation: u64) {
-        let events = self.events.clone();
-        let waker = self.waker.clone();
-        let send = move |result: Result<session_reads::ProfileView, String>| {
-            let _ = events.send(Event::Profile(generation, result.map(Box::new)));
-            waker.wake();
-        };
-        let Some(engine) = self.engine.clone() else {
-            log::warn!("profile not read: no streaming session");
-            send(Err(PROFILE_NO_SESSION.into()));
-            return;
-        };
-        let api = self.api.clone();
-        let mut cancelled = self.session.subscribe();
-        tokio::spawn(async move {
-            let read = async {
-                let mut failure = String::new();
-                for (attempt, wait) in PROFILE_TRIES.into_iter().enumerate() {
-                    tokio::time::sleep(wait).await;
-                    let session = engine.session();
-                    if !same_account(&session.username(), api.account().as_ref()) {
-                        log::warn!(
-                            "profile not read (try {}): Spotify has not confirmed the session's account",
-                            attempt + 1
-                        );
-                        failure = PROFILE_UNCONFIRMED.into();
-                        continue;
-                    }
-                    match session_reads::profile_view(session, &id).await {
-                        Ok(view) => {
-                            if attempt > 0 {
-                                log::info!("profile read on try {}", attempt + 1);
-                            }
-                            return Ok(view);
-                        }
-                        Err(error) => {
-                            log::warn!("profile not read (try {}): {}", attempt + 1, error.message);
-                            failure = error.message;
-                            if error.definitive {
-                                break;
-                            }
-                        }
-                    }
-                }
-                Err(failure)
-            };
-            let result = tokio::select! {
-                biased;
-                // The account changed under the read: its page says so
-                // rather than wait for an answer that will not come.
-                _ = cancelled.changed() => Err(PROFILE_NO_SESSION.into()),
-                result = tokio::time::timeout(Duration::from_secs(25), read) => {
-                    result.unwrap_or_else(|_| Err("Spotify took too long to answer.".into()))
-                }
-            };
-            send(result);
-        });
-    }
-
     /// Ask the streaming session what friends are listening to. Without one
     /// there is nobody to ask, which the panel says.
     /// A read still running when the session ends is dropped, so nothing
@@ -5760,238 +5537,8 @@ impl Worker {
         self.search_tasks.push(self.dispatch(request));
     }
 
-    /// What a request waits for, and what it holds back until answered.
-    /// Each request runs as its own task, so a pause pressed as a song
-    /// starts could reach the device before the play, which a shuffled play
-    /// sends as two writes: a player command waits for the play before it.
-    /// A command held behind a play holds the next one back in turn, so a
-    /// pause pressed before a newer play cannot reach the device after it.
-    fn play_order(
-        &mut self,
-        request: &ApiRequest,
-    ) -> (Option<watch::Receiver<bool>>, Option<watch::Sender<bool>>) {
-        if command_device(request).is_none() {
-            return (None, None);
-        }
-        if matches!(request, ApiRequest::Transfer { .. }) {
-            self.transfer_held = None;
-        }
-        let adds = matches!(
-            request,
-            ApiRequest::AddToQueue { .. } | ApiRequest::AddManyToQueue { .. }
-        );
-        if adds {
-            // An addition waits for the play too, but holds no control back:
-            // a selection is sent a request per song.
-            let after = self
-                .play_unanswered
-                .clone()
-                .filter(|play| play.has_changed().is_ok());
-            return (after, None);
-        }
-        // A play already answered holds nothing back.
-        let after = self
-            .play_unanswered
-            .take()
-            .filter(|play| play.has_changed().is_ok());
-        let starts = matches!(
-            request,
-            ApiRequest::Transfer { device_id, .. } if self.connect.speaker(device_id).is_some()
-        ) || matches!(
-            request,
-            ApiRequest::Remote {
-                action: RemoteAction::Play,
-                play: Some(_),
-                ..
-            } | ApiRequest::Remote {
-                action: RemoteAction::Repeat { .. },
-                ..
-            } | ApiRequest::ShufflePlay { .. }
-        );
-        let starts = starts
-            || matches!(
-                request,
-                ApiRequest::SkipTo { .. }
-                    | ApiRequest::EditQueue { .. }
-                    | ApiRequest::Remote {
-                        action: RemoteAction::Next | RemoteAction::Previous,
-                        ..
-                    }
-            );
-        if !starts && after.is_none() {
-            return (None, None);
-        }
-        let (answered, unanswered) = watch::channel(false);
-        self.play_unanswered = Some(unanswered);
-        (after, Some(answered))
-    }
-
-    /// Runs `command` on the player here, holds it for a session that
-    /// reconnects, or holds a transfer to this computer back behind a play
-    /// still on its way to another device.
-    fn player_command(&mut self, command: PlayerCommand) {
-        if command == PlayerCommand::Transfer {
-            self.cancel_remote_transfer();
-        }
-        if let Some(play) = self.transfer_after(&command) {
-            self.hold_transfer(play);
-            return;
-        }
-        if matches!(&command, PlayerCommand::Load(_)) {
-            self.resume = None;
-        }
-        // The song a dropped session left plays on by itself until the new
-        // session picks it up (#268).
-        let carried = match &self.engine {
-            Some(engine) => engine.carrying().then(|| engine.keep_player()),
-            None => self.kept_player.clone(),
-        };
-        // Until then the session has no queue to act on, and what was asked
-        // for in the meantime goes first.
-        let waiting = match &self.engine {
-            Some(engine) => {
-                !self.held_commands.is_empty()
-                    || (engine.carrying() && self.resume_verify.is_some())
-            }
-            None => self.engine_busy,
-        };
-        // Pause and seek go to that song's player, unless something asked
-        // for before them still waits.
-        if self.held_commands.is_empty()
-            && carried.as_ref().is_some_and(|player| match &command {
-                PlayerCommand::Toggle => player.toggle(),
-                PlayerCommand::Seek(position_ms) => player.seek(*position_ms),
-                _ => false,
-            })
-        {
-            return;
-        }
-        match &self.engine {
-            Some(engine) if !waiting || is_level(&command) => {
-                if let Err(error) = engine.command(command) {
-                    self.emit(Event::Error(format!("Playback error: {error}")));
-                }
-            }
-            _ if waiting => self.hold_player_command(command, carried),
-            _ => {
-                if matches!(&command, PlayerCommand::Load(_)) {
-                    // Something else chosen: the old song stops.
-                    self.stop_kept_player();
-                }
-                self.emit(Event::Error(NO_LOCAL_PLAYBACK.into()))
-            }
-        }
-    }
-
-    /// Holds `command` for the session on its way, or for its pickup.
-    fn hold_player_command(&mut self, command: PlayerCommand, carried: Option<KeptPlayer>) {
-        match &command {
-            // Heard at once. The session tells Spotify the level once up.
-            PlayerCommand::Volume(level) | PlayerCommand::VolumePreview(level) => {
-                if let Some(player) = &carried {
-                    player.set_volume(*level);
-                }
-            }
-            // Something else chosen: the old song stops, and the new session
-            // picks nothing up.
-            PlayerCommand::Load(_) | PlayerCommand::Transfer => {
-                if let Some(player) = &carried {
-                    player.stop();
-                }
-                self.kept_player = None;
-                self.resume = None;
-                self.resume_verify = None;
-            }
-            _ => {}
-        }
-        if !matches!(command, PlayerCommand::VolumePreview(_)) {
-            self.held_commands.hold(command, Instant::now());
-        }
-    }
-
-    /// Runs the held commands the session can take, in the order asked:
-    /// the level as soon as it is up, the rest once it has picked playback
-    /// up.
-    fn run_held_commands(&mut self, picked_up: bool) {
-        let Some(engine) = self.engine.clone() else {
-            return;
-        };
-        for command in self.held_commands.take(picked_up) {
-            if let Err(error) = engine.command(command) {
-                self.emit(Event::Error(format!("Playback error: {error}")));
-            }
-        }
-    }
-
-    /// Holds a transfer to this computer until `play` is answered.
-    fn hold_transfer(&mut self, play: watch::Receiver<bool>) {
-        self.transfer_holds += 1;
-        let hold = self.transfer_holds;
-        self.transfer_held = Some((hold, play.clone()));
-        let commands = self.commands.clone();
-        let mut session = self.session.subscribe();
-        tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                _ = session.changed() => {}
-                () = wait_for_play(Some(play)) => {
-                    let _ = commands.send(Command::HeldTransferDue(hold));
-                }
-            }
-        });
-    }
-
-    /// Sends the held transfer to this computer on, unless a transfer to
-    /// another device took its place: that one would otherwise end with
-    /// playback back here. A play still unanswered once the wait runs out
-    /// is not waited for again. The notice for an older hold leaves a newer
-    /// one waiting.
-    fn held_transfer_due(&mut self, hold: u64) {
-        let Some((_, waited)) = self.transfer_held.take_if(|(held, _)| *held == hold) else {
-            return;
-        };
-        if self
-            .play_unanswered
-            .as_ref()
-            .is_some_and(|play| play.same_channel(&waited))
-        {
-            self.play_unanswered = None;
-        }
-        self.player_command(PlayerCommand::Transfer);
-    }
-
-    /// The play a transfer to this computer waits for. A transfer takes
-    /// over what the playing device plays, so a play still on its way there
-    /// would start that device again after it.
-    fn transfer_after(&self, command: &PlayerCommand) -> Option<watch::Receiver<bool>> {
-        if *command != PlayerCommand::Transfer {
-            return None;
-        }
-        self.play_unanswered
-            .clone()
-            .filter(|play| play.has_changed().is_ok())
-    }
-
     /// Cancel requests on sign-out and report completion under their original generation.
-    fn cancel_remote_transfer(&mut self) {
-        self.device_choice.send_replace(());
-        if let Some(task) = self.transfer_task.take() {
-            task.abort();
-        }
-    }
-
     fn dispatch(&self, request: ApiRequest) -> tokio::task::AbortHandle {
-        self.dispatch_after(request, None, None)
-    }
-
-    /// Runs `request` once `after` is answered. Dropping `answered`, when
-    /// this request's task ends, lets the requests waiting for it go.
-    fn dispatch_after(
-        &self,
-        request: ApiRequest,
-        after: Option<watch::Receiver<bool>>,
-        answered: Option<watch::Sender<bool>>,
-    ) -> tokio::task::AbortHandle {
         let soloist = self
             .soloist
             .as_ref()
@@ -6014,96 +5561,19 @@ impl Worker {
         } else {
             None
         };
-        let place = self.connect.place(starts_song(&request));
         let connect = Arc::clone(&self.connect);
         let shared_lease = self.credentials.lease(CredentialSlot::Shared);
         let personal_lease = self.credentials.lease(CredentialSlot::Personal);
         let background_session = Arc::clone(&self.background_session);
         let engine = self.engine.clone();
-        let reconnecting = command_device(&request).and_then(|_| self.session_wait());
         let commands = self.commands.clone();
         let mut session = self.session.subscribe();
         let generation = *session.borrow_and_update();
-        let mut device_choice = self.device_choice.subscribe();
-        let sonos_action = match &request {
-            ApiRequest::Remote { action, .. } if !matches!(action, RemoteAction::Volume { .. }) => {
-                Some(*action)
-            }
-            ApiRequest::SkipTo { .. } => Some(RemoteAction::Next),
-            ApiRequest::ShufflePlay { .. } => Some(RemoteAction::Play),
-            _ => None,
-        }
-        .filter(|_| {
-            let active = engine.as_ref().and_then(|engine| engine.active_device());
-            connect
-                .command_target(command_device(&request).flatten(), active.as_deref())
-                .is_some_and(|id| connect.speaker(&id).is_some())
-        });
         tokio::spawn(async move {
-            // Dropped with this task, which is what answers the waiting ones.
-            let held = answered;
             let (response, expired) = tokio::select! {
-                biased;
                 _ = session.changed() => return,
-                _ = device_choice.changed(), if sonos_action.is_some() => {
-                    (ApiResponse::SonosControlCancelled(sonos_action.unwrap()), Vec::new())
-                }
                 result = async {
-                    wait_for_play(after).await;
-                    if let Some(held) = &held {
-                        held.send_replace(true);
-                    }
-                    let soloist_response = if let Some(soloist) = soloist {
-                        // Queue skips must take their turn after an in-flight
-                        // Connect edit, even when sent through Soloist itself.
-                        let _turn = match &request {
-                            ApiRequest::SkipTo { .. } | ApiRequest::ShufflePlay { .. } => {
-                                Some(connect.queue_skip_turn().await)
-                            }
-                            ApiRequest::Remote { action, .. } => connect.command_turn(*action).await,
-                            _ => None,
-                        };
-                        let account = api.account();
-                        let soloist_id = soloist.device_id();
-                        let named = soloist_named_skip(
-                            &request,
-                            soloist_id.clone(),
-                            engine.as_deref(),
-                            account.as_ref(),
-                            &place,
-                        );
-                        match named.await {
-                            Some(response) => Some(response),
-                            None => {
-                                let own = engine.as_deref().filter(|engine| {
-                                    same_account(&engine.session().username(), account.as_ref())
-                                });
-                                // A click right after it counts its rows
-                                // from where it lands, before a cluster
-                                // push shows it.
-                                let stepped = own.zip(soloist_step(&request, soloist_id.as_deref()));
-                                if let Some((engine, device)) = stepped {
-                                    note_step(engine, device, &request);
-                                }
-                                let tracking = own.filter(|_| {
-                                    soloist_skip_row(&request, soloist_id.as_deref()).is_some()
-                                });
-                                let response = soloist
-                                    .dispatch_tracked(&request, &place, tracking)
-                                    .await;
-                                if let Some((engine, _)) = stepped
-                                    && let Some(ApiResponse::Remote { result: Err(_), .. }) =
-                                        &response
-                                {
-                                    engine.remote_step_failed();
-                                }
-                                response
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(response) = soloist_response {
+                    if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
                         // signed in to the same account.
@@ -6122,30 +5592,7 @@ impl Worker {
                         };
                         return (response, Vec::new());
                     }
-                    // A command for a restricted device asked for while the
-                    // session reconnects waits for the new session. One for
-                    // a device Spotify has not flagged tries the Web API
-                    // first, and goes over the new session if refused.
-                    let (engine, refused_later) = match reconnecting {
-                        Some(ready) if session_command(&request, &connect) => {
-                            (reconnected_engine(ready, SESSION_RECONNECT_WAIT).await, None)
-                        }
-                        Some(ready) => (None, Some((ready, request.clone()))),
-                        None => (engine, None),
-                    };
-                    let answer = handle(&api, &made_for_you, &new_releases, &place, engine.as_deref(), &background_session, request).await;
-                    match refused_later {
-                        Some((ready, request)) if refused_as_restricted(&answer.0) => {
-                            if let Some(device) = command_device(&request).flatten() {
-                                connect.mark_restricted(device);
-                            }
-                            match reconnected_engine(ready, SESSION_RECONNECT_WAIT).await {
-                                Some(engine) => handle(&api, &made_for_you, &new_releases, &place, Some(&*engine), &background_session, request).await,
-                                None => answer,
-                            }
-                        }
-                        _ => answer,
-                    }
+                    handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await
                 } => result,
             };
             // Apply completion on the command loop. A late response cannot
@@ -6174,19 +5621,6 @@ impl Worker {
             let _ = events.send(Event::Accent { url, palette });
             waker.wake();
         });
-    }
-}
-
-/// Waits until the command `after` names is answered, for at most
-/// [`PLAY_ORDER_TIMEOUT`] once that command has gone out. Its own wait for the
-/// command before it does not count, or a newer play could overtake a pause
-/// that had only just been let go.
-async fn wait_for_play(after: Option<watch::Receiver<bool>>) {
-    if let Some(mut play) = after
-        && play.wait_for(|sent| *sent).await.is_ok()
-    {
-        let answered = play.wait_for(|_| false);
-        let _ = tokio::time::timeout(PLAY_ORDER_TIMEOUT, answered).await;
     }
 }
 
@@ -6233,19 +5667,14 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         | ApiRequest::PlaybackState { .. }
         | ApiRequest::Queue { .. }
         | ApiRequest::Remote { .. }
-        | ApiRequest::SkipTo { .. }
         | ApiRequest::Transfer { .. }
         | ApiRequest::ShufflePlay { .. }
         | ApiRequest::AddToQueue { .. }
-        | ApiRequest::AddManyToQueue { .. }
-        | ApiRequest::EditQueue { .. } => Operation::Playback,
+        | ApiRequest::AddManyToQueue { .. } => Operation::Playback,
         ApiRequest::RecentlyPlayed { .. }
         | ApiRequest::TopTracks { .. }
         | ApiRequest::TopArtists { .. }
-        | ApiRequest::ProfileArtists(_)
-        | ApiRequest::ProfileTracks(_)
         | ApiRequest::SavedTracks { .. }
-        | ApiRequest::LikedQueueTracks { .. }
         | ApiRequest::SavedAlbums { .. }
         | ApiRequest::FollowedArtists { .. }
         | ApiRequest::SavedShows { .. }
@@ -6269,9 +5698,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::HiddenSongs { .. } | ApiRequest::SetHiddenInPlaylist { .. } => {
             Operation::UserData
         }
-        ApiRequest::SearchCatalogue { .. } | ApiRequest::RecordingReleases { .. } => {
-            Operation::CatalogSearch
-        }
+        ApiRequest::SearchCatalogue { .. } => Operation::CatalogSearch,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
         ApiRequest::PlaySearch { kind, .. } | ApiRequest::SearchMore { kind, .. }
             if kind == "playlist" =>
@@ -6286,9 +5713,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             Operation::PlaylistMetadata(api.playlist_access(id))
         }
         ApiRequest::PlaylistItems { id, .. }
-        | ApiRequest::PlaylistQueueItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
-        | ApiRequest::PlaylistUris { id }
         | ApiRequest::PlaylistHolds { id, .. }
         | ApiRequest::CheckPlaylistDuplicates {
             playlist_id: id, ..
@@ -6309,13 +5734,12 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::Artist { .. }
         | ApiRequest::ArtistAlbums { .. }
         | ApiRequest::Album { .. }
-        | ApiRequest::AlbumPreload { .. }
         | ApiRequest::AlbumTracks { .. }
         | ApiRequest::AlbumQueueTracks { .. }
+        | ApiRequest::AlbumPlaylistTracks { .. }
         | ApiRequest::Show { .. }
         | ApiRequest::ShowEpisodes { .. }
         | ApiRequest::HomeEpisodes { .. }
-        | ApiRequest::QueueDetails { .. }
         | ApiRequest::Track { .. }
         | ApiRequest::Episode { .. } => Operation::Catalog,
     }
@@ -6364,11 +5788,6 @@ fn observe_playlists(api: &ApiGateway, response: &ApiResponse) {
             ..
         }
         | ApiResponse::PlaylistItems {
-            id,
-            result: Err(error),
-            ..
-        }
-        | ApiResponse::PlaylistQueueItems {
             id,
             result: Err(error),
             ..
@@ -6625,89 +6044,26 @@ where
     }
 }
 
-// DJ test build diagnostics: the last DJ item the playback poll logged, so
-// an unchanged one logs nothing.
-static DJ_POLL_LOGGED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-// DJ test build diagnostics
-/// Logs the item the playback poll reports while the DJ is the context,
-/// once per change, including no item at all.
-fn log_dj_poll(state: Option<&PlaybackState>) {
-    let dj = state
-        .and_then(|state| state.context.as_ref())
-        .is_some_and(|context| crate::dj::is_dj_context(&context.uri));
-    let mut logged = DJ_POLL_LOGGED.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(state) = state.filter(|_| dj) else {
-        // The first poll after the DJ names what the device moved on to.
-        if logged.take().is_some() {
-            log::info!(
-                "DJ poll: left the DJ for {} progress {}",
-                state
-                    .and_then(|state| state.item.as_ref())
-                    .map_or("none", PlayableItem::uri),
-                state.and_then(|state| state.progress_ms).unwrap_or(0)
-            );
-        }
-        return;
-    };
-    let kind = match &state.item {
-        Some(PlayableItem::Track(_)) => "track",
-        Some(PlayableItem::Episode(_)) => "episode",
-        None => "none",
-    };
-    let summary = format!(
-        "type {kind} (currently_playing_type {}) uri {}",
-        state.currently_playing_type.as_deref().unwrap_or("none"),
-        state.item.as_ref().map_or("none", PlayableItem::uri),
-    );
-    if logged.as_deref() != Some(summary.as_str()) {
-        log::info!(
-            "DJ poll: {summary} progress {}",
-            state.progress_ms.unwrap_or(0)
-        );
-        *logged = Some(summary);
-    }
-}
-
-/// The songs of `items` a playlist holds, of which `found` lists the URIs
-/// present: each song's own or one known for the same recording.
-fn held_duplicates(
-    items: &[PlayableItem],
-    known_uris: &HashMap<String, HashSet<String>>,
-    found: &[String],
-) -> Vec<String> {
-    items
-        .iter()
-        .map(PlayableItem::uri)
-        .filter(|uri| {
-            found.iter().any(|held| {
-                held == uri
-                    || known_uris
-                        .get(*uri)
-                        .is_some_and(|known| known.contains(held))
-            })
-        })
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Tries the session Home route before the shared fallback and routes other API work.
 async fn handle(
     api: &ApiGateway,
     made_for_you: &crate::made_for_you::MadeForYou,
     new_releases: &crate::new_releases::NewReleases,
-    place: &crate::sonos::Place,
+    connect: &crate::sonos::Controller,
     engine: Option<&Engine>,
     background_session: &tokio::sync::Semaphore,
     request: ApiRequest,
 ) -> (ApiResponse, Vec<ApiSource>) {
-    let connect = &*place.controller;
-    // Player commands count against the account's write budget, so queue
-    // batches leave them room.
-    let batch = matches!(request, ApiRequest::AddManyToQueue { .. });
-    if command_device(&request).is_some() && !batch {
-        connect.writes.note_write();
-    }
+    let _playlist_items_mutation = if matches!(
+        &request,
+        ApiRequest::AddToPlaylist { .. }
+            | ApiRequest::RemoveFromPlaylist { .. }
+            | ApiRequest::ReorderPlaylist { .. }
+    ) {
+        Some(api.playlist_items_mutation_lock().lock_owned().await)
+    } else {
+        None
+    };
     if let ApiRequest::MadeForYou { generation, force } = request {
         let shelves = match engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
@@ -6752,23 +6108,6 @@ async fn handle(
     }
     let session_engine =
         engine.filter(|engine| same_account(&engine.session().username(), api.account().as_ref()));
-    if let ApiRequest::QueueDetails { uris } = &request {
-        let items = if let Some(engine) = session_engine {
-            let _permit = background_session.acquire().await.ok();
-            match tokio::time::timeout(
-                SESSION_READ_TIMEOUT,
-                session_reads::queue_details(engine.session(), uris),
-            )
-            .await
-            {
-                Ok(Ok(items)) => Some(items),
-                Ok(Err(_)) | Err(_) => None,
-            }
-        } else {
-            None
-        };
-        return (ApiResponse::QueueDetails { items }, Vec::new());
-    }
     if let ApiRequest::NewReleases { generation } = request {
         let mut expired = Vec::new();
         let result =
@@ -6807,28 +6146,6 @@ async fn handle(
             Err(error) => Err(error),
         };
         return (ApiResponse::HiddenSongs { generation, result }, Vec::new());
-    }
-    if let ApiRequest::PlaylistUris { id } = request {
-        // Only the session reads a whole playlist in one request; paging
-        // through the Web API for every playlist would spend its rate
-        // limit, so without a session the index waits for one.
-        let result = match playback_session(api, engine) {
-            Ok(session) => {
-                let _permit = background_session.acquire().await.ok();
-                match tokio::time::timeout(
-                    SESSION_READ_TIMEOUT,
-                    session_reads::playlist_uris(session, &id),
-                )
-                .await
-                {
-                    Ok(Ok((_, uris, last_added))) => Ok((uris, last_added)),
-                    Ok(Err(error)) => Err(ApiError::Network(format!("{error:#}"))),
-                    Err(_) => Err(ApiError::Network("The playlist read timed out.".into())),
-                }
-            }
-            Err(error) => Err(error),
-        };
-        return (ApiResponse::PlaylistUris { id, result }, Vec::new());
     }
     if let ApiRequest::PlaylistHolds { id, uri } = request {
         let result = match playback_session(api, engine) {
@@ -6877,27 +6194,23 @@ async fn handle(
     // A duplicate check reads the whole list before the add it guards can
     // start. The session reads the list's URIs a thousand rows at a time;
     // the Web API pages fifty rows with every field, dozens of requests in a
-    // row for a long list. The Web API still answers when the session cannot,
-    // and for songs not found that way: another release of the same song only
-    // shows in the details it reads.
+    // row for a long list. The Web API still answers when the session cannot.
     if let ApiRequest::CheckPlaylistDuplicates {
         playlist_id,
         playlist_name,
         items,
         position,
-        known_uris,
     } = &request
         && let Some(engine) = session_engine
     {
-        let mut uris: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
-        uris.extend(known_uris.values().flatten().cloned());
+        let uris: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
         let read = session_reads::playlist_duplicates(engine.session(), playlist_id, &uris);
         match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
-            Ok(Ok(found)) if held_duplicates(items, known_uris, &found).len() == items.len() => {
+            Ok(Ok(duplicates)) => {
                 log::debug!("Spotify route operation=duplicate check source=session");
                 return (
                     ApiResponse::PlaylistDuplicatesChecked {
-                        result: Ok(held_duplicates(items, known_uris, &found).into()),
+                        result: Ok(duplicates),
                         playlist_id: playlist_id.clone(),
                         playlist_name: playlist_name.clone(),
                         items: items.clone(),
@@ -6906,7 +6219,6 @@ async fn handle(
                     Vec::new(),
                 );
             }
-            Ok(Ok(_)) => {}
             Ok(Err(error)) => {
                 log::debug!("session duplicate check failed; asking the Web API: {error:#}");
             }
@@ -6978,16 +6290,9 @@ async fn handle(
     }
     if let Some(engine) =
         engine.filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
-        && let Some(response) = over_connect(engine, place, &request).await
+        && let Some(response) = over_connect(engine, connect, &request).await
     {
         log::debug!("Spotify route operation={operation:?} source=connect");
-        return (response, Vec::new());
-    }
-    if let Some(engine) =
-        engine.filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
-        && let Some(response) = named_skip_elsewhere(engine, place, &request).await
-    {
-        log::debug!("Spotify route operation={operation:?} source=connect named skip");
         return (response, Vec::new());
     }
     let selected = api.client_for(operation).await;
@@ -7015,52 +6320,18 @@ async fn handle(
 
     // Spotify does not always flag a restricted device beforehand (a Sonos
     // another app is steering, say), and then refuses its player commands.
-    let mut retry = command_device(&request).map(|_| request.clone());
+    let retry = command_device(&request).map(|_| request.clone());
     let response = match request {
-        ApiRequest::ProfileArtists(generation) => ApiResponse::ProfileArtists(
-            generation,
-            routed!(top_artists("short_term", 20)).map(|p| p.items),
-        ),
-        ApiRequest::ProfileTracks(generation) => ApiResponse::ProfileTracks(
-            generation,
-            routed!(top_tracks("short_term", 20, 0)).map(|p| p.items),
-        ),
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
-        ApiRequest::PlaybackState { seq } => {
-            let result = routed!(playback_state());
-            // DJ test build diagnostics
-            if let Ok(state) = &result {
-                log_dj_poll(state.as_ref());
-            }
-            ApiResponse::PlaybackState { seq, result }
-        }
-        ApiRequest::Queue {
+        ApiRequest::PlaybackState { seq } => ApiResponse::PlaybackState {
             seq,
-            transfer_device,
-        } => {
-            let result = if let Some(device) = transfer_device.as_deref() {
-                match &selected {
-                    Ok(client) => {
-                        queue_after_transfer(
-                            client,
-                            engine.filter(|engine| {
-                                same_account(&engine.session().username(), api.account().as_ref())
-                            }),
-                            device,
-                        )
-                        .await
-                    }
-                    Err(error) => Err(error.clone()),
-                }
-            } else {
-                routed!(queue())
-            };
-            if let Err(ApiError::SignInExpired { api_source }) = &result {
-                expired.set(Some(*api_source));
-            }
-            ApiResponse::Queue { seq, result }
-        }
+            result: routed!(playback_state()),
+        },
+        ApiRequest::Queue { seq } => ApiResponse::Queue {
+            seq,
+            result: routed!(queue()),
+        },
         ApiRequest::RecentlyPlayed {
             who,
             generation,
@@ -7103,9 +6374,7 @@ async fn handle(
         ApiRequest::MadeForYou { .. }
         | ApiRequest::NewReleases { .. }
         | ApiRequest::NewReleaseTracks { .. }
-        | ApiRequest::QueueDetails { .. }
         | ApiRequest::HiddenSongs { .. }
-        | ApiRequest::PlaylistUris { .. }
         | ApiRequest::PlaylistHolds { .. }
         | ApiRequest::SetHiddenInPlaylist { .. } => unreachable!("handled before Web API routing"),
         ApiRequest::MyPlaylists { offset, generation } => ApiResponse::MyPlaylists {
@@ -7145,16 +6414,6 @@ async fn handle(
             id,
             offset,
             generation,
-        },
-        ApiRequest::PlaylistQueueItems {
-            id,
-            offset,
-            request,
-        } => ApiResponse::PlaylistQueueItems {
-            result: routed!(playlist_items(&id, offset, PLAYLIST_PAGE_SIZE)),
-            id,
-            offset,
-            request,
         },
         ApiRequest::PlaylistSample {
             id,
@@ -7201,14 +6460,16 @@ async fn handle(
             playlist_name,
             items,
             position,
-            known_uris,
-        } => ApiResponse::PlaylistDuplicatesChecked {
-            result: routed!(playlist_duplicates(&playlist_id, &items, &known_uris)),
-            playlist_id,
-            playlist_name,
-            items,
-            position,
-        },
+        } => {
+            let uris: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
+            ApiResponse::PlaylistDuplicatesChecked {
+                result: routed!(playlist_duplicates(&playlist_id, &uris)),
+                playlist_id,
+                playlist_name,
+                items,
+                position,
+            }
+        }
         ApiRequest::AddToPlaylist {
             playlist_id,
             playlist_name,
@@ -7236,14 +6497,12 @@ async fn handle(
         },
         ApiRequest::ReorderPlaylist {
             playlist_id,
-            range_start,
-            insert_before,
+            moves,
             snapshot_id,
         } => ApiResponse::PlaylistItemsChanged {
             result: routed!(reorder_playlist(
                 &playlist_id,
-                range_start,
-                insert_before,
+                &moves,
                 snapshot_id.as_deref()
             )),
             id: playlist_id,
@@ -7265,11 +6524,6 @@ async fn handle(
             account_id: api.account().map(|account| account.as_str().to_string()),
             result: routed!(saved_tracks(offset, 50)),
         },
-        ApiRequest::LikedQueueTracks { offset, request } => ApiResponse::LikedQueueTracks {
-            offset,
-            request,
-            result: routed!(saved_tracks(offset, 50)),
-        },
         ApiRequest::SavedAlbums { offset } => ApiResponse::SavedAlbums {
             offset,
             result: routed!(saved_albums(offset, 50)),
@@ -7286,15 +6540,20 @@ async fn handle(
             offset,
             result: routed!(saved_episodes(offset, 50)),
         },
-        ApiRequest::SetSaved { uris, saved } => ApiResponse::SavedChanged {
-            result: if saved {
-                routed!(save(&uris))
+        ApiRequest::SetSaved { uris, saved } => {
+            let mut done = 0;
+            let result = if saved {
+                routed!(save(&uris, &mut done))
             } else {
-                routed!(unsave(&uris))
-            },
-            uris,
-            saved,
-        },
+                routed!(unsave(&uris, &mut done))
+            };
+            ApiResponse::SavedChanged {
+                uris,
+                saved,
+                done,
+                result,
+            }
+        }
         ApiRequest::Contains { uris } => ApiResponse::Contains {
             result: routed!(contains(&uris)),
             uris,
@@ -7344,16 +6603,6 @@ async fn handle(
             query,
             serial,
         },
-        ApiRequest::RecordingReleases { key } => ApiResponse::RecordingReleases {
-            result: routed!(search(&key, &["track"])).map(|results| {
-                results
-                    .tracks
-                    .into_iter()
-                    .flat_map(|tracks| tracks.items)
-                    .filter(|track| track.recording_key().as_deref() == Some(key.as_str()))
-                    .collect()
-            }),
-        },
         ApiRequest::SearchMore {
             query,
             kind,
@@ -7391,7 +6640,7 @@ async fn handle(
             result: routed!(related_artists(&id)),
             id,
         },
-        ApiRequest::Album { id } | ApiRequest::AlbumPreload { id } => ApiResponse::Album {
+        ApiRequest::Album { id } => ApiResponse::Album {
             result: routed!(album(&id)),
             id,
         },
@@ -7410,6 +6659,15 @@ async fn handle(
             offset,
             request,
         } => ApiResponse::AlbumQueueTracks {
+            result: routed!(album_tracks(&id, offset, 50)),
+            offset,
+            request,
+        },
+        ApiRequest::AlbumPlaylistTracks {
+            id,
+            offset,
+            request,
+        } => ApiResponse::AlbumPlaylistTracks {
             result: routed!(album_tracks(&id, offset, 50)),
             offset,
             request,
@@ -7495,9 +6753,6 @@ async fn handle(
             flag,
             repeat,
         } => {
-            // A Next or Previous goes in turn with skips to a Next up row,
-            // so it cannot reach the device between a skip's Nexts.
-            let _turn = connect.command_turn(action).await;
             let device = device_id.as_deref();
             let result = match action {
                 RemoteAction::Play => routed!(play(device, play.as_ref())),
@@ -7507,47 +6762,14 @@ async fn handle(
                 RemoteAction::Seek => routed!(seek(position_ms, device)),
                 RemoteAction::Volume { .. } => routed!(set_volume(percent, device)),
                 RemoteAction::Shuffle => routed!(set_shuffle(flag, device)),
-                RemoteAction::Repeat { .. } => routed!(set_repeat(&repeat, device)),
+                RemoteAction::Repeat => routed!(set_repeat(&repeat, device)),
             };
             ApiResponse::Remote { action, result }
         }
-        ApiRequest::SkipTo {
-            device_id, skips, ..
-        } => {
-            // The Web API has no skip that names its song. One Next per
-            // row, each sent once the one before it is answered, so they
-            // reach the device in turn. The first refusal ends them, and so
-            // does a song started meanwhile.
-            let _turn = connect.queue_skip_turn().await;
-            let device = device_id.as_deref();
-            let mut result = Ok(());
-            for sent in 0..skips.max(1) {
-                if place.overtaken() {
-                    break;
-                }
-                result = routed!(next(device));
-                if result.is_err() {
-                    if sent > 0 {
-                        // The device has moved: Connect would start the
-                        // skip again from there and pass the row.
-                        retry = None;
-                    }
-                    break;
-                }
-            }
-            ApiResponse::Remote {
-                action: RemoteAction::Next,
-                result,
-            }
-        }
-        ApiRequest::ShufflePlay { device_id, play } => {
-            // After the Next of a skip to a Next up row already sent.
-            let _turn = connect.queue_skip_turn().await;
-            ApiResponse::Remote {
-                action: RemoteAction::Play,
-                result: routed!(shuffle_play(device_id.as_deref(), &play)),
-            }
-        }
+        ApiRequest::ShufflePlay { device_id, play } => ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: routed!(shuffle_play(device_id.as_deref(), &play)),
+        },
         ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
             result: routed!(transfer(&device_id, play)),
             device_id,
@@ -7566,11 +6788,7 @@ async fn handle(
             device_id,
         } => {
             let (added, result) = match &selected {
-                Ok(client) => {
-                    client
-                        .add_many_to_queue(&uris, device_id.as_deref(), &connect.writes)
-                        .await
-                }
+                Ok(client) => client.add_many_to_queue(&uris, device_id.as_deref()).await,
                 Err(error) => (0, Err(error.clone())),
             };
             if let Err(ApiError::SignInExpired { api_source }) = &result {
@@ -7582,12 +6800,6 @@ async fn handle(
                 result,
             }
         }
-        ApiRequest::EditQueue { request, .. } => ApiResponse::QueueEdited {
-            request,
-            result: Err(ApiError::Network(
-                "No Connect session for editing the queue".into(),
-            )),
-        },
     };
     if let Some(request) = retry
         && refused_as_restricted(&response)
@@ -7603,7 +6815,7 @@ async fn handle(
         if let Some(device) = &device {
             connect.mark_restricted(device);
         }
-        if let Some(response) = over_connect(engine, place, &request).await {
+        if let Some(response) = over_connect(engine, connect, &request).await {
             log::debug!("Spotify route operation={operation:?} source=connect after refusal");
             return (response, Vec::new());
         }
@@ -7612,201 +6824,17 @@ async fn handle(
     (response, expired.get().into_iter().collect())
 }
 
-/// Spotify's queue endpoint reads the active device and does not identify it
-/// in the reply. During a handoff, check the device and track on both sides
-/// of the read. The Connect session can identify a restricted receiver.
-async fn queue_after_transfer(
-    client: &ApiClient,
-    engine: Option<&Engine>,
-    expected: &str,
-) -> ApiResult<Queue> {
-    let matches_device = |playback: &PlaybackState| {
-        let device = playback
-            .device
-            .as_ref()
-            .and_then(|device| device.id.as_deref());
-        device.map_or_else(
-            || engine.and_then(Engine::active_device).as_deref() == Some(expected),
-            |id| id == expected,
-        )
-    };
-    let before = client.playback_state().await?.filter(&matches_device);
-    let Some(before) = before else {
-        return Err(queue_changed());
-    };
-    let queue = client.queue().await?;
-    let after = client.playback_state().await?.filter(matches_device);
-    let playing = queue.currently_playing.as_ref().map(PlayableItem::uri);
-    if before.item.as_ref().map(PlayableItem::uri) == playing
-        && after.is_some_and(|state| state.item.as_ref().map(PlayableItem::uri) == playing)
-    {
-        Ok(queue)
-    } else {
-        Err(queue_changed())
-    }
-}
-
-/// Whether a player command starts something new, which ends the skips to a
-/// Next up row asked for before it. Resuming does not.
-fn starts_song(request: &ApiRequest) -> bool {
-    matches!(
-        request,
-        ApiRequest::ShufflePlay { .. }
-            | ApiRequest::Remote {
-                action: RemoteAction::Play,
-                play: Some(_),
-                ..
-            }
-    )
-}
-
-/// The answer to a skip to a Next up row that a song started since ended
-/// before anything was sent.
-fn skip_given_way() -> ApiResponse {
-    ApiResponse::Remote {
-        action: RemoteAction::Next,
-        result: Ok(()),
-    }
-}
-
-/// Tells the playback session of a command about to take `device` off the
-/// row a Next up click counts from, before a cluster push shows it. Returns
-/// whether it was one; if it fails, `remote_step_failed` takes it back.
-fn note_step(engine: &Engine, device: &str, request: &ApiRequest) -> bool {
-    match request {
-        ApiRequest::Remote {
-            action: RemoteAction::Next,
-            ..
-        } => engine.note_remote_next(device),
-        ApiRequest::Remote {
-            action: RemoteAction::Previous,
-            ..
-        } => engine.note_remote_jump(),
-        _ if starts_song(request) => engine.note_remote_jump(),
-        _ => return false,
-    }
-    true
-}
-
 /// The device a player command names, for those [`over_connect`] can send:
 /// `Some(None)` for one meant for whichever device plays.
 fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
     match request {
         ApiRequest::Remote { device_id, .. }
-        | ApiRequest::SkipTo { device_id, .. }
         | ApiRequest::ShufflePlay { device_id, .. }
         | ApiRequest::AddToQueue { device_id, .. }
         | ApiRequest::AddManyToQueue { device_id, .. } => Some(device_id.as_deref()),
         ApiRequest::Transfer { device_id, .. } => Some(Some(device_id)),
-        ApiRequest::EditQueue { device, .. } => Some(Some(device)),
         _ => None,
     }
-}
-
-/// Whether only the playback session can send `request`: a command for a
-/// device known to be restricted, which the Web API refuses, or a queue
-/// edit, which the Web API has no form for.
-fn session_command(request: &ApiRequest, connect: &crate::sonos::Controller) -> bool {
-    match request {
-        ApiRequest::EditQueue { .. } => true,
-        request => command_device(request)
-            .is_some_and(|device| connect.command_target(device, None).is_some()),
-    }
-}
-
-/// Commands for the player here that wait for its session, each with when
-/// it was asked for. They run in the order asked, except that something
-/// else chosen to play goes before what still applies after it.
-#[derive(Default)]
-struct HeldCommands(Vec<(Instant, PlayerCommand)>);
-
-impl HeldCommands {
-    fn hold(&mut self, command: PlayerCommand, now: Instant) {
-        match &command {
-            // Something else to play: the skips and seeks held before it
-            // were for what it replaces.
-            PlayerCommand::Load(_) | PlayerCommand::Transfer => {
-                let mut lasting = std::mem::take(&mut self.0);
-                lasting.retain(|(_, held)| outlasts_new_playback(held));
-                self.0.push((now, command));
-                self.0.extend(lasting);
-                return;
-            }
-            // Only the last level counts.
-            PlayerCommand::Volume(_) => self.0.retain(|(_, held)| !is_level(held)),
-            _ => {}
-        }
-        self.0.push((now, command));
-    }
-
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Drops what has waited longer than `limit`; true when anything did.
-    fn drop_stale(&mut self, now: Instant, limit: Duration) -> bool {
-        let held = self.0.len();
-        self.0.retain(|(asked, _)| now - *asked <= limit);
-        self.0.len() != held
-    }
-
-    /// Takes what can run: everything once the session has picked playback
-    /// up, before that only the level, which needs no playback.
-    fn take(&mut self, picked_up: bool) -> Vec<PlayerCommand> {
-        let (run, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
-            .into_iter()
-            .partition(|(_, held)| picked_up || is_level(held));
-        self.0 = wait;
-        run.into_iter().map(|(_, command)| command).collect()
-    }
-
-    /// Drops everything; true when anything was held.
-    fn clear(&mut self) -> bool {
-        !std::mem::take(&mut self.0).is_empty()
-    }
-}
-
-fn is_level(command: &PlayerCommand) -> bool {
-    matches!(
-        command,
-        PlayerCommand::Volume(_) | PlayerCommand::VolumePreview(_)
-    )
-}
-
-/// Whether a held command still applies once something else plays: the
-/// level, the play modes and the queue do.
-fn outlasts_new_playback(command: &PlayerCommand) -> bool {
-    matches!(
-        command,
-        PlayerCommand::Volume(_)
-            | PlayerCommand::Shuffle(_)
-            | PlayerCommand::Repeat(_)
-            | PlayerCommand::AddToQueue(_)
-            | PlayerCommand::ClearQueue
-    )
-}
-
-/// The engine the reconnect under way ends with: `None` once it failed or
-/// `wait` has passed.
-async fn reconnected_engine<T>(
-    mut ready: watch::Receiver<std::sync::Weak<T>>,
-    wait: Duration,
-) -> Option<Arc<T>> {
-    let started = Instant::now();
-    let engine = match tokio::time::timeout(wait, ready.changed()).await {
-        Ok(Ok(())) => ready.borrow_and_update().upgrade(),
-        _ => None,
-    };
-    log::info!(
-        "a command for another device waited {} ms for the playback session: {}",
-        started.elapsed().as_millis(),
-        if engine.is_some() {
-            "reconnected"
-        } else {
-            "none came"
-        }
-    );
-    engine
 }
 
 /// Whether the Web API refused a player command because its device is
@@ -7836,10 +6864,9 @@ fn refused_as_restricted(response: &ApiResponse) -> bool {
 /// to the Web API. See [`crate::sonos`].
 async fn over_connect(
     engine: &Engine,
-    place: &crate::sonos::Place,
+    connect: &crate::sonos::Controller,
     request: &ApiRequest,
 ) -> Option<ApiResponse> {
-    let connect = &*place.controller;
     let session = engine.session();
     let playing = engine.active_device();
     Some(match request {
@@ -7853,11 +6880,6 @@ async fn over_connect(
             repeat,
         } => {
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
-            // A Next or Previous goes in turn with skips to a Next up row,
-            // so it cannot overtake one still waiting and be undone by it.
-            let _turn = connect.command_turn(*action).await;
-            // A skip right after it counts its rows from where it lands.
-            let step = note_step(engine, &to, request);
             let result = match crate::sonos::command_body(
                 *action,
                 play.as_ref(),
@@ -7865,123 +6887,23 @@ async fn over_connect(
                 *flag,
                 repeat,
             ) {
-                Some(body) => {
-                    // Only starting or skipping wakes a Sonos. Resuming or
-                    // skipping there first moves what another device plays.
-                    let wake = match action {
-                        RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
-                            if play.is_none()
-                                && playing.as_deref().is_some_and(|id| id != to.as_str()) =>
-                        {
-                            crate::sonos::Wake::TakingPlayback
-                        }
-                        RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous => {
-                            crate::sonos::Wake::Yes
-                        }
-                        _ => crate::sonos::Wake::No,
-                    };
-                    connect.playback_command(session, &to, &body, wake).await
-                }
+                Some(body) => crate::sonos::command(session, &to, &body).await,
                 None => crate::sonos::set_volume(session, &to, *percent).await,
             };
-            if step && result.is_err() {
-                engine.remote_step_failed();
-            }
             ApiResponse::Remote {
                 action: *action,
                 result,
             }
         }
-        ApiRequest::SkipTo {
-            device_id,
-            uri,
-            occurrence,
-            skips,
-        } => {
-            let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
-            // One skip that names its row, as Spotify's own apps send it.
-            // In turn, so a second click's skip follows the first one's.
-            let _turn = connect.queue_skip_turn().await;
-            if place.overtaken() {
-                return Some(skip_given_way());
-            }
-            let uid = engine.remote_row(&to, uri, *occurrence);
-            let named_by = match &uid {
-                Some(_) => "naming its row",
-                None if *occurrence == 0 => "naming its song",
-                // Naming the song would take the device to its first copy.
-                None => "a Next per row",
-            };
-            log::info!("queue skip to {uri} on another device, {named_by}");
-            let bodies = crate::sonos::skip_to_commands(uri, uid.as_deref(), *occurrence, *skips);
-            let mut result = Ok(());
-            for (sent, body) in bodies.iter().enumerate() {
-                if place.overtaken() {
-                    engine.remote_skip_stopped(&to, sent);
-                    break;
-                }
-                result = if sent == 0 {
-                    // The first command wakes a Sonos as a Next would.
-                    let wake = if playing.as_deref().is_some_and(|id| id != to.as_str()) {
-                        crate::sonos::Wake::TakingPlayback
-                    } else {
-                        crate::sonos::Wake::Yes
-                    };
-                    connect.playback_command(session, &to, body, wake).await
-                } else {
-                    crate::sonos::command(session, &to, body).await
-                };
-                if result.is_err() {
-                    // A later click counts from where the device got to,
-                    // past the rows the commands before this one passed.
-                    engine.remote_skip_stopped(&to, sent);
-                    break;
-                }
-            }
-            ApiResponse::Remote {
-                action: RemoteAction::Next,
-                result,
-            }
-        }
         ApiRequest::ShufflePlay { device_id, play } => {
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
-            // After the Next of a skip to a Next up row already sent.
-            let _skips = connect.queue_skip_turn().await;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
             let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
-            note_step(engine, &to, request);
-            let known_sonos = connect.speaker(&to).is_some();
-            let steps = async {
-                // One turn for both steps, so a Pause cannot land between
-                // them.
-                let _turn = if known_sonos {
-                    Some(connect.connection_turn().await)
-                } else {
-                    None
-                };
-                shuffle_then_play(shuffle, start, |body| {
-                    let to = &to;
-                    async move {
-                        connect
-                            .playback_command_in_turn(session, to, &body, crate::sonos::Wake::Yes)
-                            .await
-                    }
-                })
-                .await
-            };
-            // Both steps share one deadline, as one press of the button.
-            let result = if known_sonos {
-                tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, steps)
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(ApiError::Network("Sonos did not finish connecting".into()))
-                    })
-            } else {
-                steps.await
-            };
-            if result.is_err() {
-                engine.remote_step_failed();
-            }
+            let result = shuffle_then_play(shuffle, start, |body| {
+                let to = &to;
+                async move { crate::sonos::command(session, to, &body).await }
+            })
+            .await;
             ApiResponse::Remote {
                 action: RemoteAction::Play,
                 result,
@@ -7989,48 +6911,8 @@ async fn over_connect(
         }
         ApiRequest::Transfer { device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
-            // What plays on this computer goes along by name. Anything
-            // else, a song queued by hand playing or another device's
-            // playback, is left for Spotify to move.
-            let here = playing
-                .as_deref()
-                .is_none_or(|device| device == engine.device_id());
-            let carried = here.then(|| engine.carried()).flatten();
-            let known_sonos = connect.speaker(device_id).is_some();
-            let move_playback = async {
-                let _turn = if known_sonos {
-                    Some(connect.connection_turn().await)
-                } else {
-                    None
-                };
-                if let Some(carried) = &carried {
-                    match connect.carry(session, device_id, carried).await {
-                        Ok(()) => return Ok(()),
-                        Err(error) => {
-                            log::info!("the play that moves playback was refused: {error}")
-                        }
-                    }
-                }
-                connect
-                    .transfer(
-                        session,
-                        device_id,
-                        carried.as_ref(),
-                        playing.is_some() || carried.is_some(),
-                    )
-                    .await
-            };
-            let result = if known_sonos {
-                tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, move_playback)
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(ApiError::Network("Sonos did not finish connecting".into()))
-                    })
-            } else {
-                move_playback.await
-            };
             ApiResponse::Transferred {
-                result,
+                result: connect.transfer(session, device_id).await,
                 device_id: device_id.clone(),
             }
         }
@@ -8061,264 +6943,8 @@ async fn over_connect(
                 result,
             }
         }
-        ApiRequest::EditQueue {
-            device,
-            request,
-            edit,
-            expected,
-            manual,
-        } => {
-            let _turn = connect.queue_skip_turn().await;
-            let result = edit_connect_queue(engine, device, edit, expected, *manual).await;
-            ApiResponse::QueueEdited {
-                request: *request,
-                result,
-            }
-        }
         _ => return None,
     })
-}
-
-async fn edit_connect_queue(
-    engine: &Engine,
-    device: &str,
-    edit: &crate::player::QueueEdit,
-    expected: &[String],
-    manual: usize,
-) -> ApiResult<crate::player::RemoteQueueView> {
-    edit_published_queue(
-        device,
-        edit,
-        expected,
-        manual,
-        device == engine.device_id(),
-        |newer_than| engine.queue_state(device, newer_than),
-        |body| async move { crate::sonos::command(engine.session(), device, &body).await },
-    )
-    .await
-}
-
-/// How long a device has to publish a queue rewrite before the app looks
-/// again, and sends it once more.
-const QUEUE_EDIT_WAIT: Duration = Duration::from_secs(6);
-
-async fn edit_published_queue<R, S, F>(
-    device: &str,
-    edit: &crate::player::QueueEdit,
-    expected: &[String],
-    manual: usize,
-    built_in: bool,
-    mut read: R,
-    mut send: S,
-) -> ApiResult<crate::player::RemoteQueueView>
-where
-    R: FnMut(Option<Instant>) -> Option<crate::player::QueueSnapshot>,
-    S: FnMut(serde_json::Value) -> F,
-    F: std::future::Future<Output = ApiResult<()>>,
-{
-    let Some((state, published_at)) = read(None) else {
-        return Err(ApiError::Status {
-            status: 409,
-            message: "The device's queue is unavailable".into(),
-        });
-    };
-    let Some(body) = edit.command(&state, built_in) else {
-        return Err(ApiError::Status {
-            status: 409,
-            message: "The device's queue changed or does not allow this edit".into(),
-        });
-    };
-    log::info!(
-        "Queue edit on {device}: {}; from {}, published {} ms before",
-        edit.describe(&state, built_in),
-        crate::player::queue_brief(&state),
-        published_at.elapsed().as_millis()
-    );
-    let timeout = || ApiError::Status {
-        status: 504,
-        message: "The device did not confirm the queue edit".into(),
-    };
-    let confirm = |before: &librespot_protocol::player::PlayerState,
-                   current: &librespot_protocol::player::PlayerState,
-                   view: &crate::player::RemoteQueueView| {
-        let confirmation = edit.confirmation(before, current, built_in);
-        let shown = match confirmation {
-            crate::player::QueueConfirmation::No => false,
-            crate::player::QueueConfirmation::FirstRows => {
-                edit.confirmed_start(view, expected, manual)
-            }
-            _ => edit.confirmed(view, expected, manual),
-        };
-        if !shown {
-            return None;
-        }
-        let renamed = edit.renamed(before, current);
-        if !renamed.is_empty() {
-            log::info!(
-                "Queue edit on {device}: {} added songs listed by another release {renamed:?}",
-                renamed.len()
-            );
-        }
-        Some(confirmation)
-    };
-    let describe = |before: &librespot_protocol::player::PlayerState,
-                    last: &Option<crate::player::QueueSnapshot>| {
-        last.as_ref().map_or_else(
-            || "nothing published".to_string(),
-            |(current, _)| edit.mismatch(before, current),
-        )
-    };
-    let mut last = None;
-    if let Some(result) = wait_for_queue_edit(
-        device,
-        (&state, published_at),
-        body,
-        &confirm,
-        &mut read,
-        &mut send,
-        &mut last,
-    )
-    .await
-    {
-        return result;
-    }
-    log::warn!(
-        "Queue edit on {device} not confirmed within {} s: {}",
-        QUEUE_EDIT_WAIT.as_secs(),
-        describe(&state, &last)
-    );
-    // The app holds the order on show meanwhile. A device that took the
-    // edit while it rewrote its later rows shows it by now, and one that
-    // dropped it, such as a rewrite naming a revision it had just
-    // replaced, takes it once more from a fresh snapshot.
-    let Some((fresh, published_at)) = read(None) else {
-        return Err(timeout());
-    };
-    if fresh.track.uri != state.track.uri || fresh.track.uid != state.track.uid {
-        return Err(queue_changed());
-    }
-    let mut view = crate::player::RemoteQueueView::from_state(device.to_owned(), &fresh);
-    if confirm(&state, &fresh, &view).is_some() {
-        log::info!("Queue edit on {device} confirmed after the wait");
-        view.published_at = Some(published_at);
-        return Ok(view);
-    }
-    let Some(body) = edit.command(&fresh, built_in) else {
-        log::warn!(
-            "Queue edit on {device} not sent again: its queue no longer holds the order the edit was made on: {}",
-            crate::player::queue_brief(&fresh)
-        );
-        return Err(timeout());
-    };
-    log::warn!(
-        "Queue edit on {device} sent again from revision {:?}",
-        fresh.queue_revision
-    );
-    let mut last = None;
-    match wait_for_queue_edit(
-        device,
-        (&fresh, published_at),
-        body,
-        &confirm,
-        &mut read,
-        &mut send,
-        &mut last,
-    )
-    .await
-    {
-        Some(result) => {
-            if result.is_ok() {
-                log::info!("Queue edit on {device} confirmed after sending it again");
-            }
-            result
-        }
-        None => {
-            log::warn!(
-                "Queue edit on {device} still not confirmed: {}",
-                describe(&fresh, &last)
-            );
-            Err(timeout())
-        }
-    }
-}
-
-fn queue_changed() -> ApiError {
-    ApiError::Status {
-        status: 409,
-        message: "The device's queue changed".into(),
-    }
-}
-
-/// Sends a rewrite from the baseline and checks newer publications.
-/// A timeout returns `None` and leaves the last checked queue in `last`.
-async fn wait_for_queue_edit<R, S, F, C>(
-    device: &str,
-    baseline: (&librespot_protocol::player::PlayerState, Instant),
-    body: serde_json::Value,
-    confirm: &C,
-    read: &mut R,
-    send: &mut S,
-    last: &mut Option<crate::player::QueueSnapshot>,
-) -> Option<ApiResult<crate::player::RemoteQueueView>>
-where
-    R: FnMut(Option<Instant>) -> Option<crate::player::QueueSnapshot>,
-    S: FnMut(serde_json::Value) -> F,
-    F: std::future::Future<Output = ApiResult<()>>,
-    C: Fn(
-        &librespot_protocol::player::PlayerState,
-        &librespot_protocol::player::PlayerState,
-        &crate::player::RemoteQueueView,
-    ) -> Option<crate::player::QueueConfirmation>,
-{
-    // A successful command response does not yet supply the receiver's next
-    // revision. Read its published queue before sending another rewrite.
-    let (state, mut last_seen) = baseline;
-    let asked = Instant::now();
-    tokio::time::timeout(QUEUE_EDIT_WAIT, async {
-        send(body).await?;
-        loop {
-            if let Some((current, published_at)) = read(Some(last_seen)) {
-                last_seen = published_at;
-                let after = asked.elapsed().as_millis();
-                if current.track.uri != state.track.uri || current.track.uid != state.track.uid {
-                    log::info!(
-                        "Queue edit on {device}: another song plays {after} ms after asking"
-                    );
-                    return Err(queue_changed());
-                }
-                let mut view =
-                    crate::player::RemoteQueueView::from_state(device.to_owned(), &current);
-                if let Some(confirmation) = confirm(state, &current, &view) {
-                    if confirmation == crate::player::QueueConfirmation::ShownRows {
-                        log::info!(
-                            "Queue edit on {device} confirmed by the rows on show {after} ms after asking; the device changed the rows after them: {}",
-                            crate::player::queue_brief(&current)
-                        );
-                    } else if confirmation == crate::player::QueueConfirmation::FirstRows {
-                        log::info!(
-                            "Queue edit on {device} confirmed {after} ms after asking by the first {} rows, all the device lists",
-                            current.next_tracks.len()
-                        );
-                    } else {
-                        log::info!(
-                            "Queue edit on {device} confirmed {after} ms after asking, revision {:?}",
-                            current.queue_revision
-                        );
-                    }
-                    view.published_at = Some(published_at);
-                    return Ok(view);
-                }
-                log::info!(
-                    "Queue edit on {device}: {after} ms after asking the device published {}, not the edit",
-                    crate::player::queue_brief(&current)
-                );
-                *last = Some((current, published_at));
-            }
-            tokio::time::sleep(Duration::from_millis(80)).await;
-        }
-    })
-    .await
-    .ok()
 }
 
 /// Waits for shuffle to succeed before starting playback, preserving either error.
@@ -8344,170 +6970,8 @@ fn stalled_bulk_page(request: &ApiRequest, paused: bool) -> bool {
 /// Whether a session signed in as `username` answers for the Web API's
 /// account. Local playback is approved separately, and another account's
 /// view of a playlist is not this one's.
-/// The wait before each try at a profile; the first goes at once.
-const PROFILE_TRIES: [Duration; 4] = [
-    Duration::ZERO,
-    Duration::from_secs(1),
-    Duration::from_secs(3),
-    Duration::from_secs(6),
-];
-const PROFILE_NO_SESSION: &str = "Playback is reconnecting. Try again once it is ready.";
-const PROFILE_UNCONFIRMED: &str =
-    "Spotify hasn't confirmed your sign-in yet. Try again in a moment.";
-
 fn same_account(username: &str, account: Option<&AccountId>) -> bool {
     account.is_some_and(|account| account.as_str() == username)
-}
-
-/// A Next up click on Soloist, sent over Spotify Connect as one skip that
-/// names its row, as Spotify's own apps send it: a row far down is then as
-/// quick as the next one, where Soloist's own commands have only a plain
-/// skip, one per row. Only for a song whose row uid Soloist's latest
-/// cluster push gave, seen by a playback session signed in to the same
-/// account. A DJ line is left to the plain skips: Soloist stopped on a
-/// named skip to one. `None` sends the plain skips instead, also after
-/// Spotify refused the command.
-async fn soloist_named_skip(
-    request: &ApiRequest,
-    soloist: Option<String>,
-    engine: Option<&Engine>,
-    account: Option<&AccountId>,
-    place: &crate::sonos::Place,
-) -> Option<ApiResponse> {
-    let (device, uri, occurrence) = soloist_skip_row(request, soloist.as_deref())?;
-    if place.overtaken() {
-        return Some(skip_given_way());
-    }
-    let engine = engine.filter(|engine| same_account(&engine.session().username(), account))?;
-    let uid = engine.remote_row(device, uri, occurrence)?;
-    log::info!("queue skip to {uri} on Soloist over Connect, naming its row");
-    let body = crate::sonos::skip_to_body(uri, Some(&uid));
-    let skip = crate::sonos::named_skip(engine.session(), device, &body);
-    let result = match skip_in_time(skip).await {
-        Ok(true) => Ok(()),
-        Ok(false) => return None,
-        Err(error) => {
-            engine.remote_step_failed();
-            Err(error)
-        }
-    };
-    Some(ApiResponse::Remote {
-        action: RemoteAction::Next,
-        result,
-    })
-}
-
-/// How long a named skip on Soloist may go unanswered. Later clicks, Next
-/// and Previous wait for it, and Soloist can still take those on this
-/// computer when the line to Spotify stalls.
-const NAMED_SKIP_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// A named skip's answer, or a failure once [`NAMED_SKIP_TIMEOUT`] passes:
-/// whether it moved Soloist is unknown then, so nothing is sent again.
-async fn skip_in_time(skip: impl Future<Output = ApiResult<bool>>) -> ApiResult<bool> {
-    match tokio::time::timeout(NAMED_SKIP_TIMEOUT, skip).await {
-        Ok(answer) => answer,
-        Err(_) => Err(ApiError::Network("The queue skip timed out.".into())),
-    }
-}
-
-/// The device of a Next, a Previous or a new song meant for Soloist,
-/// `soloist`.
-fn soloist_step<'a>(request: &'a ApiRequest, soloist: Option<&str>) -> Option<&'a str> {
-    let device = command_device(request)??;
-    let steps = matches!(
-        request,
-        ApiRequest::Remote {
-            action: RemoteAction::Next | RemoteAction::Previous,
-            ..
-        }
-    );
-    (soloist == Some(device) && (steps || starts_song(request))).then_some(device)
-}
-
-/// The device, song and copy of a Next up click that [`soloist_named_skip`]
-/// may send over Connect: one meant for Soloist, `soloist`, to a song or an
-/// episode.
-fn soloist_skip_row<'a>(
-    request: &'a ApiRequest,
-    soloist: Option<&str>,
-) -> Option<(&'a str, &'a str, usize)> {
-    let ApiRequest::SkipTo {
-        device_id: Some(device),
-        uri,
-        occurrence,
-        ..
-    } = request
-    else {
-        return None;
-    };
-    let playable = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
-    (soloist == Some(device.as_str()) && playable).then_some((device, uri, *occurrence))
-}
-
-/// A Next up click on another device the Web API controls, a phone or
-/// Spotify's own app on another computer, sent over Spotify Connect as one
-/// skip that names its row, as Spotify's own apps send it: a row far down
-/// is then as quick as the next one, where the Web API has only a Next per
-/// row. Only for a row whose uid the device's latest cluster push gave.
-/// `None` leaves the click to the Web API's Nexts, also after the device
-/// refused the skip.
-async fn named_skip_elsewhere(
-    engine: &Engine,
-    place: &crate::sonos::Place,
-    request: &ApiRequest,
-) -> Option<ApiResponse> {
-    let connect = &*place.controller;
-    let playing = engine.active_device();
-    let (device, uri, occurrence) =
-        elsewhere_skip_row(request, playing.as_deref(), engine.device_id())?;
-    // In turn, so a second click's skip follows the first one's. The turn
-    // ends before the Web API's Nexts take theirs.
-    let _turn = connect.queue_skip_turn().await;
-    if place.overtaken() {
-        return Some(skip_given_way());
-    }
-    let uid = engine.remote_row(device, uri, occurrence)?;
-    log::info!("queue skip to {uri} on another device over Connect, naming its row");
-    let body = crate::sonos::skip_to_body(uri, Some(&uid));
-    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
-        Ok(true) => Ok(()),
-        Ok(false) => {
-            log::info!("queue skip to {uri}: the device refused it, a Next per row instead");
-            return None;
-        }
-        Err(error) => {
-            engine.remote_step_failed();
-            Err(error)
-        }
-    };
-    Some(ApiResponse::Remote {
-        action: RemoteAction::Next,
-        result,
-    })
-}
-
-/// The device, song and copy of a Next up click that [`named_skip_elsewhere`]
-/// may send: one to a song or an episode on a device other than this
-/// computer's player, `own`, named or, for one naming none, the device
-/// that plays, `playing`.
-fn elsewhere_skip_row<'a>(
-    request: &'a ApiRequest,
-    playing: Option<&'a str>,
-    own: &str,
-) -> Option<(&'a str, &'a str, usize)> {
-    let ApiRequest::SkipTo {
-        device_id,
-        uri,
-        occurrence,
-        ..
-    } = request
-    else {
-        return None;
-    };
-    let device = device_id.as_deref().or(playing)?;
-    let playable = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
-    (device != own && playable).then_some((device, uri, *occurrence))
 }
 
 /// How long a session read may take before the Web API is asked instead:
@@ -8593,8 +7057,7 @@ fn session_read(request: &ApiRequest) -> Option<SessionRead<'_>> {
         ApiRequest::RelatedArtists { id } => SessionRead::RelatedArtists { id },
         ApiRequest::ArtistTopTracks { id, .. } => SessionRead::ArtistTop { id },
         ApiRequest::Playlist { id, .. } => SessionRead::Header { id },
-        ApiRequest::PlaylistItems { id, offset, .. }
-        | ApiRequest::PlaylistQueueItems { id, offset, .. } => SessionRead::Rows {
+        ApiRequest::PlaylistItems { id, offset, .. } => SessionRead::Rows {
             id,
             offset: *offset,
         },
@@ -8653,19 +7116,6 @@ fn session_response(request: &ApiRequest, answer: SessionAnswer) -> Option<ApiRe
             id: id.clone(),
             offset: *offset,
             generation: *generation,
-            result,
-        },
-        (
-            ApiRequest::PlaylistQueueItems {
-                id,
-                offset,
-                request,
-            },
-            SessionAnswer::Rows(result),
-        ) => ApiResponse::PlaylistQueueItems {
-            id: id.clone(),
-            offset: *offset,
-            request: *request,
             result,
         },
         (ApiRequest::PlaylistSample { id, generation, .. }, SessionAnswer::Rows(result)) => {
@@ -10410,13 +8860,6 @@ mod authorization_tests {
         };
         assert_eq!(command_device(&pause(Some("move"))), Some(Some("move")));
         assert_eq!(command_device(&pause(None)), Some(None));
-        let skip = ApiRequest::SkipTo {
-            device_id: Some("move".into()),
-            uri: "spotify:track:c".into(),
-            occurrence: 0,
-            skips: 3,
-        };
-        assert_eq!(command_device(&skip), Some(Some("move")));
         assert_eq!(command_device(&ApiRequest::Devices), None);
     }
 
@@ -10835,13 +9278,35 @@ mod authorization_tests {
     }
 
     #[test]
-    fn prerelease_waits_for_restore_and_reports_a_missing_playback_grant() {
-        let (_runtime, mut worker, events) = worker("prerelease-cold-start");
+    fn prerelease_requests_wait_for_restore_without_replacing_each_other() {
+        let (runtime, mut worker, events) = worker("prerelease-cold-start");
         worker.signed_in = true;
         worker.restore_pending[CredentialSlot::Playback.index()] = true;
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 4));
-        worker.start_prerelease();
-        assert!(worker.prerelease_waiting.is_some());
+        let first = "spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL";
+        let second = "spotify:prerelease:1kRaNkRxpO16BjxJU0IQAL";
+        let (commands, receiver) = mpsc::unbounded_channel();
+        commands
+            .send(Command::Prerelease {
+                uri: first.into(),
+                generation: 4,
+            })
+            .unwrap();
+        commands
+            .send(Command::Prerelease {
+                uri: second.into(),
+                generation: 5,
+            })
+            .unwrap();
+        commands.send(Command::Shutdown).unwrap();
+        runtime.block_on(worker.run(receiver));
+        assert_eq!(
+            worker
+                .prerelease_waiting
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            [(first.into(), 4), (second.into(), 5)]
+        );
         assert!(events.try_recv().is_err());
         worker.on_credentials_restored(
             CredentialSlot::Playback,
@@ -10851,15 +9316,62 @@ mod authorization_tests {
                 warning: None,
             }),
         );
-        assert!(worker.prerelease_waiting.is_none());
-        assert!(events.try_iter().any(|event| matches!(
-            event,
-            Event::Prerelease {
+        assert!(worker.prerelease_waiting.is_empty());
+        let failures = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::Prerelease {
+                    uri,
+                    generation,
+                    result: Err(_),
+                } => Some((uri, generation)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(failures, [(first.into(), 4), (second.into(), 5)]);
+    }
+
+    #[test]
+    fn a_resolved_prerelease_starts_the_next_waiting_request() {
+        let (runtime, mut worker, events) = worker("prerelease-next-waiting");
+        worker.signed_in = true;
+        worker.prerelease_in_flight = Some(4);
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:1kRaNkRxpO16BjxJU0IQAL".into(), 5));
+        let session_generation = *worker.session.borrow();
+        let (commands, receiver) = mpsc::unbounded_channel();
+        commands
+            .send(Command::PrereleaseResolved {
+                session_generation,
+                uri: "spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(),
                 generation: 4,
-                result: Err(_),
-                ..
-            }
-        )));
+                result: Err("lookup failed".into()),
+            })
+            .unwrap();
+        commands.send(Command::Shutdown).unwrap();
+        runtime.block_on(worker.run(receiver));
+
+        let failures = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::Prerelease {
+                    uri,
+                    generation,
+                    result: Err(_),
+                } => Some((uri, generation)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            failures,
+            [
+                ("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 4),
+                ("spotify:prerelease:1kRaNkRxpO16BjxJU0IQAL".into(), 5),
+            ]
+        );
+        assert!(worker.prerelease_waiting.is_empty());
+        assert!(worker.prerelease_in_flight.is_none());
     }
 
     /// #1552: folders open on the backend, so demo mode, which keeps
@@ -10924,7 +9436,7 @@ mod authorization_tests {
         commands.send(Command::Shutdown).unwrap();
         runtime.block_on(worker.run(receiver));
 
-        assert!(worker.prerelease_waiting.is_none());
+        assert!(worker.prerelease_waiting.is_empty());
         assert!(!worker.waiting_for_network);
         assert!(!worker.engine_busy);
         let received = events.try_iter().collect::<Vec<_>>();
@@ -10951,9 +9463,11 @@ mod authorization_tests {
         verify(&mut worker, ApiSource::Shared, "alice");
         worker.playback_grant = Some(Credentials::with_password("alice", "grant"));
         worker.network_reachable = false;
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 5));
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 5));
         worker.start_prerelease();
-        assert!(worker.prerelease_waiting.is_some());
+        assert!(!worker.prerelease_waiting.is_empty());
         assert!(worker.waiting_for_network);
         assert!(!worker.engine_busy);
         assert!(
@@ -10970,9 +9484,11 @@ mod authorization_tests {
         verify(&mut worker, ApiSource::Shared, "alice");
         worker.pending_playback_grant = Some(Credentials::with_password("alice", "fresh-grant"));
         worker.network_reachable = false;
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 7));
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 7));
         worker.start_prerelease();
-        assert!(worker.prerelease_waiting.is_some());
+        assert!(!worker.prerelease_waiting.is_empty());
         assert!(worker.waiting_for_network);
         assert!(worker.pending_playback_grant.is_some());
         assert!(
@@ -10987,14 +9503,16 @@ mod authorization_tests {
         let (runtime, mut worker, events) = worker("prerelease-terminal-error");
         let _entered = runtime.enter();
         verify(&mut worker, ApiSource::Shared, "alice");
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 6));
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 6));
         worker.on_engine_connected(
             worker.album_type_lookup.session_generation,
             None,
             Some("bad credentials".into()),
             worker.engine_attempt,
         );
-        assert!(worker.prerelease_waiting.is_none());
+        assert!(worker.prerelease_waiting.is_empty());
         assert!(events.try_iter().any(|event| matches!(
             event,
             Event::Prerelease {
@@ -11300,113 +9818,6 @@ mod authorization_tests {
         );
         assert_eq!(worker.engine_retries, 2);
         assert!(!worker.engine_retry_quiet);
-    }
-
-    /// A command for a Sonos waiting for the session to reconnect goes on
-    /// as soon as the reconnect fails, rather than waiting out its time.
-    #[test]
-    fn a_failed_reconnect_lets_the_commands_waiting_for_it_go() {
-        let (runtime, mut worker, _events) = worker("session-wait-failed");
-        let _entered = runtime.enter();
-        verify(&mut worker, ApiSource::Shared, "alice");
-        worker.playback_grant = Some(Credentials::with_password("alice", "dummy-grant"));
-        let session = worker.album_type_lookup.session_generation;
-        // #given a command waiting for a session on its way
-        worker.connect_engine(Credentials::with_password("alice", "dummy-grant"));
-        let mut waiting = worker.session_wait().expect("a session is on its way");
-        assert!(!waiting.has_changed().unwrap());
-        // #when the connection fails
-        let reset = "Couldn't reach Spotify: connection reset";
-        worker.on_engine_connected(session, None, Some(reset.into()), worker.engine_attempt);
-        // #then the command goes on without one
-        assert!(waiting.has_changed().unwrap(), "the waiting command goes");
-        assert!(waiting.borrow_and_update().upgrade().is_none());
-        assert!(worker.session_wait().is_none(), "nothing is on its way now");
-    }
-
-    /// Skipping, seeking or choosing a song on this computer while its
-    /// session reconnected showed "Local playback isn't set up on this
-    /// computer yet". Such commands wait for the new session now, and fail
-    /// as before only when no session comes.
-    #[test]
-    fn player_commands_wait_for_a_reconnecting_session() {
-        let (runtime, mut worker, events) = worker("held-player-commands");
-        let _entered = runtime.enter();
-        verify(&mut worker, ApiSource::Shared, "alice");
-        worker.playback_grant = Some(Credentials::with_password("alice", "dummy-grant"));
-        let session = worker.album_type_lookup.session_generation;
-        let errors = |events: &std::sync::mpsc::Receiver<Event>| -> Vec<String> {
-            events
-                .try_iter()
-                .filter_map(|event| match event {
-                    Event::Error(message) => Some(message),
-                    _ => None,
-                })
-                .collect()
-        };
-        let _ = events.try_iter().count();
-        // #given no session and none on its way: the player says so at once
-        worker.player_command(PlayerCommand::Next);
-        assert_eq!(errors(&events), [NO_LOCAL_PLAYBACK]);
-        // #when a session is on its way
-        worker.connect_engine(Credentials::with_password("alice", "dummy-grant"));
-        worker.player_command(PlayerCommand::Next);
-        worker.player_command(PlayerCommand::Seek(30_000));
-        worker.player_command(PlayerCommand::Toggle);
-        worker.player_command(PlayerCommand::VolumePreview(30));
-        worker.player_command(PlayerCommand::Volume(30));
-        // #then they wait for it, all but the level a drag passes through
-        assert!(
-            errors(&events).is_empty(),
-            "a command failed before the session came"
-        );
-        assert_eq!(worker.held_commands.0.len(), 4);
-        // #when the connection fails
-        let reset = "Couldn't reach Spotify: connection reset";
-        worker.on_engine_connected(session, None, Some(reset.into()), worker.engine_attempt);
-        // #then they fail once, as they would have without the wait
-        assert_eq!(errors(&events), [NO_LOCAL_PLAYBACK]);
-        assert!(worker.held_commands.is_empty());
-    }
-
-    /// A song chosen while the session reconnects replaces the skips and
-    /// seeks asked for before it, and goes before what still applies after
-    /// it. Only the last level counts, and it goes as soon as the session is
-    /// up. Nothing runs that has waited longer than the reconnect wait.
-    #[test]
-    fn held_player_commands_keep_what_still_applies() {
-        let asked = Instant::now();
-        let load = PlayerCommand::Load(crate::player::LoadSpec::default());
-        let queued = || PlayerCommand::AddToQueue("spotify:track:a".into());
-        let mut held = HeldCommands::default();
-        for command in [
-            PlayerCommand::Next,
-            PlayerCommand::Volume(10),
-            PlayerCommand::Seek(5_000),
-            queued(),
-            PlayerCommand::Shuffle(true),
-            PlayerCommand::Volume(20),
-            load.clone(),
-            PlayerCommand::Toggle,
-        ] {
-            held.hold(command, asked);
-        }
-        assert_eq!(held.take(false), [PlayerCommand::Volume(20)]);
-        assert_eq!(
-            held.take(true),
-            [
-                load,
-                queued(),
-                PlayerCommand::Shuffle(true),
-                PlayerCommand::Toggle
-            ]
-        );
-        assert!(held.is_empty());
-        held.hold(PlayerCommand::Next, asked);
-        held.hold(PlayerCommand::Previous, asked + SESSION_RECONNECT_WAIT);
-        let later = asked + SESSION_RECONNECT_WAIT + Duration::from_millis(1);
-        assert!(held.drop_stale(later, SESSION_RECONNECT_WAIT));
-        assert_eq!(held.take(true), [PlayerCommand::Previous]);
     }
 
     /// A rejected grant is not retried in the background, and nothing is
@@ -12230,7 +10641,7 @@ mod session_tests {
                 &api,
                 &crate::made_for_you::MadeForYou::new(crate::http::Http::default()),
                 &crate::new_releases::NewReleases::new(crate::http::Http::default()),
-                &Arc::new(crate::sonos::Controller::default()).place(false),
+                &crate::sonos::Controller::default(),
                 None,
                 &background_session,
                 ApiRequest::TopArtists { generation: 7 },
@@ -12410,7 +10821,6 @@ mod session_tests {
             playlist_name: "Mine".into(),
             items: Vec::new(),
             position: None,
-            known_uris: HashMap::new(),
         };
         assert_eq!(session_read(&duplicates), None);
         assert_eq!(session_read(&ApiRequest::Me), None);
@@ -12538,147 +10948,6 @@ mod cover_routing_tests {
 mod tests {
     use super::*;
 
-    /// A named skip nobody answers gives up its turn as a failure, which
-    /// sends no plain skips after it.
-    #[tokio::test(start_paused = true)]
-    async fn a_named_skip_without_an_answer_fails_in_time() {
-        let started = tokio::time::Instant::now();
-        let answer = skip_in_time(std::future::pending()).await;
-        assert!(matches!(answer, Err(ApiError::Network(_))));
-        assert_eq!(started.elapsed(), NAMED_SKIP_TIMEOUT);
-        assert!(matches!(skip_in_time(async { Ok(false) }).await, Ok(false)));
-    }
-
-    /// Only a request that names something to play ends the skips asked for
-    /// before it; carrying on after a pause and a Next do not.
-    #[test]
-    fn a_new_song_ends_earlier_skips_and_a_resume_does_not() {
-        let remote = |action, play| ApiRequest::Remote {
-            action,
-            device_id: None,
-            play,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        let song = || PlayRequest::tracks(vec!["spotify:track:a".into()]);
-        assert!(starts_song(&remote(RemoteAction::Play, Some(song()))));
-        let shuffled = ApiRequest::ShufflePlay {
-            device_id: None,
-            play: song(),
-        };
-        assert!(starts_song(&shuffled));
-        assert!(!starts_song(&remote(RemoteAction::Play, None)));
-        assert!(!starts_song(&remote(RemoteAction::Next, None)));
-    }
-
-    /// A Next, a Previous or a new song sent to Soloist is noted, so a
-    /// Next up click before its push counts from the song it leads to.
-    #[test]
-    fn a_step_or_new_song_on_soloist_is_noted() {
-        let remote = |action, device: &str| ApiRequest::Remote {
-            action,
-            device_id: Some(device.into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        let soloist = Some("soloist");
-        for action in [RemoteAction::Next, RemoteAction::Previous] {
-            assert_eq!(
-                soloist_step(&remote(action, "soloist"), soloist),
-                Some("soloist")
-            );
-            assert_eq!(soloist_step(&remote(action, "phone"), soloist), None);
-        }
-        let pause = remote(RemoteAction::Pause, "soloist");
-        assert_eq!(soloist_step(&pause, soloist), None);
-        let resume = remote(RemoteAction::Play, "soloist");
-        assert_eq!(soloist_step(&resume, soloist), None);
-        let shuffled = ApiRequest::ShufflePlay {
-            device_id: Some("soloist".into()),
-            play: PlayRequest::tracks(vec!["spotify:track:a".into()]),
-        };
-        assert_eq!(soloist_step(&shuffled, soloist), Some("soloist"));
-    }
-
-    /// A Next up click on Soloist goes over Connect as one skip naming its
-    /// row, however far down the row is; a DJ line, a click for another
-    /// device, and one naming no device keep Soloist's own skips.
-    #[test]
-    fn a_next_up_click_on_soloist_names_its_row_over_connect() {
-        let skip = |device: Option<&str>, uri: &str| ApiRequest::SkipTo {
-            device_id: device.map(str::to_owned),
-            uri: uri.to_owned(),
-            occurrence: 1,
-            skips: 70,
-        };
-        let soloist = Some("soloist");
-        let deep = skip(Some("soloist"), "spotify:track:a");
-        assert_eq!(
-            soloist_skip_row(&deep, soloist),
-            Some(("soloist", "spotify:track:a", 1))
-        );
-        let episode = skip(Some("soloist"), "spotify:episode:e");
-        assert!(soloist_skip_row(&episode, soloist).is_some());
-        let line = skip(Some("soloist"), "spotify:media:line");
-        assert_eq!(soloist_skip_row(&line, soloist), None);
-        let phone = skip(Some("phone"), "spotify:track:a");
-        assert_eq!(soloist_skip_row(&phone, soloist), None);
-        let unnamed = skip(None, "spotify:track:a");
-        assert_eq!(soloist_skip_row(&unnamed, soloist), None);
-        assert_eq!(soloist_skip_row(&deep, None), None);
-    }
-
-    /// A Next up click on a phone goes over Connect as one skip naming its
-    /// row too, where the Web API would send one Next per row; one naming
-    /// no device goes to the device that plays. A DJ line and this
-    /// computer's own player keep their own routes.
-    #[test]
-    fn a_next_up_click_on_a_phone_names_its_row_over_connect() {
-        let skip = |device: Option<&str>, uri: &str| ApiRequest::SkipTo {
-            device_id: device.map(str::to_owned),
-            uri: uri.to_owned(),
-            occurrence: 0,
-            skips: 45,
-        };
-        let deep = skip(Some("phone"), "spotify:track:a");
-        assert_eq!(
-            elsewhere_skip_row(&deep, None, "here"),
-            Some(("phone", "spotify:track:a", 0))
-        );
-        let unnamed = skip(None, "spotify:episode:e");
-        assert_eq!(
-            elsewhere_skip_row(&unnamed, Some("phone"), "here"),
-            Some(("phone", "spotify:episode:e", 0))
-        );
-        assert_eq!(elsewhere_skip_row(&unnamed, None, "here"), None);
-        let line = skip(Some("phone"), "spotify:media:line");
-        assert_eq!(elsewhere_skip_row(&line, None, "here"), None);
-        let here = skip(Some("here"), "spotify:track:a");
-        assert_eq!(elsewhere_skip_row(&here, None, "here"), None);
-        let play = ApiRequest::Remote {
-            action: RemoteAction::Next,
-            device_id: Some("phone".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        assert_eq!(elsewhere_skip_row(&play, None, "here"), None);
-    }
-
-    #[test]
-    fn an_album_fetched_ahead_of_the_click_yields_to_requests_the_user_made() {
-        let id = "album".to_string();
-        assert!(ApiRequest::AlbumPreload { id: id.clone() }.background());
-        assert!(!ApiRequest::Album { id }.background());
-    }
-
     #[test]
     fn paused_bulk_pages_skip_every_session_route() {
         let page = |bulk| ApiRequest::PlaylistItems {
@@ -12691,6 +10960,43 @@ mod tests {
         assert!(!stalled_bulk_page(&page(true), false));
         assert!(!stalled_bulk_page(&page(false), true));
         assert!(!stalled_bulk_page(&ApiRequest::Me, true));
+    }
+
+    /// Episodes are asked about 50 at a time, and a failed or hanging batch
+    /// ends the lookup: what was answered counts, the rest stays playable.
+    #[tokio::test(start_paused = true)]
+    async fn episode_access_is_asked_in_batches_and_stops_at_a_failure() {
+        let uris: Vec<String> = (0..170).map(|n| format!("spotify:episode:{n}")).collect();
+        #[derive(Clone, Copy)]
+        enum Second {
+            Answers,
+            Fails,
+            Hangs,
+        }
+        for (second, batches, found) in [
+            (Second::Answers, vec![50, 50, 50, 20], 4),
+            (Second::Fails, vec![50, 50], 1),
+            (Second::Hangs, vec![50, 50], 1),
+        ] {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let locked = subscriber_only_in_batches(&uris, |batch| {
+                asked.borrow_mut().push(batch.len());
+                let turn = asked.borrow().len();
+                async move {
+                    match second {
+                        Second::Fails if turn == 2 => anyhow::bail!("503"),
+                        Second::Hangs if turn == 2 => std::future::pending().await,
+                        _ => Ok(vec![batch[0].clone()]),
+                    }
+                }
+            })
+            .await;
+            assert_eq!(asked.into_inner(), batches);
+            assert_eq!(locked.len(), found);
+            assert_eq!(locked[0], "spotify:episode:0");
+        }
+        let none = subscriber_only_in_batches(&[], |_| async { panic!("nothing to ask") }).await;
+        assert!(none.is_empty());
     }
 
     #[tokio::test]
@@ -12781,293 +11087,6 @@ mod tests {
             .unwrap();
         assert_eq!(crate::lyrics::cached(&none), None, "and gone in a week");
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn queue_rewrites_wait_for_revisions_and_allow_an_append_but_time_out_on_old_pushes() {
-        use crate::player::{QueueEdit, QueueEditOperation};
-        use librespot_protocol::player::{PlayerState, ProvidedTrack};
-        use std::cell::RefCell;
-        let row = |uri: &str, provider: &str| ProvidedTrack {
-            uri: uri.into(),
-            uid: uri.into(),
-            provider: provider.into(),
-            ..Default::default()
-        };
-        let state = |revision: &str, rows| PlayerState {
-            track: protobuf::MessageField::some(row("now", "context")),
-            queue_revision: revision.into(),
-            next_tracks: rows,
-            ..Default::default()
-        };
-        let r0 = state(
-            "r0",
-            vec![row("a", "queue"), row("b", "context"), row("c", "context")],
-        );
-        let r1 = state(
-            "r1",
-            vec![
-                row("a", "queue"),
-                row("b", "queue"),
-                row("d", "queue"),
-                row("c", "context"),
-            ],
-        );
-        let r2 = state(
-            "r2",
-            vec![row("a", "queue"), row("d", "queue"), row("c", "context")],
-        );
-        let pending = RefCell::new(VecDeque::from([r0.clone(), r0, r1.clone()]));
-        let bodies = RefCell::new(Vec::new());
-        let mut read = |_| {
-            let mut pending = pending.borrow_mut();
-            let state = if pending.len() > 1 {
-                pending.pop_front()
-            } else {
-                pending.front().cloned()
-            };
-            state.map(|state| (state, Instant::now()))
-        };
-        let mut send = |body| {
-            bodies.borrow_mut().push(body);
-            std::future::ready(Ok(()))
-        };
-        let first = QueueEdit {
-            playing: "now".into(),
-            before: vec!["a".into(), "b".into(), "c".into()],
-            manual: 1,
-            operation: QueueEditOperation::Move {
-                from: 1,
-                to: 1,
-                into_manual: true,
-            },
-        };
-        edit_published_queue(
-            "device",
-            &first,
-            &["a".into(), "b".into(), "c".into()],
-            2,
-            false,
-            &mut read,
-            &mut send,
-        )
-        .await
-        .unwrap();
-        *pending.borrow_mut() = VecDeque::from([r1, r2.clone()]);
-        let second = QueueEdit {
-            playing: "now".into(),
-            before: vec!["a".into(), "b".into(), "d".into(), "c".into()],
-            manual: 3,
-            operation: QueueEditOperation::Remove { indexes: vec![1] },
-        };
-        edit_published_queue(
-            "device",
-            &second,
-            &["a".into(), "d".into(), "c".into()],
-            2,
-            false,
-            &mut read,
-            &mut send,
-        )
-        .await
-        .unwrap();
-        assert_eq!(bodies.borrow()[0]["command"]["queue_revision"], "r0");
-        assert_eq!(bodies.borrow()[1]["command"]["queue_revision"], "r1");
-        *pending.borrow_mut() = VecDeque::from([r2.clone()]);
-        let third = QueueEdit {
-            playing: "now".into(),
-            before: vec!["a".into(), "d".into(), "c".into()],
-            manual: 2,
-            operation: QueueEditOperation::Move {
-                from: 2,
-                to: 0,
-                into_manual: true,
-            },
-        };
-        let result = edit_published_queue(
-            "device",
-            &third,
-            &["c".into(), "a".into(), "d".into()],
-            3,
-            false,
-            &mut read,
-            &mut send,
-        )
-        .await;
-        assert!(matches!(result, Err(ApiError::Status { status: 504, .. })));
-        assert_eq!(
-            bodies.borrow().len(),
-            4,
-            "an unconfirmed rewrite is sent once more from a fresh snapshot"
-        );
-        assert_eq!(bodies.borrow()[3]["command"]["queue_revision"], "r2");
-        let mut late = r2;
-        late.queue_revision = "r3".into();
-        let mut c = late.next_tracks.remove(2);
-        c.provider = "queue".into();
-        late.next_tracks.insert(0, c);
-        *pending.borrow_mut() = VecDeque::from([late]);
-        let result =
-            edit_published_queue("device", &third, &[], 0, false, &mut read, &mut send).await;
-        assert!(matches!(result, Err(ApiError::Status { status: 409, .. })));
-        assert_eq!(
-            bodies.borrow().len(),
-            4,
-            "a late push cannot validate old positions"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn removing_the_last_queue_row_requires_confirmation() {
-        use crate::player::{QueueEdit, QueueEditOperation};
-        use librespot_protocol::player::{PlayerState, ProvidedTrack};
-        use std::cell::Cell;
-
-        let old = PlayerState {
-            track: protobuf::MessageField::some(ProvidedTrack {
-                uri: "now".into(),
-                ..Default::default()
-            }),
-            next_tracks: vec![ProvidedTrack {
-                uri: "last".into(),
-                uid: "last-uid".into(),
-                provider: "queue".into(),
-                ..Default::default()
-            }],
-            queue_revision: "before".into(),
-            ..Default::default()
-        };
-        let edit = QueueEdit {
-            playing: "now".into(),
-            before: vec!["last".into()],
-            manual: 1,
-            operation: QueueEditOperation::Remove { indexes: vec![0] },
-        };
-        let sent = Cell::new(0);
-        let mut send = |_| {
-            sent.set(sent.get() + 1);
-            std::future::ready(Ok(()))
-        };
-        let published_at = Instant::now();
-        let polls = Cell::new(0);
-        let result = edit_published_queue(
-            "soloist",
-            &edit,
-            &[],
-            0,
-            false,
-            |newer_than| {
-                if let Some(after) = newer_than {
-                    assert_eq!(after, published_at);
-                    polls.set(polls.get() + 1);
-                    None
-                } else {
-                    Some((old.clone(), published_at))
-                }
-            },
-            &mut send,
-        )
-        .await;
-        assert!(matches!(result, Err(ApiError::Status { status: 504, .. })));
-        assert_eq!(sent.get(), 2);
-        assert!(polls.get() > 2);
-
-        sent.set(0);
-        let mut removed = old.clone();
-        removed.next_tracks.clear();
-        removed.queue_revision = "after".into();
-        let confirmed = edit_published_queue(
-            "soloist",
-            &edit,
-            &[],
-            0,
-            false,
-            |_| {
-                Some((
-                    if sent.get() == 0 {
-                        old.clone()
-                    } else {
-                        removed.clone()
-                    },
-                    Instant::now(),
-                ))
-            },
-            send,
-        )
-        .await
-        .expect("an empty published queue confirms the removal");
-        assert!(confirmed.rows.is_empty());
-        assert_eq!(sent.get(), 1);
-    }
-
-    /// A rewrite the device drops, here one naming a revision it replaced
-    /// as its listening session started, goes again from a fresh snapshot
-    /// once the wait runs out, and its confirmation ends the edit well.
-    #[tokio::test(start_paused = true)]
-    async fn an_unconfirmed_queue_rewrite_is_sent_once_more_from_a_fresh_snapshot() {
-        use crate::player::{QueueEdit, QueueEditOperation};
-        use librespot_protocol::player::{PlayerState, ProvidedTrack};
-        use std::cell::RefCell;
-
-        let row = |uri: &str, provider: &str| ProvidedTrack {
-            uri: uri.into(),
-            uid: format!("uid-{uri}"),
-            provider: provider.into(),
-            ..Default::default()
-        };
-        let state = |revision: &str, rows| PlayerState {
-            track: protobuf::MessageField::some(ProvidedTrack {
-                uri: "now".into(),
-                uid: "now-uid".into(),
-                ..Default::default()
-            }),
-            next_tracks: rows,
-            queue_revision: revision.into(),
-            ..Default::default()
-        };
-        let r0 = state("r0", vec![row("a", "queue"), row("b", "queue")]);
-        let r1 = state("r1", vec![row("a", "queue"), row("b", "queue")]);
-        let r2 = state("r2", vec![row("b", "queue"), row("a", "queue")]);
-        // The device moves to r1 before it reads the rewrite naming r0,
-        // and drops it; the rewrite naming r1 lands.
-        let shown = RefCell::new(r0);
-        let bodies = RefCell::new(Vec::new());
-        let mut read = |_| Some((shown.borrow().clone(), Instant::now()));
-        let mut send = |body: serde_json::Value| {
-            let revision = body["command"]["queue_revision"].clone();
-            bodies.borrow_mut().push(body);
-            if revision == "r0" {
-                *shown.borrow_mut() = r1.clone();
-            } else {
-                *shown.borrow_mut() = r2.clone();
-            }
-            std::future::ready(Ok(()))
-        };
-        let edit = QueueEdit {
-            playing: "now".into(),
-            before: vec!["a".into(), "b".into()],
-            manual: 2,
-            operation: QueueEditOperation::Move {
-                from: 1,
-                to: 0,
-                into_manual: true,
-            },
-        };
-        let view = edit_published_queue(
-            "device",
-            &edit,
-            &["b".into(), "a".into()],
-            2,
-            false,
-            &mut read,
-            &mut send,
-        )
-        .await
-        .expect("confirmed after sending it again");
-        assert_eq!(view.queued, ["b", "a"]);
-        let bodies = bodies.borrow();
-        assert_eq!(bodies.len(), 2);
-        assert_eq!(bodies[1]["command"]["queue_revision"], "r1");
     }
 
     /// Avoids shared playlist search after a successful session read.
@@ -13213,441 +11232,6 @@ mod tests {
         }
     }
 
-    /// A pause pressed as a song starts reaches the device after the play,
-    /// though each request runs as its own task.
-    #[test]
-    fn a_player_command_waits_for_the_play_sent_before_it() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("play-order");
-        let play = ApiRequest::ShufflePlay {
-            device_id: Some("speaker".into()),
-            play: PlayRequest::tracks(vec!["spotify:track:a".into()]),
-        };
-        let pause = ApiRequest::Remote {
-            action: RemoteAction::Pause,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        // #given a play Spotify has not answered yet
-        let (first, answered) = worker.play_order(&play);
-        assert!(first.is_none(), "nothing came before the play");
-        let answered = answered.expect("the play holds later commands back");
-        // #when a pause follows it
-        let (after, held) = worker.play_order(&pause);
-        let held = held.expect("a held pause holds the next command back");
-        let mut after = after.expect("the pause waits for the play");
-        // #then the pause goes once the play is answered, and not before
-        runtime.block_on(async {
-            let waiting = tokio::time::timeout(Duration::from_millis(20), after.changed());
-            assert!(waiting.await.is_err(), "the play is still unanswered");
-            drop(answered);
-            assert!(after.changed().await.is_err(), "the play was answered");
-        });
-        drop(held);
-        assert!(
-            worker.play_order(&pause).0.is_none(),
-            "an answered play holds nothing"
-        );
-        assert!(
-            matches!(worker.play_order(&ApiRequest::Devices), (None, None)),
-            "a read never waits"
-        );
-    }
-
-    /// A play whose answer stalls holds the commands after it back only for
-    /// a while, and an answered one not at all.
-    #[tokio::test(start_paused = true)]
-    async fn a_stalled_play_holds_later_commands_back_only_for_a_while() {
-        let (answered, unanswered) = watch::channel(true);
-        let started = tokio::time::Instant::now();
-        wait_for_play(Some(unanswered.clone())).await;
-        assert!(started.elapsed() >= PLAY_ORDER_TIMEOUT);
-
-        drop(answered);
-        let started = tokio::time::Instant::now();
-        wait_for_play(Some(unanswered)).await;
-        assert!(started.elapsed() < PLAY_ORDER_TIMEOUT);
-    }
-
-    /// The time a pause itself waits for an older play does not run down the
-    /// wait of the newer play behind it, which would otherwise overtake it.
-    #[tokio::test(start_paused = true)]
-    async fn a_command_counts_its_wait_from_when_the_one_before_it_goes_out() {
-        // #given a pause held behind a slow play, and a newer play behind it
-        let (pause, after) = watch::channel(false);
-        let newer = tokio::spawn(wait_for_play(Some(after)));
-        // #when the pause goes out just before the newer play's limit
-        tokio::time::sleep(PLAY_ORDER_TIMEOUT - Duration::from_secs(1)).await;
-        pause.send_replace(true);
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        // #then the newer play still waits for the pause's answer
-        assert!(!newer.is_finished());
-        drop(pause);
-        newer.await.unwrap();
-    }
-
-    /// Pausing a Sonos as the playback session reconnected showed
-    /// "Couldn't start playback: Restricted device": with no session the
-    /// command went to the Web API, which refuses a Sonos. While a session
-    /// is on its way, every command only the session can send waits for
-    /// it. Commands for other devices and reads go at once.
-    #[test]
-    fn a_command_for_a_sonos_waits_while_the_session_reconnects() {
-        let (_runtime, mut worker, _events) = super::authorization_tests::worker("session-wait");
-        worker.connect.mark_restricted("speaker");
-        let remote = |action, device: &str| ApiRequest::Remote {
-            action,
-            device_id: Some(device.into()),
-            play: None,
-            position_ms: 0,
-            percent: 50,
-            flag: false,
-            repeat: String::new(),
-        };
-        let speaker = Some("speaker".to_owned());
-        let track = || "spotify:track:a".to_owned();
-        // #given a session that is up, or none on its way: nothing waits
-        assert!(worker.session_wait().is_none());
-        // #when the session drops and a new one connects
-        worker.engine_busy = true;
-        // #then the commands only the session can send wait for it
-        assert!(worker.session_wait().is_some());
-        let waiting = [
-            remote(RemoteAction::Pause, "speaker"),
-            remote(RemoteAction::Play, "speaker"),
-            remote(RemoteAction::Next, "speaker"),
-            remote(RemoteAction::Previous, "speaker"),
-            remote(RemoteAction::Seek, "speaker"),
-            remote(RemoteAction::Volume { request: 1 }, "speaker"),
-            remote(RemoteAction::Shuffle, "speaker"),
-            remote(RemoteAction::Repeat { request: 1 }, "speaker"),
-            ApiRequest::SkipTo {
-                device_id: speaker.clone(),
-                uri: track(),
-                occurrence: 0,
-                skips: 2,
-            },
-            ApiRequest::ShufflePlay {
-                device_id: speaker.clone(),
-                play: PlayRequest::tracks(vec![track()]),
-            },
-            ApiRequest::AddToQueue {
-                uri: track(),
-                device_id: speaker.clone(),
-                label: String::new(),
-            },
-            ApiRequest::AddManyToQueue {
-                request: 1,
-                uris: vec![track()],
-                device_id: speaker.clone(),
-            },
-            ApiRequest::Transfer {
-                device_id: "speaker".into(),
-                play: true,
-            },
-        ];
-        for (index, request) in waiting.iter().enumerate() {
-            assert!(
-                session_command(request, &worker.connect),
-                "command {index} waits for the session"
-            );
-        }
-        assert!(
-            !session_command(&remote(RemoteAction::Pause, "phone"), &worker.connect),
-            "the Web API serves another device"
-        );
-        assert!(!session_command(&ApiRequest::Devices, &worker.connect));
-    }
-
-    /// A waiting command goes on with the session the reconnect ends with,
-    /// at once without one when the reconnect fails, and without one after
-    /// a while when the reconnect takes too long.
-    #[tokio::test(start_paused = true)]
-    async fn a_waiting_command_goes_on_when_the_reconnect_settles() {
-        let (ready, _) = watch::channel(std::sync::Weak::<u8>::new());
-        let session = Arc::new(7u8);
-        // #when the new session is up, the command has it
-        let (engine, ()) = tokio::join!(
-            reconnected_engine(ready.subscribe(), SESSION_RECONNECT_WAIT),
-            async {
-                ready.send_replace(Arc::downgrade(&session));
-            }
-        );
-        assert_eq!(engine.as_deref(), Some(&7));
-        // #when the reconnect fails, the command goes on at once
-        let started = tokio::time::Instant::now();
-        let (engine, ()) = tokio::join!(
-            reconnected_engine(ready.subscribe(), SESSION_RECONNECT_WAIT),
-            async {
-                ready.send_replace(std::sync::Weak::new());
-            }
-        );
-        assert!(engine.is_none());
-        assert!(started.elapsed() < SESSION_RECONNECT_WAIT);
-        // #when nothing settles, the command goes on after the wait
-        let started = tokio::time::Instant::now();
-        let engine = reconnected_engine(ready.subscribe(), SESSION_RECONNECT_WAIT).await;
-        assert!(engine.is_none());
-        assert!(started.elapsed() >= SESSION_RECONNECT_WAIT);
-    }
-
-    /// A pause pressed before a newer play, while an older play is still
-    /// unanswered, reaches the device before the newer play.
-    #[test]
-    fn a_newer_play_waits_for_the_control_held_before_it() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("play-chain");
-        let older = ApiRequest::ShufflePlay {
-            device_id: Some("speaker".into()),
-            play: PlayRequest::tracks(vec!["spotify:track:a".into()]),
-        };
-        let pause = ApiRequest::Remote {
-            action: RemoteAction::Pause,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        let newer = ApiRequest::Remote {
-            action: RemoteAction::Play,
-            device_id: Some("speaker".into()),
-            play: Some(PlayRequest::tracks(vec!["spotify:track:b".into()])),
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        // #given an unanswered play and a pause held behind it
-        let older_answered = worker.play_order(&older).1.expect("the play holds back");
-        let pause_sent = worker.play_order(&pause).1.expect("the pause holds back");
-        // #when a newer play follows
-        let mut after = worker.play_order(&newer).0.expect("the newer play waits");
-        // #then it goes after the pause, not as soon as the older play is answered
-        runtime.block_on(async {
-            drop(older_answered);
-            let waiting = tokio::time::timeout(Duration::from_millis(20), after.changed());
-            assert!(waiting.await.is_err(), "the pause has not gone yet");
-            drop(pause_sent);
-            assert!(after.changed().await.is_err(), "the pause has gone");
-        });
-    }
-
-    /// Songs added to the queue while a play is unanswered go after it,
-    /// but a pause pressed while they are being added waits only for the
-    /// play, not for every song.
-    #[test]
-    fn a_queue_addition_does_not_hold_controls_back() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("play-adds");
-        let play = speaker_play();
-        let adds = ApiRequest::AddManyToQueue {
-            request: 1,
-            uris: vec!["spotify:track:b".into(), "spotify:track:c".into()],
-            device_id: Some("speaker".into()),
-        };
-        let pause = ApiRequest::Remote {
-            action: RemoteAction::Pause,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        // #given an unanswered play and songs added behind it
-        let answered = worker.play_order(&play).1.expect("the play holds back");
-        let (added_after, adding) = worker.play_order(&adds);
-        assert!(adding.is_none(), "the addition holds nothing back");
-        let mut added_after = added_after.expect("the addition waits for the play");
-        // #when a pause follows
-        let mut after = worker.play_order(&pause).0.expect("the pause waits");
-        // #then both go once the play is answered
-        runtime.block_on(async {
-            let waiting = tokio::time::timeout(Duration::from_millis(20), after.changed());
-            assert!(waiting.await.is_err(), "the play is still unanswered");
-            drop(answered);
-            assert!(added_after.changed().await.is_err(), "the songs go");
-            assert!(after.changed().await.is_err(), "the pause goes too");
-        });
-    }
-
-    fn speaker_play() -> ApiRequest {
-        ApiRequest::Remote {
-            action: RemoteAction::Play,
-            device_id: Some("speaker".into()),
-            play: Some(PlayRequest::tracks(vec!["spotify:track:a".into()])),
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        }
-    }
-
-    /// Choosing this computer while a play is on its way to a speaker takes
-    /// the speaker over after the play, which would otherwise start it again.
-    #[test]
-    fn a_transfer_here_waits_for_the_play_sent_before_it() {
-        let (_runtime, mut worker, _events) = super::authorization_tests::worker("play-transfer");
-        let play = speaker_play();
-        assert!(
-            worker.transfer_after(&PlayerCommand::Transfer).is_none(),
-            "nothing to wait for"
-        );
-        // #given a play Spotify has not answered yet
-        let answered = worker.play_order(&play).1.expect("the play holds back");
-        // #then a transfer here waits for it, and the local player's own
-        // controls do not
-        assert!(worker.transfer_after(&PlayerCommand::Transfer).is_some());
-        assert!(worker.transfer_after(&PlayerCommand::Toggle).is_none());
-        // #when the play is answered, the transfer goes
-        drop(answered);
-        assert!(worker.transfer_after(&PlayerCommand::Transfer).is_none());
-    }
-
-    #[test]
-    fn the_first_skip_waits_for_a_sonos_transfer() {
-        let (runtime, mut worker, _events) =
-            super::authorization_tests::worker("connect-then-skip");
-        worker.connect.remember(&[crate::zeroconf::Receiver {
-            name: "Sonos".into(),
-            device_id: Some("speaker".into()),
-            address: "127.0.0.1".parse().unwrap(),
-            port: 1400,
-            path: "/spotifyzc".into(),
-            cast: false,
-        }]);
-        let transfer = ApiRequest::Transfer {
-            device_id: "speaker".into(),
-            play: true,
-        };
-        let (_, answered) = worker.play_order(&transfer);
-        let mut next = speaker_play();
-        if let ApiRequest::Remote { action, play, .. } = &mut next {
-            *action = RemoteAction::Next;
-            *play = None;
-        }
-        let (after, _finished) = worker.play_order(&next);
-        let mut after = after.expect("the first skip waits for connect");
-        assert!(after.has_changed().is_ok());
-        drop(answered.expect("the Sonos transfer holds commands"));
-        assert!(runtime.block_on(after.changed()).is_err());
-    }
-
-    #[test]
-    fn a_speaker_chosen_after_this_computer_takes_the_held_transfer_s_place() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-transfer");
-        let (send, mut commands) = mpsc::unbounded_channel();
-        worker.commands = send;
-        let play = speaker_play();
-        let kitchen = ApiRequest::Transfer {
-            device_id: "kitchen".into(),
-            play: true,
-        };
-        let mut transfer_here_runs = |speaker_after: bool| {
-            // #given a play Spotify has not answered yet, and this computer
-            // chosen meanwhile
-            let answered = worker.play_order(&play).1.expect("the play holds back");
-            {
-                let _entered = runtime.enter();
-                worker.player_command(PlayerCommand::Transfer);
-            }
-            // #when another speaker is chosen too, and answered with the play
-            if speaker_after {
-                drop(worker.play_order(&kitchen));
-            }
-            drop(answered);
-            let Some(Command::HeldTransferDue(hold)) = runtime.block_on(commands.recv()) else {
-                panic!("the held transfer comes due");
-            };
-            worker.held_transfer_due(hold);
-            // With no engine here, a transfer that runs says so.
-            events.try_recv().is_ok()
-        };
-        // #then the transfer here runs only when nothing took its place
-        assert!(transfer_here_runs(false), "nothing else was chosen");
-        assert!(!transfer_here_runs(true), "the speaker took its place");
-    }
-
-    /// A transfer here held behind a play Spotify never answers goes once
-    /// its wait runs out, instead of waiting behind that play again.
-    #[test]
-    fn a_held_transfer_goes_when_the_play_it_waited_for_stays_unanswered() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-stalled");
-        // #given a transfer here held behind a play that is never answered
-        let play = speaker_play();
-        let _answered = worker.play_order(&play).1.expect("the play holds back");
-        {
-            let _entered = runtime.enter();
-            worker.player_command(PlayerCommand::Transfer);
-        }
-        assert!(events.try_recv().is_err(), "the transfer is held");
-        // #when its wait runs out with the play still unanswered
-        {
-            let _entered = runtime.enter();
-            worker.held_transfer_due(worker.transfer_holds);
-        }
-        // #then the transfer runs: with no engine here, it says so
-        assert!(events.try_recv().is_ok());
-    }
-
-    /// This computer, a speaker, then this computer again: the first hold's
-    /// notice leaves the second waiting for the speaker's transfer.
-    #[test]
-    fn an_older_hold_s_notice_leaves_a_newer_held_transfer_waiting() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-twice");
-        let _entered = runtime.enter();
-        let play = speaker_play();
-        let kitchen = ApiRequest::Transfer {
-            device_id: "kitchen".into(),
-            play: true,
-        };
-        // #given a transfer here held behind a play, a speaker chosen next,
-        // and this computer chosen again
-        let _answered = worker.play_order(&play).1.expect("the play holds back");
-        worker.player_command(PlayerCommand::Transfer);
-        let first = worker.transfer_holds;
-        let _kitchen = worker.play_order(&kitchen);
-        worker.player_command(PlayerCommand::Transfer);
-        assert!(events.try_recv().is_err(), "both transfers here are held");
-        // #when the first hold's notice arrives
-        worker.held_transfer_due(first);
-        // #then the second still waits for the speaker's transfer
-        assert!(events.try_recv().is_err());
-        worker.held_transfer_due(worker.transfer_holds);
-        assert!(events.try_recv().is_ok(), "its own notice sends it");
-    }
-
-    #[test]
-    fn signing_out_drops_the_held_transfer() {
-        let (runtime, mut worker, events) = super::authorization_tests::worker("held-sign-out");
-        let (send, mut commands) = mpsc::unbounded_channel();
-        worker.commands = send;
-        // #given a transfer here held behind a play, whose answer has
-        // queued its notice
-        let play = speaker_play();
-        let answered = worker.play_order(&play).1.expect("the play holds back");
-        {
-            let _entered = runtime.enter();
-            worker.player_command(PlayerCommand::Transfer);
-        }
-        drop(answered);
-        let Some(Command::HeldTransferDue(hold)) = runtime.block_on(commands.recv()) else {
-            panic!("the held transfer comes due");
-        };
-        // #when the account signs out before the notice is taken
-        {
-            let _entered = runtime.enter();
-            worker.sign_out();
-        }
-        while events.try_recv().is_ok() {}
-        worker.held_transfer_due(hold);
-        // #then the transfer does not run
-        assert!(events.try_recv().is_err());
-    }
-
     #[test]
     fn six_session_drops_in_ten_minutes_give_up() {
         let start = Instant::now();
@@ -13729,59 +11313,6 @@ mod tests {
             &mut recoveries,
             &mut total,
             start + STALL_TOTAL_WINDOW
-        ));
-    }
-
-    /// Going back to this computer drops a transfer to a speaker still on
-    /// its way, so a speaker that wakes late cannot take playback after all.
-    #[test]
-    fn staying_on_this_computer_cancels_the_speaker_transfer() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("cancel-transfer");
-        let task = runtime.spawn(std::future::pending::<()>());
-        worker.transfer_task = Some(task.abort_handle());
-        let mut pending_control = worker.device_choice.subscribe();
-
-        worker.cancel_remote_transfer();
-
-        assert!(runtime.block_on(pending_control.changed()).is_ok());
-        assert!(runtime.block_on(task).unwrap_err().is_cancelled());
-        assert!(worker.transfer_task.is_none());
-    }
-
-    /// A Next still waiting for a Sonos to wake is dropped once the listener
-    /// chooses a device, instead of reaching the speaker afterwards.
-    #[test]
-    fn a_device_choice_drops_a_command_waiting_for_a_sonos() {
-        let (runtime, mut worker, _events) = super::authorization_tests::worker("sonos-choice");
-        let (commands, mut finished) = mpsc::unbounded_channel();
-        worker.commands = commands;
-        worker.connect.remember(&[crate::zeroconf::Receiver {
-            name: "Sonos".into(),
-            device_id: Some("speaker".into()),
-            address: "127.0.0.1".parse().unwrap(),
-            port: 1400,
-            path: "/spotifyzc".into(),
-            cast: false,
-        }]);
-        let _entered = runtime.enter();
-        worker.dispatch(ApiRequest::Remote {
-            action: RemoteAction::Next,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        });
-
-        worker.cancel_remote_transfer();
-
-        let Some(Command::ApiFinished { response, .. }) = runtime.block_on(finished.recv()) else {
-            panic!("the command finishes");
-        };
-        assert!(matches!(
-            *response,
-            ApiResponse::SonosControlCancelled(RemoteAction::Next)
         ));
     }
 

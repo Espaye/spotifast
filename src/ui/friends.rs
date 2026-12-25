@@ -36,7 +36,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::same(theme::SIDE_PANEL_PADDING)),
+                .inner_margin(Margin::symmetric(12, 12)),
         );
     let response = panel.show(ui, |ui| {
         // The panel sits where the Queue would, under the same controls.
@@ -71,12 +71,10 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             app.actions.push(Action::ToggleFriendsPanel);
         }
         ui.add_space(12.0);
-        // The scroll bar runs along the window's edge, clear of the rows.
-        let area = egui::ScrollArea::vertical()
+        egui::ScrollArea::vertical()
             .id_salt("friends-panel-scroll")
-            .auto_shrink([false, false]);
-        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
-        list.show(ui, area, |ui| contents(app, ui));
+            .auto_shrink([false, false])
+            .show(ui, |ui| contents(app, ui));
     });
     // The Listening activity panel shares the Queue panel's width, so switching
     // between the two never moves the page.
@@ -233,15 +231,7 @@ fn row(
             egui::Sides::new().shrink_left().show(
                 ui,
                 |ui| {
-                    if let Some(page) = page_of(&friend.user_uri) {
-                        if theme::link(ui, &friend.user_name, theme::semibold(13.5), palette.text)
-                            .clicked()
-                        {
-                            action = Some(Action::Open(page));
-                        }
-                    } else {
-                        theme::text(ui, &friend.user_name, theme::semibold(13.5), palette.text);
-                    }
+                    theme::text(ui, &friend.user_name, theme::semibold(13.5), palette.text);
                 },
                 |ui| {
                     if friend.playing {
@@ -395,7 +385,6 @@ fn page_of(uri: &str) -> Option<Page> {
         return Some(Page::Playlist(id));
     }
     match crate::util::uri_kind(uri)? {
-        "user" => Page::from_uri(uri),
         "album" => Some(Page::Album(id)),
         "artist" => Some(Page::Artist(id)),
         _ => None,

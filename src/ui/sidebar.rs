@@ -5,14 +5,14 @@ use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, 
 use crate::api::models::pick_image;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
-use crate::model::{Action, Dialog, DragEntry, DragTrack, Loadable, Page};
+use crate::model::{
+    Action, AlbumAddTarget, Dialog, DragAlbum, DragEntry, DragTrack, Loadable, Page,
+};
 use crate::settings::{LIKED_SONGS_KEY, LibraryShelf as Filter, LibrarySort};
 use crate::theme::{self, Icon, Palette};
 
 const DEFAULT_ROW_HEIGHT: f32 = 60.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
-/// The padding inside the sidebar's right edge.
-const RIGHT_PADDING: i8 = 8;
 
 struct Entry {
     image: Option<String>,
@@ -277,6 +277,29 @@ fn finish_entry_interaction(
             });
         }
     }
+    if drop_allowed
+        && (entry.liked || entry.editable)
+        && egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ui.ctx())
+        && let Some(album) = response.dnd_release_payload::<DragAlbum>()
+    {
+        let target = if entry.liked {
+            Some(AlbumAddTarget::LikedSongs)
+        } else if let Page::Playlist(id) = &entry.page {
+            Some(AlbumAddTarget::Playlist {
+                id: id.clone(),
+                name: entry.name.clone(),
+                position: None,
+            })
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            app.actions.push(Action::AddAlbumToTarget {
+                album: album.as_ref().clone(),
+                target,
+            });
+        }
+    }
     theme::focus_ring(ui, response);
     if response.clicked() && !cover_took_click {
         if let Some((folder_id, _, _)) = &entry.folder {
@@ -290,8 +313,6 @@ fn finish_entry_interaction(
         && response.double_clicked()
         && entry.folder.is_none()
         && !cover_took_click
-        // DJ's row starts and pauses it by a click already.
-        && !crate::dj::is_dj_page(&entry.page)
         && let Some(uri) = entry_play_uri(app, entry)
     {
         app.actions.push(Action::PlayContext {
@@ -304,16 +325,22 @@ fn finish_entry_interaction(
     crate::autoscroll::row(ui, response);
 }
 
+fn dragging_playlist_add(ctx: &egui::Context) -> bool {
+    egui::DragAndDrop::has_payload_of_type::<DragTrack>(ctx)
+        || egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ctx)
+}
+
+fn accepts_playlist_add_drop(ctx: &egui::Context, entry: &Entry) -> bool {
+    (entry.liked || entry.editable) && dragging_playlist_add(ctx)
+}
+
 fn liked_entry(app: &App) -> Entry {
-    let subtitle = match app.library.liked.total {
+    let liked_total = app.liked_songs_total();
+    let subtitle = match liked_total {
         Some(total) => app.locale.liked_song_count(total),
         None => gettext(app.locale, "Playlist").into_owned(),
     };
-    let grid_subtitle = app
-        .library
-        .liked
-        .total
-        .map_or_else(String::new, |total| app.locale.song_count(total));
+    let grid_subtitle = liked_total.map_or_else(String::new, |total| app.locale.song_count(total));
     Entry {
         image: None,
         grid_image: None,
@@ -427,43 +454,6 @@ fn first_ranks<'a>(
     ranks
 }
 
-/// Sort keys for library names in the interface language, in the order the
-/// names come. The library is ordered again on every frame, so each name's
-/// key is kept until the language changes instead of being collated again.
-fn name_sort_keys<'a>(locale: Locale, names: impl Iterator<Item = &'a str>) -> Vec<Vec<u8>> {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-
-    #[derive(Default)]
-    struct Memo {
-        locale: Option<Locale>,
-        keys: HashMap<String, Vec<u8>>,
-    }
-    thread_local! {
-        static MEMO: RefCell<Memo> = RefCell::default();
-    }
-    MEMO.with_borrow_mut(|memo| {
-        // A library holds a few thousand names at most. The limit only keeps
-        // renamed and removed playlists from piling up in a long session.
-        if memo.locale != Some(locale) || memo.keys.len() > 20_000 {
-            memo.locale = Some(locale);
-            memo.keys.clear();
-        }
-        let keys = &mut memo.keys;
-        let mut sort_key = None;
-        names
-            .map(|name| {
-                if let Some(key) = keys.get(name) {
-                    return key.clone();
-                }
-                let key = sort_key.get_or_insert_with(|| locale.sort_key())(name);
-                keys.insert(name.to_owned(), key.clone());
-                key
-            })
-            .collect()
-    })
-}
-
 /// Applies the selected library order, then places pins first in their saved
 /// order. New playlists precede a saved local arrangement, and pinned playlists
 /// are shown at the top level rather than inside their folders.
@@ -473,16 +463,13 @@ fn order_entries(app: &App, shelf: Filter, sort: LibrarySort, entries: &mut [Ent
             // Each row sorts under the folders that hold it: its key is the
             // path of names down to it, so a folder's rows follow the folder
             // in name order and the folders sort among their siblings.
-            let names = entries.iter().map(|entry| entry.name.as_str());
-            let names = name_sort_keys(app.locale, names);
-            let mut folders: Vec<(Vec<u8>, String)> = Vec::new();
-            let paths: Vec<Vec<(Vec<u8>, String)>> = entries
+            let mut folders: Vec<(String, String)> = Vec::new();
+            let paths: Vec<Vec<(String, String)>> = entries
                 .iter()
-                .zip(names)
-                .map(|(entry, name)| {
+                .map(|entry| {
                     folders.truncate(entry.depth as usize);
                     let key = (
-                        name,
+                        entry.name.to_lowercase(),
                         match &entry.folder {
                             Some((id, _, _)) => id.clone(),
                             None => entry.uri.clone(),
@@ -598,7 +585,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
             left: 12,
-            right: RIGHT_PADDING,
+            right: 8,
             top,
             bottom: if expanded_art { 0 } else { 8 },
         }));
@@ -615,7 +602,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
-    super::resize_from_outside(ui, "sidebar");
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
@@ -1153,10 +1139,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             )
             .clicked()
             {
-                app.actions.push(Action::ShowDialog(Dialog::new_playlist(
-                    String::new(),
-                    Vec::new(),
-                )));
+                app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
+                    name: String::new(),
+                    public: false,
+                    add_uris: Vec::new(),
+                }));
             }
             if theme::icon_button(
                 ui,
@@ -1412,16 +1399,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
-    // The scroll bar touches the sidebar's edge; the resize handle works
-    // from just outside it.
-    let list = super::widgets::EdgeList::new(ui, RIGHT_PADDING);
-    list.autoscroll(
+    crate::autoscroll::show(
         ui,
         "sidebar-list",
         egui::ScrollArea::vertical().auto_shrink([false, false]),
         egui::Vec2b::new(false, true),
         |ui| {
             if egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx())
+                || egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ui.ctx())
                 || egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx())
             {
                 super::widgets::scroll_during_drag(ui);
@@ -1473,16 +1458,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             let pointer = ui.ctx().pointer_latest_pos().filter(|pos| {
                 ui.clip_rect().contains(*pos) && ui.rect_contains_pointer(ui.clip_rect())
             });
-            // Tracks may drop on Liked Songs or playlists that take songs
-            // from this account.
-            let dragging_song = egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx());
-            let drop_target = dragging_song
+            let dragging_addition = dragging_playlist_add(ui.ctx());
+            let drop_target = dragging_addition
                 .then_some(pointer)
                 .flatten()
                 .map(|pos| ((pos.y - list_top) / row_height).floor())
                 .filter(|row| *row >= 0.0 && *row < entries.len() as f32)
                 .map(|row| row as usize)
-                .filter(|row| entries[*row].liked || entries[*row].editable);
+                .filter(|row| accepts_playlist_add_drop(ui.ctx(), &entries[*row]));
             // Sidebar entries, including Liked Songs, drop between rows.
             let reordering = egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx());
             let reorder_slot = reordering.then_some(pointer).flatten().map(|pos| {
@@ -1497,7 +1480,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                     // Prepare the enlarged preview before this row is opened.
                     app.softened_covers.texture(ui.ctx(), &art, image);
                 }
-                let droppable = entry.liked || entry.editable;
+                let droppable = accepts_playlist_add_drop(ui.ctx(), entry);
                 let drop_hover = drop_target == Some(index);
                 let active = entry.folder.is_none() && entry.page == current_page;
                 // Liked Songs has no URI of its own here; Spotify plays it
@@ -1713,8 +1696,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             .image(palette.secondary, 13.0)
                             .paint_at(ui, icon_rect);
                     }
-                    // Rows that cannot take the song step back a little.
-                    if dragging_song && !droppable {
+                    // Rows that cannot accept a song or album step back a little.
+                    if dragging_addition && !droppable {
                         ui.painter().rect_filled(
                             rect,
                             CornerRadius::same(6),
@@ -1847,7 +1830,7 @@ fn library_grid(
             && ui.rect_contains_pointer(ui.clip_rect())
             && !grid_art.is_some_and(|art| art.contains(*pos))
     });
-    let dragging_song = egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx());
+    let dragging_addition = dragging_playlist_add(ui.ctx());
     let reordering = egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx());
     let reorder_slot = reordering
         .then_some(pointer)
@@ -1876,7 +1859,7 @@ fn library_grid(
                             entry_is_playing_context(entry, playing_context.as_deref());
                         let playing = context_playing && playing_here;
                         let pinned = pins.iter().any(|key| key == entry.ordering_key());
-                        let droppable = entry.liked || entry.editable;
+                        let droppable = accepts_playlist_add_drop(ui.ctx(), entry);
                         let (rect, response) = ui.allocate_exact_size(
                             vec2(layout.card_width, layout.card_height),
                             Sense::click_and_drag(),
@@ -1993,13 +1976,13 @@ fn library_grid(
                                     Rect::from_center_size(pin_rect.center(), Vec2::splat(12.0)),
                                 );
                             }
-                            if dragging_song && !droppable {
+                            if dragging_addition && !droppable {
                                 ui.painter().rect_filled(
                                     rect,
                                     CornerRadius::same(6),
                                     palette.panel.gamma_multiply(0.5),
                                 );
-                            } else if dragging_song
+                            } else if dragging_addition
                                 && droppable
                                 && pointer.is_some_and(|pos| rect.contains(pos))
                             {
@@ -2095,24 +2078,19 @@ fn entry_menu(app: &mut App, response: &egui::Response, entry: &Entry, custom_or
             // stretches as wide as the window.
             ui.ui().set_min_width(200.0);
             ui.ui().set_max_width(300.0);
-            let Some(user) = &app.user else {
-                pin_menu(app, ui, entry.ordering_key());
-                return;
-            };
-            let uri = crate::link::liked_songs_uri(&user.id);
             if super::widgets::menu_item(
                 ui,
                 &app.palette,
                 Some(Icon::Play),
                 &gettext(app.locale, "Play"),
-            ) {
+            ) && let Some(user) = &app.user
+            {
                 app.actions.push(Action::PlayContext {
-                    uri: uri.clone(),
+                    uri: crate::link::liked_songs_uri(&user.id),
                     offset_uri: None,
                     offset_index: None,
                 });
             }
-            super::widgets::collection_queue_menu_item(ui, app, &uri, &entry.name);
             pin_menu(app, ui, entry.ordering_key());
         });
     }
@@ -2734,46 +2712,6 @@ mod ordering_tests {
         order_entries(&app, Filter::Playlists, LibrarySort::Name, &mut entries);
         assert_eq!(ids(&entries), ["a", "b", "c", "d"]);
         assert_eq!(ids(&rows(&app)), ["a", "b", "c", "d"]);
-        app.backend.shutdown();
-    }
-
-    /// The Name sort compares names as a reader of the interface language
-    /// does: Ñ follows N in Spanish and is an accented N in English, and
-    /// numbers sort by their value.
-    #[test]
-    fn name_sort_follows_the_interface_language() {
-        let mut app = app("name-locale");
-        app.library.playlists = Loadable::Loaded(
-            [
-                ("a", "Ñandú"),
-                ("b", "Nube"),
-                ("c", "Omega"),
-                ("d", "Track 10"),
-                ("e", "Track 2"),
-            ]
-            .into_iter()
-            .map(|(id, name)| Playlist {
-                id: id.into(),
-                name: name.into(),
-                uri: uri(id),
-                ..Default::default()
-            })
-            .collect(),
-        );
-        let sorted = |app: &App| {
-            let mut entries = rows(app);
-            order_entries(app, Filter::Playlists, LibrarySort::Name, &mut entries);
-            ids(&entries)
-                .into_iter()
-                .map(String::from)
-                .collect::<Vec<_>>()
-        };
-
-        assert_eq!(sorted(&app), ["a", "b", "c", "e", "d"]);
-        app.locale = Locale::Spanish;
-        assert_eq!(sorted(&app), ["b", "a", "c", "e", "d"]);
-        app.locale = Locale::English;
-        assert_eq!(sorted(&app), ["a", "b", "c", "e", "d"]);
         app.backend.shutdown();
     }
 

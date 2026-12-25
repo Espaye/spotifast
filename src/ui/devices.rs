@@ -605,10 +605,8 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                                         ui.painter().circle_filled(dot, 4.0, palette.accent);
                                     }
                                 }
-                                // While a speaker connects, this computer still
-                                // plays, and choosing it keeps playback here.
                                 if response.clicked()
-                                    && (!active || (is_local && app.leaving_this_computer()))
+                                    && !active
                                     && let Some(id) = &device.id
                                 {
                                     app.actions.push(Action::Transfer(id.clone()));

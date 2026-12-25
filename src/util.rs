@@ -127,7 +127,7 @@ pub fn relative_date_refresh_after(iso: &str, now: jiff::Timestamp) -> Option<st
         return None;
     }
     let next_secs = if seconds < 60 {
-        60
+        seconds + 1
     } else if seconds < 60 * 60 {
         (seconds / 60 + 1) * 60
     } else if seconds < 24 * 60 * 60 {
@@ -142,8 +142,7 @@ pub fn relative_date_refresh_after(iso: &str, now: jiff::Timestamp) -> Option<st
     Some(wait.max(std::time::Duration::from_millis(100)))
 }
 
-/// `Just now` or `5 minutes ago` for recent ISO-8601 timestamps, otherwise
-/// the usual date.
+/// `5 minutes ago` for recent ISO-8601 timestamps, otherwise the usual date.
 ///
 /// Dates are shown relatively for their first 30 days, matching the playlist
 /// table's compact, time-aware presentation. `now` is an argument so callers
@@ -157,13 +156,17 @@ pub fn format_relative_date(locale: Locale, iso: &str, now: jiff::Timestamp) -> 
         return format_date(locale, iso);
     }
 
-    // A count of seconds would tick up on screen until the minute: under a
-    // minute it all happened just now.
-    if seconds < 60 {
-        // Translators: When a song was added or played, less than a minute ago.
-        return gettext(locale, "Just now").into_owned();
-    }
-    let (count, text) = if seconds < 60 * 60 {
+    let (count, text) = if seconds < 60 {
+        let count = seconds;
+        let text = ngettext(
+            locale,
+            // Translators: How long ago a song was added. Keep {count}.
+            "{count} second ago",
+            "{count} seconds ago",
+            count as u32,
+        );
+        (count, text)
+    } else if seconds < 60 * 60 {
         let count = seconds / 60;
         let text = ngettext(
             locale,
@@ -560,15 +563,7 @@ mod tests {
         let now: jiff::Timestamp = "2026-08-31T12:00:00Z".parse().unwrap();
         assert_eq!(
             format_relative_date(Locale::English, "2026-08-31T11:59:30Z", now),
-            "Just now"
-        );
-        assert_eq!(
-            format_relative_date(Locale::English, "2026-08-31T12:00:00Z", now),
-            "Just now"
-        );
-        assert_eq!(
-            format_relative_date(Locale::English, "2026-08-31T11:59:01Z", now),
-            "Just now"
+            "30 seconds ago"
         );
         assert_eq!(
             format_relative_date(Locale::English, "2026-08-31T11:59:00Z", now),
@@ -610,8 +605,8 @@ mod tests {
         let now: jiff::Timestamp = "2026-08-31T12:00:00Z".parse().unwrap();
 
         let cases = [
-            // 30 seconds ago -> "1 minute ago" in 30s.
-            ("2026-08-31T11:59:30Z", Duration::from_secs(30)),
+            // 30 seconds ago -> next second in 1s.
+            ("2026-08-31T11:59:30Z", Duration::from_secs(1)),
             // 9 minutes 45 seconds ago -> "10 minutes ago" in 15s.
             ("2026-08-31T11:50:15Z", Duration::from_secs(15)),
             // 2 hours ago -> "3 hours ago" in 1h.
@@ -657,7 +652,7 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Spanish, 7_980_000), "2 h 13 min");
         assert_eq!(format_episode_ms(Locale::Spanish, 2_280_000), "38 min");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "Justo ahora"),
+            ("2026-08-31T11:59:59Z", "hace 1 segundo"),
             ("2026-08-31T11:58:00Z", "hace 2 minutos"),
             ("2026-08-30T12:00:00Z", "hace 1 día"),
             ("2026-08-17T12:00:00Z", "hace 2 semanas"),
@@ -676,7 +671,7 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Turkish, 7_980_000), "2 sa 13 dk");
         assert_eq!(format_episode_ms(Locale::Turkish, 2_280_000), "38 dk");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "Az önce"),
+            ("2026-08-31T11:59:59Z", "1 saniye önce"),
             ("2026-08-31T11:58:00Z", "2 dakika önce"),
             ("2026-08-30T12:00:00Z", "1 gün önce"),
             ("2026-08-17T12:00:00Z", "2 hafta önce"),
@@ -691,7 +686,7 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Ukrainian, 7_980_000), "2 год 13 хв");
         assert_eq!(format_episode_ms(Locale::Ukrainian, 2_280_000), "38 хв");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "Щойно"),
+            ("2026-08-31T11:59:59Z", "1 секунду тому"),
             ("2026-08-31T11:58:00Z", "2 хвилини тому"),
             ("2026-08-31T07:00:00Z", "5 годин тому"),
             ("2026-08-30T12:00:00Z", "1 день тому"),
@@ -707,13 +702,54 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Korean, 7_980_000), "2시간 13분");
         assert_eq!(format_episode_ms(Locale::Korean, 2_280_000), "38분");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "방금 전"),
+            ("2026-08-31T11:59:59Z", "1초 전"),
             ("2026-08-31T11:58:00Z", "2분 전"),
             ("2026-08-31T07:00:00Z", "5시간 전"),
             ("2026-08-30T12:00:00Z", "1일 전"),
             ("2026-08-17T12:00:00Z", "2주 전"),
         ] {
             assert_eq!(format_relative_date(Locale::Korean, added, now), expected);
+        }
+        assert_eq!(format_date(Locale::Indonesian, "2024-01-05"), "5 Jan 2024");
+        assert_eq!(format_date(Locale::Indonesian, "2024-09"), "Sep 2024");
+        assert_eq!(
+            format_total_ms(Locale::Indonesian, 7_980_000),
+            "2 jam 13 mnt"
+        );
+        assert_eq!(format_episode_ms(Locale::Indonesian, 2_280_000), "38 mnt");
+        for (added, expected) in [
+            ("2026-08-31T11:59:59Z", "1 detik lalu"),
+            ("2026-08-31T11:58:00Z", "2 menit lalu"),
+            ("2026-08-31T11:00:00Z", "1 jam lalu"),
+            ("2026-08-30T12:00:00Z", "1 hari lalu"),
+            ("2026-08-17T12:00:00Z", "2 minggu lalu"),
+        ] {
+            assert_eq!(
+                format_relative_date(Locale::Indonesian, added, now),
+                expected
+            );
+        }
+        assert_eq!(
+            format_date(Locale::Vietnamese, "2024-01-05"),
+            "5 Thg 1 2024"
+        );
+        assert_eq!(format_date(Locale::Vietnamese, "2024-09"), "Thg 9 2024");
+        assert_eq!(
+            format_total_ms(Locale::Vietnamese, 7_980_000),
+            "2 giờ 13 phút"
+        );
+        assert_eq!(format_episode_ms(Locale::Vietnamese, 2_280_000), "38 phút");
+        for (added, expected) in [
+            ("2026-08-31T11:59:59Z", "1 giây trước"),
+            ("2026-08-31T11:58:00Z", "2 phút trước"),
+            ("2026-08-31T07:00:00Z", "5 giờ trước"),
+            ("2026-08-30T12:00:00Z", "1 ngày trước"),
+            ("2026-08-17T12:00:00Z", "2 tuần trước"),
+        ] {
+            assert_eq!(
+                format_relative_date(Locale::Vietnamese, added, now),
+                expected
+            );
         }
     }
 

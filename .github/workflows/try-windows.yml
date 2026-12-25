@@ -1,8 +1,7 @@
-name: next-build check (Linux compile, format and library tests)
+name: PR check (Linux compile, format and library tests)
 
-# Fork-only check of a next-build tree: compiles, checks formatting and runs
-# the library tests on Linux, with no exe for the owner. Same cache as the
-# Linux job of next-build.yml.
+# Fork-only check of a PR branch on upstream main (no DJ patch): compiles,
+# checks formatting and runs the library tests on Linux, with no exe.
 on:
   push:
     branches: ["ci/try"]
@@ -12,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: try
+  group: pr-check-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -31,27 +30,8 @@ jobs:
           sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-dj-linux-v8
+          cache-generation: try-pr-linux-v1
           save-on-protected-branch: true
-      - name: Apply the DJ patch to the pinned librespot checkout
-        run: |
-          set -euo pipefail
-          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
-          cargo fetch
-          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
-          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
-          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
-          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
-          # A restored cache may carry an older DJ patch: start from the clean pin.
-          git -C "$root" checkout -- .
-          git -C "$root" clean -fdq -e .cargo-ok
-          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
-            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-          else
-            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-            echo "The pinned librespot checkout already carries the DJ patch."
-          fi
-          git -C "$root" status --short
       - name: Check formatting
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -83,3 +63,52 @@ jobs:
           path: |
             check/
             Cargo.lock
+  linux-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: try-pr-lint-v1
+          save-on-protected-branch: true
+      - name: Policy checks
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p lint
+          python3 .github/scripts/check-dependency-sources.py 2>&1 | tee lint/policy.log
+          python3 .github/scripts/check-review-evidence.py 2>&1 | tee -a lint/policy.log
+      - name: Clippy (default features)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p lint
+          set -o pipefail
+          mbx clippy --locked --all-targets --message-format short -- -D warnings 2>&1 | tee lint/clippy.log
+      - name: Clippy (all features)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mbx clippy --locked --all-targets --all-features --message-format short -- -D warnings 2>&1 | tee lint/clippy-all.log
+      - name: Rustdoc
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          set -o pipefail
+          mbx doc --locked --all-features --no-deps 2>&1 | tee lint/doc.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: lint-logs
+          path: lint/

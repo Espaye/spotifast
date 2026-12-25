@@ -8663,7 +8663,8 @@ impl App {
                 ControlCommand::RefreshDevices => Some(Action::RefreshDevices),
             };
             if let Some(action) = action {
-                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing() {
+                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing()
+                {
                     log::info!("DJ transport: control {action:?}");
                 }
                 self.actions.push(action);
@@ -8720,7 +8721,8 @@ impl App {
                 _ => None,
             };
             if let Some(action) = action {
-                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing() {
+                if matches!(action, Action::TogglePlay | Action::SetPlaying(_)) && self.dj_playing()
+                {
                     log::info!("DJ transport: media {action:?}");
                 }
                 self.actions.push(action);
@@ -21157,7 +21159,12 @@ impl App {
         // repeated opening must not skip the song they chose.
         if matches!(
             &action,
-            Action::Next | Action::Previous | Action::PlayFromRow { context: RowContext::Queue, .. }
+            Action::Next
+                | Action::Previous
+                | Action::PlayFromRow {
+                    context: RowContext::Queue,
+                    ..
+                }
         ) && self.dj_direct.is_none()
             && self.dj_handoff.is_none()
             && (self.dj_start.is_some() || self.dj_jump.is_some() || self.dj_playing())
@@ -60942,7 +60949,8 @@ mod tests {
             assert!(app.backend.take_remote_play_requests().is_empty());
         }
         assert_eq!(app.now_playing().unwrap().uri, song);
-        app.actions.extend([Action::SetPlaying(false), Action::SetPlaying(false)]);
+        app.actions
+            .extend([Action::SetPlaying(false), Action::SetPlaying(false)]);
         app.apply_actions(&ctx);
         assert!(app.backend.take_remote_play_requests().is_empty());
         assert!(matches!(

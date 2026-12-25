@@ -21888,7 +21888,7 @@ impl App {
                 let cached_duplicates = self.cached_playlist_duplicates(&playlist_id, &items);
                 let duplicates: HashSet<&str> = duplicate_uris
                     .iter()
-                    .chain(cached_duplicates.iter())
+                    .chain(cached_duplicates.confirmed.iter())
                     .map(String::as_str)
                     .collect();
                 let items = items
@@ -29074,6 +29074,7 @@ mod tests {
         assert_eq!(app.profile.follow_change, 1, "and the count with it");
 
         app.handle_api(ApiResponse::SavedChanged {
+            done: 0,
             uris: vec![uri.into()],
             saved: true,
             result: Err(crate::api::ApiError::Network("offline".into())),
@@ -29108,6 +29109,7 @@ mod tests {
         assert_eq!(app.saved_sent.get(uri), Some(&true), "the unfollow waits");
 
         app.handle_api(ApiResponse::SavedChanged {
+            done: 1,
             uris: vec![uri.into()],
             saved: true,
             result: Ok(()),
@@ -29117,6 +29119,7 @@ mod tests {
         assert_eq!(app.profile.follow_change, 0);
 
         app.handle_api(ApiResponse::SavedChanged {
+            done: 1,
             uris: vec![uri.into()],
             saved: false,
             result: Ok(()),
@@ -29144,6 +29147,7 @@ mod tests {
         };
         let answer = |app: &mut App, saved: bool, taken: bool| {
             app.handle_api(ApiResponse::SavedChanged {
+            done: usize::from(taken),
                 uris: vec![uri.into()],
                 saved,
                 result: if taken {
@@ -29186,6 +29190,7 @@ mod tests {
         );
         assert_eq!(app.profile.follow_change, -1);
         app.handle_api(ApiResponse::SavedChanged {
+            done: 1,
             uris: vec![uri.into()],
             saved: false,
             result: Ok(()),
@@ -29277,6 +29282,7 @@ mod tests {
         app.load_profile("ana".into(), true);
         let before = app.profile.generation;
         app.handle_api(ApiResponse::SavedChanged {
+            done: 1,
             uris: vec![uri.into()],
             saved: true,
             result: Ok(()),
@@ -29347,6 +29353,7 @@ mod tests {
         reopen(&mut app);
         assert_eq!(app.profile.follow_change, -1, "the press still counts");
         app.handle_api(ApiResponse::SavedChanged {
+            done: 1,
             uris: vec![uri.into()],
             saved: false,
             result: Ok(()),
@@ -32809,6 +32816,10 @@ mod tests {
             at: Instant::now(),
             confirmation: TrackConfirmation::Local,
             previous_remote: None,
+            playlist_play: false,
+            earlier_commands: 0,
+            next_from: None,
+            dj_row: None,
         });
         let now = app.now_playing().expect("the requested song is showing");
         assert_eq!(now.uri, "spotify:track:requested");
@@ -32949,6 +32960,10 @@ mod tests {
             at: Instant::now(),
             confirmation: TrackConfirmation::Local,
             previous_remote: None,
+            playlist_play: false,
+            earlier_commands: 0,
+            next_from: None,
+            dj_row: None,
         });
         app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:requested".into()]));
         app.set_play_pending(vec!["spotify:track:requested".into()]);
@@ -33068,6 +33083,10 @@ mod tests {
             at: Instant::now(),
             confirmation: TrackConfirmation::Local,
             previous_remote: None,
+            playlist_play: false,
+            earlier_commands: 0,
+            next_from: None,
+            dj_row: None,
         });
         app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:requested".into()]));
         app.set_play_pending(vec!["spotify:track:requested".into()]);
@@ -53602,6 +53621,7 @@ mod tests {
                             playlist_name,
                             items,
                             position,
+                            ..
                         },
                     ] = requests.as_slice()
                     else {
@@ -53620,7 +53640,7 @@ mod tests {
                         playlist_name: playlist_name.clone(),
                         items: items.clone(),
                         position: *position,
-                        result: Ok(duplicates),
+                        result: Ok(PlaylistDuplicates { confirmed: duplicates, similar: Vec::new() }),
                     });
                 }
                 if selection.contains(&"existing") {
@@ -53632,6 +53652,7 @@ mod tests {
                         position,
                         duplicate_uris,
                         duplicate_check_complete: true,
+                        ..
                     }) = app.dialog.take()
                     else {
                         panic!("duplicate dialog");

@@ -475,7 +475,7 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
             kind: gettext(locale, "Liked Songs"),
             title: &liked_title,
             description: None,
-            byline,
+            byline: byline.into_iter().map(Into::into).collect(),
             byline_tooltip: None,
             avatar: None,
             round: artist.as_ref().is_some_and(|a| !a.images.is_empty()),

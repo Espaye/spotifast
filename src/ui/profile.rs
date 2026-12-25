@@ -99,6 +99,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                 app,
                 ui,
                 Hero {
+                    album_uri: None,
                     images: HeroImages {
                         image: image.as_deref(),
                         enlarged: image.as_deref(),

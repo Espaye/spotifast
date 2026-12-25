@@ -433,7 +433,6 @@ pub fn populate(app: &mut App) {
                     added_at: Some("2026-08-24T05:00:00Z".into()),
                     is_local: false,
                     added_by: None,
-                    added_by_id: None,
                     item: Some(PlayableItem::Track(track.clone())),
                     track: None,
                 })
@@ -2353,6 +2352,7 @@ mod tests {
                     let (ctx, mut app) = accessible_app("duplicate-buttons");
                     app.locale = locale;
                     app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
+                similar_uris: Vec::new(),
                         playlist_id: "pl1".into(),
                         playlist_name: "Long Way Home".into(),
                         items: vec![PlayableItem::Track(track(1)), PlayableItem::Track(track(2))],
@@ -2427,6 +2427,7 @@ mod tests {
     fn incomplete_duplicate_checks_disable_only_skipping() {
         let (ctx, mut app) = accessible_app("duplicate-check-failed");
         app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
+            similar_uris: Vec::new(),
             playlist_id: "pl1".into(),
             playlist_name: "Long Way Home".into(),
             items: vec![PlayableItem::Track(track(1)), PlayableItem::Track(track(2))],
@@ -11956,6 +11957,7 @@ mod tests {
                 owned: true,
             },
             Dialog::ConfirmPlaylistDuplicates {
+                duplicate_check_complete: true,
                 position: None,
                 playlist_id: "pl1".into(),
                 playlist_name: "x".into(),

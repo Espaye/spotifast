@@ -57,7 +57,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p check
-          cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
+          cargo fmt --all && git diff --binary -- src > check/fmt.patch && git restore --worktree -- src && test ! -s check/fmt.patch
       - name: Check the app
         run: |
           mkdir -p check
@@ -83,3 +83,4 @@ jobs:
           path: |
             check/
             Cargo.lock
+

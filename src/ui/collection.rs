@@ -1064,7 +1064,7 @@ fn song_columns(
         columns.push(
             Column::new(
                 column::RELEASED,
-                column_title(locale, column::RELEASED)
+                column_title(locale, column::RELEASED, sort)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -1310,6 +1310,7 @@ impl<'t> SongRowsView<'t, '_> {
             context: self.context,
             show_cover: self.show_cover,
             show_album: self.shown.album,
+            added_at: added_at.as_deref().filter(|_| self.shown.added),
             // Rows reserve the column only where the header does.
             added_by: adder.as_ref().map(|adder| adder.name.as_str()),
             added_by_id: adder.as_ref().and_then(|adder| adder.id.as_deref()),
@@ -6254,6 +6255,7 @@ mod tests {
                     column: SortColumn::Artist,
                     ascending,
                 }),
+                Locale::English,
             )
         };
         assert_eq!(sorted(true), vec![4, 1, 2, 3, 0]);
@@ -6385,7 +6387,7 @@ mod tests {
                 (
                     PlayableItem::Track(track),
                     None,
-                    Some((format!("user{index}"), name.into())),
+                    Some(Adder { id: Some(format!("user{index}")), name: name.into() }),
                 )
             })
             .collect();
@@ -7598,7 +7600,7 @@ mod tests {
                     (
                         PlayableItem::Track(track),
                         None,
-                        Some((format!("user{index}"), name.into())),
+                        Some(Adder { id: Some(format!("user{index}")), name: name.into() }),
                     )
                 })
                 .collect();

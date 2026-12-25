@@ -265,6 +265,8 @@ pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
 /// take the same edge and swap places there, so a width that suits one
 /// has to suit the other, or the window would jump on the swap.
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 280.0;
+/// The padding inside each right-hand panel's edges.
+pub const SIDE_PANEL_PADDING: i8 = 12;
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 48.0;
 
@@ -509,7 +511,8 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         floating_allocated_width: 0.0,
         handle_min_length: 28.0,
         bar_inner_margin: 3.0,
-        bar_outer_margin: 2.0,
+        // Every bar touches the edge it runs along.
+        bar_outer_margin: 0.0,
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,
@@ -593,6 +596,7 @@ fastframe_icons::icons! {
         Lock => lucide "lock",
         LogOut => lucide "log-out",
         Mic => lucide "mic",
+        MicVocal => "mic-vocal",
         Minus => lucide "minus",
         Monitor => lucide "monitor",
         Moon => lucide "moon",
@@ -689,6 +693,30 @@ pub fn icon_button(
     hover: Color32,
     tooltip: &str,
 ) -> Response {
+    icon_button_in_ui(ui, icon, size, color, Some(hover), tooltip)
+}
+
+/// A toggle keeps its state colour under the pointer and grows a little
+/// instead of lifting to a hover colour ([`crate::look::ToggleIconStyle`]).
+pub fn toggle_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    size: f32,
+    color: Color32,
+    tooltip: &str,
+) -> Response {
+    icon_button_in_ui(ui, icon, size, color, None, tooltip)
+}
+
+/// An icon button in `ui`'s layout; `hover` as [`show_icon_button`].
+fn icon_button_in_ui(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    size: f32,
+    color: Color32,
+    hover: Option<Color32>,
+    tooltip: &str,
+) -> Response {
     // A hidden row button (a song row's heart and More off hover) keeps its
     // place, focus and name but paints nothing anyway.
     let hidden = ui.opacity() == 0.0;
@@ -719,7 +747,7 @@ pub fn icon_button_at(
     hidden: bool,
     tooltip: &str,
 ) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, hover, hidden, |button| {
+    let response = show_icon_button(ui.ctx(), icon, size, color, Some(hover), hidden, |button| {
         button.show_at(ui, id, rect)
     });
     name_icon_button(ui, response, tooltip)
@@ -743,19 +771,43 @@ pub fn icon_button_in_cell(
     hidden: bool,
     tooltip: &str,
 ) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, hover, hidden, |button| {
+    let response = show_icon_button(ui.ctx(), icon, size, color, Some(hover), hidden, |button| {
         button.show_in_cell(ui, id, cell)
     });
     name_icon_button(ui, response, tooltip)
 }
 
-/// Builds an icon button and hands it to `show`.
+/// A [`toggle_icon_button`] in `cell`, as [`icon_button_in_cell`] draws an
+/// [`icon_button`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "toggle_icon_button's own arguments and where to draw it"
+)]
+pub fn toggle_icon_button_in_cell(
+    ui: &egui::Ui,
+    id: egui::Id,
+    cell: Rect,
+    icon: Icon,
+    size: f32,
+    color: Color32,
+    hidden: bool,
+    tooltip: &str,
+) -> Response {
+    let response = show_icon_button(ui.ctx(), icon, size, color, None, hidden, |button| {
+        button.show_in_cell(ui, id, cell)
+    });
+    name_icon_button(ui, response, tooltip)
+}
+
+/// Builds an icon button and hands it to `show`. `hover` is its colour
+/// under the pointer; without one it is a toggle, which keeps `color` and
+/// grows instead.
 fn show_icon_button(
     ctx: &egui::Context,
     icon: Icon,
     size: f32,
     color: Color32,
-    hover: Color32,
+    hover: Option<Color32>,
     hidden: bool,
     show: impl FnOnce(fastframe_ui::Button<'_>) -> Response,
 ) -> Response {
@@ -773,16 +825,19 @@ fn show_icon_button(
         // Hidden, it would paint nothing anyway: skip loading its icon,
         // which every row would pay every frame.
         show(button.style(&Unpainted))
-    } else if frameless {
+    } else if let Some(hover) = hover.filter(|_| frameless) {
         let style = fastframe_ui::button_styles::FramelessIcon { color, hover };
         show(button.style(&style))
-    } else {
+    } else if let Some(hover) = hover {
         let style = crate::look::PlayIconStyle {
             icon,
             size,
             color,
             hover,
         };
+        show(button.style(&style))
+    } else {
+        let style = crate::look::ToggleIconStyle { icon, size, color };
         show(button.style(&style))
     }
 }

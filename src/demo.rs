@@ -354,6 +354,7 @@ pub fn populate(app: &mut App) {
     app.local_playback = crate::backend::LocalPlayback::Ready {
         device_id: "local-demo".into(),
     };
+    app.demo_profiles = true;
     app.user = Some(User {
         id: "demo".into(),
         display_name: Some("Carmine".into()),
@@ -432,6 +433,7 @@ pub fn populate(app: &mut App) {
                     added_at: Some("2026-08-24T05:00:00Z".into()),
                     is_local: false,
                     added_by: None,
+                    added_by_id: None,
                     item: Some(PlayableItem::Track(track.clone())),
                     track: None,
                 })
@@ -719,6 +721,7 @@ pub fn populate(app: &mut App) {
 
     // Playback: a remote speaker is playing the second playlist.
     app.queue = Loadable::Loaded(Queue {
+        manual_count: None,
         currently_playing: Some(PlayableItem::Track(tracks[0].clone())),
         queue: tracks
             .iter()
@@ -890,9 +893,82 @@ fn sample_lyrics() -> crate::lyrics::Lyrics {
     }
 }
 
+pub(crate) fn load_profile(app: &mut App) {
+    use crate::session_reads::{ProfileEntry, ProfileView, UserProfile};
+    let listener = app.user.as_ref().map(|user| ProfileEntry {
+        page: Page::User(user.id.clone()),
+        name: user.display_name.clone().unwrap_or_default(),
+        image: user.images.first().map(|i| i.url.clone()),
+    });
+    let page = &mut app.profile;
+    if page.own {
+        page.top_tracks = Loadable::Loaded((0..6).map(track).collect());
+        page.top_artists = Loadable::Loaded((0..6).map(artist).collect());
+    }
+    if !page.has_session {
+        return;
+    }
+    let people: Vec<_> = demo_friends()
+        .into_iter()
+        .filter_map(|friend| {
+            Some(ProfileEntry {
+                page: Page::from_uri(&friend.user_uri)?,
+                name: friend.user_name,
+                image: friend.image_url,
+            })
+        })
+        .collect();
+    // Nobody is on their own lists, and everyone else follows the
+    // listener, so their profiles say Follows you.
+    let viewed = Page::User(page.id.clone());
+    let followers: Vec<_> = people
+        .iter()
+        .filter(|entry| entry.page != viewed)
+        .cloned()
+        .collect();
+    let mut following = followers.clone();
+    if !page.own {
+        following.extend(listener);
+    }
+    let artist = artist(0);
+    following.push(ProfileEntry {
+        page: Page::Artist(artist.id),
+        name: artist.name,
+        image: artist.images.first().map(|i| i.url.clone()),
+    });
+    let playlists = (0..3)
+        .map(playlist)
+        .map(|p| ProfileEntry {
+            page: Page::Playlist(p.id),
+            name: p.name,
+            image: p.images.first().map(|i| i.url.clone()),
+        })
+        .collect();
+    let user = if page.own {
+        UserProfile::default()
+    } else {
+        UserProfile {
+            name: people
+                .iter()
+                .find(|e| e.page == viewed)
+                .map(|e| e.name.clone()),
+            image_url: None,
+        }
+    };
+    page.view = Loadable::Loaded(ProfileView {
+        user,
+        playlist_count: Some(3),
+        playlists: Some(playlists),
+        followers_count: Some(followers.len() as u64),
+        following_count: Some(following.len() as u64),
+        followers,
+        following,
+        ..Default::default()
+    });
+}
+
 /// Invented friends for `--demo-show friends`: one listening now, long
 /// titles in two scripts, and each kind of place a song plays from.
-#[cfg(feature = "demo")]
 fn demo_friends() -> Vec<crate::session_reads::FriendActivity> {
     let now = jiff::Timestamp::now().as_millisecond();
     let friend = |name: &str,
@@ -1732,11 +1808,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 });
             }
             "create" => {
-                app.dialog = Some(Dialog::CreatePlaylist {
-                    name: "Autumn drives".into(),
-                    public: false,
-                    add_uris: vec!["spotify:track:trk1".into()],
-                })
+                app.dialog = Some(Dialog::new_playlist(
+                    "Autumn drives".into(),
+                    vec!["spotify:track:trk1".into()],
+                ))
             }
             "duplicate" | "duplicates-mixed" | "duplicates-all" | "duplicates-unchecked" => {
                 app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
@@ -1754,6 +1829,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     } else {
                         vec!["spotify:track:trk1".into()]
                     },
+                    similar_uris: Vec::new(),
                 })
             }
             // A Spotify mix whose songs carry only the epoch Spotify stamps on
@@ -2488,6 +2564,33 @@ mod tests {
             .expect("screen-reader tree")
     }
 
+    /// A long description scrolls inside New playlist, so Create and Cancel
+    /// stay in a short window.
+    #[test]
+    fn a_long_description_keeps_new_playlist_buttons_in_the_window() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("new-playlist-long-description");
+        let mut dialog = Dialog::new_playlist("Road trip".into(), Vec::new());
+        if let Dialog::CreatePlaylist { description, .. } = &mut dialog {
+            *description = "A line of the description.\n".repeat(60);
+        }
+        app.dialog = Some(dialog);
+        let height = 480.0;
+        accessible_frame_height(&ctx, &mut app, vec![], height);
+        let tree = accessible_frame_height(&ctx, &mut app, vec![], height);
+        for label in ["Create", "Cancel"] {
+            let button = accessible_node(&tree, label, Role::Button);
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == button)
+                .and_then(|(_, node)| node.bounds())
+                .unwrap();
+            assert!(bounds.y1 <= f64::from(height), "{label} at {bounds:?}");
+        }
+        app.backend.shutdown();
+    }
+
     #[test]
     fn artist_upcoming_card_opens_countdown_without_saving_or_playing() {
         let (ctx, mut app) = accessible_app("artist-upcoming");
@@ -2569,6 +2672,26 @@ mod tests {
                 panic!("missing {label:?} with role {role:?} among {named:?}")
             })
             .0
+    }
+
+    /// The lowest node with `label` and `role`. Every heart reads Add to
+    /// playlist, so this finds the player bar's below any row's.
+    fn lowest_node(
+        tree: &egui::accesskit::TreeUpdate,
+        label: &str,
+        role: egui::accesskit::Role,
+    ) -> egui::accesskit::NodeId {
+        let top = |node: &egui::accesskit::Node| node.bounds().map_or(0.0, |rect| rect.y0);
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some(label) && node.role() == role)
+            .max_by(|(_, a), (_, b)| top(a).total_cmp(&top(b)))
+            .unwrap_or_else(|| panic!("missing {label:?} with role {role:?}"))
+            .0
+    }
+
+    fn has_label(tree: &egui::accesskit::TreeUpdate, text: &str) -> bool {
+        tree.nodes.iter().any(|(_, n)| n.label() == Some(text))
     }
 
     fn accessible_action(
@@ -3088,12 +3211,12 @@ mod tests {
                 let tree = accessible_frame(&ctx, &mut app, vec![]);
                 accessible_node(&tree, &gettext(locale, next), Role::Button);
             }
-            // A liked song's heart opens a checklist where unchecking Liked
-            // Songs and choosing Done unlikes it; the heart then likes it at
-            // once (#792).
+            // The heart opens a checklist where unchecking Liked Songs and
+            // choosing Done unlikes the song. The heart of a song saved
+            // nowhere opens the same checklist rather than liking it at once.
             let click = |ctx: &egui::Context, app: &mut App, label: &'static str| {
                 let tree = accessible_frame(ctx, app, vec![]);
-                let button = accessible_node(&tree, &gettext(locale, label), Role::Button);
+                let button = lowest_node(&tree, &gettext(locale, label), Role::Button);
                 accessible_frame(
                     ctx,
                     app,
@@ -3117,14 +3240,23 @@ mod tests {
             assert_eq!(app.is_saved(&now), Some(true), "a check waits for Done");
             click(&ctx, &mut app, "Done");
             assert_eq!(app.is_saved(&now), Some(false));
-            click(&ctx, &mut app, "Save to Liked Songs");
+            click(&ctx, &mut app, "Add to playlist");
+            assert_eq!(app.is_saved(&now), Some(false), "no like at once");
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::CheckBox);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(liked, AccessibleAction::Click, None)],
+            );
+            click(&ctx, &mut app, "Done");
             assert_eq!(app.is_saved(&now), Some(true));
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             assert!(
                 !tree.nodes.iter().any(|(_, node)| {
                     node.label() == Some(gettext(locale, "Filter playlists").as_ref())
                 }),
-                "liking a song does not open the menu"
+                "Done closes the menu"
             );
 
             app.remote = None;
@@ -3166,6 +3298,22 @@ mod tests {
                 .map(|item| item.uri().to_string())
                 .collect();
             let saved_uris = app.queue_playlist_uris();
+            let context_heading = if app.playing_from().is_some() {
+                "Next from:"
+            } else if app.recommended_next() {
+                "Next up: Recommended tracks"
+            } else {
+                "Next up"
+            };
+            let painted = view_frame(&ctx, &mut app, vec![], crate::ui::queue::side_panel);
+            for source in ["Next in queue", context_heading] {
+                assert!(
+                    painted
+                        .iter()
+                        .any(|(text, _)| text == &gettext(locale, source)),
+                    "missing translated queue heading: {source}"
+                );
+            }
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             let save = accessible_node(&tree, &gettext(locale, "Save as a playlist"), Role::Button);
@@ -3178,6 +3326,7 @@ mod tests {
                 name,
                 public,
                 add_uris,
+                ..
             }) = &app.dialog
             else {
                 panic!("saving the translated queue must open the existing playlist dialog");
@@ -3304,6 +3453,43 @@ mod tests {
         }
     }
 
+    /// Sync lyrics returns to the playing line, so only timed lyrics have it,
+    /// in the side panel and in full screen.
+    #[test]
+    fn sync_lyrics_shows_only_for_timed_lyrics() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("sync-lyrics-timed-only");
+        app.show_lyrics_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        let has_sync = |tree: &egui::accesskit::TreeUpdate| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Sync lyrics") && node.role() == Role::Button)
+        };
+        for fullscreen in [false, true] {
+            app.lyrics_fullscreen = fullscreen.then_some(false);
+            for synced in [true, false] {
+                let mut lyrics = sample_lyrics();
+                lyrics.synced = synced;
+                if !synced {
+                    for line in &mut lyrics.lines {
+                        line.at_ms = None;
+                    }
+                }
+                app.lyrics = Loadable::Loaded(Some(lyrics));
+                app.lyrics_following = false;
+                accessible_frame(&ctx, &mut app, vec![]);
+                let tree = accessible_frame(&ctx, &mut app, vec![]);
+                assert_eq!(
+                    has_sync(&tree),
+                    synced,
+                    "synced={synced}, fullscreen={fullscreen}"
+                );
+            }
+        }
+        app.backend.shutdown();
+    }
+
     /// The song's title and artists under the full screen cover are links,
     /// as on the player bar: the title opens the album, an artist opens
     /// their page, and either leaves the full screen.
@@ -3406,43 +3592,6 @@ mod tests {
                 .count();
             assert_eq!(links, 0, "{label:?} is plain text for a local file");
             assert!(drawn(&tree, label), "{label:?} is still drawn");
-        }
-        app.backend.shutdown();
-    }
-
-    /// Sync lyrics returns to the playing line, so only timed lyrics have it,
-    /// in the side panel and in full screen.
-    #[test]
-    fn sync_lyrics_shows_only_for_timed_lyrics() {
-        use egui::accesskit::Role;
-        let (ctx, mut app) = accessible_app("sync-lyrics-timed-only");
-        app.show_lyrics_panel = true;
-        app.lyrics_uri = app.now_playing().map(|now| now.uri);
-        let has_sync = |tree: &egui::accesskit::TreeUpdate| {
-            tree.nodes
-                .iter()
-                .any(|(_, node)| node.label() == Some("Sync lyrics") && node.role() == Role::Button)
-        };
-        for fullscreen in [false, true] {
-            app.lyrics_fullscreen = fullscreen.then_some(false);
-            for synced in [true, false] {
-                let mut lyrics = sample_lyrics();
-                lyrics.synced = synced;
-                if !synced {
-                    for line in &mut lyrics.lines {
-                        line.at_ms = None;
-                    }
-                }
-                app.lyrics = Loadable::Loaded(Some(lyrics));
-                app.lyrics_following = false;
-                accessible_frame(&ctx, &mut app, vec![]);
-                let tree = accessible_frame(&ctx, &mut app, vec![]);
-                assert_eq!(
-                    has_sync(&tree),
-                    synced,
-                    "synced={synced}, fullscreen={fullscreen}"
-                );
-            }
         }
         app.backend.shutdown();
     }
@@ -4171,8 +4320,8 @@ mod tests {
                 image: None,
                 items: vec![song],
                 from: None,
+                queue_origin: None,
                 source_playlist: None,
-                from_queue: false,
             },
         );
         release(&mut app, pos);
@@ -4235,8 +4384,8 @@ mod tests {
                     ..Default::default()
                 })],
                 from: None,
+                queue_origin: None,
                 source_playlist: None,
-                from_queue: false,
             },
         );
         let run = |app: &mut App, events| {
@@ -5238,7 +5387,7 @@ mod tests {
                         "Volume (%)",
                         value,
                         200.0,
-                        Some(0.05),
+                        crate::ui::widgets::ThinSliderKind::Volume,
                     ) {
                         value = next;
                     }
@@ -5340,6 +5489,8 @@ mod tests {
                                 added_by_id: None,
                                 show_added_by: false,
                                 show_plays: false,
+                                show_released: false,
+                                show_duration: true,
                                 compact: false,
                                 thin: false,
                                 shift: 0.0,
@@ -5347,6 +5498,7 @@ mod tests {
                                 picked_songs: &[],
                                 picked_positions: &[],
                                 position: None,
+                                show_saved_heart: false,
                             },
                         );
                     }
@@ -5449,6 +5601,8 @@ mod tests {
                                     added_by_id: None,
                                     show_added_by: false,
                                     show_plays: false,
+                                    show_released: false,
+                                    show_duration: true,
                                     compact: false,
                                     thin: false,
                                     shift: 0.0,
@@ -5456,6 +5610,7 @@ mod tests {
                                     picked_songs: &[],
                                     picked_positions: &[],
                                     position: None,
+                                    show_saved_heart: false,
                                 },
                             );
                         });
@@ -5573,6 +5728,8 @@ mod tests {
                                 added_by_id: None,
                                 show_added_by: false,
                                 show_plays: false,
+                                show_released: false,
+                                show_duration: true,
                                 compact: false,
                                 thin: false,
                                 shift: 0.0,
@@ -5580,6 +5737,7 @@ mod tests {
                                 picked_songs: &[],
                                 picked_positions: &[],
                                 position: None,
+                                show_saved_heart: false,
                             },
                         );
                     }
@@ -6284,8 +6442,6 @@ mod tests {
     #[test]
     fn a_still_scroll_leaves_a_new_line_to_follow() {
         const FIRST: &str = "Streetlights blinking down the river road";
-        let before = Some(crate::model::LyricsPosition::Line(None));
-        let first = Some(crate::model::LyricsPosition::Line(Some(0)));
         for fullscreen in [None, Some(false)] {
             let name = format!("still-scroll-{}", fullscreen.is_some());
             let (ctx, mut app) = accessible_app(&name);
@@ -6300,7 +6456,8 @@ mod tests {
             app.lyrics_following = true;
             app.lyrics_line_shown = None;
             let at = lyric_at(&ctx, &mut app, FIRST);
-            assert_eq!(app.lyrics_line_shown, before, "{fullscreen:?}");
+            let line = |line| Some(crate::model::LyricsPosition::Line(line));
+            assert_eq!(app.lyrics_line_shown, line(None), "{fullscreen:?}");
             // The first line starts in the frame the wheel turns up.
             app.local.position_ms = 40_000;
             frame_events(
@@ -6318,16 +6475,17 @@ mod tests {
                 ],
             );
             assert_ne!(
-                app.lyrics_line_shown, first,
+                app.lyrics_line_shown,
+                line(Some(0)),
                 "{fullscreen:?}: the scroll frame does not count the line as shown"
             );
             for _ in 0..120 {
                 frame(&ctx, &mut app);
-                if app.lyrics_line_shown == first {
+                if app.lyrics_line_shown == line(Some(0)) {
                     break;
                 }
             }
-            assert_eq!(app.lyrics_line_shown, first, "{fullscreen:?}");
+            assert_eq!(app.lyrics_line_shown, line(Some(0)), "{fullscreen:?}");
             assert!(
                 app.lyrics_following,
                 "{fullscreen:?}: nothing moved by hand"
@@ -6880,6 +7038,81 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// In a heart's checklist the keyboard reaches Liked Songs like any
+    /// playlist: Down chooses it, a filter finds it, Enter toggles it.
+    #[test]
+    fn the_keyboard_checks_liked_songs_in_a_hearts_checklist() {
+        use crate::ui::widgets::{Mark, PlaylistChecks};
+
+        let (ctx, mut app) = accessible_app("heart-checklist-keys");
+        app.backend.set_offline(true);
+        let owner = app.user_id().unwrap().to_string();
+        app.library.playlists = Loadable::Loaded(vec![Playlist {
+            id: "drive".into(),
+            uri: "spotify:playlist:drive".into(),
+            name: "Night drive".into(),
+            owner: crate::api::models::Owner {
+                id: Some(owner),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]);
+        let item = PlayableItem::Track(track(0));
+        let items = vec![item.clone()];
+        let mut checks = PlaylistChecks::new(&app, &item, None);
+        assert!(checks.liked, "the demo likes this song");
+        let mut query = String::new();
+        let mut draw = |app: &mut App, checks: &mut PlaylistChecks, focus: bool, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 620.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let field = crate::ui::widgets::playlist_picker(
+                        ui,
+                        app,
+                        &items,
+                        &mut query,
+                        Some(checks),
+                    );
+                    if focus {
+                        field.request_focus();
+                    }
+                },
+            );
+            output.textures_delta.clear();
+        };
+        let key = |key| vec![keyboard(key, egui::Modifiers::NONE)];
+
+        // #when Down chooses the first row and Enter is pressed
+        draw(&mut app, &mut checks, true, vec![]);
+        // The focused field claims the arrow keys as it is drawn.
+        draw(&mut app, &mut checks, false, vec![]);
+        draw(&mut app, &mut checks, false, key(egui::Key::ArrowDown));
+        draw(&mut app, &mut checks, false, key(egui::Key::Enter));
+        // #then Liked Songs, which leads a liked song's list, is unchecked
+        assert!(!checks.liked);
+
+        // #when a filter finds it and Enter is pressed
+        draw(
+            &mut app,
+            &mut checks,
+            false,
+            vec![egui::Event::Text("liked".into())],
+        );
+        draw(&mut app, &mut checks, false, key(egui::Key::Enter));
+        // #then it is checked again, and nothing else changed
+        assert!(checks.liked);
+        assert_ne!(checks.mark("drive"), Mark::Checked);
+        assert!(app.actions.is_empty(), "nothing changes before Done");
+        app.backend.shutdown();
+    }
+
     /// In the heart's checklist a click checks a playlist instead of adding
     /// to it, a playlist holding the song starts checked, one not read in
     /// full is marked as unknown rather than lacking it, and Done adds to
@@ -6913,7 +7146,7 @@ mod tests {
             },
         );
         let items = vec![item.clone()];
-        let mut checks = crate::ui::widgets::PlaylistChecks::new(&app, &item);
+        let mut checks = crate::ui::widgets::PlaylistChecks::new(&app, &item, None);
         assert_eq!(checks.mark("drive"), Mark::Unknown, "never read");
         let mut query = String::new();
         let mut draw = |app: &mut App, events| {
@@ -6981,7 +7214,7 @@ mod tests {
                 ..PlaylistPage::default()
             },
         );
-        let checks = crate::ui::widgets::PlaylistChecks::new(&app, &item);
+        let checks = crate::ui::widgets::PlaylistChecks::new(&app, &item, None);
         assert_eq!(checks.mark("drive"), Mark::Unchecked, "all rows read");
         app.backend.shutdown();
     }
@@ -7010,7 +7243,7 @@ mod tests {
             Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
         let click = |app: &mut App, label: &str, role: Role| {
             let tree = accessible_frame(&ctx, app, vec![]);
-            let node = accessible_node(&tree, label, role);
+            let node = lowest_node(&tree, label, role);
             accessible_frame(
                 &ctx,
                 app,
@@ -7039,6 +7272,16 @@ mod tests {
         let now = app.now_playing().unwrap().uri;
         assert_eq!(app.is_saved(&now), Some(true));
 
+        // Until a check changes, the button cancels and changes nothing.
+        click(&mut app, "Add to playlist", Role::Button);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(!has_label(&tree, "Done"), "nothing to apply yet");
+        click(&mut app, "Cancel", Role::Button);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(!has_label(&tree, "Filter playlists"), "Cancel closes it");
+        assert!(asked(&app).is_empty(), "Cancel changes nothing");
+        assert_eq!(app.is_saved(&now), Some(true), "Cancel keeps the like");
+
         check_both(&mut app);
         // The margin at the bar's left edge, beside the cover.
         let outside = egui::pos2(6.0, 796.0);
@@ -7057,6 +7300,87 @@ mod tests {
         click(&mut app, "Done", Role::Button);
         assert_eq!(asked(&app), ["drive", "day"]);
         assert_eq!(app.is_saved(&now), Some(true), "it stays liked");
+        app.backend.shutdown();
+    }
+
+    /// The checklist lists the song's own playlists first. Liked Songs
+    /// leads them while the song is liked and follows them when it is not.
+    #[test]
+    fn the_hearts_checklist_lists_the_songs_own_playlists_first() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+
+        let (ctx, mut app) = accessible_app("heart-checklist-order");
+        app.backend.set_offline(true);
+        let owner = app.user_id().unwrap().to_string();
+        let make = |id: &str, name: &str| Playlist {
+            id: id.into(),
+            uri: format!("spotify:playlist:{id}"),
+            name: name.into(),
+            owner: crate::api::models::Owner {
+                id: Some(owner.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![
+            make("a", "Alpha"),
+            make("b", "Beta"),
+            make("c", "Gamma"),
+        ]);
+        let now = app.now_playing().unwrap().uri;
+        let all = ["a", "b", "c"].map(|id| (id.to_string(), None::<String>));
+        let read = |app: &mut App, id: &str, uris: Vec<String>, at: i64| {
+            app.membership.start_reads(&all);
+            app.membership.receive(id, Ok((uris, Some(at))));
+        };
+        read(&mut app, "a", Vec::new(), 1_000);
+        read(&mut app, "b", Vec::new(), 2_000);
+        read(&mut app, "c", vec![now.clone()], 500);
+        let names = ["Liked Songs", "Alpha", "Beta", "Gamma"];
+        let open = |app: &mut App| {
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let heart = lowest_node(&tree, "Add to playlist", Role::Button);
+            let open = accessible_action(heart, AccessibleAction::Click, None);
+            accessible_frame(&ctx, app, vec![open]);
+            // A menu's first frame only measures it.
+            accessible_frame(&ctx, app, vec![]);
+        };
+        let rows = |app: &mut App| -> Vec<String> {
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let mut rows: Vec<(f64, String)> = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == Role::CheckBox)
+                .filter_map(|(_, node)| Some((node.bounds()?.y0, node.label()?.to_string())))
+                .collect();
+            rows.retain(|(_, label)| names.contains(&label.as_str()));
+            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rows.into_iter().map(|(_, label)| label).collect()
+        };
+        let close = |app: &mut App| {
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let cancel = lowest_node(&tree, "Cancel", Role::Button);
+            let close = accessible_action(cancel, AccessibleAction::Click, None);
+            accessible_frame(&ctx, app, vec![close]);
+        };
+        // The song's own playlist leads; the rest follow, the one a song was
+        // last added to first.
+        app.saved.insert(now.clone(), true);
+        open(&mut app);
+        assert_eq!(rows(&mut app), ["Liked Songs", "Gamma", "Beta", "Alpha"]);
+        close(&mut app);
+        app.saved.insert(now, false);
+        open(&mut app);
+        assert_eq!(rows(&mut app), ["Gamma", "Liked Songs", "Beta", "Alpha"]);
+        // A read landing while the list is open moves no row; the next
+        // opening takes it.
+        app.membership.seen("a", Some("newer"));
+        read(&mut app, "a", Vec::new(), 3_000);
+        assert_eq!(rows(&mut app), ["Gamma", "Liked Songs", "Beta", "Alpha"]);
+        close(&mut app);
+        open(&mut app);
+        assert_eq!(rows(&mut app), ["Gamma", "Liked Songs", "Alpha", "Beta"]);
+        close(&mut app);
         app.backend.shutdown();
     }
 
@@ -7552,6 +7876,8 @@ mod tests {
                         added_by_id: None,
                         show_added_by: false,
                         show_plays: false,
+                        show_released: false,
+                        show_duration: true,
                         compact: false,
                         thin: true,
                         shift: 0.0,
@@ -7559,6 +7885,7 @@ mod tests {
                         picked_songs: &[],
                         picked_positions: &[],
                         position: None,
+                        show_saved_heart: false,
                     },
                 );
             }
@@ -7913,12 +8240,17 @@ mod tests {
     }
 
     /// The empty space's tooltip belongs to the empty space: once shown, it
-    /// closes when the pointer moves onto a control drawn over the bar.
+    /// closes when the pointer moves onto a control drawn over the bar. While
+    /// the music plays on another device, it says the visualiser shows only
+    /// music on this computer.
     #[cfg(feature = "demo")]
     #[test]
     fn the_visualizer_tooltip_stays_off_the_player_bar_controls() {
         let (ctx, mut app) = accessible_app("player-bar-tooltip");
         ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Spectrum;
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Playing;
         let mut time = 0.0;
         let mut draw = |app: &mut App, pos: egui::Pos2| {
             time += 1.0;
@@ -7951,7 +8283,7 @@ mod tests {
                 .for_each(|clipped| texts(&clipped.shape, &mut found));
             found
         };
-        let tip = "Click to change the visualizer";
+        let tip = "Click to change the visualiser";
 
         // #given the tooltip shown over the empty margin beside the cover
         let empty = egui::pos2(6.0, 796.0);
@@ -7969,6 +8301,118 @@ mod tests {
         // #then the tooltip is gone
         let shown = draw(&mut app, play);
         assert!(!shown.iter().any(|text| text == tip), "{shown:?}");
+
+        // #and with the visualiser off, the empty space offers no tooltip
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Off;
+        for _ in 0..3 {
+            draw(&mut app, empty);
+        }
+        let shown = draw(&mut app, empty);
+        assert!(!shown.iter().any(|text| text == tip), "{shown:?}");
+
+        // #and with the music on another device, it says the visualiser shows
+        // only music playing here
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Spectrum;
+        app.local.playback = crate::player::Playback::Stopped;
+        for _ in 0..3 {
+            draw(&mut app, empty);
+        }
+        let shown = draw(&mut app, empty);
+        let elsewhere = "The visualiser shows only music playing on this computer";
+        assert!(shown.iter().any(|text| text == elsewhere), "{shown:?}");
+        assert!(!shown.iter().any(|text| text == tip), "{shown:?}");
+        app.backend.shutdown();
+    }
+
+    /// A screen reader hears the Repeat button named by what a click does,
+    /// and its tooltip also says what repeats now.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_repeat_button_says_what_repeats_and_what_a_click_does() {
+        use crate::player::RepeatMode;
+        let (ctx, mut app) = accessible_app("repeat-tooltip");
+        ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Playing;
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, pos: egui::Pos2| {
+            time += 1.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| crate::ui::player_bar::show(app, ui),
+            );
+            output.textures_delta.clear();
+            fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
+                match shape {
+                    egui::epaint::Shape::Text(text) => found.push(text.galley.job.text.clone()),
+                    egui::epaint::Shape::Vec(shapes) => {
+                        shapes.iter().for_each(|shape| texts(shape, found));
+                    }
+                    _ => {}
+                }
+            }
+            let mut found = Vec::new();
+            output
+                .shapes
+                .iter()
+                .for_each(|clipped| texts(&clipped.shape, &mut found));
+            (found, output.platform_output.accesskit_update)
+        };
+        for (mode, name, tip) in [
+            (
+                RepeatMode::Off,
+                "Repeat",
+                "Repeat is off. Click to repeat all.",
+            ),
+            (
+                RepeatMode::Context,
+                "Repeat one",
+                "Repeating all. Click to repeat this song.",
+            ),
+            (
+                RepeatMode::Track,
+                "Repeat off",
+                "Repeating this song. Click to turn repeat off.",
+            ),
+        ] {
+            // #given the song repeating in `mode`
+            app.local.repeat = mode;
+            let away = egui::pos2(640.0, 20.0);
+            draw(&mut app, away);
+            let (_, tree) = draw(&mut app, away);
+
+            // #then the button is named by what a click does
+            let bounds = tree
+                .expect("screen-reader tree")
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label() == Some(name) && node.role() == egui::accesskit::Role::Button
+                })
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("missing {name:?}"));
+
+            // #when the pointer rests on it
+            let centre = egui::pos2(
+                (bounds.x0 + bounds.x1) as f32 / 2.0,
+                (bounds.y0 + bounds.y1) as f32 / 2.0,
+            );
+            for _ in 0..3 {
+                draw(&mut app, centre);
+            }
+
+            // #then the tooltip says what repeats now and what a click does
+            let (shown, _) = draw(&mut app, centre);
+            assert!(shown.iter().any(|text| text == tip), "{name}: {shown:?}");
+        }
         app.backend.shutdown();
     }
 
@@ -7981,6 +8425,8 @@ mod tests {
         let (ctx, mut app) = accessible_app("player-bar-badge-tooltip");
         apply_flags(&mut app, None, Some("soloist-playing"));
         app.soloist_audio = true;
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Spectrum;
+        app.settings.player_bar_vis_click = true;
         ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
         let mut time = 0.0;
         let mut draw = |app: &mut App, pos: egui::Pos2| {
@@ -8000,7 +8446,7 @@ mod tests {
             output.textures_delta.clear();
             menu_text(&output)
         };
-        let tip = "Click to change the visualizer";
+        let tip = "Click to change the visualiser";
         let shows = |found: &[(String, egui::Rect)], words: &str| {
             found.iter().any(|(text, _)| text.contains(words))
         };
@@ -9910,18 +10356,18 @@ mod tests {
                                 cover: Default::default(),
                             }
                         } else {
-                            Dialog::CreatePlaylist {
-                                name: "Peak Masculinity".into(),
-                                public: false,
-                                add_uris: vec!["spotify:track:trk1".into()],
-                            }
+                            Dialog::new_playlist(
+                                "Peak Masculinity".into(),
+                                vec!["spotify:track:trk1".into()],
+                            )
                         });
                         for _ in 0..3 {
                             let mut output = ctx.run_ui(input.clone(), |ui| app.frame_ui(ui));
                             output.textures_delta.clear();
                         }
                         let dialog = app.dialog_rect.expect("playlist dialog");
-                        let limit = if edit { 600.0 } else { 360.0 };
+                        // New playlist has Edit's cover and description too.
+                        let limit = 600.0;
                         assert!(
                             dialog.height() <= limit,
                             "edit={edit}, busy={busy}, light={light}, size={size:?}: {dialog:?}"
@@ -10280,7 +10726,7 @@ mod tests {
 
     /// The queue names where the playing song comes from, on one row
     /// with its label: the playlist, or the song a radio is seeded by.
-    /// With nothing reported, the row is not drawn.
+    /// Without a context it uses Next up.
     #[test]
     fn the_queue_names_where_the_song_plays_from() {
         let root = std::env::temp_dir().join(format!(
@@ -10352,7 +10798,7 @@ mod tests {
         // The name sits to the right of its label on one row. The sidebar
         // draws the same playlist name elsewhere, so look beside the label.
         let beside = |placed: &[(String, egui::Rect)], text: &str| {
-            let label = find(placed, "Playing from");
+            let label = find(placed, "Next from:");
             placed
                 .iter()
                 .find(|(drawn, rect)| {
@@ -10375,15 +10821,16 @@ mod tests {
         }
         beside(&drawn(&mut app), "Rosewood Radio");
 
-        // Nothing reported, nothing named.
+        // Without a context the upcoming section is still named.
         if let Some(remote) = app.remote.as_mut() {
             remote.state.context = None;
         }
         let placed = drawn(&mut app);
         assert!(
-            !placed.iter().any(|(text, _)| text == "Playing from"),
-            "the row hides without a context"
+            !placed.iter().any(|(text, _)| text == "Next from:"),
+            "no context name is shown"
         );
+        find(&placed, "Next up");
         app.backend.shutdown();
     }
 
@@ -10662,7 +11109,7 @@ mod tests {
                 "Audio cache",
                 "Equalizer",
                 "MilkDrop",
-                "Player bar visualizer",
+                "Player bar visualiser",
             ] {
                 let text = settings_text(&ctx, &mut app, title);
                 assert_eq!(
@@ -10719,7 +11166,7 @@ mod tests {
         let (ctx, mut app) = accessible_app("soloist-processing");
         app.settings.soloist_enabled = true;
         app.soloist_audio = true;
-        for title in ["Equalizer", "MilkDrop", "Player bar visualizer"] {
+        for title in ["Equalizer", "MilkDrop", "Player bar visualiser"] {
             let text = settings_text(&ctx, &mut app, title);
             // Windows can observe the owned process but cannot apply EQ to
             // its audible output. Keep the visualizers without promising EQ.
@@ -11493,6 +11940,8 @@ mod tests {
                 name: "x".into(),
                 public: true,
                 add_uris: vec![],
+                cover: Default::default(),
+                description: String::new(),
             },
             Dialog::EditPlaylist {
                 cover: Default::default(),
@@ -11512,7 +11961,7 @@ mod tests {
                 playlist_name: "x".into(),
                 items: vec![PlayableItem::Track(track(1))],
                 duplicate_uris: vec!["spotify:track:trk1".into()],
-                duplicate_check_complete: true,
+                similar_uris: Vec::new(),
             },
         ] {
             app.dialog = Some(dialog);
@@ -11669,8 +12118,8 @@ mod tests {
                     image: None,
                     items: dragged.clone(),
                     from: None,
+                    queue_origin: None,
                     source_playlist: None,
-                    from_queue: false,
                 },
             );
             frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)]);
@@ -12253,13 +12702,14 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Dropping a dragged song anywhere on the open queue list (side panel
-    /// or full page) queues it. The queue has no positional drop slots, so
-    /// any point in the list works, not just the toggle button.
+    /// A drop at an upcoming row inserts into the context at that position,
+    /// leaving the manual section and the other occurrences intact.
     #[test]
-    fn dropping_a_dragged_song_on_the_open_queue_list_queues_it() {
+    fn dropping_a_dragged_song_on_the_open_queue_list_inserts_at_the_slot() {
         let (ctx, mut app) = accessible_app("queue-list-drop");
         app.show_queue_panel = true;
+        let manual = seed_queued_songs(&mut app);
+        let mut expected = app.queue_origin().unwrap().rows;
         let source_uri = app
             .queue
             .get()
@@ -12273,10 +12723,24 @@ mod tests {
             frame_events(&ctx, &mut app, vec![]);
         }
 
-        // A point well inside the queue side panel's body, clear of its
-        // close/save buttons and tab chips.
-        let end = egui::pos2(1100.0, 300.0);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button
+                    && node
+                        .label()
+                        .is_some_and(|text| text.starts_with("Play Otomo,"))
+                    && node.bounds().is_some_and(|bounds| bounds.x0 >= 900.0)
+            })
+            .expect("the first context row in the open queue")
+            .1
+            .bounds()
+            .unwrap();
+        let end = egui::pos2(bounds.x0 as f32 + 130.0, bounds.y0 as f32 + 1.0);
 
+        app.backend.take_queued_tracks();
         let start = egui::pos2(40.0, 755.0);
         frame_events(
             &ctx,
@@ -12312,13 +12776,16 @@ mod tests {
             }],
         );
 
-        assert_eq!(app.manual_queue, vec![source_uri]);
+        expected.insert(manual.len(), source_uri);
+        assert_eq!(app.queue_origin().unwrap().rows, expected);
+        assert_eq!(app.manual_queue, manual);
         assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.message == "1 song added to queue"),
-            "{:?}",
-            app.toasts
+            app.backend.take_queue_requests().is_empty(),
+            "no append as well as the insert"
+        );
+        assert!(
+            app.backend.take_queued_tracks().is_empty(),
+            "no local append either"
         );
         app.backend.shutdown();
     }
@@ -12329,8 +12796,10 @@ mod tests {
     /// the queue can be reordered or inserted into positionally.
     fn seed_queued_songs(app: &mut App) -> Vec<String> {
         app.local_ready = true;
+        let now = app.now_playing().unwrap();
         app.local.track = Some(crate::player::LocalTrack {
-            uri: app.now_playing().unwrap().uri,
+            uri: now.uri,
+            title: now.title,
             ..Default::default()
         });
         app.local.playback = crate::player::Playback::Paused;
@@ -12436,9 +12905,8 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Right-clicking a song under Playing next offers to take it out of
-    /// the queue, and doing so removes that row; a Next up row, which
-    /// plays from the context, offers no such entry (#721).
+    /// The queue menu works on an artist link and removes the chosen row
+    /// from either section.
     #[test]
     fn a_queued_rows_menu_removes_it_from_the_queue() {
         use egui::accesskit::Role;
@@ -12471,27 +12939,56 @@ mod tests {
                 ((bounds.y0 + bounds.y1) / 2.0) as f32,
             )
         };
-        let has_remove = |tree: &egui::accesskit::TreeUpdate| {
-            tree.nodes
-                .iter()
-                .any(|(_, node)| node.label() == Some("Remove from queue"))
-        };
-
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let next_up = row_center(&tree, "Otomo");
+        let center = row_center(&tree, "Otomo");
+        let artist = tree
+            .nodes
+            .iter()
+            .find_map(|(_, node)| {
+                let bounds = node.bounds()?;
+                (node.role() == Role::Link
+                    && bounds.x0 >= 900.0
+                    && bounds.y0 <= f64::from(center.y) + 24.0
+                    && bounds.y0 >= f64::from(center.y))
+                .then_some(bounds)
+            })
+            .expect("artist link in the Next up row");
+        let next_up = egui::pos2(
+            ((artist.x0 + artist.x1) / 2.0) as f32,
+            ((artist.y0 + artist.y1) / 2.0) as f32,
+        );
+        let order = |app: &crate::app::App| -> Vec<String> {
+            let queue = &app.queue.get().unwrap().queue;
+            queue.iter().map(|item| item.uri().to_string()).collect()
+        };
+        let mut expected = order(&app);
+        let otomo = app
+            .queue
+            .get()
+            .unwrap()
+            .queue
+            .iter()
+            .position(|item| item.name() == "Otomo")
+            .expect("Otomo is coming up");
+        expected.remove(otomo);
         accessible_frame(
             &ctx,
             &mut app,
             pointer_click(next_up, egui::PointerButton::Secondary),
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        accessible_node(&tree, "Add to queue", Role::Button);
-        assert!(!has_remove(&tree), "a Next up row cannot be removed");
+        let remove = accessible_node(&tree, "Remove from queue", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![keyboard(egui::Key::Escape, egui::Modifiers::NONE)],
+            vec![accessible_action(
+                remove,
+                egui::accesskit::Action::Click,
+                None,
+            )],
         );
+        assert_eq!(app.manual_queue, uris);
+        assert_eq!(order(&app), expected, "only Otomo's row left");
 
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let queued = row_center(&tree, "Queued 1");
@@ -12518,6 +13015,107 @@ mod tests {
                 .label()
                 .is_some_and(|text| text.starts_with("Play Queued 1,"))),
             "the removed row leaves the queue at once"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A secondary click on an artist link in Recent opens the song menu,
+    /// as it does in the queue.
+    #[test]
+    fn a_recent_rows_artist_link_opens_the_song_menu() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("recent-artist-menu");
+        app.show_queue_panel = true;
+        app.queue_tab = QueueTab::Recents;
+        let mut song = track(0);
+        song.name = "Played before".into();
+        // Its own song, so a menu for the song playing cannot pass for it.
+        song.id = Some("played-before".into());
+        song.uri = "spotify:track:played-before".into();
+        let entry = crate::api::models::PlayHistory {
+            track: song,
+            played_at: None,
+            context: None,
+        };
+        app.recents.items = vec![entry.clone()];
+        app.recents_view = std::sync::Arc::from([entry]);
+        app.recents.loaded_once = true;
+        app.recents.complete = true;
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let row = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node
+                        .label()
+                        .is_some_and(|text| text.starts_with("Play Played before,"))
+                    && node.bounds().is_some_and(|bounds| bounds.x0 >= 900.0)
+            })
+            .expect("the Recent row in the queue panel")
+            .1
+            .bounds()
+            .unwrap();
+        let center = (row.y0 + row.y1) / 2.0;
+        let artist = tree
+            .nodes
+            .iter()
+            .find_map(|(_, node)| {
+                let bounds = node.bounds()?;
+                (node.role() == Role::Link
+                    && bounds.x0 >= 900.0
+                    && bounds.y0 >= center
+                    && bounds.y0 <= center + 24.0)
+                    .then_some(bounds)
+            })
+            .expect("artist link in the Recent row");
+        let has_menu = |tree: &egui::accesskit::TreeUpdate| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == Role::MenuItem && node.label() == Some("Add to queue")
+            })
+        };
+        assert!(!has_menu(&tree));
+        let pos = egui::pos2(
+            ((artist.x0 + artist.x1) / 2.0) as f32,
+            ((artist.y0 + artist.y1) / 2.0) as f32,
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            pointer_click(pos, egui::PointerButton::Secondary),
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(has_menu(&tree), "the song menu opens over the artist link");
+        let add = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::MenuItem && node.label() == Some("Add to queue"))
+            .and_then(|(_, node)| node.bounds())
+            .expect("Add to queue in the song menu");
+        app.backend.take_queued_tracks();
+        app.backend.take_queue_requests();
+        let at = egui::pos2(
+            ((add.x0 + add.x1) / 2.0) as f32,
+            ((add.y0 + add.y1) / 2.0) as f32,
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            pointer_click(at, egui::PointerButton::Primary),
+        );
+        let mut queued = app.backend.take_queued_tracks();
+        for request in app.backend.take_queue_requests() {
+            if let crate::backend::ApiRequest::AddManyToQueue { uris, .. } = request {
+                queued.extend(uris);
+            }
+        }
+        assert_eq!(
+            queued,
+            ["spotify:track:played-before"],
+            "the menu is the Recent song's"
         );
         app.backend.shutdown();
     }
@@ -12618,104 +13216,20 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// "Next up" plays from the current context, not from a list Spotifast
-    /// can rewrite, so it is never a drop target: dropping a queued row on
-    /// it must not move or insert anything, even though the row sits inside
-    /// the same scrollable list as "Playing next".
     #[test]
-    fn dropping_a_queued_row_on_next_up_does_nothing() {
-        let (ctx, mut app) = accessible_app("queue-reorder-next-up-not-a-target");
+    fn a_manual_row_moves_into_next_up_once() {
+        let (ctx, mut app) = accessible_app("queue-to-next-up");
         app.show_queue_panel = true;
-        let uris = seed_queued_songs(&mut app);
+        let manual = seed_queued_songs(&mut app);
         for _ in 0..3 {
             frame_events(&ctx, &mut app, vec![]);
         }
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        // "Otomo" is also a demo library track shown elsewhere on the page
-        // behind the queue side panel, so match on the queue panel's own
-        // on-screen column (it opens flush against the right edge) rather
-        // than the first node with a matching label.
-        let row_rect = |name: &str| {
-            let prefix = format!("Play {name},");
-            let bounds = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| {
-                    node.role() == egui::accesskit::Role::Button
-                        && node.label().is_some_and(|text| text.starts_with(&prefix))
-                        && node
-                            .bounds()
-                            .is_some_and(|bounds| bounds.x0 >= 900.0 && bounds.y1 <= 800.0)
-                })
-                .unwrap_or_else(|| panic!("missing on-screen queue row {name}"))
-                .1
-                .bounds()
-                .unwrap();
-            egui::Rect::from_min_max(
-                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
-                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
-            )
-        };
-        let start_row = row_rect("Queued 0");
-        let start = egui::pos2(start_row.left() + 80.0, start_row.center().y);
-        // "Otomo" is the first row of "Next up", from the default demo
-        // queue past the three manually queued rows seeded above.
-        let next_up_row = row_rect("Otomo");
-        // The "Next up" heading sits just below Playing next's last row.
-        let heading = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.label() == Some("Next up") || node.value() == Some("Next up"))
-            .and_then(|(_, node)| node.bounds())
-            .expect("the Next up heading");
-        let heading = egui::Rect::from_min_max(
-            egui::pos2(heading.x0 as f32, heading.y0 as f32),
-            egui::pos2(heading.x1 as f32, heading.y1 as f32),
-        );
-
-        for end in [
-            egui::pos2(next_up_row.left() + 130.0, next_up_row.center().y),
-            egui::pos2(heading.left() + 130.0, heading.center().y),
-            egui::pos2(heading.left() + 130.0, heading.top() + 1.0),
-        ] {
-            frame_events(
-                &ctx,
-                &mut app,
-                vec![
-                    egui::Event::PointerMoved(start),
-                    egui::Event::PointerButton {
-                        pos: start,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-            frame_events(
-                &ctx,
-                &mut app,
-                vec![egui::Event::PointerMoved(start + egui::vec2(15.0, -10.0))],
-            );
-            egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("a reorderable queue row drags");
-
-            frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
-            frame_events(
-                &ctx,
-                &mut app,
-                vec![egui::Event::PointerButton {
-                    pos: end,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-            );
-            frame_events(&ctx, &mut app, vec![]);
-
-            assert_eq!(
-                app.manual_queue, uris,
-                "Next up is never a drop target: nothing moves or gets inserted (dropped at {end:?})"
-            );
-        }
+        let mut expected = app.queue_origin().unwrap().rows;
+        let moved = expected.remove(0);
+        expected.insert(2, moved);
+        drag_queue_row_onto(&ctx, &mut app, "Queued 0", Some("Otomo"));
+        assert_eq!(app.queue_origin().unwrap().rows, expected);
+        assert_eq!(app.manual_queue, manual[1..]);
         app.backend.shutdown();
     }
 
@@ -12810,152 +13324,40 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// With nothing manually queued yet, every row the open queue shows
-    /// belongs to "Next up", so the panel offers no drop target at all:
-    /// neither a Next up row nor its heading takes a dragged song. The
-    /// player bar's Queue button still does.
     #[test]
-    fn dropping_a_song_on_next_up_with_an_empty_playing_next_does_nothing() {
-        use egui::accesskit::Role;
-        let (ctx, mut app) = accessible_app("queue-empty-playing-next-not-a-target");
-        app.show_queue_panel = true;
-        // Make the local player the active target, like `seed_queued_songs`,
-        // but leave "Playing next" empty.
-        app.local_ready = true;
-        app.local.track = Some(crate::player::LocalTrack {
-            uri: app.now_playing().unwrap().uri,
-            ..Default::default()
-        });
-        app.local.playback = crate::player::Playback::Paused;
-        assert!(app.manual_queue.is_empty());
-        assert!(app.queue_locally_reorderable());
-
-        let source_uri = app
-            .queue
-            .get()
-            .unwrap()
-            .currently_playing
-            .clone()
-            .unwrap()
-            .uri()
-            .to_string();
-
-        for _ in 0..3 {
-            frame_events(&ctx, &mut app, vec![]);
-        }
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let bounds_of = |id: egui::accesskit::NodeId| {
-            let bounds = tree
-                .nodes
-                .iter()
-                .find(|(node, _)| *node == id)
-                .unwrap()
-                .1
-                .bounds()
-                .unwrap();
-            egui::Rect::from_min_max(
-                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
-                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
-            )
+    fn a_playlist_selection_inserts_into_next_up_in_order() {
+        let (ctx, mut app) = accessible_app("playlist-to-next-up");
+        seed_queued_songs(&mut app);
+        let before = app.queue_origin().unwrap();
+        let items: Vec<_> = app.playlist_pages["pl1"]
+            .items
+            .items
+            .iter()
+            .filter_map(|row| row.playable().cloned())
+            .take(2)
+            .collect();
+        assert_eq!(items.len(), 2);
+        let slot = before.manual + 1;
+        let mut expected = before.rows;
+        expected.splice(slot..slot, items.iter().map(|item| item.uri().to_string()));
+        let track = DragTrack {
+            items,
+            title: String::new(),
+            image: None,
+            from: None,
+            source_playlist: Some(("pl1".into(), Vec::new())),
+            queue_origin: None,
         };
-        // "Otomo" is the first row of the default demo queue's "Next up".
-        // It is also a demo library track shown elsewhere on the page
-        // behind the queue side panel, so match on the queue panel's own
-        // on-screen column (it opens flush against the right edge) rather
-        // than the first node with a matching label.
-        let row = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| {
-                node.role() == Role::Button
-                    && node
-                        .label()
-                        .is_some_and(|text| text.starts_with("Play Otomo,"))
-                    && node
-                        .bounds()
-                        .is_some_and(|bounds| bounds.x0 >= 900.0 && bounds.y1 <= 800.0)
-            })
-            .unwrap_or_else(|| panic!("missing on-screen queue row Otomo"))
-            .0;
-        let row = bounds_of(row);
-        let heading = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.label() == Some("Next up") || node.value() == Some("Next up"))
-            .expect("the Next up heading")
-            .0;
-        let heading = bounds_of(heading);
-        // The player bar's Queue button, not the queue panel's Queue tab.
-        let button = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| {
-                node.role() == Role::Button
-                    && node.label() == Some("Queue")
-                    && node.bounds().is_some_and(|bounds| {
-                        bounds.y0 >= f64::from(800.0 - crate::theme::PLAYER_BAR_HEIGHT)
-                    })
-            })
-            .expect("the player bar's Queue button")
-            .0;
-        let button = bounds_of(button);
-
-        let drag_to = |app: &mut App, end: egui::Pos2| {
-            let start = egui::pos2(40.0, 755.0);
-            frame_events(
-                &ctx,
-                app,
-                vec![
-                    egui::Event::PointerMoved(start),
-                    egui::Event::PointerButton {
-                        pos: start,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-            frame_events(
-                &ctx,
-                app,
-                vec![egui::Event::PointerMoved(start + egui::vec2(20.0, -10.0))],
-            );
-            let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx)
-                .expect("dragging the now-playing song should create a payload");
-            assert_eq!(payload.items[0].uri(), source_uri);
-            frame_events(&ctx, app, vec![egui::Event::PointerMoved(end)]);
-            frame_events(
-                &ctx,
-                app,
-                vec![egui::Event::PointerButton {
-                    pos: end,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-            );
-            frame_events(&ctx, app, vec![]);
-        };
-
-        for end in [
-            egui::pos2(row.left() + 130.0, row.center().y),
-            egui::pos2(row.left() + 130.0, row.top() + 2.0),
-            heading.center(),
-            egui::pos2(heading.left() + 130.0, heading.top() - 2.0),
-        ] {
-            drag_to(&mut app, end);
-            assert!(
-                app.manual_queue.is_empty(),
-                "Next up is never a drop target, even when Playing next has no rows of its own (dropped at {end:?})"
-            );
-        }
-
-        drag_to(&mut app, button.center());
-        assert_eq!(
-            app.manual_queue,
-            vec![source_uri],
-            "the Queue button still queues the dropped song"
+        app.apply(
+            Action::DropInPlaybackQueue {
+                track: Box::new(track),
+                slot,
+                manual: false,
+            },
+            &ctx,
         );
+        assert_eq!(app.queue_origin().unwrap().rows, expected);
+        assert_eq!(app.queued_rows_len(), before.manual);
         app.backend.shutdown();
     }
 
@@ -13041,10 +13443,16 @@ mod tests {
 
     /// Without local playback active, neither the Web API nor librespot can
     /// reorder or insert into the live queue, so a drop still just appends,
-    /// exactly like before this position-aware behavior existed.
+    /// exactly like before this position-aware behavior existed, on a row
+    /// of Next in queue and on one of Next up alike.
     #[test]
     fn dropping_on_the_queue_without_local_playback_still_just_appends() {
-        let (ctx, mut app) = accessible_app("queue-remote-fallback");
+        drop_without_local_playback("queue-remote-fallback", 0);
+        drop_without_local_playback("queue-remote-next-up", 3);
+    }
+
+    fn drop_without_local_playback(name: &str, row: usize) {
+        let (ctx, mut app) = accessible_app(name);
         app.show_queue_panel = true;
         let uris = seed_queued_songs(&mut app);
         app.local_ready = false;
@@ -13052,22 +13460,23 @@ mod tests {
         for _ in 0..3 {
             frame_events(&ctx, &mut app, vec![]);
         }
+        let prefix = format!("Play {},", app.queue.get().unwrap().queue[row].name());
         let tree = accessible_frame(&ctx, &mut app, vec![]);
+        // The queue panel's own row: the panel opens against the right edge.
         let bounds = tree
             .nodes
             .iter()
             .find(|(_, node)| {
                 node.role() == egui::accesskit::Role::Button
-                    && node
-                        .label()
-                        .is_some_and(|text| text.starts_with("Play Queued 0,"))
+                    && node.label().is_some_and(|text| text.starts_with(&prefix))
+                    && node.bounds().is_some_and(|bounds| bounds.x0 >= 900.0)
             })
             .unwrap()
             .1
             .bounds()
             .unwrap();
-        // Drop right on the first queued row; without local playback this
-        // still appends at the end, ignoring the row it landed on.
+        // Drop right on the row; without local playback this still appends
+        // at the end, ignoring the row it landed on.
         let end = egui::pos2(bounds.x0 as f32 + 130.0, bounds.y0 as f32 + 2.0);
 
         let start = egui::pos2(40.0, 755.0);
@@ -13116,6 +13525,331 @@ mod tests {
             ],
         );
         app.backend.shutdown();
+    }
+
+    #[test]
+    fn dragging_from_a_playlist_onto_append_only_upcoming_rows_adds_to_the_manual_queue() {
+        for has_manual_rows in [false, true] {
+            let (ctx, mut app) = accessible_app(&format!("playlist-drag-append-{has_manual_rows}"));
+            app.show_queue_panel = true;
+            app.open(Page::Playlist("pl1".into()));
+            let mut manual = if has_manual_rows {
+                seed_queued_songs(&mut app)
+            } else {
+                Vec::new()
+            };
+            app.local_ready = false;
+            assert!(!app.can_insert_in_play_order());
+            assert!(!app.queue_locally_reorderable());
+
+            let page = app.playlist_pages.get_mut("pl1").unwrap();
+            let PlayableItem::Track(track) = page.items.items[0].item.as_mut().unwrap() else {
+                panic!("expected a playlist track");
+            };
+            track.name = "Drag source".into();
+            track.uri = "spotify:track:dragsource".into();
+            track.id = Some("dragsource".into());
+            let uri = track.uri.clone();
+            page.items.revision += 1;
+            let stored_playlist = page.items.items.clone();
+            let playing = app.current_track_uri();
+
+            accessible_frame(&ctx, &mut app, vec![]);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let row = |name: &str, in_queue| {
+                let prefix = format!("Play {name},");
+                tree.nodes
+                    .iter()
+                    .find_map(|(_, node)| {
+                        (node.role() == egui::accesskit::Role::Button
+                            && node.label().is_some_and(|text| text.starts_with(&prefix)))
+                        .then(|| node.bounds())
+                        .flatten()
+                        .filter(|bounds| (bounds.x0 >= 900.0) == in_queue)
+                    })
+                    .unwrap_or_else(|| panic!("missing row {name}"))
+            };
+            let source = row("Drag source", false);
+            let start = egui::pos2(
+                source.x0 as f32 + 80.0,
+                ((source.y0 + source.y1) / 2.0) as f32,
+            );
+            let target = row("Otomo", true);
+            let end = egui::pos2(target.x0 as f32 + 100.0, target.y0 as f32 + 3.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(start), button(start, true)],
+            );
+            frame_events(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(start + egui::vec2(20.0, -10.0))],
+            );
+            let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("playlist drag");
+            assert_eq!(payload.source_playlist.as_ref().map(|(id, _)| id.as_str()), Some("pl1"));
+            assert_eq!(payload.items[0].uri(), uri);
+            frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+            frame_events(&ctx, &mut app, vec![button(end, false)]);
+
+            manual.push(uri.clone());
+            assert_eq!(app.manual_queue, manual);
+            let queue = &app.queue.get().unwrap().queue;
+            assert_eq!(queue[manual.len() - 1].uri(), uri);
+            assert_eq!(queue[manual.len()].name(), "Otomo");
+            assert_eq!(app.current_track_uri(), playing);
+            assert_eq!(app.playlist_pages["pl1"].items.items, stored_playlist);
+            app.backend.shutdown();
+        }
+    }
+
+    /// Drags `name`'s row of the open queue and drops it on the top edge of
+    /// `onto`'s row, or on the player bar's Queue button without one,
+    /// returning the payload the drag carried.
+    fn drag_queue_row_onto(
+        ctx: &egui::Context,
+        app: &mut App,
+        name: &str,
+        onto: Option<&str>,
+    ) -> DragTrack {
+        let tree = accessible_frame(ctx, app, vec![]);
+        // The queue panel's own rows: some songs are also on the page
+        // behind it, and the panel opens against the right edge.
+        let row_rect = |name: &str| {
+            let prefix = format!("Play {name},");
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == egui::accesskit::Role::Button
+                        && node.label().is_some_and(|text| text.starts_with(&prefix))
+                        && node
+                            .bounds()
+                            .is_some_and(|bounds| bounds.x0 >= 900.0 && bounds.y1 <= 800.0)
+                })
+                .unwrap_or_else(|| panic!("missing on-screen queue row {name}"))
+                .1
+                .bounds()
+                .unwrap();
+            egui::Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            )
+        };
+        let start_row = row_rect(name);
+        let start = egui::pos2(start_row.left() + 80.0, start_row.center().y);
+        let end = match onto {
+            Some(onto) => {
+                let end_row = row_rect(onto);
+                egui::pos2(end_row.left() + 130.0, end_row.top() + 2.0)
+            }
+            None => {
+                // The player bar's Queue button, not the queue panel's tab.
+                let bounds = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.role() == egui::accesskit::Role::Button
+                            && node.label() == Some("Queue")
+                            && node.bounds().is_some_and(|bounds| {
+                                bounds.y0 >= f64::from(800.0 - crate::theme::PLAYER_BAR_HEIGHT)
+                            })
+                    })
+                    .expect("the player bar's Queue button")
+                    .1
+                    .bounds()
+                    .unwrap();
+                egui::pos2(
+                    ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                    ((bounds.y0 + bounds.y1) / 2.0) as f32,
+                )
+            }
+        };
+        frame_events(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame_events(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(start + egui::vec2(15.0, -10.0))],
+        );
+        let payload = egui::DragAndDrop::payload::<DragTrack>(ctx)
+            .expect("a queue row drags")
+            .as_ref()
+            .clone();
+        frame_events(ctx, app, vec![egui::Event::PointerMoved(end)]);
+        frame_events(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        frame_events(ctx, app, vec![]);
+        payload
+    }
+
+    #[test]
+    fn next_up_to_manual_moves_the_existing_occurrence() {
+        let (ctx, mut app) = accessible_app("next-up-to-manual");
+        app.show_queue_panel = true;
+        let mut manual = seed_queued_songs(&mut app);
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let mut expected = app.queue_origin().unwrap().rows;
+        let moved = expected.remove(3);
+        expected.insert(1, moved.clone());
+        manual.insert(1, moved);
+        drag_queue_row_onto(&ctx, &mut app, "Otomo", Some("Queued 1"));
+        assert_eq!(app.queue_origin().unwrap().rows, expected);
+        assert_eq!(app.manual_queue, manual);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn next_up_reorders_with_an_empty_manual_queue() {
+        let (ctx, mut app) = accessible_app("reorder-next-up");
+        app.show_queue_panel = true;
+        seed_queued_songs(&mut app);
+        if let Loadable::Loaded(queue) = &mut app.queue {
+            queue.queue.drain(..3);
+        }
+        app.manual_queue.clear();
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let queue = &app.queue.get().unwrap().queue;
+        let first = queue[0].name().to_owned();
+        let second = queue[1].name().to_owned();
+        let mut expected = app.queue_origin().unwrap().rows;
+        expected.swap(0, 1);
+        drag_queue_row_onto(&ctx, &mut app, &second, Some(&first));
+        assert_eq!(app.queue_origin().unwrap().rows, expected);
+        assert!(app.manual_queue.is_empty());
+        app.backend.shutdown();
+    }
+
+    /// A Next in queue row that cannot be moved right now stays where it
+    /// is, adds no copy, and the toast says why.
+    #[test]
+    fn a_queued_row_that_cannot_move_now_is_not_queued_again() {
+        let (ctx, mut app) = accessible_app("queue-locked-no-copy");
+        app.show_queue_panel = true;
+        let uris = seed_queued_songs(&mut app);
+        app.local_ready = false;
+        assert!(!app.queue_reorderable());
+        let rows = |app: &App| -> Vec<String> {
+            app.queue
+                .get()
+                .unwrap()
+                .queue
+                .iter()
+                .map(|item| item.uri().to_string())
+                .collect()
+        };
+        let rows_before = rows(&app);
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let payload = drag_queue_row_onto(&ctx, &mut app, "Queued 2", Some("Queued 0"));
+        assert_eq!(
+            payload.from,
+            Some((crate::model::QUEUED_ROW.to_string(), 2))
+        );
+        assert_eq!(app.manual_queue, uris);
+        assert_eq!(rows(&app), rows_before, "the rows keep their order");
+        assert!(
+            app.toasts.iter().any(|toast| toast.message
+                == "Spotifast has not seen this device's queue yet. Try again in a moment."),
+            "{:?}",
+            app.toasts
+        );
+        app.backend.shutdown();
+    }
+
+    /// The Now playing row dropped on Next in queue does not queue the
+    /// playing song again, and the toast says why.
+    #[test]
+    fn the_now_playing_row_dropped_on_the_queue_is_not_queued_again() {
+        let (ctx, mut app) = accessible_app("queue-now-playing-no-copy");
+        app.show_queue_panel = true;
+        let uris = seed_queued_songs(&mut app);
+        let rows_before = app.queue.get().unwrap().queue.len();
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let playing = app.now_playing().expect("a song playing").title;
+        let payload = drag_queue_row_onto(&ctx, &mut app, &playing, Some("Queued 0"));
+        assert_eq!(
+            payload.from,
+            Some((crate::model::NOW_PLAYING_ROW.to_string(), 0))
+        );
+        assert_eq!(app.manual_queue, uris);
+        assert_eq!(app.queue.get().unwrap().queue.len(), rows_before);
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message == "This song is already playing"),
+            "{:?}",
+            app.toasts
+        );
+        app.backend.shutdown();
+    }
+
+    /// A Next in queue row dropped on the player bar's Queue button is not
+    /// queued again. A Next up row moves into the manual section once.
+    #[test]
+    fn queue_rows_dropped_on_the_queue_button() {
+        for (index, name) in ["Queued 1", "Otomo"].into_iter().enumerate() {
+            let (ctx, mut app) = accessible_app(&format!("queue-button-drop-{index}"));
+            app.show_queue_panel = true;
+            let uris = seed_queued_songs(&mut app);
+            let otomo = app.queue.get().unwrap().queue[3].uri().to_string();
+            let all_rows = app.queue_origin().unwrap().rows;
+            let sequence = app.local.track_sequence;
+            for _ in 0..3 {
+                frame_events(&ctx, &mut app, vec![]);
+            }
+            let payload = drag_queue_row_onto(&ctx, &mut app, name, None);
+            let mut expected = uris;
+            if name == "Otomo" {
+                assert!(!payload.is_queued_or_playing(), "{name}");
+                expected.push(otomo);
+            } else {
+                assert!(payload.is_queued_or_playing(), "{name}");
+            }
+            assert_eq!(app.manual_queue, expected, "{name}");
+            assert_eq!(
+                app.queue_origin().unwrap().rows,
+                all_rows,
+                "the occurrence moved without a copy"
+            );
+            assert_eq!(
+                app.local.track_sequence, sequence,
+                "a queue drag does not start playback"
+            );
+            app.backend.shutdown();
+        }
     }
 
     /// The on-screen rect of the queue side panel's row for `name`. Some
@@ -13226,7 +13960,7 @@ mod tests {
                 egui::pos2(from_row.left() + 80.0, from_row.center().y),
                 egui::pos2(to_row.left() + 130.0, to_row.bottom() - 1.0),
             );
-            assert!(payload.from_queue, "{from} is a row of the queue");
+            assert!(payload.queue_origin.is_some() || payload.from.as_ref().is_some_and(|(id, _)| matches!(id.as_str(), crate::model::QUEUED_ROW | crate::model::UPCOMING_ROW | crate::model::NOW_PLAYING_ROW)), "{from} is a row of the queue");
             assert_eq!(payload.from, None, "not reorderable, so no move source");
             assert_eq!(
                 app.manual_queue, uris,
@@ -13274,7 +14008,7 @@ mod tests {
         ] {
             let payload = drag_row(&ctx, &mut app, start, end);
             assert_eq!(payload.items[0].uri(), otomo);
-            assert!(payload.from_queue, "a Next up row is a row of the queue");
+            assert!(payload.queue_origin.is_some() || payload.from.as_ref().is_some_and(|(id, _)| matches!(id.as_str(), crate::model::QUEUED_ROW | crate::model::UPCOMING_ROW | crate::model::NOW_PLAYING_ROW)), "a Next up row is a row of the queue");
             assert_eq!(payload.from, None, "Next up rows have no move source");
             assert_eq!(
                 app.manual_queue, uris,
@@ -13356,7 +14090,7 @@ mod tests {
                 vec![egui::Event::PointerMoved(start + egui::vec2(15.0, -10.0))],
             );
             let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("a queue row drags");
-            assert!(payload.from_queue, "{name} is a row of the queue");
+            assert!(payload.queue_origin.is_some() || payload.from.as_ref().is_some_and(|(id, _)| matches!(id.as_str(), crate::model::QUEUED_ROW | crate::model::UPCOMING_ROW | crate::model::NOW_PLAYING_ROW)), "{name} is a row of the queue");
 
             // The held song starts mid-drag, so its row leaves the queue.
             app.manual_queue.clear();
@@ -13816,7 +14550,10 @@ mod tests {
                     let payload =
                         egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("real source drag");
                     assert_eq!(payload.items[0].uri(), source_item.uri());
-                    assert_eq!(payload.from, None);
+                    assert_eq!(
+                        payload.from,
+                        from_queue.then(|| (crate::model::UPCOMING_ROW.to_string(), 0))
+                    );
                     frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
                     frame_events(
                         &ctx,
@@ -13864,13 +14601,16 @@ mod tests {
             "readonly",
             "sorted",
             "filtered",
+            "own-sorted",
+            "own-filtered",
         ] {
             let (ctx, mut app) = accessible_app(&format!("playlist-drop-target-{mode}"));
+            app.locale = crate::i18n::Locale::English;
             let mut target = track(0);
             target.name = "Drop target".into();
             target.uri = "spotify:track:destination".into();
             let rows = vec![(PlayableItem::Track(target), None, None)];
-            if mode == "sorted" {
+            if matches!(mode, "sorted" | "own-sorted") {
                 app.table_sorts.insert(
                     Page::Playlist("pl1".into()),
                     crate::model::TableSort {
@@ -13913,7 +14653,7 @@ mod tests {
                                 loading: false,
                                 error: None,
                                 can_load_more: false,
-                                filter: if mode == "filtered" {
+                                filter: if matches!(mode, "filtered" | "own-filtered") {
                                     "Drop target"
                                 } else {
                                     ""
@@ -13922,13 +14662,17 @@ mod tests {
                                 plays_shown_rows: false,
                             },
                         );
+                        crate::ui::widgets::drag_ghost(&ctx, &app.palette, app.locale);
                     },
                 );
                 output.textures_delta.clear();
-                output.platform_output.accesskit_update.unwrap()
+                let has_hint = output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Add to end of playlist")
+                });
+                (output.platform_output.accesskit_update.unwrap(), has_hint)
             };
             draw(&mut app, vec![], false);
-            let tree = draw(&mut app, vec![], false);
+            let (tree, _) = draw(&mut app, vec![], false);
             let bounds = tree
                 .nodes
                 .iter()
@@ -13951,30 +14695,15 @@ mod tests {
             let several = matches!(mode, "multiple" | "own-multiple" | "own-moved");
             let dragged = app.queue.get().unwrap().queue[..if several { 2 } else { 1 }].to_vec();
             let expected: Vec<_> = dragged.iter().map(|item| item.uri().to_string()).collect();
-            egui::DragAndDrop::set_payload(
-                &ctx,
-                DragTrack {
-                    title: dragged[0].name().into(),
-                    image: None,
-                    items: dragged,
-                    from: (mode == "foreign").then(|| ("pl2".into(), 5)),
-                    // Several rows from this playlist move with their
-                    // positions; without them they are refused (#669).
-                    source_playlist: match mode {
-                        "foreign" => Some(("pl2".into(), vec![5])),
-                        "own-multiple" => Some(("pl1".into(), Vec::new())),
-                        "own-moved" => Some(("pl1".into(), vec![102, 104])),
-                        _ => None,
-                    },
-                    from_queue: false,
-                },
-            );
+            // Press in blank space so moving around the target cannot start
+            // a second drag from the playlist's own row.
+            let start = egui::pos2(745.0, 615.0);
             draw(
                 &mut app,
                 vec![
-                    egui::Event::PointerMoved(end),
+                    egui::Event::PointerMoved(start),
                     egui::Event::PointerButton {
-                        pos: end,
+                        pos: start,
                         button: egui::PointerButton::Primary,
                         pressed: true,
                         modifiers: egui::Modifiers::NONE,
@@ -13982,8 +14711,44 @@ mod tests {
                 ],
                 mode == "empty",
             );
-            app.actions.clear();
+            egui::DragAndDrop::set_payload(
+                &ctx,
+                DragTrack {
+                    title: dragged[0].name().into(),
+                    image: None,
+                    items: dragged,
+                    from: (mode == "foreign").then(|| ("pl2".into(), 5)),
+                    queue_origin: None,
+                    source_playlist: match mode {
+                        "foreign" => Some(("pl2".into(), vec![5])),
+                        "own-multiple" | "own-sorted" | "own-filtered" => Some(("pl1".into(), Vec::new())),
+                        "own-moved" => Some(("pl1".into(), vec![102,104])),
+                        _ => None,
+                    },
+                },
+            );
+            // Let egui size the drag preview area before checking its paint.
+            draw(&mut app, vec![], mode == "empty");
             draw(
+                &mut app,
+                vec![egui::Event::PointerMoved(end)],
+                mode == "empty",
+            );
+            let (_, has_hint) = draw(&mut app, vec![], mode == "empty");
+            assert_eq!(has_hint, matches!(mode, "sorted" | "filtered"), "{mode}");
+            if has_hint {
+                let (_, outside_hint) = draw(
+                    &mut app,
+                    vec![egui::Event::PointerMoved(egui::pos2(740.0, 6.0))],
+                    false,
+                );
+                assert!(!outside_hint, "{mode}");
+                draw(&mut app, vec![egui::Event::PointerMoved(end)], false);
+                let (_, inside_hint) = draw(&mut app, vec![], false);
+                assert!(inside_hint, "{mode}");
+            }
+            app.actions.clear();
+            let (_, released_hint) = draw(
                 &mut app,
                 vec![egui::Event::PointerButton {
                     pos: end,
@@ -13993,9 +14758,16 @@ mod tests {
                 }],
                 mode == "empty",
             );
-            if matches!(mode, "foreign" | "empty" | "multiple") {
+            assert!(!released_hint, "{mode}");
+            let position = match mode {
+                "foreign" | "multiple" => Some(Some(100)),
+                "empty" => Some(Some(0)),
+                "sorted" | "filtered" => Some(None),
+                _ => None,
+            };
+            if let Some(position) = position {
                 assert!(
-                    matches!(app.actions.as_slice(), [Action::InsertInPlaylist { playlist_id, position, items }] if playlist_id == "pl1" && *position == if mode == "empty" { 0 } else { 100 } && items.iter().map(PlayableItem::uri).collect::<Vec<_>>() == expected),
+                    matches!(app.actions.as_slice(), [Action::DropInPlaylist { playlist_id, position: at, items }] if playlist_id == "pl1" && *at == position && items.iter().map(PlayableItem::uri).collect::<Vec<_>>() == expected),
                     "{mode}: {:?}",
                     app.actions
                 );
@@ -14009,7 +14781,7 @@ mod tests {
                 assert!(
                     !app.actions.iter().any(|action| matches!(
                         action,
-                        Action::InsertInPlaylist { .. } | Action::MoveInPlaylist { .. }
+                        Action::DropInPlaylist { .. } | Action::MoveInPlaylist { .. }
                     )),
                     "{mode}"
                 );
@@ -14322,8 +15094,8 @@ mod tests {
                 ..Default::default()
             })],
             from: Some(("pl1".into(), from as u32)),
+            queue_origin: None,
             source_playlist: Some(("pl1".into(), vec![from as u32])),
-            from_queue: false,
         };
 
         // Sweep the held row down the page; above the table nothing
@@ -15092,10 +15864,11 @@ mod tests {
     fn saved_toggles_stay_green_while_hovered() {
         // alb0 is saved, its first song is liked, and so is the song in
         // the player bar, so all three save toggles show their on state.
+        // Every song's heart has the same name, so the topmost row's wins.
         type Pick = fn(&egui::accesskit::Rect) -> bool;
         let targets: [(&str, &str, Pick); 3] = [
             ("album header", "Remove from Your Library", |_| true),
-            ("song row", "Remove from Liked Songs", |b| b.y1 < 700.0),
+            ("song row", "Add to playlist", |b| b.y1 < 700.0),
             ("player bar", "Add to playlist", |b| b.y0 > 700.0),
         ];
         for theme in ["dark", "light"] {
@@ -15124,9 +15897,11 @@ mod tests {
                     output
                 };
                 frame(vec![]);
-                let tree = frame(vec![])
+                let mut resting = frame(vec![]);
+                let tree = resting
                     .platform_output
                     .accesskit_update
+                    .take()
                     .expect("screen-reader tree");
                 let bounds = tree
                     .nodes
@@ -15135,7 +15910,8 @@ mod tests {
                         node.label() == Some(label) && node.role() == egui::accesskit::Role::Button
                     })
                     .filter_map(|(_, node)| node.bounds())
-                    .find(pick)
+                    .filter(pick)
+                    .min_by(|a, b| a.y0.total_cmp(&b.y0))
                     .unwrap_or_else(|| panic!("missing {place} {label:?}"));
                 let centre = egui::pos2(
                     (bounds.x0 + bounds.x1) as f32 / 2.0,
@@ -15144,26 +15920,145 @@ mod tests {
                 frame(vec![egui::Event::PointerMoved(centre)]);
                 let output = frame(vec![egui::Event::PointerMoved(centre)]);
                 // Icons are textured rects tinted by their fill.
-                let tints: Vec<_> = output
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| match &shape.shape {
-                        egui::Shape::Rect(rect)
-                            if rect.brush.is_some() && rect.rect.contains(centre) =>
-                        {
-                            Some(rect.fill)
-                        }
-                        _ => None,
-                    })
-                    .collect();
+                let icons = |output: &egui::FullOutput| -> Vec<(egui::Color32, f32)> {
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Rect(rect)
+                                if rect.brush.is_some() && rect.rect.contains(centre) =>
+                            {
+                                Some((rect.fill, rect.rect.width()))
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                };
+                let tints: Vec<_> = icons(&output).into_iter().map(|(tint, _)| tint).collect();
+                // The player bar's toggles keep their colour and grow instead.
+                let saved = if place == "player bar" {
+                    app.palette.accent
+                } else {
+                    app.palette.accent_hover
+                };
                 assert!(
-                    tints.contains(&app.palette.accent_hover),
+                    tints.contains(&saved),
                     "a hovered {place} button in {theme} must still look saved: {tints:?}"
                 );
                 assert!(!tints.contains(&app.palette.text), "{place} in {theme}");
+                if place == "player bar" {
+                    let width = |output: &egui::FullOutput| {
+                        icons(output)
+                            .into_iter()
+                            .filter(|(tint, _)| *tint == saved)
+                            .map(|(_, width)| width)
+                            .fold(0.0, f32::max)
+                    };
+                    assert!(
+                        width(&output) > width(&resting),
+                        "a hovered {place} toggle in {theme} grows"
+                    );
+                }
                 app.backend.shutdown();
             }
         }
+    }
+
+    /// The Library's scroll bar touches the Library's edge, and the page's
+    /// the window's.
+    #[test]
+    fn scroll_bars_touch_the_edges_they_run_along() {
+        let (ctx, mut app) = accessible_app("scroll-bars-touch-edges");
+        app.open(Page::Playlist("pl1".into()));
+        let mut bars: Vec<f64> = Vec::new();
+        for _ in 0..4 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 480.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            bars = output
+                .platform_output
+                .accesskit_update
+                .expect("screen-reader tree")
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == egui::accesskit::Role::ScrollBar)
+                .filter_map(|(_, node)| node.bounds())
+                .map(|bounds| bounds.x1)
+                .collect();
+        }
+        let library =
+            egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id("sidebar"))
+                .expect("the Library was drawn")
+                .outer_rect
+                .right();
+        for (name, edge) in [("Library", f64::from(library)), ("page", 1280.0)] {
+            assert!(
+                bars.iter().any(|bar| (bar - edge).abs() < 0.1),
+                "the {name}'s bar must end at {edge}: {bars:?}"
+            );
+        }
+        app.backend.shutdown();
+    }
+
+    /// Once a touch screen was used, a scrolled page takes drags itself. A
+    /// press just past the Library's edge still resizes the Library.
+    #[test]
+    fn the_library_resizes_beside_a_page_that_takes_drags() {
+        let (ctx, mut app) = accessible_app("library-resizes-on-touch");
+        app.open(Page::Playlist("pl1".into()));
+        let mut frame = |events| {
+            accessible_frame_height(&ctx, &mut app, events, 480.0);
+        };
+        let touch = |phase| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos: egui::pos2(700.0, 300.0),
+            force: None,
+        };
+        frame(vec![touch(egui::TouchPhase::Start)]);
+        frame(vec![touch(egui::TouchPhase::End)]);
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let sidebar = crate::ui::root_panel_id("sidebar");
+        let edge = || {
+            egui::containers::panel::PanelState::load(&ctx, sidebar)
+                .expect("the Library was drawn")
+                .outer_rect
+                .right()
+        };
+        let before = edge();
+        let from = egui::pos2(before + 1.5, 300.0);
+        let to = from + egui::vec2(40.0, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(from)]);
+        frame(vec![button(from, true)]);
+        frame(vec![egui::Event::PointerMoved(to)]);
+        frame(vec![button(to, false)]);
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let after = edge();
+        assert!(
+            (after - to.x).abs() < 3.0,
+            "the Library's edge follows the pointer to {}: {before} then {after}",
+            to.x
+        );
+        app.backend.shutdown();
     }
 
     #[test]

@@ -118,13 +118,18 @@ clients. Spotifast uses its session for:
   playability; unpublished rows stay visible without entering playback. The
   session collection service reads pre-save state and writes it only after the
   user presses the button. No Web API grant implements this operation.
-- **Display names and avatars** for the user IDs attached to songs in a
-  playlist and for a playlist's owner, from the profile view Spotify's own
-  clients read. A Blend's header already carries its members' names and
-  avatars, so those are taken from the playlist without a lookup. A lookup
-  Spotify does not answer, such as one it rate limits, is asked again after
-  one minute, then two, four and eight, five asks in all; the ID shows until
-  a name arrives.
+- **Profiles** supply names and avatars for playlist owners and contributors,
+  public playlist counts and cards, and visible follower and following lists.
+  A Blend's header already carries its members' names and avatars, so those
+  are taken from the playlist without a lookup.
+  The Development Mode Web API no longer serves other people's profiles. A
+  name lookup Spotify does not answer, such as one it rate limits, is asked
+  again after one minute, then two, four and eight, five asks in all; the ID
+  shows until a name arrives.
+  Your own monthly top artists and tracks come from the Web API.
+  Following and unfollowing a person, and whether you follow them, go
+  through the Web API library (`/me/library` with the person's
+  `spotify:user:` URI), as saving does.
 - **Precise EP types** for releases that the Web API groups with singles.
 - **Made for you** through Spotify's personalized Home section. This private
   request uses the playback session and an already verified Web API grant;
@@ -197,8 +202,9 @@ macOS and x86_64 Windows. Each listener supplies a personal Soloist key and
 pairs once in the official Spotify app. Spotifast renews expiring builds
 from Spotify's download server and retains its existing library connections.
 Basic controls and state use Soloist's loopback API; collection offsets use
-the existing Spotify playback requests. Full queue editing and audio access
-remain unavailable through Soloist's documented API. On Linux with PipeWire,
+the existing Spotify playback requests. Positional queue edits use the
+same-account Spotify Connect session when the active device allows them.
+Soloist's documented API provides queue reads and additions. On Linux with PipeWire,
 Spotifast processes its owned Soloist output through the operating system for
 EQ and visualizers; it does not capture the system mix.
 [Native audio support](/soloist/#native-audio) adds process-only Mac

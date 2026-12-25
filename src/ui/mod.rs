@@ -17,6 +17,7 @@ pub mod new_releases;
 pub mod palette;
 pub mod player_bar;
 mod prerelease;
+mod profile;
 pub mod queue;
 pub mod radio;
 pub mod search;
@@ -127,6 +128,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             friends::side_panel(app, ui);
         }
         central(app, ui);
+        if app.settings.sidebar_visible {
+            resize_over_page(ui, "sidebar");
+        }
     }
     keep_room_for_panels(app, ctx);
     // The same overlays the immersive branch draws. Both call this one
@@ -265,6 +269,39 @@ pub(crate) fn panel_dragged(ui: &egui::Ui, id: &str) -> bool {
         .is_being_dragged(ui.make_persistent_id(id).with("__resize"))
 }
 
+/// Keeps the resize handle of the left panel `id`, just drawn in `ui`, to
+/// its half outside the panel, so a scroll bar that touches the panel's edge
+/// takes every press on it. egui lays the handle over both sides of the edge
+/// and above the panel's contents.
+pub(crate) fn resize_from_outside(ui: &egui::Ui, id: &str) {
+    let handle = ui.make_persistent_id(id).with("__resize");
+    if let Some(drawn) = ui.ctx().read_response(handle) {
+        let outside = drawn.rect.with_min_x(drawn.rect.center().x);
+        ui.interact(outside, handle, egui::Sense::click_and_drag());
+    }
+}
+
+/// Lets a press just outside the left panel `id` resize it where the page
+/// takes drags too, as every scrolled one does on a touch screen: the page is
+/// drawn later, so it covers the half [`resize_from_outside`] left. Call it
+/// once the page is drawn. It hands the drag to the panel's handle instead of
+/// raising that one, which would put the handle in the Tab order twice and
+/// send Tab from the page's last control back to it.
+pub(crate) fn resize_over_page(ui: &egui::Ui, id: &str) {
+    let handle = ui.make_persistent_id(id).with("__resize");
+    let ctx = ui.ctx();
+    let Some(drawn) = ctx.read_response(handle) else {
+        return;
+    };
+    let grip = ui.interact(drawn.rect, handle.with("over-page"), egui::Sense::DRAG);
+    if grip.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if grip.drag_started() {
+        ctx.set_dragged_id(handle);
+    }
+}
+
 /// Whether a panel's new width is one the person chose: it moved while not
 /// held back by the page, or by their own drag.
 pub(crate) fn panel_width_chosen(ui: &egui::Ui, id: &str, fit: &PanelFit) -> bool {
@@ -318,7 +355,11 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .and_then(|page| page.playlist.get())
             .or_else(|| app.known_playlist(id))
             .and_then(|playlist| pick_image(&playlist.images, 64))
-            .map(str::to_string),
+            .map(str::to_string)
+            .or_else(|| {
+                let playlist = app.profile_playlist(id)?;
+                pick_image(&playlist.images, 64).map(str::to_string)
+            }),
         Page::Album(id) => app
             .album_pages
             .get(id)
@@ -433,6 +474,9 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 }
                                 Page::Playlist(id) => collection::playlist(app, ui, &id),
                                 Page::Album(id) => collection::album(app, ui, &id),
+                                Page::User(ref id)
+                                | Page::Followers(ref id)
+                                | Page::Following(ref id) => profile::show(app, ui, id, &page),
                                 Page::Artist(id) => artist::show(app, ui, &id),
                                 Page::ArtistLikedSongs(id) => artist::liked_songs(app, ui, &id),
                                 Page::Show(id) => show::show(app, ui, &id),

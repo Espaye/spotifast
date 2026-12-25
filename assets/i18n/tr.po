@@ -4430,6 +4430,276 @@ msgstr ""
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Görselleştirici yalnızca bu bilgisayarda çalan müziği gösterir"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Görselleştiriciyi değiştirmek için tıklayın"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Çalma listesinin sonuna ekle"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Tekrarlama kapalı. Tümünü tekrarlamak için tıklayın."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Tümü tekrarlanıyor. Bu şarkıyı tekrarlamak için tıklayın."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Bu şarkı tekrarlanıyor. Tekrarlamayı kapatmak için tıklayın."
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "{column} sütununa göre sırala"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "Çalma listesi sırasına göre sırala"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "Özgün sıra, ters çevrilmiş"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "BAŞLIK"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "ALBÜM"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "EKLEYEN"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "EKLENME TARİHİ"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "ÇIKIŞ TARİHİ"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "DİNLENME"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "Çalar çubuğu görselleştiricisi"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "Görselleştiriciyi değiştirmek için oynatma çubuğuna tıkla"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Çalar çubuğu kontrollerinin arkasında şarkının hareketini gösterir. Yalnızca "
+"bu bilgisayarda çalan müziği gösterir; hoparlörde veya başka bir cihazda "
+"çalanı göstermez."
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Oynatma çubuğundaki boş alana tıklayarak görselleştiriciyi değiştirmeye izin "
+"ver."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Çalar çubuğu ve mini çalar görselleştiricilerinin ne sıklıkla çizildiği. "
+"Daha düşük kare hızları daha az kaynak kullanır. MilkDrop'un kendi ayarı "
+"vardır."
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr ""
+"Rust, egui ve librespot ile geliştirildi. Spotify ile bağlantılı değildir."
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "Eklenme tarihi"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "Çıkış tarihi"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "Süre"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Kapak seç"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} herkese açık çalma listesi"
+msgstr[1] "{count} herkese açık çalma listesi"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} takip edilen"
+msgstr[1] "{count} takip edilen"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Seni takip ediyor"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Profili Spotify’da düzenle"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Herkese açık çalma listeleri"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Takipçiler"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Takip edilenler"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Bu profili görmek için Spotify’a bağlanın."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Yalnızca sen görebilirsin"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Bu ayın en çok dinlenen sanatçıları"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Bu ayın en çok dinlenen şarkıları"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify bu listeyi gösteremedi."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Gösterilecek herkese açık liste yok."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profiller"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "Fedora COPR'dan yüklendi. Şu komutla güncelleyin:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"Bir DEB paketinden yüklendi. Yenisini indirin, ardından şu komutla yükleyin:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr "Bir RPM paketinden yüklendi. Yenisini şu komutla yükleyin:"
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Az önce"
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:583
+msgid "Next in queue"
+msgstr "Sırada sonraki"
+
+#. Translators: Followed by the name of the playlist, album or radio the next songs come from.
+#: src/ui/queue.rs:669
+msgid "Next from:"
+msgstr "Sonraki kaynak:"
+
+#. Translators: Shown when the playing song is dragged from the queue's Now playing row onto the queue.
+#: src/app.rs:8390
+msgid "This song is already playing"
+msgstr "Bu şarkı zaten çalıyor"
+
+#: src/app.rs:8420
+msgid "Play a song to reorder the queue"
+msgstr "Sırayı yeniden düzenlemek için bir şarkı çalın"
+
+#: src/app.rs:8424 src/app.rs:8449
+msgid "The queue is still updating. Try again in a moment."
+msgstr "Sıra hâlâ güncelleniyor. Birazdan yeniden deneyin."
+
+#: src/app.rs:8429
+msgid "Spotifast has not seen this device's queue yet. Try again in a moment."
+msgstr "Spotifast bu cihazın sırasını henüz almadı. Birazdan yeniden deneyin."
+
+#: src/app.rs:8444
+msgid "The songs just added are still on their way. Try again in a moment."
+msgstr "Az önce eklenen şarkılar hâlâ yolda. Birazdan yeniden deneyin."
+
+#: src/app.rs:8439
+msgid "This device does not let Spotifast reorder its queue"
+msgstr "Bu cihaz Spotifast'in sırasını yeniden düzenlemesine izin vermiyor"
+
+#: src/app.rs:7885
+msgid "The queue changed. Drag the song again."
+msgstr "Sıra değişti. Şarkıyı yeniden sürükleyin."
+
+#. Translators: {error} is the reason the queue edit failed.
+#: src/app.rs:11267
+#, rust-format
+msgid "Couldn't change the queue: {error}"
+msgstr "Sıra değiştirilemedi: {error}"
+
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Bu cihaz Spotifast'in sırasına şarkı eklemesine izin vermiyor"
+
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Yalnızca MilkDrop’u göster"
+
 #: src/ui/lyrics.rs:991
 msgid "Sync lyrics"
 msgstr "Şarkı sözlerini eşitle"
@@ -4438,13 +4708,27 @@ msgstr "Şarkı sözlerini eşitle"
 msgid "Toggle MilkDrop background (V)"
 msgstr "MilkDrop arka planını aç/kapat (V)"
 
-#: src/ui/topbar.rs:589
-msgid "Show MilkDrop only"
-msgstr "Yalnızca MilkDrop’u göster"
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "Bu çalma listesinde zaten benzer bir sürüm var"
 
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "DJ konuşuyor"
 
-#~ msgid "Go to anything"
-#~ msgstr "Herhangi bir yere git"
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ başlatılamadı. Tekrar dene."
 
-#~ msgid "min"
-#~ msgstr "dk"
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ müziği değiştirmedi. Tekrar dene."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: başka bir şey çal"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "Daha sonra: Önerilen parçalar"

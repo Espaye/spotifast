@@ -4403,6 +4403,274 @@ msgstr ""
 "eller slå på GPU-acceleration för den virtuella maskinen. Öppna {url} för "
 "att läsa mer?"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Visualiseringen visar bara musik som spelas på den här datorn"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Klicka för att byta visualisering"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Lägg till sist i spellistan"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Upprepning är av. Klicka för att upprepa allt."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Upprepar allt. Klicka för att upprepa den här låten."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Upprepar den här låten. Klicka för att stänga av upprepning."
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "Sortera efter {column}"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "Sortera efter spellistans ordning"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "Ursprunglig ordning, omvänd"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "TITEL"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "ALBUM"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "TILLAGD AV"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "DATUM TILLAGD"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "UTGIVNINGSDATUM"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "SPELNINGAR"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "Visualisering i spelarfältet"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "Klicka på uppspelningsfältet för att byta visualisering"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Visar låten i rörelse bakom spelarfältets kontroller. Bara musik som spelas "
+"på den här datorn, inte på en högtalare eller en annan enhet."
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Tillåt klick på tomma ytor i uppspelningsfältet för att växla visualisering."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Hur ofta spelarfältets och minispelarens visualiseringar ritas. Lägre "
+"frekvens använder mindre resurser. MilkDrop har en egen."
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr "Byggd med Rust, egui och librespot. Inte associerad med Spotify."
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "Datum tillagd"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "Utgivningsdatum"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "Längd"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Välj omslag"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} offentlig spellista"
+msgstr[1] "{count} offentliga spellistor"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "Följer {count}"
+msgstr[1] "Följer {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Följer dig"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Redigera profilen i Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Offentliga spellistor"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Följare"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Följer"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Anslut Spotify för att se den här profilen."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Bara synligt för dig"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Toppartister den här månaden"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Topplåtar den här månaden"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify kunde inte visa den här listan."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Det finns ingen offentlig lista att visa."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profiler"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "Installerad från Fedora COPR. Uppdatera den med det här kommandot:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"Installerad från ett DEB-paket. Ladda ner det nya och installera det sedan "
+"med det här kommandot:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr ""
+"Installerad från ett RPM-paket. Installera det nya med det här kommandot:"
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Alldeles nyss"
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:583
+msgid "Next in queue"
+msgstr "Härnäst i kön"
+
+#. Translators: Followed by the name of the playlist, album or radio the next songs come from.
+#: src/ui/queue.rs:669
+msgid "Next from:"
+msgstr "Härnäst från:"
+
+#. Translators: Shown when the playing song is dragged from the queue's Now playing row onto the queue.
+#: src/app.rs:8390
+msgid "This song is already playing"
+msgstr "Den här låten spelas redan"
+
+#: src/app.rs:8420
+msgid "Play a song to reorder the queue"
+msgstr "Spela en låt för att ordna om kön"
+
+#: src/app.rs:8424 src/app.rs:8449
+msgid "The queue is still updating. Try again in a moment."
+msgstr "Kön uppdateras fortfarande. Försök igen om en stund."
+
+#: src/app.rs:8429
+msgid "Spotifast has not seen this device's queue yet. Try again in a moment."
+msgstr "Spotifast har inte fått den här enhetens kö än. Försök igen om en stund."
+
+#: src/app.rs:8444
+msgid "The songs just added are still on their way. Try again in a moment."
+msgstr "Låtarna du just lade till är fortfarande på väg. Försök igen om en stund."
+
+#: src/app.rs:8439
+msgid "This device does not let Spotifast reorder its queue"
+msgstr "Den här enheten låter inte Spotifast ordna om sin kö"
+
+#: src/app.rs:7885
+msgid "The queue changed. Drag the song again."
+msgstr "Kön har ändrats. Dra låten igen."
+
+#. Translators: {error} is the reason the queue edit failed.
+#: src/app.rs:11267
+#, rust-format
+msgid "Couldn't change the queue: {error}"
+msgstr "Det gick inte att ändra kön: {error}"
+
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Den här enheten låter inte Spotifast infoga låtar i sin kö"
+
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Visa bara MilkDrop"
+
 #: src/ui/lyrics.rs:991
 msgid "Sync lyrics"
 msgstr "Synka låttext"
@@ -4411,13 +4679,27 @@ msgstr "Synka låttext"
 msgid "Toggle MilkDrop background (V)"
 msgstr "Slå på eller av MilkDrop-bakgrunden (V)"
 
-#: src/ui/topbar.rs:589
-msgid "Show MilkDrop only"
-msgstr "Visa bara MilkDrop"
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "En liknande version finns redan i den här spellistan"
 
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "DJ:n pratar"
 
-#~ msgid "Go to anything"
-#~ msgstr "Gå till vad som helst"
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ startade inte. Försök igen."
 
-#~ msgid "min"
-#~ msgstr "min"
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ bytte inte musik. Försök igen."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: spela något annat"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "Sedan: rekommenderade låtar"

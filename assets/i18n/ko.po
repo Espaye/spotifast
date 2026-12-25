@@ -4359,6 +4359,270 @@ msgstr ""
 "나 가상 머신의 GPU 가속을 켜세요. 자세한 내용을 보려면 {url}을(를) 여시겠습니"
 "까?"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "시각화는 이 컴퓨터에서 재생하는 음악만 표시합니다"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "클릭하여 시각화 변경"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "플레이리스트 끝에 추가"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "반복이 꺼져 있습니다. 클릭하면 전체 반복합니다."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "전체 반복 중입니다. 클릭하면 이 곡을 반복합니다."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "이 곡을 반복 중입니다. 클릭하면 반복을 끕니다."
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "{column} 기준으로 정렬"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "플레이리스트 순서로 정렬"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "원래 순서의 역순"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "제목"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "앨범"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "추가한 사람"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "추가한 날짜"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "발매일"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "재생 횟수"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "플레이어 바 시각화"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "플레이어 바를 클릭하여 시각화 변경"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"플레이어 바의 컨트롤 뒤에 곡의 움직임을 표시합니다. 이 컴퓨터에서 재생하는 음"
+"악만 표시되며, 스피커나 다른 기기의 음악은 표시되지 않습니다."
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr "플레이어 바의 빈 공간을 클릭하면 시각화를 순환합니다."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"플레이어 바와 미니 플레이어 시각화를 그리는 빈도입니다. 낮을수록 리소스를 적"
+"게 사용합니다. MilkDrop은 별도로 설정합니다."
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr "Rust, egui, librespot으로 만들었습니다. Spotify와 관련이 없습니다."
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "추가한 날짜"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "발매일"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "재생 시간"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "커버 선택"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "공개 플레이리스트 {count}개"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "팔로잉 {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "나를 팔로우함"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "프로필"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Spotify에서 프로필 편집"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "공개 플레이리스트"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "팔로워"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "팔로잉"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "이 프로필을 보려면 Spotify를 연결하세요."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "나만 볼 수 있음"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "이번 달 인기 아티스트"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "이번 달 인기 곡"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify에서 이 목록을 표시하지 못했습니다."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "표시할 공개 목록이 없습니다."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "프로필"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "Fedora COPR에서 설치되었습니다. 다음 명령으로 업데이트하세요:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"DEB 패키지로 설치되었습니다. 새 패키지를 내려받은 다음 이 명령으로 설치하세"
+"요:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr "RPM 패키지로 설치되었습니다. 다음 명령으로 새 패키지를 설치하세요:"
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "방금 전"
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:583
+msgid "Next in queue"
+msgstr "재생목록의 다음 곡"
+
+#. Translators: Followed by the name of the playlist, album or radio the next songs come from.
+#: src/ui/queue.rs:669
+msgid "Next from:"
+msgstr "다음 재생 출처:"
+
+#. Translators: Shown when the playing song is dragged from the queue's Now playing row onto the queue.
+#: src/app.rs:8390
+msgid "This song is already playing"
+msgstr "이 곡은 이미 재생 중입니다"
+
+#: src/app.rs:8420
+msgid "Play a song to reorder the queue"
+msgstr "재생목록 순서를 바꾸려면 곡을 재생하세요"
+
+#: src/app.rs:8424 src/app.rs:8449
+msgid "The queue is still updating. Try again in a moment."
+msgstr "재생목록을 아직 업데이트하는 중입니다. 잠시 후 다시 시도하세요."
+
+#: src/app.rs:8429
+msgid "Spotifast has not seen this device's queue yet. Try again in a moment."
+msgstr "Spotifast가 이 기기의 재생목록을 아직 받지 못했습니다. 잠시 후 다시 시도하세요."
+
+#: src/app.rs:8444
+msgid "The songs just added are still on their way. Try again in a moment."
+msgstr "방금 추가한 곡이 아직 반영되지 않았습니다. 잠시 후 다시 시도하세요."
+
+#: src/app.rs:8439
+msgid "This device does not let Spotifast reorder its queue"
+msgstr "이 기기에서는 Spotifast가 재생목록 순서를 바꿀 수 없습니다"
+
+#: src/app.rs:7885
+msgid "The queue changed. Drag the song again."
+msgstr "재생목록이 변경되었습니다. 곡을 다시 끌어 놓으세요."
+
+#. Translators: {error} is the reason the queue edit failed.
+#: src/app.rs:11267
+#, rust-format
+msgid "Couldn't change the queue: {error}"
+msgstr "재생목록을 변경할 수 없습니다: {error}"
+
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "이 기기에서는 Spotifast가 재생목록에 곡을 넣을 수 없습니다"
+
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "MilkDrop만 보기"
+
 #: src/ui/lyrics.rs:991
 msgid "Sync lyrics"
 msgstr "가사 동기화"
@@ -4367,13 +4631,27 @@ msgstr "가사 동기화"
 msgid "Toggle MilkDrop background (V)"
 msgstr "MilkDrop 배경 켜기/끄기 (V)"
 
-#: src/ui/topbar.rs:589
-msgid "Show MilkDrop only"
-msgstr "MilkDrop만 보기"
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "이 플레이리스트에 이미 비슷한 버전이 있습니다"
 
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "DJ가 말하고 있습니다"
 
-#~ msgid "Go to anything"
-#~ msgstr "어디로든 이동"
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ를 시작하지 못했습니다. 다시 시도하세요."
 
-#~ msgid "min"
-#~ msgstr "분"
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ가 음악을 바꾸지 못했습니다. 다시 시도하세요."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: 다른 음악 재생"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "다음 재생: 추천 곡"

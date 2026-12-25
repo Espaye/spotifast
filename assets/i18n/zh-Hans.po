@@ -4268,6 +4268,268 @@ msgstr ""
 "有提供。请安装显卡驱动程序，或为虚拟机开启 GPU 加速。要打开 {url} 了解更多"
 "吗？"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "可视化效果只显示在这台电脑上播放的音乐"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "点击切换可视化效果"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "添加到歌单末尾"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "循环已关闭。点击以列表循环。"
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "正在列表循环。点击以单曲循环。"
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "正在单曲循环。点击以关闭循环。"
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "按{column}排序"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "按歌单顺序排序"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "原始顺序，倒序"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "标题"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "专辑"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "添加者"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "添加日期"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "发行日期"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "播放次数"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "播放栏可视化效果"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "点击播放栏切换可视化效果"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"在播放栏控件后方显示歌曲的律动。只显示在这台电脑上播放的音乐，不显示音箱或其"
+"他设备上的音乐。"
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr "允许点击播放栏的空白区域来切换可视化效果。"
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"播放栏和迷你播放器可视化效果的绘制频率。帧率越低占用资源越少。MilkDrop 有单独"
+"的设置。"
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr "使用 Rust、egui 和 librespot 构建。与 Spotify 无关。"
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "添加日期"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "发行日期"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "时长"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "选择封面"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} 个公开歌单"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "正在关注 {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "关注了你"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "个人资料"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "在 Spotify 中编辑个人资料"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "公开歌单"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "关注者"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "正在关注"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "连接 Spotify 以查看此个人资料。"
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "仅你可见"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "本月热门艺人"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "本月热门歌曲"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify 无法显示此列表。"
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "没有可显示的公开列表。"
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "个人资料"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "从 Fedora COPR 安装。使用以下命令更新："
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr "从 DEB 软件包安装。下载新的软件包，然后使用以下命令安装："
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr "从 RPM 软件包安装。使用以下命令安装新的软件包："
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "刚刚"
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:583
+msgid "Next in queue"
+msgstr "队列中的下一首"
+
+#. Translators: Followed by the name of the playlist, album or radio the next songs come from.
+#: src/ui/queue.rs:669
+msgid "Next from:"
+msgstr "接下来来自："
+
+#. Translators: Shown when the playing song is dragged from the queue's Now playing row onto the queue.
+#: src/app.rs:8390
+msgid "This song is already playing"
+msgstr "这首歌曲已在播放"
+
+#: src/app.rs:8420
+msgid "Play a song to reorder the queue"
+msgstr "播放一首歌曲后才能调整队列顺序"
+
+#: src/app.rs:8424 src/app.rs:8449
+msgid "The queue is still updating. Try again in a moment."
+msgstr "队列仍在更新。请稍后重试。"
+
+#: src/app.rs:8429
+msgid "Spotifast has not seen this device's queue yet. Try again in a moment."
+msgstr "Spotifast 尚未收到此设备的队列。请稍后重试。"
+
+#: src/app.rs:8444
+msgid "The songs just added are still on their way. Try again in a moment."
+msgstr "刚添加的歌曲仍在同步中。请稍后重试。"
+
+#: src/app.rs:8439
+msgid "This device does not let Spotifast reorder its queue"
+msgstr "此设备不允许 Spotifast 调整其队列顺序"
+
+#: src/app.rs:7885
+msgid "The queue changed. Drag the song again."
+msgstr "队列已更改。请重新拖动歌曲。"
+
+#. Translators: {error} is the reason the queue edit failed.
+#: src/app.rs:11267
+#, rust-format
+msgid "Couldn't change the queue: {error}"
+msgstr "无法更改队列：{error}"
+
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "此设备不允许 Spotifast 向其队列插入歌曲"
+
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "仅显示 MilkDrop"
+
 #: src/ui/lyrics.rs:991
 msgid "Sync lyrics"
 msgstr "同步歌词"
@@ -4276,13 +4538,27 @@ msgstr "同步歌词"
 msgid "Toggle MilkDrop background (V)"
 msgstr "切换 MilkDrop 背景 (V)"
 
-#: src/ui/topbar.rs:589
-msgid "Show MilkDrop only"
-msgstr "仅显示 MilkDrop"
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "此播放列表中已有相似版本"
 
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "DJ 正在说话"
 
-#~ msgid "Go to anything"
-#~ msgstr "前往任意位置"
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ 启动失败，请重试。"
 
-#~ msgid "min"
-#~ msgstr "分钟"
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ 未能切换音乐，请重试。"
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ：换点别的音乐"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "后续曲目：推荐歌曲"

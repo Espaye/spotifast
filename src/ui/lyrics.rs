@@ -555,7 +555,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
 
     let active = lyrics.active_line(now.position_ms);
     let position = lyrics_position(lyrics.synced, active, now.position_ms, now.duration_ms);
-    let gesture = scroll_gesture(ui, ui.available_rect_before_wrap());
+    let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
+    let gesture = scroll_gesture(ui, list.room());
     let following = app.lyrics_following && !gesture;
     let follow = following && app.lyrics_line_shown != Some(position);
     // The line being sung is bold and in the accent colour; every other
@@ -563,7 +564,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
     let quiet = palette.text.gamma_multiply(0.45);
     let mut sung_in_view = false;
-    let scroll = crate::autoscroll::show(
+    let scroll = list.autoscroll(
         ui,
         "lyrics-scroll",
         egui::ScrollArea::vertical().auto_shrink([false, false]),

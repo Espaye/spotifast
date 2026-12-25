@@ -4382,6 +4382,264 @@ msgstr ""
 "aktifkan akselerasi GPU untuk mesin virtual. Buka {url} untuk membaca lebih "
 "lanjut?"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Visualisator hanya menampilkan musik yang diputar di komputer ini"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Klik untuk mengganti visualisator"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Tambahkan ke akhir playlist"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Pengulangan nonaktif. Klik untuk mengulang semua."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Mengulang semua. Klik untuk mengulang lagu ini."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Mengulang lagu ini. Klik untuk menonaktifkan pengulangan."
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "Urutkan berdasarkan {column}"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "Urutkan berdasarkan urutan playlist"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "Urutan asli, dibalik"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "JUDUL"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "ALBUM"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "DITAMBAHKAN OLEH"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "TANGGAL DITAMBAHKAN"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "TANGGAL RILIS"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "JUMLAH PUTAR"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "Visualisator bilah pemutar"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "Klik bilah pemutar untuk mengganti visualisator"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr "Tampilkan gerakan musik di balik kontrol bilah pemutar. Hanya musik di komputer ini yang ditampilkan, bukan dari speaker atau perangkat lain."
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr "Izinkan klik pada ruang kosong bilah pemutar untuk berganti visualisator."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr "Seberapa sering visualisator bilah pemutar dan pemutar mini digambar. Frekuensi rendah menghemat sumber daya. MilkDrop memiliki pengaturan sendiri."
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr "Dibuat dengan Rust, egui, dan librespot. Tidak berafiliasi dengan Spotify."
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "Tanggal ditambahkan"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "Tanggal rilis"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "Durasi"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Pilih sampul"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} playlist publik"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} diikuti"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Mengikuti Anda"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Edit profil di Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Playlist publik"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Pengikut"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Mengikuti"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Hubungkan Spotify untuk melihat profil ini."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Hanya terlihat oleh Anda"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Artis teratas bulan ini"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Lagu teratas bulan ini"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify tidak dapat menampilkan daftar ini."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Tidak ada daftar publik untuk ditampilkan."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profil"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "Dipasang dari Fedora COPR. Perbarui dengan perintah ini:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr "Dipasang dari paket DEB. Unduh paket baru, lalu pasang dengan perintah ini:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr "Dipasang dari paket RPM. Pasang paket baru dengan perintah ini:"
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Baru saja"
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:583
+msgid "Next in queue"
+msgstr "Berikutnya dalam antrean"
+
+#. Translators: Followed by the name of the playlist, album or radio the next songs come from.
+#: src/ui/queue.rs:669
+msgid "Next from:"
+msgstr "Berikutnya dari:"
+
+#. Translators: Shown when the playing song is dragged from the queue's Now playing row onto the queue.
+#: src/app.rs:8390
+msgid "This song is already playing"
+msgstr "Lagu ini sudah diputar"
+
+#: src/app.rs:8420
+msgid "Play a song to reorder the queue"
+msgstr "Putar lagu untuk mengurutkan ulang antrean"
+
+#: src/app.rs:8424 src/app.rs:8449
+msgid "The queue is still updating. Try again in a moment."
+msgstr "Antrean masih diperbarui. Coba lagi sebentar lagi."
+
+#: src/app.rs:8429
+msgid "Spotifast has not seen this device's queue yet. Try again in a moment."
+msgstr "Spotifast belum melihat antrean perangkat ini. Coba lagi sebentar lagi."
+
+#: src/app.rs:8444
+msgid "The songs just added are still on their way. Try again in a moment."
+msgstr "Lagu yang baru ditambahkan masih dalam proses. Coba lagi sebentar lagi."
+
+#: src/app.rs:8439
+msgid "This device does not let Spotifast reorder its queue"
+msgstr "Perangkat ini tidak mengizinkan Spotifast mengurutkan ulang antreannya"
+
+#: src/app.rs:7885
+msgid "The queue changed. Drag the song again."
+msgstr "Antrean berubah. Seret lagu itu lagi."
+
+#. Translators: {error} is the reason the queue edit failed.
+#: src/app.rs:11267
+#, rust-format
+msgid "Couldn't change the queue: {error}"
+msgstr "Tidak dapat mengubah antrean: {error}"
+
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Perangkat ini tidak mengizinkan Spotifast menyisipkan lagu ke antreannya"
+
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Diurutkan Spotify berdasarkan sekitar satu tahun mendengarkan. Aktivitas baru ditambahkan setelah diproses Spotify."
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Hanya tampilkan MilkDrop"
+
 #: src/ui/lyrics.rs:991
 msgid "Sync lyrics"
 msgstr "Sinkronkan lirik"
@@ -4390,6 +4648,27 @@ msgstr "Sinkronkan lirik"
 msgid "Toggle MilkDrop background (V)"
 msgstr "Tampilkan atau sembunyikan latar MilkDrop (V)"
 
-#: src/ui/topbar.rs:589
-msgid "Show MilkDrop only"
-msgstr "Hanya tampilkan MilkDrop"
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "Versi serupa sudah ada di playlist ini"
+
+#: src/app.rs
+msgid "DJ is speaking"
+msgstr "DJ sedang berbicara"
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ gagal dimulai. Coba lagi."
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ tidak beralih. Coba lagi."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: putar yang lain"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "Berikutnya: Lagu rekomendasi"

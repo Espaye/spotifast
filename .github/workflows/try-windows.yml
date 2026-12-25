@@ -1,65 +1,85 @@
-name: Scroll bar captures
+name: next-build check (Linux compile, format and library tests)
 
+# Fork-only check of a next-build tree: compiles, checks formatting and runs
+# the library tests on Linux, with no exe for the owner. Same cache as the
+# Linux job of next-build.yml.
 on:
   push:
     branches: ["ci/try"]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: try
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  captures:
-    name: captures (${{ matrix.name }})
+  linux-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: before
-            ref: 89b34646b81d066e4f58d0471b37095b2cdb967f
-            bars: before
-          - name: after
-            ref: scroll-bar-edges
-            bars: after
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: tools
-      - uses: actions/checkout@v7
-        with:
-          ref: ci/captures
-          path: capture
-          sparse-checkout: .github/capture
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
-          path: app
-      - name: Build dependencies
+      - uses: dtolnay/rust-toolchain@stable
+      - name: GUI build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
-            libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri fonts-noto-cjk \
-            libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 ffmpeg xdotool fonts-noto-color-emoji
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
+      - uses: jdx/mr-boxington-action@v1
         with:
-          workspaces: app
-          key: captures-round-${{ matrix.name }}
-      - name: Bright covers
-        run: python3 capture/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
-      - name: Ten friends, so the list scrolls
-        run: python3 -I tools/ten-friends.py app/src/demo.rs
-      - name: Build
-        working-directory: app
-        run: cargo build --locked --features demo
-      - name: Scroll bars
-        run: DRAW_MOUSE=0 bash capture/.github/capture/shoot-live.sh app/target/debug/spotifast shots tools/scroll-bars-${{ matrix.bars }}.txt
+          cache-generation: try-dj-linux-v8
+          save-on-protected-branch: true
+      - name: Apply the DJ patch to the pinned librespot checkout
+        run: |
+          set -euo pipefail
+          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
+          cargo fetch
+          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
+          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
+          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
+          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
+          # A restored cache may carry an older DJ patch: start from the clean pin.
+          git -C "$root" checkout -- .
+          git -C "$root" clean -fdq -e .cargo-ok
+          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
+            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+          else
+            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+            echo "The pinned librespot checkout already carries the DJ patch."
+          fi
+          git -C "$root" status --short
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p check
+          cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
+      - name: Check the app
+        run: |
+          mkdir -p check
+          set -o pipefail
+          cargo check --features demo --message-format short 2>&1 | tee check/app.log
+      - name: Check the tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo check --all-features --all-targets --message-format short 2>&1 | tee check/tests.log
+      - name: Test the app's library
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p check
+          set -o pipefail
+          cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: shots-${{ matrix.name }}
-          path: shots
+          name: check-logs
+          path: |
+            check/
+            Cargo.lock

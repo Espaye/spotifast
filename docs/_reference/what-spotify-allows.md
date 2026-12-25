@@ -118,13 +118,18 @@ clients. Spotifast uses its session for:
   playability; unpublished rows stay visible without entering playback. The
   session collection service reads pre-save state and writes it only after the
   user presses the button. No Web API grant implements this operation.
-- **Display names and avatars** for the user IDs attached to songs in a
-  playlist and for a playlist's owner, from the profile view Spotify's own
-  clients read. A Blend's header already carries its members' names and
-  avatars, so those are taken from the playlist without a lookup. A lookup
-  Spotify does not answer, such as one it rate limits, is asked again after
-  one minute, then two, four and eight, five asks in all; the ID shows until
-  a name arrives.
+- **Profiles** supply names and avatars for playlist owners and contributors,
+  public playlist counts and cards, and visible follower and following lists.
+  A Blend's header already carries its members' names and avatars, so those
+  are taken from the playlist without a lookup.
+  The Development Mode Web API no longer serves other people's profiles. A
+  name lookup Spotify does not answer, such as one it rate limits, is asked
+  again after one minute, then two, four and eight, five asks in all; the ID
+  shows until a name arrives.
+  Your own monthly top artists and tracks come from the Web API.
+  Following and unfollowing a person, and whether you follow them, go
+  through the Web API library (`/me/library` with the person's
+  `spotify:user:` URI), as saving does.
 - **Precise EP types** for releases that the Web API groups with singles.
 - **Made for you** through Spotify's personalized Home section. This private
   request uses the playback session and an already verified Web API grant;
@@ -151,12 +156,6 @@ clients. Spotifast uses its session for:
   by a song, playlist, album, or artist. Each resolution is a fresh mix of 50
   songs, so a radio page plays the songs it shows rather than asking again.
 - **Audiobook detection** for saved shows, which the Web API lists as podcasts.
-- **Subscriber-only episodes**, which only a podcast's paying subscribers can
-  play, from the session's `EPISODE_ACCESS` metadata, one batched read per
-  page of episodes and at most one per episode while signed in. Spotify
-  refuses librespot their audio key, so for an account that does not
-  subscribe they show a lock and do not start. Until the read answers, or
-  when it fails, they look and play like any other episode.
 - **Play counts** on album pages and an artist's popular songs, from the
   Pathfinder queries Spotify's own pages make. The Web API has none. When
   the read fails, the lists leave the counts out.
@@ -197,8 +196,9 @@ macOS and x86_64 Windows. Each listener supplies a personal Soloist key and
 pairs once in the official Spotify app. Spotifast renews expiring builds
 from Spotify's download server and retains its existing library connections.
 Basic controls and state use Soloist's loopback API; collection offsets use
-the existing Spotify playback requests. Full queue editing and audio access
-remain unavailable through Soloist's documented API. On Linux with PipeWire,
+the existing Spotify playback requests. Positional queue edits use the
+same-account Spotify Connect session when the active device allows them.
+Soloist's documented API provides queue reads and additions. On Linux with PipeWire,
 Spotifast processes its owned Soloist output through the operating system for
 EQ and visualizers; it does not capture the system mix.
 [Native audio support](/soloist/#native-audio) adds process-only Mac

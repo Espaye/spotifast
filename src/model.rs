@@ -6,16 +6,8 @@ use std::time::Instant;
 
 use crate::api::models::*;
 
-/// Who put a song in a playlist: their Spotify id when Spotify names one,
-/// and the name to show beside it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Adder {
-    pub id: Option<String>,
-    pub name: String,
-}
-
 /// One table row: the playable, when it was added, who added it.
-pub type TableItem = (PlayableItem, Option<String>, Option<Adder>);
+pub type TableItem = (PlayableItem, Option<String>, Option<(String, String)>);
 
 /// Cached track-table rows for one page.
 ///
@@ -54,9 +46,7 @@ impl TableRowsCache {
                 .map(|(item, added, by)| {
                     playable_retained_bytes(item)
                         + added.as_ref().map(String::len).unwrap_or(0)
-                        + by.as_ref().map_or(0, |adder| {
-                            adder.id.as_ref().map_or(0, String::len) + adder.name.len()
-                        })
+                        + by.as_ref().map_or(0, |(id, name)| id.len() + name.len())
                 })
                 .sum::<usize>()
     }
@@ -131,7 +121,9 @@ pub enum Page {
     Playlist(String),
     Album(String),
     Artist(String),
-    ArtistLikedSongs(String),
+    User(String),
+    Followers(String),
+    Following(String),
     Show(String),
     /// Spotify's radio seeded by a song, playlist, album, or artist, by the
     /// seed's URI.
@@ -155,7 +147,9 @@ impl Page {
             Page::Playlist(id) => format!("playlist:{id}"),
             Page::Album(id) => format!("album:{id}"),
             Page::Artist(id) => format!("artist:{id}"),
-            Page::ArtistLikedSongs(id) => format!("artist-liked:{id}"),
+            Page::User(id) => format!("user:{id}"),
+            Page::Followers(id) => format!("followers:{id}"),
+            Page::Following(id) => format!("following:{id}"),
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
@@ -182,7 +176,9 @@ impl Page {
                     "playlist" => Page::Playlist(id.into()),
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
-                    "artist-liked" => Page::ArtistLikedSongs(id.into()),
+                    "user" => Page::User(crate::link::user_id(id)?),
+                    "followers" => Page::Followers(crate::link::user_id(id)?),
+                    "following" => Page::Following(crate::link::user_id(id)?),
                     "show" => Page::Show(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
                     _ => return None,
@@ -201,6 +197,7 @@ impl Page {
             "playlist" => Page::Playlist(id),
             "album" => Page::Album(id),
             "artist" => Page::Artist(id),
+            "user" if parts.next().is_none() => Page::User(crate::link::user_id(&id)?),
             "show" => Page::Show(id),
             _ => return None,
         })
@@ -505,14 +502,11 @@ impl<T> PagedList<T> {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Moves `len` items from `from` to before `to`, both counted before
-    /// the move, as Spotify's playlist reorder does.
-    pub fn reorder(&mut self, from: usize, len: usize, to: usize) {
-        let end = from.saturating_add(len);
-        if end <= self.items.len() && to <= self.items.len() && (to <= from || to >= end) {
-            let moved: Vec<T> = self.items.drain(from..end).collect();
-            let insert_at = if to >= end { to - len } else { to };
-            self.items.splice(insert_at..insert_at, moved);
+    pub fn reorder(&mut self, from: usize, to: usize) {
+        if from < self.items.len() && to <= self.items.len() {
+            let item = self.items.remove(from);
+            let insert_at = if to > from { to - 1 } else { to };
+            self.items.insert(insert_at.min(self.items.len()), item);
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -560,59 +554,6 @@ impl<T> PagedList<T> {
 }
 
 type Page_<T> = crate::api::models::Page<T>;
-
-/// The reorders that bring the playlist rows at `rows` together before the
-/// row at `to`, in their playlist order, as Spotify's own apps move a
-/// selection. Each run of consecutive rows is one range, and a run already
-/// beside the others stays put, so a block of rows is one request and a
-/// drop on its own edges is none. Each move counts positions in the list
-/// as the moves before it leave it.
-pub fn range_moves(rows: &[u32], to: u32) -> Vec<RangeMove> {
-    let mut rows = rows.to_vec();
-    rows.sort_unstable();
-    rows.dedup();
-    let mut runs: Vec<(u32, u32)> = Vec::new();
-    for row in rows {
-        match runs.last_mut() {
-            Some((start, length)) if *start + *length == row => *length += 1,
-            _ => runs.push((row, 1)),
-        }
-    }
-    // The block grows from the run the slot falls inside, or from the
-    // empty slot: runs above it join its top, nearest first, and runs
-    // below it join its bottom. Neither moves a row the other has to find.
-    let (mut top, mut bottom) = runs
-        .iter()
-        .find(|(start, length)| *start < to && to < start + length)
-        .map_or((to, to), |(start, length)| (*start, start + length));
-    let above = runs
-        .iter()
-        .rev()
-        .filter(|(start, length)| start + length <= to);
-    let below = runs.iter().filter(|(start, _)| *start >= to);
-    let mut moves = Vec::new();
-    for &(start, length) in above {
-        if start + length != top {
-            moves.push(RangeMove {
-                start,
-                length,
-                before: top,
-            });
-        }
-        top -= length;
-    }
-    for &(start, length) in below {
-        if start != bottom {
-            moves.push(RangeMove {
-                start,
-                length,
-                before: bottom,
-            });
-        }
-        bottom += length;
-    }
-    moves
-}
 
 /// Selected track-table rows for batch actions.
 ///
@@ -777,7 +718,7 @@ impl TopPeriod {
             ),
             Self::LongTerm => gettext(
                 locale,
-                "Calculated from several years of listening history.",
+                "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it.",
             ),
         }
     }
@@ -1107,6 +1048,72 @@ impl DiscographyFilter {
     }
 }
 
+/// Only the most recently opened person's data is kept. All three screens
+/// share it, and late responses carry the generation of the original read.
+#[derive(Default)]
+pub struct ProfilePage {
+    /// The account id as in its URI, percent-encoded.
+    pub id: String,
+    pub generation: u64,
+    pub has_session: bool,
+    pub own: bool,
+    pub view: Loadable<crate::session_reads::ProfileView>,
+    pub top_artists: Loadable<Vec<Artist>>,
+    pub top_tracks: Loadable<Vec<Track>>,
+    pub filter: Option<bool>, // Some(true) selects artists, Some(false) profiles.
+    /// Followers the listener's own presses added (or took away) since the
+    /// read, so the count moves with the Follow button.
+    pub follow_change: i64,
+    /// The first read generation asked after Spotify took the last press,
+    /// whose count therefore holds it.
+    pub follow_counted_from: Option<u64>,
+    /// A newer read of the profile on show is on its way.
+    pub rereading: bool,
+}
+
+impl ProfilePage {
+    pub fn user_uri(&self) -> String {
+        format!("spotify:user:{}", self.id)
+    }
+
+    /// Whether `me` follows this person: `saved`, Spotify's answer, once
+    /// it has come; until then whether the followers list holds them.
+    pub fn followed_by(&self, me: Option<&str>, saved: Option<bool>) -> bool {
+        saved.unwrap_or_else(|| Self::lists(self.view.get().map(|v| &v.followers), me))
+    }
+
+    /// Whether this person follows `me`; false when the list is hidden.
+    pub fn follows(&self, me: Option<&str>) -> bool {
+        Self::lists(self.view.get().map(|v| &v.following), me)
+    }
+
+    /// Takes back the listener's presses from the count once the read on
+    /// show was asked after Spotify took them, so its count holds them. An
+    /// earlier read may predate them, and its lists, read apart from the
+    /// count, say nothing of the count: a hidden list never holds anyone.
+    pub fn settle_follow_change(&mut self) {
+        if self
+            .follow_counted_from
+            .is_some_and(|from| self.generation >= from)
+        {
+            self.follow_change = 0;
+            self.follow_counted_from = None;
+        }
+    }
+
+    fn lists(entries: Option<&Vec<crate::session_reads::ProfileEntry>>, me: Option<&str>) -> bool {
+        // Ids on a page are kept encoded, as in their URIs.
+        let Some(me) = me.map(crate::link::encode_user_id) else {
+            return false;
+        };
+        entries.is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|e| matches!(&e.page, Page::User(id) if *id == me))
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct ArtistPage {
     pub artist: Loadable<Artist>,
@@ -1152,14 +1159,14 @@ pub struct TableSort {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SortColumn {
     Title,
-    /// Reached from the Title heading after Title Z–A.
-    Artist,
     Album,
     Added,
     Duration,
     AddedBy,
     /// Spotify's play count, where the list shows one.
     Plays,
+    /// The song's album's release date.
+    Released,
     /// The list's own order, for playing it reversed from the # heading.
     Index,
 }
@@ -1177,6 +1184,9 @@ pub enum RowContext {
     Uris(Arc<[String]>),
     /// A Next up row. Playing it consumes that row and all rows before it.
     Queue,
+    /// A row of the queue's tail, songs queued for a device elsewhere that
+    /// Spotifast has still to send; see [`crate::app::App::queue_tail`].
+    QueueTail,
     /// A sorted or filtered context view that plays the displayed rows.
     View {
         uris: Arc<[String]>,
@@ -1188,6 +1198,21 @@ pub enum RowContext {
     },
 }
 
+impl RowContext {
+    pub(crate) fn is_playlist(&self) -> bool {
+        matches!(self, Self::Context { uri, .. } | Self::View { context_uri: uri, .. }
+            if uri.starts_with("spotify:playlist:"))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueOrigin {
+    pub device: Option<String>,
+    pub playing: String,
+    pub manual: usize,
+    pub rows: Vec<String>,
+}
+
 /// Track data held during a drag.
 #[derive(Clone, Debug)]
 pub struct DragTrack {
@@ -1197,35 +1222,49 @@ pub struct DragTrack {
     /// Full row data, so dropping can update an open playlist immediately.
     /// A picked table row carries the whole selection in table order.
     pub items: Vec<PlayableItem>,
-    /// Source playlist ID and row index for moves within an editable playlist.
+    /// Source playlist ID and row index for moves within an editable
+    /// playlist, or [`QUEUED_ROW`] or [`UPCOMING_ROW`] and the row's index
+    /// in the whole queue for a row of the open queue, or
+    /// [`NOW_PLAYING_ROW`] for its Now playing row.
     pub from: Option<(String, u32)>,
     /// The editable playlist the rows were dragged from, however many there
-    /// are, with each row's position in it in the order of `items` (none
-    /// when the table does not know them). Several rows have no `from`:
-    /// dropped back between their own playlist's rows they move with these,
-    /// and they must never add copies of themselves (#669).
-    pub source_playlist: Option<(String, Vec<u32>)>,
-    /// The row was dragged out of the queue, from either section. Its song
-    /// is queued already, so dropping it back on the queue moves it when
-    /// `from` says it can move, and never queues a second copy.
-    pub from_queue: bool,
+    /// are. Several rows have no `from`, and dropping them back into their
+    /// own playlist must not add copies of them (#669).
+    pub source_playlist: Option<String>,
+    pub queue_origin: Option<QueueOrigin>,
 }
 
-#[derive(Clone, Debug)]
-pub struct DragAlbum {
-    pub uri: String,
-    pub title: String,
-    pub image: Option<String>,
+/// The `from` origin of a row dragged out of Next in queue.
+pub const QUEUED_ROW: &str = "queue";
+
+/// The `from` origin of a row dragged out of the queue's rows after Next in
+/// queue, which play from the context in its own order.
+pub const UPCOMING_ROW: &str = "queue-upcoming";
+
+/// The `from` origin of the open queue's Now playing row.
+pub const NOW_PLAYING_ROW: &str = "queue-now-playing";
+
+/// The `from` origin of a row dragged out of the queue's tail, with its
+/// index in the tail.
+pub const QUEUE_TAIL_ROW: &str = "queue-tail";
+
+impl DragTrack {
+    /// Whether the row was dragged out of Next in queue or Now playing,
+    /// which never queues it again. A row of Next up can be queued.
+    pub fn is_queued_or_playing(&self) -> bool {
+        self.from.as_ref().is_some_and(|(origin, _)| {
+            [QUEUED_ROW, QUEUE_TAIL_ROW, NOW_PLAYING_ROW].contains(&origin.as_str())
+        })
+    }
 }
 
-#[derive(Clone, Debug)]
-pub enum AlbumAddTarget {
-    Playlist {
-        id: String,
-        name: String,
-        position: Option<u32>,
-    },
-    LikedSongs,
+/// Why a song dropped on the open queue stayed where it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueRefusal {
+    /// It was the Now playing row: the song is already playing.
+    NowPlaying,
+    /// The attempted move or insert is unavailable for this queue.
+    Locked { insert: bool },
 }
 
 /// Where the playing songs come from, as the queue's header names it.
@@ -1258,6 +1297,8 @@ pub enum Dialog {
         name: String,
         public: bool,
         add_uris: Vec<String>,
+        cover: crate::playlist_cover::Draft,
+        description: String,
     },
     EditPlaylist {
         cover: crate::playlist_cover::Draft,
@@ -1279,17 +1320,37 @@ pub enum Dialog {
         items: Vec<PlayableItem>,
         position: Option<u32>,
         duplicate_uris: Vec<String>,
-        /// Only a complete membership answer makes skipping safe.
-        duplicate_check_complete: bool,
+        similar_uris: Vec<String>,
     },
     Shortcuts,
-    /// The Go to palette: places to go, the account's playlists, and recent
-    /// searches, filtered by what is typed into its field.
-    Palette,
     /// The signed-in account is not Premium, so nothing will play.
     PremiumNeeded,
     /// Introduce personal Spotify apps to eligible listeners once.
     PersonalAppIntro,
+}
+
+impl Dialog {
+    /// New playlist, private and without a cover or description yet.
+    pub fn new_playlist(name: String, add_uris: Vec<String>) -> Self {
+        Self::CreatePlaylist {
+            name,
+            public: false,
+            add_uris,
+            cover: Default::default(),
+            description: String::new(),
+        }
+    }
+
+    /// The cover being picked for playlist `id`; New playlist's has no id yet.
+    pub fn cover_draft(&mut self, id: &str) -> Option<&mut crate::playlist_cover::Draft> {
+        match self {
+            Self::CreatePlaylist { cover, .. } if id.is_empty() => Some(cover),
+            Self::EditPlaylist {
+                id: current, cover, ..
+            } if current == id => Some(cover),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1368,11 +1429,11 @@ pub enum Action {
         index: u32,
     },
     ShufflePlay(String),
-    SetSleepTimer(Option<u64>),
-    SleepAtTrackEnd,
     TogglePlay,
     Next,
     Previous,
+    /// Spotify's DJ button: the DJ leaves the set it plays for its next.
+    DjJump,
     Seek(u32),
     SeekBy(i64),
     SetVolume(u8),
@@ -1398,11 +1459,17 @@ pub enum Action {
         items: Vec<PlayableItem>,
     },
     /// Move a row within the manually queued "Playing next" section, from a
-    /// drag dropped back on the queue. Only applied while the local player
-    /// is the active target; see [`crate::app::App::queue_locally_reorderable`].
+    /// drag dropped back on the queue. Applied on the local player, and with
+    /// Connect's `set_queue` on a device playing elsewhere that takes it;
+    /// see [`crate::app::App::queue_reorderable`].
     MoveInQueue {
         from: usize,
         to: usize,
+    },
+    DropInPlaybackQueue {
+        track: Box<DragTrack>,
+        slot: usize,
+        manual: bool,
     },
     /// Insert dragged songs into "Playing next" at a position, instead of
     /// always appending like `QueueMany`. Falls back to appending when the
@@ -1418,6 +1485,20 @@ pub enum Action {
     RemoveFromQueue {
         rows: Vec<(usize, String)>,
     },
+    /// Move a song within the queue's tail, from its index there to the
+    /// slot before row `to` of it; see [`crate::app::App::queue_tail`].
+    MoveInQueueTail {
+        from: usize,
+        to: usize,
+    },
+    /// Take a song out of the queue's tail, named by its index there and
+    /// its URI.
+    RemoveFromQueueTail {
+        index: usize,
+        uri: String,
+    },
+    /// Say why a song dropped on the open queue stayed where it was.
+    RefuseQueueDrop(QueueRefusal),
     /// Set saved state for several songs explicitly.
     SetSavedMany {
         uris: Vec<String>,
@@ -1428,14 +1509,10 @@ pub enum Action {
         playlist_name: String,
         items: Vec<PlayableItem>,
     },
-    AddAlbumToTarget {
-        album: DragAlbum,
-        target: AlbumAddTarget,
-    },
-    /// Copy dragged songs into an open playlist at an absolute position.
-    InsertInPlaylist {
+    /// Copy dragged songs into an open playlist at a position or at the end.
+    DropInPlaylist {
         playlist_id: String,
-        position: u32,
+        position: Option<u32>,
         items: Vec<PlayableItem>,
     },
     ConfirmAddToPlaylist {
@@ -1443,13 +1520,6 @@ pub enum Action {
         playlist_name: String,
         items: Vec<PlayableItem>,
         position: Option<u32>,
-    },
-    SkipPlaylistDuplicates {
-        playlist_id: String,
-        playlist_name: String,
-        items: Vec<PlayableItem>,
-        position: Option<u32>,
-        duplicate_uris: Vec<String>,
     },
     /// Done in the heart's checklist, for all its playlists at once: `item`
     /// goes into each of `add` (id and name) and out of each of `remove`.
@@ -1467,11 +1537,9 @@ pub enum Action {
         /// holds more than once loses only the picked copies.
         positions: Vec<u32>,
     },
-    /// Move the rows at these playlist positions, together and in playlist
-    /// order, to before the row at `to`.
     MoveInPlaylist {
         playlist_id: String,
-        rows: Vec<u32>,
+        from: u32,
         to: u32,
     },
     ShowDialog(Dialog),
@@ -1494,6 +1562,12 @@ pub enum Action {
     /// Send the account to a receiver found on the local network.
     ActivateReceiver(Box<crate::zeroconf::Receiver>),
     RefreshDevices,
+    /// The pointer rests on a device button: fetch the device list ahead of
+    /// the click, unless it is fresh.
+    WarmDevices,
+    /// The pointer has rested on an album's card: fetch the album ahead of
+    /// the click.
+    PreloadAlbum(String),
     /// List this computer's audio outputs for the device picker.
     ListOutputDevices,
     /// Start Spotifast when the person logs in, this way, or not at all.
@@ -1540,6 +1614,7 @@ pub enum Action {
     /// next query starts a new run of typing.
     EndSearchRun,
     ForgetSearch(String),
+    FilterPeople(Option<bool>),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
     FocusSearch,
@@ -1579,7 +1654,12 @@ pub enum Action {
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),
-    LyricsLineShown(LyricsPosition),
+    /// The lyrics view that drew this position, full screen or the panel,
+    /// has it in place.
+    LyricsLineShown {
+        position: LyricsPosition,
+        fullscreen: bool,
+    },
     FollowLyrics,
     PauseLyricsFollow,
     RetryLyrics,
@@ -1605,6 +1685,8 @@ pub enum Action {
         sort: crate::settings::LibrarySort,
     },
     SetLibraryGrid(bool),
+    /// The optional columns of playlists' song lists.
+    SetTrackColumns(crate::settings::TrackColumns),
     ToggleLibraryFolder(String),
     ArrangeLibrary {
         pinned: Vec<String>,
@@ -1842,82 +1924,5 @@ mod finite_scroll_tests {
         assert_eq!(list.window_at(150, 50), None);
         list.fail("offline".into());
         assert_eq!(list.window_at(150, 50), None);
-    }
-}
-
-#[cfg(test)]
-mod range_move_tests {
-    use super::*;
-
-    /// #646: every pick of rows in a short list, dropped at every slot,
-    /// ends as one block in playlist order where it was dropped, with the
-    /// other rows in their own order, and no run moves more than once.
-    #[test]
-    fn picked_rows_land_together_at_the_slot() {
-        for len in 0..=7u32 {
-            for mask in 0u32..(1 << len) {
-                let rows: Vec<u32> = (0..len).filter(|row| mask & (1 << row) != 0).collect();
-                let runs = rows
-                    .windows(2)
-                    .filter(|pair| pair[1] != pair[0] + 1)
-                    .count()
-                    + usize::from(!rows.is_empty());
-                for to in 0..=len {
-                    let mut list = PagedList {
-                        items: (0..len).collect::<Vec<u32>>(),
-                        ..Default::default()
-                    };
-                    let moves = range_moves(&rows, to);
-                    for moved in &moves {
-                        let revision = list.revision;
-                        list.reorder(
-                            moved.start as usize,
-                            moved.length as usize,
-                            moved.before as usize,
-                        );
-                        assert_ne!(list.revision, revision, "{moved:?} does not fit");
-                    }
-                    let (above, below): (Vec<u32>, Vec<u32>) = (0..len)
-                        .filter(|row| !rows.contains(row))
-                        .partition(|row| *row < to);
-                    let expected: Vec<u32> = above
-                        .into_iter()
-                        .chain(rows.iter().copied())
-                        .chain(below)
-                        .collect();
-                    assert_eq!(list.items, expected, "{rows:?} dropped before {to}");
-                    assert!(moves.len() <= runs, "{rows:?} before {to}: {moves:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_block_moves_once_and_not_at_all_onto_its_own_edges() {
-        let block = |start, before| RangeMove {
-            start,
-            length: 3,
-            before,
-        };
-        // Picked in any order, the rows go in playlist order.
-        assert_eq!(range_moves(&[5, 3, 4], 0), [block(3, 0)]);
-        assert_eq!(range_moves(&[5, 3, 4], 9), [block(3, 9)]);
-        for to in 3..=6 {
-            assert_eq!(range_moves(&[5, 3, 4], to), [], "dropped before {to}");
-        }
-        // One row is the single move the menu and a lone drag always sent.
-        let row = |start, before| RangeMove {
-            start,
-            length: 1,
-            before,
-        };
-        assert_eq!(range_moves(&[5], 2), [row(5, 2)]);
-        assert_eq!(range_moves(&[5], 8), [row(5, 8)]);
-        assert_eq!(range_moves(&[5], 5), []);
-        assert_eq!(range_moves(&[5], 6), []);
-        // Rows above the slot join it nearest first, rows below in order,
-        // and a run already beside the block stays put.
-        assert_eq!(range_moves(&[1, 3], 6), [row(3, 6), row(1, 5)]);
-        assert_eq!(range_moves(&[1, 4, 5, 8], 4), [row(1, 4), row(8, 6)]);
     }
 }

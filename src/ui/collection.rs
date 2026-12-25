@@ -10,9 +10,10 @@ use crate::api::models::{Album, Image, PlayableItem, Playlist, pick_image};
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
 use crate::model::{
-    Action, Adder, Dialog, DragTrack, Loadable, Page, PagedList, RowContext, RowPick, SortColumn,
+    Action, Dialog, DragTrack, Loadable, Page, PagedList, RowContext, RowPick, SortColumn,
     TableItem, TableRowsCache, TableSort, TopPeriod,
 };
+use crate::settings::TrackColumns;
 use crate::theme::{self, Icon, Palette};
 use crate::util;
 use fastframe_ui::UiExt as _;
@@ -25,15 +26,25 @@ pub(super) enum Avatar {
     Url(String),
 }
 
+pub(super) enum BylineEntry {
+    Single((String, Option<Page>)),
+    Joined(Vec<(String, Option<Page>)>),
+}
+
+impl From<(String, Option<Page>)> for BylineEntry {
+    fn from(part: (String, Option<Page>)) -> Self {
+        Self::Single(part)
+    }
+}
+
 pub(super) struct Hero<'a> {
     pub images: HeroImages<'a>,
-    pub album_uri: Option<&'a str>,
     pub liked: bool,
     pub kind: Cow<'a, str>,
     pub title: &'a str,
     /// Spotify's description, HTML whose links stay clickable.
     pub description: Option<String>,
-    pub byline: Vec<(String, Option<Page>)>,
+    pub byline: Vec<BylineEntry>,
     /// A tooltip for the byline entry at an index
     pub byline_tooltip: Option<(usize, String)>,
     /// The owner's picture, drawn before the byline's first entry. A hero
@@ -114,17 +125,14 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
         ui.spacing_mut().item_spacing.x = 24.0;
         // Clicking the cover shows it enlarged (#586).
         let enlarged = hero.images.enlarged.filter(|_| !hero.liked);
-        let sense = if hero.album_uri.is_some() {
-            Sense::click_and_drag()
-        } else if enlarged.is_some() {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
-        let (rect, response) = ui.allocate_exact_size(Vec2::splat(cover_size), sense);
-        if let Some(uri) = hero.album_uri {
-            widgets::set_album_drag(ui.ctx(), &response, uri, hero.title, hero.images.image);
-        }
+        let (rect, response) = ui.allocate_exact_size(
+            Vec2::splat(cover_size),
+            if enlarged.is_some() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
         if let Some(url) = enlarged {
             let label = gettext(app.locale, "Enlarge cover");
             response.widget_info(|| {
@@ -181,13 +189,7 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                 }
                 size -= 6.0;
             }
-            if let Some(uri) = hero.album_uri {
-                let response =
-                    theme::draggable_text(ui, hero.title, theme::bold(size), palette.text);
-                widgets::set_album_drag(ui.ctx(), &response, uri, hero.title, hero.images.image);
-            } else {
-                theme::text(ui, hero.title, theme::bold(size), palette.text);
-            }
+            theme::text(ui, hero.title, theme::bold(size), palette.text);
             if let Some(description) = &hero.description
                 && !description.is_empty()
             {
@@ -212,25 +214,34 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                         Some(&art),
                     );
                 }
-                for (index, (text, page)) in hero.byline.iter().enumerate() {
+                for (index, entry) in hero.byline.iter().enumerate() {
                     if index > 0 {
                         theme::text(ui, "•", theme::regular(13.5), palette.secondary);
                     }
-                    let response = match page {
-                        Some(page) => {
-                            let response =
-                                theme::link(ui, text, theme::semibold(13.5), palette.text);
-                            if response.clicked() {
-                                app.actions.push(Action::Open(page.clone()));
-                            }
-                            response
-                        }
-                        None => theme::text(ui, text, theme::regular(13.5), palette.secondary),
+                    let parts = match entry {
+                        BylineEntry::Single(part) => std::slice::from_ref(part),
+                        BylineEntry::Joined(parts) => parts.as_slice(),
                     };
-                    if let Some((at, tooltip)) = &hero.byline_tooltip
-                        && *at == index
-                    {
-                        response.on_hover_text(tooltip);
+                    let gap = ui.spacing().item_spacing.x;
+                    for (part, (text, page)) in parts.iter().enumerate() {
+                        ui.spacing_mut().item_spacing.x =
+                            if part + 1 == parts.len() { gap } else { 0.0 };
+                        let response = match page {
+                            Some(page) => {
+                                let response =
+                                    theme::link(ui, text, theme::semibold(13.5), palette.text);
+                                if response.clicked() {
+                                    app.actions.push(Action::Open(page.clone()));
+                                }
+                                response
+                            }
+                            None => theme::text(ui, text, theme::regular(13.5), palette.secondary),
+                        };
+                        if let Some((at, tooltip)) = &hero.byline_tooltip
+                            && *at == index
+                        {
+                            response.on_hover_text(tooltip);
+                        }
                     }
                 }
             });
@@ -355,7 +366,9 @@ pub fn actions_row(
                     || is_filtered
                     || actions.save_radio.is_some()
                     || actions.plays_shown_rows);
-            let can_start = actions.view.as_ref().is_none_or(|uris| !uris.is_empty());
+            // DJ's page lists no songs, yet its Play starts DJ.
+            let dj = uri == crate::made_for_you::UNSUPPORTED_DJ_URI;
+            let can_start = dj || actions.view.as_ref().is_none_or(|uris| !uris.is_empty());
             let icon = if now_playing_here {
                 Icon::PauseFilled
             } else {
@@ -395,6 +408,7 @@ pub fn actions_row(
                     app.actions.push(Action::TogglePlay);
                 } else if let Some(uris) = actions.view.clone()
                     && play_view
+                    && !dj
                 {
                     app.actions.push(Action::PlayFromRow {
                         context: RowContext::View {
@@ -477,11 +491,7 @@ pub fn actions_row(
         {
             app.actions.push(Action::SaveRadio(seed.clone()));
         }
-        if let Some(uri) = &actions.play_uri
-            && (!uri.starts_with("spotifast:")
-                || actions.save_radio.is_some()
-                || actions.reload.is_some())
-        {
+        if let Some(uri) = &actions.play_uri {
             let more = theme::icon_button(
                 ui,
                 Icon::Ellipsis,
@@ -504,12 +514,16 @@ pub fn actions_row(
                         app.actions.push(Action::SaveRadio(seed.clone()));
                     }
                 } else {
-                    widgets::context_menu_items(
+                    // A playlist's own page also chooses its columns.
+                    let columns = (util::uri_kind(uri) == Some("playlist"))
+                        .then_some(app.settings.track_columns);
+                    widgets::context_menu_items_with_columns(
                         ui,
                         app,
                         uri,
                         actions.name,
                         actions.owned_playlist.as_ref(),
+                        columns,
                     );
                 }
                 if let Some((page, loading)) = &actions.reload {
@@ -562,8 +576,6 @@ pub struct Table<'a> {
     pub row_offset: u32,
     pub pagination: Option<TablePagination<'a>>,
     pub context: RowContext,
-    /// Name for a validated editable playlist destination.
-    pub editable_playlist_name: Option<&'a str>,
     pub show_album: bool,
     pub show_cover: bool,
     pub show_added: bool,
@@ -594,6 +606,7 @@ pub struct TablePagination<'a> {
 #[derive(Clone)]
 pub struct TableCache {
     pub sort: Option<TableSort>,
+    text_locale: Option<Locale>,
     pub needle: String,
     pub items_revision: u64,
     pub user_names_revision: u64,
@@ -701,7 +714,7 @@ fn local_files_scan(app: &App) -> usize {
 
 /// The page's rows as `view` shows them, cached per page and rebuilt only
 /// when the sort, filter, items, user names, local files, or the play
-/// counts a plays sort depends on change.
+/// counts a plays sort depends on change, or the locale changes for a text sort.
 pub fn prepare_table_view(
     ui: &mut egui::Ui,
     app: &App,
@@ -718,9 +731,18 @@ pub fn prepare_table_view(
     let cache_id = egui::Id::unique("table-view-cache").with(page);
     let cached = ui.data(|d| d.get_temp::<Arc<TableCache>>(cache_id));
     let order = plays_order(app, items, sort);
+    let text_locale = sort
+        .filter(|sort| {
+            matches!(
+                sort.column,
+                SortColumn::Title | SortColumn::Album | SortColumn::AddedBy
+            )
+        })
+        .map(|_| app.locale);
 
     let is_valid = cached.as_ref().is_some_and(|c| {
         c.sort == sort
+            && c.text_locale == text_locale
             && c.plays_shown_rows == plays_shown_rows
             && c.needle == needle
             && c.items_revision == items_revision
@@ -732,7 +754,7 @@ pub fn prepare_table_view(
     if let Some(entry) = cached.filter(|_| is_valid) {
         entry
     } else {
-        let visible = view_indices(items, &app.play_counts, needle, sort);
+        let visible = view_indices(items, &app.play_counts, needle, sort, app.locale);
         let mut view_positions = Vec::new();
         let view_uris = (sort.is_some() || !needle.is_empty() || plays_shown_rows).then(|| {
             let mut uris = Vec::new();
@@ -749,6 +771,7 @@ pub fn prepare_table_view(
         });
         let entry = Arc::new(TableCache {
             sort,
+            text_locale,
             needle: needle.to_string(),
             items_revision,
             user_names_revision: app.user_names_revision,
@@ -770,11 +793,6 @@ fn view_context(base: &RowContext, view_uris: Option<&Arc<[String]>>) -> RowCont
             RowContext::Context {
                 uri,
                 editable_playlist,
-            }
-            | RowContext::View {
-                context_uri: uri,
-                editable_playlist,
-                ..
             } => RowContext::View {
                 uris: Arc::clone(uris),
                 context_uri: uri.clone(),
@@ -822,6 +840,7 @@ mod column {
     pub const ALBUM: &str = "album";
     pub const ADDED_BY: &str = "added_by";
     pub const ADDED: &str = "added";
+    pub const RELEASED: &str = "released";
     pub const PLAYS: &str = "plays";
     pub const HEART: &str = "heart";
     pub const DURATION: &str = "duration";
@@ -838,17 +857,14 @@ const HEADER_GAP: f32 = 12.0;
 
 /// A heading's title, as `song_columns` names it; `None` for a column
 /// without one, or whose heading is a glyph.
-fn column_title(locale: Locale, key: &str, sort: Option<TableSort>) -> Option<Cow<'static, str>> {
+fn column_title(locale: Locale, key: &str) -> Option<Cow<'static, str>> {
     let heading = |text| pgettext(locale, "column heading", text);
     match key {
-        // The Title heading also stands for the artist sort it leads to.
-        column::TITLE if sort.is_some_and(|sort| sort.column == SortColumn::Artist) => {
-            Some(pgettext(locale, "column heading", "ARTIST"))
-        }
         column::TITLE => Some(heading("TITLE")),
         column::ALBUM => Some(heading("ALBUM")),
         column::ADDED_BY => Some(heading("ADDED BY")),
         column::ADDED => Some(heading("DATE ADDED")),
+        column::RELEASED => Some(heading("RELEASE DATE")),
         column::PLAYS => Some(heading("PLAYS")),
         _ => None,
     }
@@ -862,6 +878,33 @@ const ADDED_FROM: f32 = 760.0;
 const ADDED_BY_FROM: f32 = 920.0;
 const PLAYS_FROM: f32 = 560.0;
 
+/// The table widths the release date needs, by how many of the album, date
+/// added and added by columns come before it: it waits for the next width
+/// the song lists step through.
+const RELEASED_FROM: [f32; 4] = [560.0, 760.0, 920.0, 1080.0];
+
+/// The optional columns a song table shows: the list's own, narrowed on
+/// playlists and Liked Songs to those the listener chose from the menu on
+/// their headings.
+#[derive(Clone, Copy)]
+struct ShownColumns {
+    album: bool,
+    added: bool,
+    released: bool,
+    duration: bool,
+}
+
+impl ShownColumns {
+    fn new(table: &Table<'_>, chosen: Option<TrackColumns>) -> Self {
+        Self {
+            album: table.show_album && chosen.is_none_or(|columns| columns.album),
+            added: table.show_added && chosen.is_none_or(|columns| columns.added),
+            released: chosen.is_some_and(|columns| columns.released),
+            duration: chosen.is_none_or(|columns| columns.duration),
+        }
+    }
+}
+
 /// The narrowest table that shows a column needing more than `width`:
 /// fastframe-ui's Table shows a column from its width on, the song lists
 /// only past it.
@@ -873,10 +916,11 @@ fn wider_than(width: f32) -> f32 {
 fn sort_key(column: SortColumn) -> &'static str {
     match column {
         SortColumn::Index => column::NUMBER,
-        SortColumn::Title | SortColumn::Artist => column::TITLE,
+        SortColumn::Title => column::TITLE,
         SortColumn::Album => column::ALBUM,
         SortColumn::AddedBy => column::ADDED_BY,
         SortColumn::Added => column::ADDED,
+        SortColumn::Released => column::RELEASED,
         SortColumn::Plays => column::PLAYS,
         SortColumn::Duration => column::DURATION,
     }
@@ -890,6 +934,7 @@ fn sort_column(key: &str) -> Option<SortColumn> {
         column::ALBUM => SortColumn::Album,
         column::ADDED_BY => SortColumn::AddedBy,
         column::ADDED => SortColumn::Added,
+        column::RELEASED => SortColumn::Released,
         column::PLAYS => SortColumn::Plays,
         column::DURATION => SortColumn::Duration,
         _ => return None,
@@ -908,7 +953,7 @@ fn song_columns(
     width: f32,
     table: &Table<'_>,
     show_cover: bool,
-    sort: Option<TableSort>,
+    shown: ShownColumns,
 ) -> Vec<fastframe_ui::Column<'static>> {
     use fastframe_ui::Column;
     // The number keeps the 8 points the rows always started in.
@@ -930,7 +975,7 @@ fn song_columns(
     columns.push(
         Column::new(
             column::TITLE,
-            column_title(locale, column::TITLE, sort)
+            column_title(locale, column::TITLE)
                 .unwrap_or_default()
                 .into_owned(),
         )
@@ -940,11 +985,11 @@ fn song_columns(
         .sortable()
         .painted(),
     );
-    if table.show_album {
+    if shown.album {
         columns.push(
             Column::new(
                 column::ALBUM,
-                column_title(locale, column::ALBUM, sort)
+                column_title(locale, column::ALBUM)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -959,7 +1004,7 @@ fn song_columns(
         columns.push(
             Column::new(
                 column::ADDED_BY,
-                column_title(locale, column::ADDED_BY, sort)
+                column_title(locale, column::ADDED_BY)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -970,11 +1015,11 @@ fn song_columns(
             .painted(),
         );
     }
-    if table.show_added {
+    if shown.added {
         columns.push(
             Column::new(
                 column::ADDED,
-                column_title(locale, column::ADDED, sort)
+                column_title(locale, column::ADDED)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -985,11 +1030,30 @@ fn song_columns(
             .painted(),
         );
     }
+    if shown.released {
+        let before = [shown.album, shown.added, table.show_added_by]
+            .into_iter()
+            .filter(|shown| *shown)
+            .count();
+        columns.push(
+            Column::new(
+                column::RELEASED,
+                column_title(locale, column::RELEASED)
+                    .unwrap_or_default()
+                    .into_owned(),
+            )
+            .width(120.0)
+            .min_width(60.0)
+            .hide_below(wider_than(RELEASED_FROM[before]))
+            .sortable()
+            .painted(),
+        );
+    }
     if table.show_plays {
         columns.push(
             Column::new(
                 column::PLAYS,
-                column_title(locale, column::PLAYS, sort)
+                column_title(locale, column::PLAYS)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -1006,16 +1070,18 @@ fn song_columns(
             .resizable(false)
             .painted(),
     );
-    columns.push(
-        Column::new(
-            column::DURATION,
-            gettext(locale, "Sort by duration").into_owned(),
-        )
-        .width(56.0)
-        .resizable(false)
-        .sortable()
-        .painted(),
-    );
+    if shown.duration {
+        columns.push(
+            Column::new(
+                column::DURATION,
+                gettext(locale, "Sort by duration").into_owned(),
+            )
+            .width(56.0)
+            .resizable(false)
+            .sortable()
+            .painted(),
+        );
+    }
     // The More button, and the 8 points the rows always ended in.
     columns.push(
         Column::new(column::MORE, "")
@@ -1132,20 +1198,13 @@ struct SongRowsView<'t, 'a> {
     picked_positions: &'t [u32],
     sort: Option<TableSort>,
     show_cover: bool,
+    shown: ShownColumns,
     /// The date added's column, among the columns given to the table: a
     /// row whose table shows it keeps the date there, rather than after
     /// the artists.
     added_column: Option<usize>,
     thin: bool,
-    /// How many songs' rows there are, loaded or not.
     rows: usize,
-    /// Whether the songs show in the album's own order, numbered as
-    /// Spotify numbers them.
-    album_order: bool,
-    /// Where each disc starts, as `(row, disc)` (`disc_headers`).
-    discs: &'t [(usize, u32)],
-    /// The table rows the disc headings take, in order.
-    header_slots: &'t [usize],
     /// Where the table's rows run across.
     x_range: egui::Rangef,
     clip: Rect,
@@ -1158,21 +1217,6 @@ struct SongRowsView<'t, 'a> {
 }
 
 impl<'t> SongRowsView<'t, '_> {
-    /// What the table's row `slot` shows: a song's row, or the number of
-    /// the disc it heads.
-    fn slot(&self, slot: usize) -> Result<usize, u32> {
-        match self.header_slots.binary_search(&slot) {
-            Ok(heading) => Err(self.discs[heading].1),
-            Err(before) => Ok(slot - before),
-        }
-    }
-
-    /// The songs' rows among the table's rows `slots`.
-    fn rows_in(&self, slots: std::ops::Range<usize>) -> std::ops::Range<usize> {
-        let row = |slot: usize| slot - self.header_slots.partition_point(|heading| *heading < slot);
-        row(slots.start)..row(slots.end)
-    }
-
     /// Whether `row` is a loaded slot that holds nothing Spotify can play.
     fn unavailable(&self, row: usize) -> bool {
         self.finite.is_some_and(|page| {
@@ -1209,19 +1253,21 @@ impl<'t> SongRowsView<'t, '_> {
 
     /// The song at `drawn`, as the song lists' cells read it.
     fn track_row(&self, drawn: &DrawnRow) -> TrackRow<'t> {
-        let (item, added_at, adder) = &self.table.items[drawn.index];
+        let (item, added_at, added_by) = &self.table.items[drawn.index];
         TrackRow {
             index: drawn.track_index,
             number: Some(drawn.number),
             item,
             context: self.context,
             show_cover: self.show_cover,
-            show_album: self.table.show_album,
-            added_at: added_at.as_deref().filter(|_| self.table.show_added),
-            added_by: adder.as_ref().map(|adder| adder.name.as_str()),
-            added_by_id: adder.as_ref().and_then(|adder| adder.id.as_deref()),
+            show_album: self.shown.album,
+            // Rows reserve the column only where the header does.
+            added_at: added_at.as_deref().filter(|_| self.shown.added),
+            added_by: added_by.as_ref(),
             show_added_by: self.table.show_added_by,
             show_plays: self.table.show_plays,
+            show_released: self.shown.released,
+            show_duration: self.shown.duration,
             compact: false,
             thin: self.thin,
             shift: drawn.shift,
@@ -1229,6 +1275,7 @@ impl<'t> SongRowsView<'t, '_> {
             picked_songs: self.picked_songs,
             picked_positions: self.picked_positions,
             position: playlist_position(self.table, drawn.index),
+            show_saved_heart: false,
         }
     }
 }
@@ -1269,39 +1316,6 @@ struct SongRows<'t, 'a> {
 }
 
 impl SongRows<'_, '_> {
-    /// A cell of the heading of disc `disc`: the disc icon where the
-    /// songs' numbers are, `Disc 2` where their titles start.
-    fn disc_cell(&self, ui: &mut egui::Ui, cell: &fastframe_ui::TableCell<'_>, disc: u32) {
-        let palette = self.app.palette;
-        let full = Rect::from_x_y_ranges(
-            cell.rect.shrink2(vec2(self.view.padding.x, 0.0)).x_range(),
-            cell.rect.y_range(),
-        );
-        match cell.key {
-            column::NUMBER => {
-                let control = full.with_min_x(full.left() + 8.0);
-                theme::paint_icon(ui, Icon::Disc, control, 16.0, palette.secondary);
-            }
-            column::TITLE => {
-                let label = disc_label(self.app.locale, disc);
-                let galley = crate::bidi::layout(
-                    ui.painter(),
-                    &label,
-                    theme::semibold(14.0),
-                    palette.text,
-                    (full.width() - 12.0).max(1.0),
-                    1,
-                    Some(crate::bidi::ELLIPSIS),
-                );
-                let text =
-                    Rect::from_center_size(full.center(), vec2(full.width(), galley.size().y));
-                let pos = crate::bidi::galley_pos(text, &galley);
-                ui.painter().galley(pos, galley, palette.text);
-            }
-            _ => {}
-        }
-    }
-
     /// Starts row `row`, its first cell drawn in `ui`: the placeholder of a
     /// row without a song, or the row's widget and fill.
     fn begin_row(&mut self, ui: &mut egui::Ui, row: usize, y_range: egui::Rangef) {
@@ -1382,11 +1396,6 @@ impl SongRows<'_, '_> {
         );
         let number = if view.sort.is_some() {
             row + 1
-        } else if view.album_order
-            && let PlayableItem::Track(track) = item
-            && let Some(number) = track.track_number.filter(|number| *number > 0)
-        {
-            number as usize
         } else {
             actual_index + 1
         };
@@ -1428,64 +1437,35 @@ impl SongRows<'_, '_> {
     }
 }
 
-// The table's rows are the songs' rows and the disc headings between
-// them (`SongRowsView::slot`); what the table asks of a row is about the
-// song in it, and a heading answers as a row that holds no song.
 impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     fn row_count(&self) -> usize {
-        self.view.rows + self.view.discs.len()
+        self.view.rows
     }
 
-    fn row_key(&self, slot: usize) -> u64 {
-        use std::hash::{Hash, Hasher};
-        match self.view.slot(slot) {
-            Ok(row) => self.view.key(row),
-            Err(disc) => {
-                let mut hasher = std::hash::DefaultHasher::new();
-                ("disc-heading", disc).hash(&mut hasher);
-                hasher.finish()
-            }
-        }
+    fn row_key(&self, row: usize) -> u64 {
+        self.view.key(row)
     }
 
-    fn row_label(&self, slot: usize) -> Option<String> {
-        let row = match self.view.slot(slot) {
-            Ok(row) => row,
-            Err(disc) => return Some(disc_label(self.app.locale, disc)),
-        };
+    fn row_label(&self, row: usize) -> Option<String> {
         let index = (self.view.item_index)(row)?;
         let item = &self.view.table.items[index].0;
         (!item.uri().is_empty()).then(|| widgets::row_label(self.app.locale, item))
     }
 
-    /// A song row is a button that plays its song; a disc's is its heading.
-    fn row_role(&self, slot: usize) -> egui::Role {
-        match self.view.slot(slot) {
-            Ok(_) => egui::Role::Button,
-            Err(_) => egui::Role::Heading,
-        }
-    }
-
-    /// A disc's heading takes no clicks or picks, and the arrow keys and
-    /// Select All pass it by.
-    fn row_enabled(&self, slot: usize) -> bool {
-        self.view.slot(slot).is_ok()
+    /// A song row is a button that plays its song.
+    fn row_role(&self, _row: usize) -> egui::Role {
+        egui::Role::Button
     }
 
     /// A song that cannot play reads disabled to screen readers, and its
     /// row stays as usable as any other: picked, dragged, its menu opened.
-    fn row_reads_disabled(&self, slot: usize) -> bool {
-        self.view.slot(slot).is_ok_and(|row| {
-            (self.view.item_index)(row)
-                .is_some_and(|index| !self.app.row_playable(&self.view.table.items[index].0))
-        })
+    fn row_reads_disabled(&self, row: usize) -> bool {
+        (self.view.item_index)(row)
+            .is_some_and(|index| !self.app.row_playable(&self.view.table.items[index].0))
     }
 
     /// The table senses the row; its first cell reads the response.
-    fn row_response(&mut self, slot: usize, response: &egui::Response) {
-        let Ok(row) = self.view.slot(slot) else {
-            return;
-        };
+    fn row_response(&mut self, row: usize, response: &egui::Response) {
         if self.pending_focus == Some(row) {
             response.request_focus();
             self.pending_focus = None;
@@ -1511,17 +1491,12 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     }
 
     /// App keeps the pick; the table shows it (`Table::app_selection`).
-    fn is_selected(&self, slot: usize) -> bool {
-        self.view
-            .slot(slot)
-            .is_ok_and(|row| self.view.picked.contains(&row))
+    fn is_selected(&self, row: usize) -> bool {
+        self.view.picked.contains(&row)
     }
 
-    fn is_current(&self, slot: usize) -> bool {
+    fn is_current(&self, row: usize) -> bool {
         let view = self.view;
-        let Ok(row) = view.slot(slot) else {
-            return false;
-        };
         let Some(index) = (view.item_index)(row) else {
             return false;
         };
@@ -1546,16 +1521,17 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 .find(wants)
                 .or_else(|| rows.rows.clone().find(wants))
                 .map(|row| row as u32);
-        } else if let Some(row) = view
+        } else if let Some(row) = rows
             // The first row on screen the loaded windows do not cover.
-            .rows_in(rows.visible.clone())
+            .visible
+            .clone()
             .find(|&row| (view.item_index)(row).is_none() && !view.unavailable(row))
         {
             self.missing = Some(row as u32);
         }
         // The covers of the rows a screenful past each edge load before a
         // scroll brings them in (`prefetch_covers`).
-        self.near = view.rows_in(rows.rows.clone());
+        self.near = rows.rows.clone();
     }
 
     fn header(&mut self, ui: &mut egui::Ui, _column: usize, key: &str) -> bool {
@@ -1565,7 +1541,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         let rect = ui
             .max_rect()
             .with_max_y(ui.max_rect().top() + HEADER_HEIGHT);
-        if let Some(title) = column_title(self.app.locale, key, sort) {
+        if let Some(title) = column_title(self.app.locale, key) {
             let lit = sort.is_some_and(|sort| sort_key(sort.column) == key);
             let color = if lit {
                 palette.accent
@@ -1656,18 +1632,11 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     }
 
     fn cell(&mut self, ui: &mut egui::Ui, cell: &fastframe_ui::TableCell<'_>) {
-        let view = self.view;
-        let row = match view.slot(cell.row) {
-            Ok(row) => row,
-            Err(disc) => {
-                self.disc_cell(ui, cell, disc);
-                return;
-            }
-        };
-        if self.last_row != Some(row) {
-            self.begin_row(ui, row, cell.rect.y_range());
+        if self.last_row != Some(cell.row) {
+            self.begin_row(ui, cell.row, cell.rect.y_range());
         }
-        let Some(drawn) = self.drawn.last().filter(|drawn| drawn.row == row) else {
+        let view = self.view;
+        let Some(drawn) = self.drawn.last().filter(|drawn| drawn.row == cell.row) else {
             // A placeholder row, drawn across the row by its first cell.
             return;
         };
@@ -1707,8 +1676,9 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 widgets::title_cell(ui, cell.id, app, &track_row, &look, trimmed, !added_shown);
             }
             column::ALBUM => widgets::album_cell(ui, cell.id, app, &track_row, &look, trimmed),
-            column::ADDED_BY => widgets::added_by_cell(ui, app, &palette, &track_row, trimmed),
+            column::ADDED_BY => widgets::added_by_link_cell(ui, cell.id, app, &track_row, trimmed),
             column::ADDED => widgets::added_cell(ui, app, &track_row, full),
+            column::RELEASED => widgets::released_cell(ui, app, &track_row, full),
             column::PLAYS => widgets::plays_cell(ui, app, &track_row, full),
             // Centred in the cell, drawn without a Ui (`Button::show_at`):
             // a row moving aside for a drop only moves the rect.
@@ -1751,6 +1721,11 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     );
     let thin = app.settings.tracklist_compact;
     let show_cover = !thin && table.show_cover;
+    // Playlists and Liked Songs show the columns the listener chose, from
+    // the menu on their headings. Other lists keep their own.
+    let chosen = matches!(table.page, Page::Playlist(_) | Page::LikedSongs)
+        .then_some(app.settings.track_columns);
+    let shown_columns = ShownColumns::new(&table, chosen);
     let size = if thin {
         fastframe_ui::Size::XSmall
     } else {
@@ -1774,65 +1749,75 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     // positions that no longer match the screen.
     let context = view_context(&table.context, entry.view_uris.as_ref());
     // Positional playlist edits require the displayed rows to match server order.
-    let move_playlist = (sort.is_none() && needle.is_empty())
-        .then(|| match &table.context {
-            RowContext::Context {
-                editable_playlist: Some((id, _)),
-                ..
-            } => Some(id.clone()),
-            _ => None,
-        })
-        .flatten();
-    // Calculate the nearest drop slot from fixed row height because virtualized
-    // rows are not all available during drawing. The rows start under the
-    // table's header.
+    let positional = sort.is_none() && needle.is_empty();
+    // An editable playlist takes drops in any view: a song from elsewhere,
+    // the queue included, lands at the slot under the pointer, or at the
+    // end where the view is sorted or filtered.
+    let drop_playlist = match &table.context {
+        RowContext::Context {
+            editable_playlist: Some((id, _)),
+            ..
+        } if ui.is_enabled() => Some(id),
+        _ => None,
+    };
+    // The rows start under the table's header.
     let list_top = ui.cursor().top()
         + if rows > 0 {
             HEADER_HEIGHT + HEADER_GAP
         } else {
             0.0
         };
-    let move_slot = move_playlist.as_ref().and_then(|playlist_id| {
-        let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx());
-        if held.is_none()
-            && !egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx())
-        {
+    let drop_rect = ui.clip_rect().intersect(egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), list_top),
+        ui.max_rect().right_bottom(),
+    ));
+    // Whether a drag the playlist could take scrolls the page, which
+    // happens after the table, whose own scroll area would take it.
+    let mut drag_scrolls = false;
+    let drop_target = drop_playlist.and_then(|playlist_id| {
+        let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx())?;
+        let from = held
+            .from
+            .as_ref()
+            .filter(|(origin, _)| origin == playlist_id)
+            .map(|(_, from)| *from);
+        // A selection or a sorted/filtered row cannot be moved in its own
+        // playlist, and dropping it there must not add copies.
+        if held.source_playlist.as_ref() == Some(playlist_id) && (!positional || from.is_none()) {
             return None;
         }
-        // Rows from this playlist that came without their positions cannot
-        // move, and inserting them would add copies, so refuse the drop.
-        if held.is_some_and(|held| own_rows(&held, playlist_id).is_some_and(|rows| rows.is_empty()))
-        {
+        drag_scrolls = true;
+        if !ui.rect_contains_pointer(drop_rect) {
             return None;
         }
-        if !ui.rect_contains_pointer(ui.clip_rect()) {
-            return None;
+        if !positional {
+            return Some((playlist_id, None));
         }
-        let pos = ui
-            .ctx()
-            .pointer_latest_pos()
-            .filter(|pos| ui.clip_rect().contains(*pos))?;
-        let row = (pos.y - list_top) / row_height;
-        // The blank space after the final row accepts an append, including
-        // the empty-playlist state, where there is no existing row to hit.
-        (row >= 0.0)
-            .then(|| (row.round() as usize).min(rows))
-            .filter(|slot| {
-                finite.is_none_or(|page| {
-                    (table.row_offset as usize..=table.row_offset as usize + page.loaded_count)
-                        .contains(slot)
-                })
+
+        // Calculate the nearest slot from fixed row height because virtualized
+        // rows are not all available during drawing. The blank space after
+        // the last row also accepts a drop, including in an empty playlist.
+        let pos = ui.ctx().pointer_latest_pos()?;
+        let slot = (((pos.y - list_top) / row_height).round() as usize).min(rows);
+        finite
+            .is_none_or(|page| {
+                (table.row_offset as usize..=table.row_offset as usize + page.loaded_count)
+                    .contains(&slot)
             })
+            .then_some((playlist_id, Some(slot)))
     });
+    let move_slot = drop_target.and_then(|(_, slot)| slot);
     // Selection uses display indices. Clear it when the view or items change,
     // including a refresh that replaces songs without changing the row count.
-    // Arriving play counts reorder a plays sort, so they count too.
+    // Arriving play counts reorder a plays sort, so they count too, and a
+    // new interface language reorders a text sort.
     let view = format!(
-        "{sort:?}|{needle}|{}|{}|{}|{}",
+        "{sort:?}|{needle}|{}|{}|{}|{}|{:?}",
         entry.visible.len(),
         table.row_offset,
         table.items_revision,
-        entry.plays_order
+        entry.plays_order,
+        entry.text_locale
     );
     let item_index = |row: usize| -> Option<usize> {
         if let Some(page) = finite {
@@ -1845,42 +1830,6 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             entry.visible.get(row).copied()
         }
     };
-    // An album in its own order numbers songs as Spotify does, within their
-    // disc, and an album on more than one disc heads each disc's songs. A
-    // heading is a row of the table of its own, between the songs; the
-    // songs keep their rows, which the pick and the keys go by.
-    let album_order = matches!(table.page, Page::Album(_)) && sort.is_none() && needle.is_empty();
-    let discs = if album_order {
-        disc_headers(table.items, rows, &item_index)
-    } else {
-        Vec::new()
-    };
-    let header_slots: Vec<usize> = discs
-        .iter()
-        .enumerate()
-        .map(|(before, (row, _))| row + before)
-        .collect();
-    let headers_through = |row: usize| discs.partition_point(|(start, _)| *start <= row);
-    let slot_of = |row: usize| row + headers_through(row);
-    // A long album learns its discs as its windows load, so a heading can
-    // arrive above the songs on screen. The page scrolls by its height, after
-    // the table, so they stay put.
-    let anchor = ui.make_persistent_id(("disc-headings", &table.page));
-    let arrived = album_order
-        .then(|| ui.data(|data| data.get_temp::<(usize, usize)>(anchor)))
-        .flatten()
-        .map(|(row, before)| headers_through(row) as f32 - before as f32)
-        .filter(|arrived| *arrived != 0.0);
-    let scrolled = ui.clip_rect().top() - list_top;
-    ui.data_mut(|data| {
-        if album_order && scrolled > 0.0 {
-            let slot = (scrolled / row_height) as usize;
-            let row = slot.saturating_sub(header_slots.partition_point(|header| *header <= slot));
-            data.insert_temp(anchor, (row, headers_through(row)));
-        } else {
-            data.remove::<(usize, usize)>(anchor);
-        }
-    });
     app.keep_picked_rows_for(&table.page, &view);
     // The row the table scrolls the page to this frame.
     let mut scroll_to = None;
@@ -1926,7 +1875,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let focused_row_id = rows_id.with("focused-row");
     if rows > 0 {
         let width = ui.available_width();
-        let columns = song_columns(locale, width, &table, show_cover, sort);
+        let columns = song_columns(locale, width, &table, show_cover, shown_columns);
         let row_view = SongRowsView {
             table: &table,
             finite,
@@ -1938,14 +1887,12 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             picked_positions: &picked_positions,
             sort,
             show_cover,
+            shown: shown_columns,
             added_column: columns
                 .iter()
                 .position(|column| column.key() == column::ADDED),
             thin,
             rows,
-            album_order,
-            discs: &discs,
-            header_slots: &header_slots,
             x_range: ui.available_rect_before_wrap().x_range(),
             clip: ui.clip_rect(),
             move_slot,
@@ -2006,9 +1953,9 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             .reorder_columns(true)
             .style(&style);
         if let Some(row) = arrowed {
-            song_table = song_table.scroll_to_row(slot_of(row), None);
+            song_table = song_table.scroll_to_row(row, None);
         } else if let Some((row, align)) = scroll_to {
-            song_table = song_table.scroll_to_row(slot_of(row), align);
+            song_table = song_table.scroll_to_row(row, align);
         }
         // Spotifast's chip rides the pointer (`widgets::drag_ghost`); the
         // table draws no ghost frame around the nothing its rows paint.
@@ -2058,6 +2005,17 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 }
             }
         }
+        // A secondary click on the headings of a playlist or Liked Songs
+        // opens the menu choosing their columns, at the pointer.
+        if let Some(columns) = chosen {
+            let menu_id = egui::Id::unique("track-columns-menu");
+            if shown.header_secondary_clicked.is_some()
+                && let Some(at) = ui.input(|input| input.pointer.interact_pos())
+            {
+                fastframe_ui::Menu::open_at(ui.ctx(), menu_id, at);
+            }
+            column_menu(app, ui, menu_id, shown.response.rect, columns);
+        }
         table_shown = Some(shown);
         ui.data_mut(|data| data.insert_temp(song_table_state_id(), state));
         for drawn in drawn {
@@ -2082,6 +2040,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 &drawn.look,
                 &drawn.response,
                 drawn.control,
+                false,
             ) {
                 pick = Some((drawn.row, asked));
             }
@@ -2090,18 +2049,8 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         }
     }
     // After the table, whose own scroll area would take the scrolling.
-    if move_playlist.is_some()
-        && (egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx())
-            || egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx()))
-    {
+    if drag_scrolls {
         widgets::scroll_during_drag(ui);
-    }
-    if let Some(arrived) = arrived {
-        ui.scroll_with_delta_animation(
-            vec2(0.0, -arrived * row_height),
-            egui::style::ScrollAnimation::none(),
-        );
-        ui.ctx().request_repaint();
     }
     if app.dialog.is_none()
         && let Some((current, next, extend, built)) = navigate_song_rows(ui, &row_responses, rows)
@@ -2112,7 +2061,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             // next frame builds it and it takes the focus (`row_response`).
             ui.data_mut(|data| data.insert_temp(pending_focus_id, next));
             if let Some(shown) = &table_shown {
-                shown.scroll_to_row(ui, slot_of(next), None);
+                shown.scroll_to_row(ui, next, None);
             }
         }
         if extend {
@@ -2163,49 +2112,40 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             y,
             egui::Stroke::new(2.0, palette.accent),
         );
-        if ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
-            && let Some(playlist_id) = move_playlist
-        {
-            let to = if finite.is_some() {
+    } else if drop_target.is_some() {
+        widgets::show_playlist_append_hint(ui.ctx());
+    }
+    if let Some((playlist_id, slot)) = drop_target
+        && ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
+        && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
+    {
+        let to = slot.map(|slot| {
+            if finite.is_some() {
                 slot as u32
             } else {
                 table.row_offset.saturating_add(slot as u32)
-            };
-            if egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx())
-                && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
+            }
+        });
+        if let Some((origin, from)) = &track.from
+            && origin == playlist_id
+        {
+            // A row dropped back on its own edges moves nothing.
+            if let Some(to) = to
+                && to != *from
+                && to != from.saturating_add(1)
             {
-                // The slot is Spotify's insert_before, exactly what the
-                // action's handler sends; rows dropped back on their own
-                // edges move nothing.
-                if let Some(rows) = own_rows(&track, &playlist_id) {
-                    if !crate::model::range_moves(&rows, to).is_empty() {
-                        app.actions.push(Action::MoveInPlaylist {
-                            playlist_id,
-                            rows,
-                            to,
-                        });
-                    }
-                } else {
-                    app.actions.push(Action::InsertInPlaylist {
-                        playlist_id,
-                        position: to,
-                        items: track.items.clone(),
-                    });
-                }
-            } else if egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx())
-                && let Some(album) =
-                    egui::DragAndDrop::take_payload::<crate::model::DragAlbum>(ui.ctx())
-                && let Some(playlist_name) = table.editable_playlist_name
-            {
-                app.actions.push(Action::AddAlbumToTarget {
-                    album: album.as_ref().clone(),
-                    target: crate::model::AlbumAddTarget::Playlist {
-                        id: playlist_id,
-                        name: playlist_name.to_string(),
-                        position: Some(to),
-                    },
+                app.actions.push(Action::MoveInPlaylist {
+                    playlist_id: playlist_id.clone(),
+                    from: *from,
+                    to,
                 });
             }
+        } else {
+            app.actions.push(Action::DropInPlaylist {
+                playlist_id: playlist_id.clone(),
+                position: to,
+                items: track.items.clone(),
+            });
         }
     }
     if finite.is_none() && table.loading {
@@ -2234,7 +2174,6 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         && !needle.is_empty()
         && table.can_load_more
         && !table.loading
-        && table.error.is_none()
     {
         // Filtering a partially loaded list: keep fetching so matches appear.
         app.actions.push(Action::LoadMore(table.page));
@@ -2243,7 +2182,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             ui,
             app,
             table.page,
-            table.can_load_more && !table.loading && table.error.is_none(),
+            table.can_load_more && !table.loading,
         );
     }
 }
@@ -2327,7 +2266,7 @@ fn list_shortcuts(
                 .collect(),
         });
     }
-    if play_next && queueable && app.queue_locally_reorderable() {
+    if play_next && queueable && app.can_play_next() {
         app.actions.push(Action::PlayNext {
             items: picked_songs.clone(),
         });
@@ -2508,58 +2447,6 @@ fn navigate_song_rows(
     None
 }
 
-/// Where each disc of a multi-disc album starts, as `(row, disc)` in row
-/// order; empty until a loaded song shows there is more than one disc. Only
-/// loaded songs place a heading: the first disc's once row 0 has loaded, and a
-/// later disc's once the song before its first has too. None is guessed.
-fn disc_headers(
-    items: &[TableItem],
-    rows: usize,
-    item_index: &dyn Fn(usize) -> Option<usize>,
-) -> Vec<(usize, u32)> {
-    let mut headers = Vec::new();
-    let mut several = false;
-    let mut first = None;
-    // The disc of the song just above; a row still loading, or one with no
-    // disc number, forgets it.
-    let mut above = None;
-    for row in 0..rows {
-        let Some(index) = item_index(row) else {
-            above = None;
-            continue;
-        };
-        let Some((PlayableItem::Track(track), _, _)) = items.get(index) else {
-            continue;
-        };
-        let Some(disc) = track.disc_number.filter(|disc| *disc > 0) else {
-            // Its disc is unknown, so it may be the first of the next one.
-            above = None;
-            continue;
-        };
-        if row == 0 {
-            first = Some(disc);
-        }
-        if above.is_some_and(|above| above != disc) {
-            headers.push((row, disc));
-        }
-        several |= disc > 1;
-        above = Some(disc);
-    }
-    if !several && headers.is_empty() {
-        return Vec::new();
-    }
-    if let Some(first) = first {
-        headers.insert(0, (0, first));
-    }
-    headers
-}
-
-/// What a disc's heading says: `Disc 2`.
-fn disc_label(locale: Locale, disc: u32) -> String {
-    // Translators: {number} is the disc's number on an album of several discs.
-    gettext(locale, "Disc {number}").replace("{number}", &disc.to_string())
-}
-
 fn placeholder_row(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -2594,26 +2481,6 @@ fn placeholder_row(
                 egui::Button::new(gettext(locale, "Retry").as_ref()),
             )
             .clicked()
-}
-
-/// The positions of rows dragged out of `playlist_id` itself, which a drop
-/// between its rows moves; empty when they came without them, and `None`
-/// for songs from anywhere else.
-fn own_rows(track: &DragTrack, playlist_id: &str) -> Option<Vec<u32>> {
-    match &track.from {
-        Some((origin, from)) if origin == playlist_id => Some(vec![*from]),
-        _ => track
-            .source_playlist
-            .as_ref()
-            .filter(|(source, _)| source == playlist_id)
-            .map(|(_, rows)| {
-                if rows.len() == track.items.len() {
-                    rows.clone()
-                } else {
-                    Vec::new()
-                }
-            }),
-    }
 }
 
 /// The playlist positions of the picked songs, so removing one copy of a
@@ -2669,11 +2536,12 @@ fn sort_by_text_key<K: Ord>(visible: &mut [usize], ascending: bool, key: impl Fn
     }
 }
 
-/// Orders rows by album name and keeps each album's songs together in disc
-/// and track order (#699). Albums that share a name stay in the order they
-/// first appear, and a descending sort reverses the albums, not the songs
-/// inside each one.
-fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
+/// Orders rows by album name, compared as titles are, and keeps each album's
+/// songs together in disc and track order (#699). Albums that share a name
+/// stay in the order they first appear, and a descending sort reverses the
+/// albums, not the songs inside each one.
+fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem], locale: Locale) {
+    let sort_key = locale.sort_key();
     let mut first_seen = std::collections::HashMap::new();
     let mut keyed: Vec<_> = visible
         .iter()
@@ -2690,7 +2558,7 @@ fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
                             } else {
                                 album.id.as_str()
                             };
-                            (album.name.to_lowercase(), id)
+                            (sort_key(&album.name), id)
                         })
                         .unwrap_or_default();
                     (
@@ -2700,7 +2568,7 @@ fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
                         track.track_number.unwrap_or(0),
                     )
                 }
-                PlayableItem::Episode(_) => (String::new(), "", 0, 0),
+                PlayableItem::Episode(_) => (Vec::new(), "", 0, 0),
             };
             let album = *first_seen.entry((name.clone(), id)).or_insert(position);
             (name, album, disc, number, index)
@@ -2739,25 +2607,10 @@ fn plays_order(app: &App, items: &[TableItem], sort: Option<TableSort>) -> u64 {
 }
 
 /// The sort after a click on `column`'s heading: ascending, descending,
-/// then back to the list's own order. Plays start with the most played,
-/// and Title passes through Artist A–Z and Z–A before the list's order.
+/// then back to the list's own order. Plays start with the most played.
 fn next_sort(sort: Option<TableSort>, column: SortColumn) -> Option<TableSort> {
     let first_ascending = column != SortColumn::Plays;
     match sort {
-        // Title's heading goes on through artist: Title A–Z, Z–A, then
-        // Artist A–Z, Z–A, then the list's own order.
-        Some(sort) if column == SortColumn::Title && sort.column == SortColumn::Artist => {
-            sort.ascending.then_some(TableSort {
-                column: SortColumn::Artist,
-                ascending: false,
-            })
-        }
-        Some(sort) if column == SortColumn::Title && sort.column == column && !sort.ascending => {
-            Some(TableSort {
-                column: SortColumn::Artist,
-                ascending: true,
-            })
-        }
         Some(sort) if sort.column == column && sort.ascending != first_ascending => None,
         Some(sort) if sort.column == column => Some(TableSort {
             column,
@@ -2778,11 +2631,12 @@ fn next_sort(sort: Option<TableSort>, column: SortColumn) -> Option<TableSort> {
 /// The indices of `items` as a view presents them: filtered by `needle`
 /// (already lowercased), then ordered by `sort`. Sorting by plays reads
 /// `play_counts`; a song without a count sorts after every counted one.
-fn view_indices(
+pub(crate) fn view_indices(
     items: &[TableItem],
     play_counts: &HashMap<String, u64>,
     needle: &str,
     sort: Option<TableSort>,
+    locale: Locale,
 ) -> Vec<usize> {
     let mut visible: Vec<usize> = items
         .iter()
@@ -2813,35 +2667,19 @@ fn view_indices(
         .collect();
     if let Some(sort) = sort {
         match sort.column {
-            SortColumn::Title => sort_by_text_key(&mut visible, sort.ascending, |index| {
-                items[index].0.name().to_lowercase()
-            }),
-            SortColumn::Artist => {
-                // The artist pass is stable, so songs stay A–Z by album
-                // and title even when artists go Z–A.
-                sort_by_text_key(&mut visible, true, |index| {
-                    let item = &items[index].0;
-                    let album = match item {
-                        PlayableItem::Track(track) => {
-                            track.album.as_ref().map_or("", |album| &album.name)
-                        }
-                        PlayableItem::Episode(_) => "",
-                    };
-                    [album, item.name()].map(str::to_lowercase)
-                });
+            SortColumn::Title => {
+                let sort_key = locale.sort_key();
                 sort_by_text_key(&mut visible, sort.ascending, |index| {
-                    items[index].0.subtitle().to_lowercase()
+                    sort_key(items[index].0.name())
                 });
             }
-            SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items),
-            SortColumn::AddedBy => sort_by_text_key(&mut visible, sort.ascending, |index| {
-                items[index]
-                    .2
-                    .as_ref()
-                    .map(|adder| adder.name.as_str())
-                    .unwrap_or_default()
-                    .to_lowercase()
-            }),
+            SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items, locale),
+            SortColumn::AddedBy => {
+                let sort_key = locale.sort_key();
+                sort_by_text_key(&mut visible, sort.ascending, |index| {
+                    sort_key(items[index].2.as_ref().map_or("", |(_, name)| &**name))
+                });
+            }
             SortColumn::Plays => visible.sort_by_key(|&index| {
                 let count = play_counts.get(items[index].0.uri()).copied();
                 let count_key = count.unwrap_or_default();
@@ -2854,10 +2692,13 @@ fn view_indices(
                     },
                 )
             }),
-            SortColumn::Added | SortColumn::Index | SortColumn::Duration => {
+            SortColumn::Added | SortColumn::Index | SortColumn::Duration | SortColumn::Released => {
                 visible.sort_by(|a, b| {
                     let ordering = match sort.column {
                         SortColumn::Added => items[*a].1.cmp(&items[*b].1),
+                        SortColumn::Released => {
+                            release_date(&items[*a].0).cmp(&release_date(&items[*b].0))
+                        }
                         SortColumn::Index => a.cmp(b),
                         SortColumn::Duration => {
                             items[*a].0.duration_ms().cmp(&items[*b].0.duration_ms())
@@ -2876,11 +2717,66 @@ fn view_indices(
     visible
 }
 
-pub(super) fn total_duration(items: &[TableItem]) -> u64 {
+/// The menu a secondary click on a playlist's headings opens (`id`, opened
+/// with `Menu::open_at`): a checklist of the columns its song list can
+/// show. It stays open for more changes until a click outside it.
+fn column_menu(app: &mut App, ui: &mut egui::Ui, id: egui::Id, table: Rect, columns: TrackColumns) {
+    // Only `Menu::open_at` opens it: its trigger, a point at the table's
+    // corner, takes no clicks of its own.
+    let trigger = ui.interact(
+        Rect::from_min_size(table.left_top(), Vec2::ZERO),
+        id.with("trigger"),
+        Sense::hover(),
+    );
+    fastframe_ui::Menu::new()
+        .id(id)
+        .close_on_click_outside(true)
+        .show_context(&trigger, |menu| {
+            widgets::track_column_checks(menu.ui(), app, columns);
+        });
+}
+
+/// The release date of a song's album, as Spotify sent it with the song.
+fn release_date(item: &PlayableItem) -> Option<&str> {
+    match item {
+        PlayableItem::Track(track) => track.album.as_ref()?.release_date.as_deref(),
+        PlayableItem::Episode(_) => None,
+    }
+}
+
+fn total_duration(items: &[TableItem]) -> u64 {
     items
         .iter()
         .map(|(item, _, _)| item.duration_ms() as u64)
         .sum()
+}
+
+pub(crate) fn playlist_row(
+    item: &crate::api::models::PlaylistItem,
+    owner_id: Option<&str>,
+    owner_name: &str,
+    names: &HashMap<String, Option<String>>,
+) -> Option<TableItem> {
+    let mut playable = item.playable()?.clone();
+    if let PlayableItem::Track(track) = &mut playable {
+        track.is_local |= item.is_local;
+    }
+    let adder = item
+        .added_by
+        .as_ref()
+        .and_then(|user| user.id.as_deref())
+        .map(|id| {
+            let name = if Some(id) == owner_id {
+                owner_name.to_string()
+            } else {
+                names
+                    .get(id)
+                    .and_then(|name| name.clone())
+                    .unwrap_or_else(|| id.to_string())
+            };
+            (id.to_string(), name)
+        });
+    Some((playable, item.added_at.clone(), adder))
 }
 
 fn playlist_rows(
@@ -2894,28 +2790,10 @@ fn playlist_rows(
     let mut positions = Vec::new();
     let mut duration_ms = 0;
     for (index, item) in list.iter().enumerate() {
-        if let Some(mut playable) = item.playable().cloned() {
-            if let PlayableItem::Track(track) = &mut playable {
-                track.is_local |= item.is_local;
-            }
-            duration_ms += playable.duration_ms() as u64;
-            let adder = item
-                .added_by
-                .as_ref()
-                .and_then(|user| user.id.as_deref())
-                .map(|id| Adder {
-                    id: Some(id.to_string()),
-                    name: if Some(id) == owner_id {
-                        owner_name.to_string()
-                    } else {
-                        names
-                            .get(id)
-                            .and_then(|name| name.clone())
-                            .unwrap_or_else(|| id.to_string())
-                    },
-                });
+        if let Some(row) = playlist_row(item, owner_id, owner_name, names) {
+            duration_ms += row.0.duration_ms() as u64;
             positions.push(start + index);
-            rows.push((playable, item.added_at.clone(), adder));
+            rows.push(row);
         }
     }
     (rows, positions, duration_ms)
@@ -3119,7 +2997,6 @@ pub fn top_songs(app: &mut App, ui: &mut egui::Ui) {
             row_offset: 0,
             pagination: None,
             context: RowContext::Uris(Arc::clone(&uris)),
-            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: false,
@@ -3144,7 +3021,9 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
         return;
     };
     let preview = super::loading_preview(ui.ctx(), id, &page.playlist, || {
-        app.known_playlist(id).cloned()
+        app.known_playlist(id)
+            .cloned()
+            .or_else(|| app.profile_playlist(id))
     });
     let user_id = app.user_id().unwrap_or("").to_string();
     match &page.playlist {
@@ -3192,23 +3071,20 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let owner_id = playlist.owner.id.as_deref();
             let others = other_adders(owner_id, &page.contributors, &user_id);
             let made_together = playlist.collaborative || !others.is_empty();
-            let mut byline = vec![(owner_name(app, playlist).to_string(), None)];
+            let mut byline: Vec<BylineEntry> =
+                vec![(owner_name(app, playlist).to_string(), owner_page(playlist)).into()];
             if let Some(saves) = playlist.shown_saves() {
-                byline.push((saves_text(app.locale, saves), None));
+                byline.push((saves_text(app.locale, saves), None).into());
             }
             if !others.is_empty() {
-                let named: Vec<String> = others
-                    .iter()
-                    .filter_map(|id| app.user_names.get(*id)?.clone())
-                    .collect();
-                byline.push((contributors_text(app.locale, &named, others.len()), None));
+                byline.push(contributor_byline(app, &others));
             }
             let count_text = if page.items.is_complete() {
                 songs_and_duration(app.locale, count, duration_ms)
             } else {
                 song_count(app.locale, count)
             };
-            byline.push((count_text, None));
+            byline.push((count_text, None).into());
             let images = hero_images(
                 &playlist.images,
                 preview
@@ -3262,7 +3138,6 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let editable = app
                 .can_edit_playlist(playlist)
                 .then(|| (playlist.id.clone(), playlist.snapshot_id.clone()));
-            let editable_playlist_name = editable.as_ref().map(|_| playlist.name.as_str());
             table(
                 app,
                 ui,
@@ -3278,7 +3153,6 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         uri: playlist.uri.clone(),
                         editable_playlist: editable,
                     },
-                    editable_playlist_name,
                     show_album: true,
                     show_cover: true,
                     // Spotify's own mixes carry no dates, or only the epoch
@@ -3423,7 +3297,6 @@ fn saved_playlist_rows(
                 uri,
                 editable_playlist: None,
             },
-            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: items.iter().any(|(_, added_at, _)| {
@@ -3554,7 +3427,6 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         uri: album.uri.clone(),
                         editable_playlist: None,
                     },
-                    editable_playlist_name: None,
                     show_album: false,
                     show_cover: false,
                     show_added: false,
@@ -3660,12 +3532,23 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
     app.album_pages.insert(id.to_string(), page);
 }
 
+/// The owner's profile, under the encoded id pages keep.
+fn owner_page(playlist: &Playlist) -> Option<Page> {
+    let id = playlist.owner.id.as_deref()?;
+    crate::link::user_id(id).map(Page::User)
+}
+
 fn playlist_loading_hero(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
     let images = hero_images(&playlist.images, None, false, HeroArt::of(app));
-    let mut byline = vec![(owner_name(app, playlist).to_string(), None)];
+    let mut byline: Vec<BylineEntry> = Vec::new();
+    // A playlist known only from a profile card has no owner yet; naming
+    // Spotify for it would be wrong until the page is read.
+    if playlist.owner.id.is_some() || playlist.owner.display_name.is_some() {
+        byline.push((owner_name(app, playlist).to_string(), owner_page(playlist)).into());
+    }
     let count = playlist.track_total();
     if count > 0 {
-        byline.push((song_count(app.locale, count), None));
+        byline.push((song_count(app.locale, count), None).into());
     }
     playlist_hero(app, ui, playlist, images, byline, playlist.collaborative);
 }
@@ -3691,7 +3574,7 @@ fn playlist_hero<'a>(
     ui: &mut egui::Ui,
     playlist: &'a Playlist,
     images: HeroImages<'a>,
-    byline: Vec<(String, Option<Page>)>,
+    byline: Vec<BylineEntry>,
     collaborative: bool,
 ) {
     // The slot always shows: the official app draws the placeholder circle
@@ -3713,7 +3596,6 @@ fn playlist_hero<'a>(
         ui,
         Hero {
             images,
-            album_uri: None,
             liked: false,
             kind: playlist_kind(app.locale, playlist, collaborative),
             title: &playlist.name,
@@ -3797,7 +3679,7 @@ fn album_actions<'a>(
     }
 }
 
-pub(super) fn disabled_actions_row(
+fn disabled_actions_row(
     app: &mut App,
     ui: &mut egui::Ui,
     actions: Actions<'_>,
@@ -3813,10 +3695,10 @@ fn album_hero(
     tracks: &PagedList<crate::api::models::Track>,
     preview: Option<&Album>,
 ) {
-    let mut byline: Vec<(String, Option<Page>)> = album
+    let mut byline: Vec<BylineEntry> = album
         .artists
         .iter()
-        .map(|artist| (artist.name.clone(), artist.id.clone().map(Page::Artist)))
+        .map(|artist| (artist.name.clone(), artist.id.clone().map(Page::Artist)).into())
         .collect();
     let mut byline_tooltip = None;
     if let Some(year) = album.year() {
@@ -3829,7 +3711,7 @@ fn album_hero(
             .filter(|date| date.len() >= 10)
             .unwrap_or(year);
         byline_tooltip = Some((byline.len(), util::format_date(app.locale, date)));
-        byline.push((year.to_string(), None));
+        byline.push((year.to_string(), None).into());
     }
     let count = album.total_tracks.unwrap_or(tracks.items.len() as u32);
     let duration: u64 = tracks
@@ -3842,7 +3724,7 @@ fn album_hero(
     } else {
         song_count(app.locale, count)
     };
-    byline.push((count_text, None));
+    byline.push((count_text, None).into());
     let images = hero_images(
         &album.images,
         preview.map(|album| album.images.as_slice()),
@@ -3854,7 +3736,6 @@ fn album_hero(
         ui,
         Hero {
             images,
-            album_uri: Some(&album.uri),
             liked: false,
             kind: app.album_kind_label(album),
             title: &album.name,
@@ -3867,7 +3748,7 @@ fn album_hero(
     );
 }
 
-pub(super) fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
+pub(crate) fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
     (
         PlayableItem::Track(saved.track.clone()),
         saved.added_at.clone(),
@@ -3975,12 +3856,11 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         ui,
         Hero {
             images: HeroImages::default(),
-            album_uri: None,
             liked: true,
             kind: gettext(locale, "Playlist"),
             title: &liked_title,
             description: None,
-            byline: vec![(user, None), (count_text, None)],
+            byline: vec![(user, None).into(), (count_text, None).into()],
             byline_tooltip: None,
             avatar: None,
             round: false,
@@ -4063,7 +3943,6 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
                 positions: Some(&positions),
             }),
             context,
-            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: true,
@@ -4176,27 +4055,61 @@ fn other_adders<'a>(
 
 /// Who else made a playlist together with its owner: by name when there
 /// are one or two known names, by count otherwise.
-fn contributors_text(locale: Locale, named: &[String], others: usize) -> String {
-    match named {
-        [name] if others == 1 => {
+fn contributor_byline(app: &App, ids: &[&str]) -> BylineEntry {
+    let (template, keys) = match ids.len() {
+        1 => {
             // Translators: {name} is the name of someone who added songs to the playlist.
-            gettext(locale, "with {name}").replace("{name}", name)
+            (gettext(app.locale, "with {name}"), &["{name}"][..])
         }
-        [first, second] if others == 2 => {
+        2 => {
             // Translators: {first} and {second} are names of people who added songs.
-            gettext(locale, "with {first} and {second}")
-                .replace("{first}", first)
-                .replace("{second}", second)
+            (
+                gettext(app.locale, "with {first} and {second}"),
+                &["{first}", "{second}"][..],
+            )
         }
-        _ => ngettext(
-            locale,
+        _ => (Cow::Borrowed(""), &[][..]),
+    };
+    let names = ids.iter().zip(keys).map(|(&id, &key)| {
+        let start = template.find(key)?;
+        let name = app
+            .user_names
+            .get(id)?
+            .as_deref()
+            .filter(|name| !name.is_empty())?;
+        Some((start, start + key.len(), name, id))
+    });
+    if !keys.is_empty()
+        && let Some(mut links) = names.collect::<Option<Vec<_>>>()
+    {
+        links.sort_unstable_by_key(|&(start, ..)| start);
+        let mut parts = Vec::new();
+        let mut at = 0;
+        for (start, end, name, id) in links {
+            if at < start {
+                parts.push((template[at..start].to_string(), None));
+            }
+            parts.push((name.to_string(), Some(Page::User(id.to_string()))));
+            at = end;
+        }
+        if at < template.len() {
+            parts.push((template[at..].to_string(), None));
+        }
+        return BylineEntry::Joined(parts);
+    }
+    let count = ids.len();
+    (
+        ngettext(
+            app.locale,
             // Translators: {count} is how many other people added songs to the playlist.
             "and {count} other",
             "and {count} others",
-            u32::try_from(others).unwrap_or(u32::MAX),
+            u32::try_from(count).unwrap_or(u32::MAX),
         )
-        .replace("{count}", &others.to_string()),
-    }
+        .replace("{count}", &count.to_string()),
+        None,
+    )
+        .into()
 }
 
 #[allow(dead_code)]
@@ -4297,6 +4210,50 @@ mod tests {
         assert_eq!(owner_name(&app, &playlist), "Alice Smith");
     }
 
+    #[test]
+    fn playlist_contributor_names_link_to_their_own_profiles() {
+        let mut app = test_app();
+        app.locale = Locale::English;
+        app.set_user_name("one".into(), Some("Alex".into()));
+        app.set_user_name("two".into(), Some("Alex".into()));
+        let BylineEntry::Joined(parts) = contributor_byline(&app, &["one", "two"]) else {
+            panic!("expected two contributor links");
+        };
+        assert_eq!(
+            parts,
+            [
+                ("with ".into(), None),
+                ("Alex".into(), Some(Page::User("one".into()))),
+                (" and ".into(), None),
+                ("Alex".into(), Some(Page::User("two".into()))),
+            ]
+        );
+        assert!(matches!(
+            contributor_byline(&app, &["one", "unknown"]),
+            BylineEntry::Single((_, None))
+        ));
+    }
+
+    /// Spotify names a playlist's owner by the raw account id; the owner's
+    /// profile opens under the encoded id pages keep.
+    #[test]
+    fn a_playlist_owner_opens_under_the_encoded_id() {
+        use crate::api::models::Owner;
+        let owned = |id: Option<&str>| Playlist {
+            owner: Owner {
+                id: id.map(str::to_owned),
+                ..Default::default()
+            },
+            ..Playlist::default()
+        };
+        let zoe = Some(Page::User("zo%C3%A9".into()));
+        assert_eq!(owner_page(&owned(Some("zoé"))), zoe);
+        assert_eq!(owner_page(&owned(Some("zo%C3%A9"))), zoe, "once only");
+        let alice = Some(Page::User("alice".into()));
+        assert_eq!(owner_page(&owned(Some("alice"))), alice);
+        assert_eq!(owner_page(&owned(None)), None);
+    }
+
     /// Hovering an album's year, shows the whole date it
     /// was released, or the year when Spotify knows no day.
     #[test]
@@ -4313,7 +4270,6 @@ mod tests {
                 _ => {}
             }
         }
-
         /// The text on screen while the pointer rests on the year.
         fn hovering_the_year(release_date: &str) -> Vec<String> {
             let mut app = test_app();
@@ -4380,65 +4336,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn dragging_an_album_title_starts_an_album_drag() {
-        fn title_center(shape: &egui::epaint::Shape, title: &str) -> Option<egui::Pos2> {
-            match shape {
-                egui::epaint::Shape::Text(text) if text.galley.text() == title => {
-                    Some(text.pos + text.galley.rect.center().to_vec2())
-                }
-                egui::epaint::Shape::Vec(shapes) => {
-                    shapes.iter().find_map(|shape| title_center(shape, title))
-                }
-                _ => None,
-            }
-        }
-
-        let mut app = test_app();
-        let album = Album {
-            name: "Album title".into(),
-            uri: "spotify:album:album".into(),
-            ..Default::default()
-        };
-        let tracks = PagedList::default();
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let mut time = 0.0;
-        let mut draw = |events| {
-            time += 1.0;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 600.0))),
-                    time: Some(time),
-                    events,
-                    ..Default::default()
-                },
-                |ui| album_hero(&mut app, ui, &album, &tracks, None),
-            );
-            let title = output
-                .shapes
-                .iter()
-                .find_map(|shape| title_center(&shape.shape, "Album title"));
-            output.textures_delta.clear();
-            title
-        };
-        let title = draw(Vec::new()).expect("the album title is visible");
-        draw(vec![egui::Event::PointerMoved(title)]);
-        draw(vec![egui::Event::PointerButton {
-            pos: title,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        }]);
-        draw(vec![egui::Event::PointerMoved(title + vec2(20.0, 0.0))]);
-        assert!(
-            egui::DragAndDrop::payload::<crate::model::DragAlbum>(&ctx)
-                .is_some_and(|drag| drag.uri == album.uri),
-            "dragging the title carries its album"
-        );
-        app.backend.shutdown();
-    }
-
     /// A link in a playlist's description opens what it points to, and
     /// the text around it does nothing.
     #[test]
@@ -4480,7 +4377,6 @@ mod tests {
                             ui,
                             Hero {
                                 images: HeroImages::default(),
-                                album_uri: None,
                                 liked: false,
                                 kind: Cow::Borrowed("Playlist"),
                                 title: "Mix",
@@ -5151,7 +5047,8 @@ mod tests {
                 Some(TableSort {
                     column: SortColumn::Title,
                     ascending: true
-                })
+                }),
+                Locale::English,
             ),
             vec![1]
         );
@@ -5212,7 +5109,6 @@ mod tests {
                                 uri: "spotify:playlist:retry".into(),
                                 editable_playlist: None,
                             },
-                            editable_playlist_name: None,
                             show_album: false,
                             show_cover: false,
                             show_added: false,
@@ -5302,7 +5198,6 @@ mod tests {
                         uri: "spotify:playlist:filtered".into(),
                         editable_playlist: None,
                     },
-                    editable_playlist_name: None,
                     show_album: false,
                     show_cover: false,
                     show_added: false,
@@ -5322,411 +5217,6 @@ mod tests {
         assert!(app.actions.iter().any(
             |action| matches!(action, Action::LoadMore(Page::Playlist(id)) if id == "filtered")
         ));
-    }
-
-    /// Songs as `(disc, track number)`, one row each, in that order.
-    fn disc_tracks(songs: &[(u32, u32)]) -> Vec<TableItem> {
-        songs
-            .iter()
-            .map(|&(disc, number)| {
-                (
-                    PlayableItem::Track(Track {
-                        id: Some(format!("d{disc}t{number}")),
-                        name: format!("Song {disc}.{number}"),
-                        uri: format!("spotify:track:d{disc}t{number}"),
-                        disc_number: Some(disc),
-                        track_number: Some(number),
-                        ..Default::default()
-                    }),
-                    None,
-                    None,
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn each_disc_of_an_album_starts_where_its_first_song_is() {
-        let items = disc_tracks(&[(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (3, 1)]);
-        let all = |row: usize| (row < items.len()).then_some(row);
-        assert_eq!(
-            disc_headers(&items, items.len(), &all),
-            vec![(0, 1), (3, 2), (5, 3)]
-        );
-        // One disc needs no heading.
-        let single = disc_tracks(&[(1, 1), (1, 2)]);
-        let all = |row: usize| (row < single.len()).then_some(row);
-        assert!(disc_headers(&single, single.len(), &all).is_empty());
-    }
-
-    /// Two discs of 60 songs, as the album's 50-song windows deliver them.
-    fn two_long_discs() -> Vec<TableItem> {
-        let songs: Vec<(u32, u32)> = (1..=2)
-            .flat_map(|disc| (1..=60).map(move |number| (disc, number)))
-            .collect();
-        disc_tracks(&songs)
-    }
-
-    /// Headings for the album's rows `start..end`, the only ones loaded.
-    fn window_headers(album: &[TableItem], start: usize, end: usize) -> Vec<(usize, u32)> {
-        let loaded = |row: usize| (start..end).contains(&row).then(|| row - start);
-        disc_headers(&album[start..end], album.len(), &loaded)
-    }
-
-    #[test]
-    fn a_disc_is_headed_only_where_its_first_song_has_loaded() {
-        let album = two_long_discs();
-        // The first window holds disc 1 alone: nothing says there is a second.
-        assert!(window_headers(&album, 0, 50).is_empty());
-        // Disc 2's songs show there are two discs, but neither where it starts
-        // nor, with row 0 still loading, the first disc's number.
-        assert!(window_headers(&album, 70, 120).is_empty());
-        assert_eq!(window_headers(&album, 30, 80), vec![(60, 2)]);
-    }
-
-    #[test]
-    fn numbering_that_runs_on_across_discs_still_heads_each_disc() {
-        let items = disc_tracks(&[(1, 1), (1, 2), (1, 3), (2, 4), (2, 5)]);
-        let all = |row: usize| (row < items.len()).then_some(row);
-        assert_eq!(
-            disc_headers(&items, items.len(), &all),
-            vec![(0, 1), (3, 2)]
-        );
-    }
-
-    /// A song with no disc number may be the first of the next disc, so the
-    /// song after it is no evidence of where that disc starts.
-    #[test]
-    fn a_song_without_a_disc_number_does_not_place_a_heading() {
-        let mut items = disc_tracks(&[(1, 1), (1, 2), (2, 2), (2, 3)]);
-        if let (PlayableItem::Track(track), _, _) = &mut items[1] {
-            track.disc_number = None;
-        }
-        let all = |row: usize| (row < items.len()).then_some(row);
-        assert_eq!(disc_headers(&items, items.len(), &all), vec![(0, 1)]);
-    }
-
-    /// The window that reveals a second disc adds a heading above the songs
-    /// on screen; the list scrolls by its height so they do not move.
-    #[test]
-    fn songs_on_screen_stay_put_when_a_window_reveals_a_second_disc() {
-        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, f32)>) {
-            match shape {
-                egui::epaint::Shape::Text(text) => found.push((
-                    text.galley.text().to_string(),
-                    text.pos.y + text.galley.rect.center().y,
-                )),
-                egui::epaint::Shape::Vec(shapes) => {
-                    shapes.iter().for_each(|shape| texts(shape, found));
-                }
-                _ => {}
-            }
-        }
-        let album = two_long_discs();
-        let mut app = test_app();
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let frame = |app: &mut App, loaded: usize, scroll: Option<f32>| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
-                    ..Default::default()
-                },
-                |ui| {
-                    let mut area = egui::ScrollArea::vertical().animated(false);
-                    if let Some(scroll) = scroll {
-                        area = area.vertical_scroll_offset(scroll);
-                    }
-                    area.show(ui, |ui| {
-                        table(
-                            app,
-                            ui,
-                            Table {
-                                items: &album[..loaded],
-                                row_offset: 0,
-                                pagination: Some(TablePagination {
-                                    total: album.len() as u32,
-                                    loaded_count: loaded,
-                                    positions: None,
-                                }),
-                                context: RowContext::Context {
-                                    uri: "spotify:album:long".into(),
-                                    editable_playlist: None,
-                                },
-                                editable_playlist_name: None,
-                                show_album: false,
-                                show_cover: false,
-                                show_added: false,
-                                show_added_by: false,
-                                show_plays: false,
-                                page: Page::Album("long".into()),
-                                loading: false,
-                                error: None,
-                                can_load_more: true,
-                                filter: "",
-                                items_revision: loaded as u64,
-                                plays_shown_rows: false,
-                            },
-                        );
-                    });
-                },
-            );
-            output.textures_delta.clear();
-            let mut found = Vec::new();
-            output
-                .shapes
-                .iter()
-                .for_each(|clipped| texts(&clipped.shape, &mut found));
-            found
-        };
-        let at = |shown: &[(String, f32)], label: &str| {
-            shown
-                .iter()
-                .find_map(|(text, y)| (text == label).then_some(*y))
-                .unwrap_or_else(|| panic!("{label} is not drawn: {shown:?}"))
-        };
-        frame(&mut app, 50, Some(1200.0));
-        let before = frame(&mut app, 50, None);
-        assert!(!before.iter().any(|(text, _)| text == "Disc 1"));
-        let anchor = before
-            .iter()
-            .find(|(text, y)| text.starts_with("Song 1.") && *y > 0.0)
-            .map(|(text, _)| text.clone())
-            .expect("a song is on screen");
-        let mut after = Vec::new();
-        for _ in 0..3 {
-            after = frame(&mut app, 100, None);
-        }
-        assert_eq!(at(&after, &anchor), at(&before, &anchor), "{anchor} moved");
-        app.backend.shutdown();
-    }
-
-    /// The window ends at the last song of disc 1, so the next slot is the
-    /// heading of disc 2. Down from that song still reaches disc 2's first.
-    #[test]
-    fn arrow_down_crosses_a_disc_heading_at_the_edge_of_the_window() {
-        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, f32)>) {
-            match shape {
-                egui::epaint::Shape::Text(text) => found.push((
-                    text.galley.text().to_string(),
-                    text.pos.y + text.galley.rect.center().y,
-                )),
-                egui::epaint::Shape::Vec(shapes) => {
-                    shapes.iter().for_each(|shape| texts(shape, found));
-                }
-                _ => {}
-            }
-        }
-        let items = disc_tracks(&[(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)]);
-        let page = Page::Album("edge".into());
-        let mut app = test_app();
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let frame = |app: &mut App, height: f32, events: Vec<egui::Event>| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, height))),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    egui::ScrollArea::vertical().animated(false).show(ui, |ui| {
-                        table(
-                            app,
-                            ui,
-                            Table {
-                                items: &items,
-                                row_offset: 0,
-                                pagination: Some(TablePagination {
-                                    total: items.len() as u32,
-                                    loaded_count: items.len(),
-                                    positions: None,
-                                }),
-                                context: RowContext::Context {
-                                    uri: "spotify:album:edge".into(),
-                                    editable_playlist: None,
-                                },
-                                editable_playlist_name: None,
-                                show_album: false,
-                                show_cover: false,
-                                show_added: false,
-                                show_added_by: false,
-                                show_plays: false,
-                                page: Page::Album("edge".into()),
-                                loading: false,
-                                error: None,
-                                can_load_more: false,
-                                filter: "",
-                                items_revision: 1,
-                                plays_shown_rows: false,
-                            },
-                        );
-                    });
-                },
-            );
-            output.textures_delta.clear();
-            let mut found = Vec::new();
-            output
-                .shapes
-                .iter()
-                .for_each(|clipped| texts(&clipped.shape, &mut found));
-            found
-        };
-        let at = |shown: &[(String, f32)], label: &str| {
-            shown
-                .iter()
-                .find_map(|(text, y)| (text == label).then_some(*y))
-                .unwrap_or_else(|| panic!("{label} is not drawn: {shown:?}"))
-        };
-        frame(&mut app, 2000.0, Vec::new());
-        let tall = frame(&mut app, 2000.0, Vec::new());
-        // Headings sit centred in their slot, four slots apart.
-        let row = (at(&tall, "Disc 2") - at(&tall, "Disc 1")) / 4.0;
-        let height = at(&tall, "Disc 1") - row / 2.0 + 4.0 * row;
-        frame(&mut app, height, Vec::new());
-        let shown = frame(&mut app, height, Vec::new());
-        assert!(
-            !shown.iter().any(|(text, _)| text == "Song 2.1"),
-            "{shown:?}"
-        );
-        let song = pos2(300.0, at(&shown, "Song 1.3"));
-        let press = |pressed| egui::Event::PointerButton {
-            pos: song,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        frame(&mut app, height, vec![egui::Event::PointerMoved(song)]);
-        frame(&mut app, height, vec![press(true)]);
-        frame(&mut app, height, vec![press(false)]);
-        let picked = |app: &App| -> Vec<usize> {
-            app.picked_rows(&page)
-                .map(|rows| rows.iter().copied().collect())
-                .unwrap_or_default()
-        };
-        assert_eq!(picked(&app), [2]);
-        let down = egui::Event::Key {
-            key: egui::Key::ArrowDown,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        };
-        // Each press lands the focus on the next song, built or scrolled
-        // to, so the next press goes on from there.
-        for want in 3..=5 {
-            frame(&mut app, height, vec![down.clone()]);
-            for _ in 0..3 {
-                frame(&mut app, height, Vec::new());
-            }
-            assert_eq!(picked(&app), [want], "Down from row {}", want - 1);
-        }
-        app.backend.shutdown();
-    }
-
-    /// Draws `items` as `page` and returns each text with its height on screen.
-    fn drawn_table(page: Page, items: &[TableItem]) -> Vec<(String, f32)> {
-        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, f32)>) {
-            match shape {
-                egui::epaint::Shape::Text(text) => found.push((
-                    text.galley.text().to_string(),
-                    text.pos.y + text.galley.rect.center().y,
-                )),
-                egui::epaint::Shape::Vec(shapes) => {
-                    shapes.iter().for_each(|shape| texts(shape, found));
-                }
-                _ => {}
-            }
-        }
-        let mut app = test_app();
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let mut found = Vec::new();
-        for _ in 0..2 {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 800.0))),
-                    ..Default::default()
-                },
-                |ui| {
-                    table(
-                        &mut app,
-                        ui,
-                        Table {
-                            items,
-                            row_offset: 0,
-                            pagination: Some(TablePagination {
-                                total: items.len() as u32,
-                                loaded_count: items.len(),
-                                positions: None,
-                            }),
-                            context: RowContext::Context {
-                                uri: "spotify:album:discs".into(),
-                                editable_playlist: None,
-                            },
-                            editable_playlist_name: None,
-                            show_album: false,
-                            show_cover: false,
-                            show_added: false,
-                            show_added_by: false,
-                            show_plays: false,
-                            page: page.clone(),
-                            loading: false,
-                            error: None,
-                            can_load_more: false,
-                            filter: "",
-                            items_revision: 1,
-                            plays_shown_rows: false,
-                        },
-                    );
-                },
-            );
-            output.textures_delta.clear();
-            found.clear();
-            output
-                .shapes
-                .iter()
-                .for_each(|clipped| texts(&clipped.shape, &mut found));
-        }
-        app.backend.shutdown();
-        found
-    }
-
-    #[test]
-    fn an_album_on_two_discs_heads_each_and_numbers_songs_within_their_disc() {
-        let items = disc_tracks(&[(1, 1), (1, 2), (2, 1), (2, 2)]);
-        let shown = drawn_table(Page::Album("discs".into()), &items);
-        let at = |label: &str| {
-            shown
-                .iter()
-                .find_map(|(text, y)| (text == label).then_some(*y))
-                .unwrap_or_else(|| panic!("{label} is not drawn: {shown:?}"))
-        };
-        assert!(at("Disc 1") < at("Song 1.1"));
-        assert!(at("Song 1.2") < at("Disc 2"));
-        assert!(at("Disc 2") < at("Song 2.1"));
-        let numbers: Vec<&str> = shown
-            .iter()
-            .filter(|(text, _)| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()))
-            .map(|(text, _)| text.as_str())
-            .collect();
-        assert_eq!(numbers, ["1", "2", "1", "2"], "{shown:?}");
-    }
-
-    #[test]
-    fn a_playlist_of_songs_from_several_discs_has_no_disc_headings() {
-        let items = disc_tracks(&[(1, 1), (2, 1)]);
-        let shown = drawn_table(Page::Playlist("mixed".into()), &items);
-        assert!(
-            !shown.iter().any(|(text, _)| text.starts_with("Disc ")),
-            "{shown:?}"
-        );
-        let numbers: Vec<&str> = shown
-            .iter()
-            .filter(|(text, _)| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()))
-            .map(|(text, _)| text.as_str())
-            .collect();
-        assert_eq!(numbers, ["1", "2"], "{shown:?}");
     }
 
     fn make_large_tracks(count: usize) -> Vec<TableItem> {
@@ -5838,10 +5328,7 @@ mod tests {
                 (
                     PlayableItem::Track(track),
                     Some(format!("2024-01-0{i}")),
-                    Some(Adder {
-                        id: Some(format!("user_{i}")),
-                        name: format!("User {i}"),
-                    }),
+                    Some((format!("u_{i}"), format!("User {i}"))),
                 )
             })
             .collect()
@@ -5852,19 +5339,19 @@ mod tests {
         let items = make_test_tracks();
 
         // 1. Unfiltered and unsorted: natural order
-        let visible = view_indices(&items, &HashMap::new(), "", None);
+        let visible = view_indices(&items, &HashMap::new(), "", None, Locale::English);
         assert_eq!(visible, vec![0, 1, 2, 3]);
 
         // 2. Filter by track name
-        let visible = view_indices(&items, &HashMap::new(), "bohemian", None);
+        let visible = view_indices(&items, &HashMap::new(), "bohemian", None, Locale::English);
         assert_eq!(visible, vec![0]);
 
         // 3. Filter by artist name
-        let visible = view_indices(&items, &HashMap::new(), "soda", None);
+        let visible = view_indices(&items, &HashMap::new(), "soda", None, Locale::English);
         assert_eq!(visible, vec![1]);
 
         // 4. Filter by album name
-        let visible = view_indices(&items, &HashMap::new(), "mutter", None);
+        let visible = view_indices(&items, &HashMap::new(), "mutter", None, Locale::English);
         assert_eq!(visible, vec![3]);
 
         // 5. Sort descending by title
@@ -5872,7 +5359,7 @@ mod tests {
             column: SortColumn::Title,
             ascending: false,
         });
-        let visible = view_indices(&items, &HashMap::new(), "", sort);
+        let visible = view_indices(&items, &HashMap::new(), "", sort, Locale::English);
         assert_eq!(visible, vec![3, 2, 1, 0]);
     }
 
@@ -5887,25 +5374,7 @@ mod tests {
             }
             seen
         };
-        let mut sort = None;
-        let title_cycle: Vec<_> = (0..6)
-            .map(|_| {
-                sort = next_sort(sort, SortColumn::Title);
-                sort.map(|sort| (sort.column, sort.ascending))
-            })
-            .collect();
-        assert_eq!(
-            title_cycle,
-            [
-                Some((SortColumn::Title, true)),
-                Some((SortColumn::Title, false)),
-                Some((SortColumn::Artist, true)),
-                Some((SortColumn::Artist, false)),
-                None,
-                Some((SortColumn::Title, true)),
-            ]
-        );
-        assert_eq!(cycle(SortColumn::Album), [Some(true), Some(false), None]);
+        assert_eq!(cycle(SortColumn::Title), [Some(true), Some(false), None]);
         assert_eq!(cycle(SortColumn::Plays), [Some(false), Some(true), None]);
         assert_eq!(cycle(SortColumn::Index), [Some(false), None, Some(false)]);
         let by_title = Some(TableSort {
@@ -5938,6 +5407,7 @@ mod tests {
                     column: SortColumn::Plays,
                     ascending,
                 }),
+                Locale::English,
             )
         };
         assert_eq!(sorted(false), vec![1, 3, 0, 2]);
@@ -5953,10 +5423,7 @@ mod tests {
             };
             track.name = label.into();
             track.album.as_mut().unwrap().name = label.into();
-            item.2 = Some(Adder {
-                id: None,
-                name: label.into(),
-            });
+            item.2 = Some((label.into(), label.into()));
         }
 
         for column in [SortColumn::Title, SortColumn::Album, SortColumn::AddedBy] {
@@ -5969,6 +5436,7 @@ mod tests {
                         column,
                         ascending: true,
                     }),
+                    Locale::English,
                 ),
                 vec![1, 2, 0, 3],
                 "{column:?} ascending"
@@ -5982,46 +5450,12 @@ mod tests {
                         column,
                         ascending: false,
                     }),
+                    Locale::English,
                 ),
                 vec![3, 0, 1, 2],
                 "{column:?} descending must keep tied rows in playlist order"
             );
         }
-    }
-
-    #[test]
-    fn artist_sort_orders_by_artist_then_album_then_title() {
-        let base = make_test_tracks();
-        let mut items: Vec<TableItem> = (0..5).map(|i| base[i % 4].clone()).collect();
-        for (item, (artist, album, title)) in items.iter_mut().zip([
-            ("Queen", "Opera", "Love"),
-            ("abba", "Gold", "Waterloo"),
-            ("Queen", "Jazz", "Mustapha"),
-            ("Queen", "Opera", "Bohemian"),
-            ("ABBA", "Arrival", "Dancing Queen"),
-        ]) {
-            let PlayableItem::Track(track) = &mut item.0 else {
-                panic!("test rows are tracks");
-            };
-            track.artists.truncate(1);
-            track.artists[0].name = artist.into();
-            track.album.as_mut().unwrap().name = album.into();
-            track.name = title.into();
-        }
-        let sorted = |ascending| {
-            view_indices(
-                &items,
-                &HashMap::new(),
-                "",
-                Some(TableSort {
-                    column: SortColumn::Artist,
-                    ascending,
-                }),
-            )
-        };
-        assert_eq!(sorted(true), vec![4, 1, 2, 3, 0]);
-        // Descending reverses the artists only; each artist's songs stay A–Z.
-        assert_eq!(sorted(false), vec![2, 3, 0, 4, 1]);
     }
 
     #[test]
@@ -6057,6 +5491,7 @@ mod tests {
                     column: SortColumn::Album,
                     ascending,
                 }),
+                Locale::English,
             )
         };
 
@@ -6103,12 +5538,80 @@ mod tests {
                             column: SortColumn::Album,
                             ascending,
                         }),
+                        Locale::English,
                     ),
                     vec![2, 0, 3, 1],
                     "the album added first comes first, ascending {ascending}, \
                      without IDs {without_ids}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn text_sorts_respect_locale_numerals_and_ignorable_characters() {
+        let labels = [
+            "Я",
+            "\u{2060}LUCES DE COLORES",
+            "Track 10",
+            "(Live Forever)",
+            "Track 2",
+            "Zebra",
+            "Élan",
+            "E\u{301}lan",
+            "2 Lights",
+            "Nube",
+            "Ñandú",
+            "Omega",
+        ];
+        let items: Vec<TableItem> = labels
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                // Rows without a URI never reach the table.
+                let track = crate::api::models::Track {
+                    name: name.into(),
+                    uri: format!("spotify:track:{index}"),
+                    album: Some(Album {
+                        id: format!("album{index}"),
+                        name: name.into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                (
+                    PlayableItem::Track(track),
+                    None,
+                    Some((format!("user{index}"), name.into())),
+                )
+            })
+            .collect();
+
+        for column in [SortColumn::Title, SortColumn::Album, SortColumn::AddedBy] {
+            let sorted = |locale, ascending| {
+                view_indices(
+                    &items,
+                    &HashMap::new(),
+                    "",
+                    Some(TableSort { column, ascending }),
+                    locale,
+                )
+            };
+            assert_eq!(
+                sorted(Locale::Spanish, true),
+                [8, 6, 7, 3, 1, 9, 10, 11, 4, 2, 5, 0],
+                "{column:?} ascending in Spanish"
+            );
+            assert_eq!(
+                sorted(Locale::Spanish, false),
+                [0, 5, 2, 4, 11, 10, 9, 1, 3, 6, 7, 8],
+                "{column:?} descending in Spanish"
+            );
+            assert_eq!(
+                sorted(Locale::English, true),
+                [8, 6, 7, 3, 1, 10, 9, 11, 4, 2, 5, 0],
+                "{column:?} ascending in English"
+            );
         }
     }
 
@@ -6135,6 +5638,7 @@ mod tests {
         });
         let cache = TableCache {
             sort,
+            text_locale: Some(Locale::English),
             needle: "desp".to_string(),
             items_revision: 5,
             user_names_revision: 2,
@@ -6309,7 +5813,6 @@ mod tests {
                                         .editable
                                         .then(|| ("test".to_string(), None)),
                                 },
-                                editable_playlist_name: self.editable.then_some("Test playlist"),
                                 show_album: true,
                                 show_cover: true,
                                 show_added: false,
@@ -6815,60 +6318,6 @@ mod tests {
     }
 
     #[test]
-    fn dropping_an_album_between_playlist_songs_keeps_its_position() {
-        let mut table = KeyboardTable::new();
-        table.editable = true;
-        let tree = table.frame(vec![]);
-        let bounds = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| {
-                node.label()
-                    .is_some_and(|label| label.starts_with("Play Bohemian Rhapsody,"))
-            })
-            .expect("first playlist song")
-            .1
-            .bounds()
-            .expect("song row bounds");
-        let at = pos2(
-            ((bounds.x0 + bounds.x1) / 2.0) as f32,
-            ((bounds.y0 + bounds.y1) / 2.0) as f32,
-        );
-        egui::DragAndDrop::set_payload(
-            &table.ctx,
-            crate::model::DragAlbum {
-                uri: "spotify:album:album".into(),
-                title: "Album".into(),
-                image: None,
-            },
-        );
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        table.frame(vec![egui::Event::PointerMoved(at), button(true)]);
-        table.app.actions.clear();
-        table.frame(vec![button(false)]);
-
-        assert!(matches!(
-            table.app.actions.as_slice(),
-            [Action::AddAlbumToTarget {
-                album,
-                target: crate::model::AlbumAddTarget::Playlist {
-                    id,
-                    name,
-                    position: Some(1),
-                },
-            }] if album.uri == "spotify:album:album"
-                && id == "test"
-                && name == "Test playlist"
-        ));
-        table.app.backend.shutdown();
-    }
-
-    #[test]
     fn select_all_copy_and_paste_act_on_the_song_list() {
         // The modifiers as the platform reports its command key.
         let command = if cfg!(target_os = "macos") {
@@ -7263,6 +6712,79 @@ mod tests {
                 .is_none()
         );
         assert!(table.app.actions.is_empty());
+    }
+
+    /// A text sort follows the interface language, so a language change
+    /// reorders the rows and the songs played from them, and drops a
+    /// selection made by position so Delete cannot reach a moved song.
+    #[test]
+    fn a_language_change_reorders_a_text_sort_and_drops_its_selection() {
+        for column in [SortColumn::Title, SortColumn::Album, SortColumn::AddedBy] {
+            // #given an editable playlist sorted by text in English, a song picked
+            let mut table = KeyboardTable::new();
+            table.editable = true;
+            table.items = ["Nube", "Ñandú", "Omega"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let track = crate::api::models::Track {
+                        name: name.into(),
+                        uri: format!("spotify:track:{index}"),
+                        album: Some(Album {
+                            id: format!("album{index}"),
+                            name: name.into(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    };
+                    (
+                        PlayableItem::Track(track),
+                        None,
+                        Some((format!("user{index}"), name.into())),
+                    )
+                })
+                .collect();
+            let page = Page::Playlist("test".into());
+            table.app.table_sorts.insert(
+                page.clone(),
+                TableSort {
+                    column,
+                    ascending: true,
+                },
+            );
+            let view = |table: &KeyboardTable| {
+                let id = egui::Id::unique("table-view-cache").with(&page);
+                let entry = table
+                    .ctx
+                    .data(|d| d.get_temp::<std::sync::Arc<TableCache>>(id))
+                    .expect("table view");
+                let uris = entry.view_uris.as_deref().map(<[String]>::to_vec);
+                (entry.visible.to_vec(), uris)
+            };
+            let uris =
+                |order: [usize; 3]| Some(order.map(|i| format!("spotify:track:{i}")).to_vec());
+            table.focus_song("Ñandú");
+            table.key(egui::Key::ArrowDown);
+            assert!(table.app.picked_rows(&page).is_some(), "{column:?}");
+            assert_eq!(
+                view(&table),
+                (vec![1, 0, 2], uris([1, 0, 2])),
+                "{column:?} in English"
+            );
+
+            // #when the interface switches to Spanish and Delete is pressed
+            table.app.locale = Locale::Spanish;
+            table.key(egui::Key::Delete);
+
+            // #then Ñ sorts after N, for playback too, and nothing is removed
+            assert_eq!(
+                view(&table),
+                (vec![0, 1, 2], uris([0, 1, 2])),
+                "{column:?} in Spanish"
+            );
+            assert!(table.app.picked_rows(&page).is_none(), "{column:?}");
+            assert!(table.app.actions.is_empty(), "{column:?}");
+        }
     }
 
     #[test]

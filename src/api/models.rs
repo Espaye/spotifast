@@ -344,6 +344,14 @@ pub struct Track {
 }
 
 impl Track {
+    /// A queue row with only the URI and an optional label from the player.
+    pub(crate) fn needs_queue_details(&self) -> bool {
+        self.id.is_none()
+            && self.duration_ms == 0
+            && self.album.is_none()
+            && (self.uri.starts_with("spotify:track:") || self.uri.starts_with("spotify:episode:"))
+    }
+
     pub fn artist_names(&self) -> String {
         join_names(self.artists.iter().map(|artist| artist.name.as_str()))
     }
@@ -352,6 +360,49 @@ impl Track {
         self.album
             .as_ref()
             .and_then(|album| pick_image(&album.images, target))
+    }
+
+    /// Narrows a metadata lookup to plausible copies. Only recording
+    /// identifiers or Spotify's track links confirm a match.
+    pub(crate) fn could_be_same_recording(&self, other: &Self) -> bool {
+        self.uri != other.uri
+            && !self.name.is_empty()
+            && self.name.eq_ignore_ascii_case(&other.name)
+            && self.duration_ms > 0
+            && other.duration_ms > 0
+            && self.duration_ms.abs_diff(other.duration_ms) <= 2_000
+            && self.artists.iter().any(|artist| {
+                other
+                    .artists
+                    .iter()
+                    .any(|other| match (&artist.id, &other.id) {
+                        (Some(left), Some(right)) => left == right,
+                        _ => {
+                            !artist.name.is_empty() && artist.name.eq_ignore_ascii_case(&other.name)
+                        }
+                    })
+            })
+    }
+
+    /// A separately released track that could be what the listener already saved.
+    pub(crate) fn similar_release(&self, other: &Self) -> bool {
+        self.uri != other.uri
+            && !self.name.is_empty()
+            && self.name.eq_ignore_ascii_case(&other.name)
+            && self.duration_ms > 0
+            && other.duration_ms > 0
+            && self.duration_ms.abs_diff(other.duration_ms) <= 2_000
+            && self
+                .primary_artist_id()
+                .is_some_and(|id| other.primary_artist_id() == Some(id))
+    }
+
+    pub(crate) fn primary_artist_id(&self) -> Option<&str> {
+        self.artists
+            .first()?
+            .id
+            .as_deref()
+            .filter(|id| !id.is_empty())
     }
 
     /// Stable identity shared by market-specific releases of one recording.
@@ -367,16 +418,6 @@ impl Track {
                     .filter(|track| !track.uri.is_empty())
                     .map(|track| format!("linked:{}", track.uri))
             })
-    }
-
-    /// Whether this track is the one `uri` asked for: its own URI, or the
-    /// release it was substituted for when the market relinked one.
-    pub fn answers_to(&self, uri: &str) -> bool {
-        self.uri == uri
-            || self
-                .linked_from
-                .as_ref()
-                .is_some_and(|track| track.uri == uri)
     }
 }
 
@@ -650,6 +691,28 @@ impl Playlist {
     }
 }
 
+/// Tracks that warrant a duplicate warning for a playlist add.
+#[derive(Debug, Default)]
+pub struct PlaylistDuplicates {
+    pub confirmed: Vec<String>,
+    pub similar: Vec<String>,
+}
+
+impl PlaylistDuplicates {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.confirmed.is_empty() && self.similar.is_empty()
+    }
+}
+
+impl From<Vec<String>> for PlaylistDuplicates {
+    fn from(confirmed: Vec<String>) -> Self {
+        Self {
+            confirmed,
+            similar: Vec::new(),
+        }
+    }
+}
+
 /// A track or an episode, as returned wherever Spotify mixes both.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -659,6 +722,28 @@ pub enum PlayableItem {
 }
 
 impl PlayableItem {
+    /// Keys that can identify the item in a playlist duplicate check.
+    pub(crate) fn recording_match_keys(&self) -> impl Iterator<Item = String> {
+        let (recording, original) = match self {
+            Self::Track(track) => (
+                track.recording_key(),
+                track
+                    .linked_from
+                    .as_ref()
+                    .filter(|link| !link.uri.is_empty())
+                    .map(|link| link.uri.clone()),
+            ),
+            Self::Episode(_) => (None, None),
+        };
+        [Some(self.uri().to_owned()), recording, original]
+            .into_iter()
+            .flatten()
+    }
+
+    pub(crate) fn needs_queue_details(&self) -> bool {
+        matches!(self, Self::Track(track) if track.needs_queue_details())
+    }
+
     pub fn uri(&self) -> &str {
         match self {
             Self::Track(track) => &track.uri,
@@ -847,6 +932,9 @@ pub struct PlaybackState {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Queue {
+    /// Soloist marks the leading manually queued occurrences explicitly.
+    #[serde(skip)]
+    pub(crate) manual_count: Option<usize>,
     #[serde(default)]
     pub currently_playing: Option<PlayableItem>,
     #[serde(default, deserialize_with = "skip_nulls")]
@@ -996,15 +1084,6 @@ pub struct Recommendations {
 pub struct SnapshotId {
     #[serde(default)]
     pub snapshot_id: Option<String>,
-}
-
-/// One of Spotify's playlist reorders: `length` rows from `start` go before
-/// the row at `before`, both positions counted before the move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RangeMove {
-    pub start: u32,
-    pub length: u32,
-    pub before: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

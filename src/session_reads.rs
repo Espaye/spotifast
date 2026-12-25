@@ -24,8 +24,8 @@ use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::api::ApiError;
 use crate::api::models::{
-    Album, Artist, ArtistRef, BlendMember, Episode, ExternalIds, Image, Owner, Page, PlayableItem,
-    Playlist, PlaylistItem, Show, Track, TrackCount, UserRef,
+    Album, Artist, ArtistRef, BlendMember, Episode, Image, Owner, Page, PlayableItem, Playlist,
+    PlaylistItem, Show, Track, TrackCount, UserRef,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
@@ -617,53 +617,6 @@ async fn write_collection(
     Ok(())
 }
 
-/// Stores playback settings, such as the audio quality, for a Connect device,
-/// as the device menu in Spotify's apps does (#1630).
-pub async fn store_device_settings(
-    session: &Session,
-    http: &reqwest::Client,
-    settings: &serde_json::Value,
-) -> anyhow::Result<()> {
-    // Not sent by SpClient: this service answers 404 to the query it adds.
-    let endpoint = format!(
-        "{}/playback-settings/spotify.playbacksettings.PlaybackSettingsService/WriteDeviceValue",
-        session.spclient().base_url().await?
-    );
-    let login = session.login5().auth_token().await?;
-    let client_token = session.spclient().client_token().await?;
-    write_device_settings(
-        http,
-        &endpoint,
-        &login.access_token,
-        &client_token,
-        settings,
-    )
-    .await
-}
-
-async fn write_device_settings(
-    http: &reqwest::Client,
-    endpoint: &str,
-    bearer: &str,
-    client_token: &str,
-    settings: &serde_json::Value,
-) -> anyhow::Result<()> {
-    let response = http
-        .post(endpoint)
-        .bearer_auth(bearer)
-        .header("client-token", client_token)
-        .json(settings)
-        .send()
-        .await
-        .map_err(reqwest::Error::without_url)?;
-    anyhow::ensure!(
-        response.status().is_success(),
-        "HTTP {}",
-        response.status().as_u16()
-    );
-    Ok(())
-}
-
 /// One playlist row picked for removal: its song, its position among the
 /// rows the app holds when known, and how many copies of the song sit
 /// before it there when loaded from the start.
@@ -687,7 +640,7 @@ pub async fn remove_playlist_rows(
     rows: &[RemovedRow],
 ) -> anyhow::Result<Option<String>> {
     const CHANGED: &str = "The playlist changed meanwhile. Check it and try again.";
-    let (revision, uris) = playlist_uris(session, id).await?;
+    let (revision, uris, _) = playlist_uris(session, id).await?;
     let indices = removal_indices(&uris, rows).ok_or_else(|| anyhow::anyhow!(CHANGED))?;
     let changes = removal_changes(
         &revision,
@@ -722,13 +675,13 @@ pub async fn playlist_duplicates(
     if uris.is_empty() {
         return Ok(Vec::new());
     }
-    let (_, present) = playlist_uris(session, id).await?;
+    let (_, present, _) = playlist_uris(session, id).await?;
     Ok(duplicates_among(&present, uris))
 }
 
 /// The entries of `wanted` found in `present`, in `wanted`'s order.
 fn duplicates_among(present: &[String], wanted: &[String]) -> Vec<String> {
-    let present: std::collections::HashSet<&str> = present.iter().map(String::as_str).collect();
+    let present: HashSet<&str> = present.iter().map(String::as_str).collect();
     wanted
         .iter()
         .filter(|uri| present.contains(uri.as_str()))
@@ -736,9 +689,13 @@ fn duplicates_among(present: &[String], wanted: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The list's revision and every row's URI, read page by page from the
-/// same revision.
-async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, Vec<String>)> {
+/// The list's revision, every row's URI, and when its newest row was added
+/// (milliseconds since the epoch, `None` when no row says), read page by
+/// page from the same revision.
+pub(crate) async fn playlist_uris(
+    session: &Session,
+    id: &str,
+) -> anyhow::Result<(Vec<u8>, Vec<String>, Option<i64>)> {
     const PAGE: u32 = 1000;
     let failed = |failure: Failure| match failure {
         Failure::Definitive(error) => anyhow::anyhow!("{error}"),
@@ -746,6 +703,7 @@ async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, 
     };
     let mut revision = None;
     let mut uris = Vec::new();
+    let mut last_added = None;
     loop {
         let from = uris.len() as u32;
         let list = window(session, id, from, PAGE).await.map_err(failed)?;
@@ -757,12 +715,20 @@ async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, 
             ),
         }
         let page = rows(&list, from, PAGE);
+        let total = total(&list);
+        complete(page.len(), from, PAGE, total).map_err(failed)?;
         uris.extend(page.iter().map(|row| row.id.to_uri()));
-        if scan_done(page.len(), uris.len(), total(&list))? {
+        let newest = page
+            .iter()
+            .map(|row| row.attributes.timestamp.as_timestamp_ms())
+            .filter(|at| *at > 0)
+            .max();
+        last_added = last_added.max(newest);
+        if scan_done(page.len(), uris.len(), total)? {
             break;
         }
     }
-    Ok((revision.unwrap_or_default(), uris))
+    Ok((revision.unwrap_or_default(), uris, last_added))
 }
 
 /// Whether two playlist row URIs name the same item. Local files compare by
@@ -1331,97 +1297,6 @@ fn audiobooks_in(response: &BatchedExtensionResponse) -> Vec<String> {
     audiobooks
 }
 
-/// Which of the given episode URIs only a podcast's paying subscribers can
-/// play, and this account does not subscribe to (#1361). librespot is refused
-/// their audio key. Spotify answers only for episodes behind a paywall, so
-/// an episode it does not answer for stays playable.
-pub async fn subscriber_only_episodes(
-    session: &Session,
-    uris: &[String],
-) -> anyhow::Result<Vec<String>> {
-    let request = episode_access_request(uris);
-    if request.entity_request.is_empty() {
-        return Ok(Vec::new());
-    }
-    let response = session.spclient().get_extended_metadata(request).await?;
-    Ok(subscriber_only_in(&response, uris))
-}
-
-fn episode_access_request(uris: &[String]) -> BatchedEntityRequest {
-    let mut request = BatchedEntityRequest::new();
-    for uri in uris
-        .iter()
-        .filter(|uri| uri.starts_with("spotify:episode:"))
-    {
-        request.entity_request.push(EntityRequest {
-            entity_uri: uri.clone(),
-            query: vec![ExtensionQuery {
-                extension_kind: EnumOrUnknown::new(ExtensionKind::EPISODE_ACCESS),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-    }
-    request
-}
-
-/// The episodes among `asked` that a good answer locks. An answer that failed,
-/// is empty, does not parse, or names something else locks nothing.
-fn subscriber_only_in(response: &BatchedExtensionResponse, asked: &[String]) -> Vec<String> {
-    let mut locked = Vec::new();
-    for array in &response.extended_metadata {
-        if array.extension_kind.enum_value() != Ok(ExtensionKind::EPISODE_ACCESS)
-            || !matches!(array.header.provider_error_status, 0 | 200)
-        {
-            continue;
-        }
-        for data in &array.extension_data {
-            if !matches!(data.header.status_code, 0 | 200) {
-                continue;
-            }
-            if asked.contains(&data.entity_uri)
-                && data
-                    .extension_data
-                    .as_ref()
-                    .is_some_and(|any| locked_by_paywall(&any.value))
-            {
-                locked.push(data.entity_uri.clone());
-            }
-        }
-    }
-    locked
-}
-
-/// Reads Spotify's `spotify.podcast_paywalls.PodcastSubscription`, which
-/// librespot does not compile: `bool is_paywalled = 1; bool
-/// is_user_subscribed = 2;`. A message that does not parse leaves the
-/// episode playable.
-fn locked_by_paywall(bytes: &[u8]) -> bool {
-    use protobuf::rt::WireType;
-    let mut input = protobuf::CodedInputStream::from_bytes(bytes);
-    let mut paywalled = false;
-    let mut subscribed = false;
-    loop {
-        let tag = match input.read_raw_tag_or_eof() {
-            Ok(Some(tag)) => tag,
-            Ok(None) => break,
-            Err(_) => return false,
-        };
-        let read = match (tag >> 3, WireType::new(tag & 7)) {
-            // Field number zero is not valid protobuf.
-            (0, _) => return false,
-            (1, Some(WireType::Varint)) => input.read_bool().map(|value| paywalled = value),
-            (2, Some(WireType::Varint)) => input.read_bool().map(|value| subscribed = value),
-            (_, Some(wire_type)) => input.skip_field(wire_type),
-            (_, None) => return false,
-        };
-        if read.is_err() {
-            return false;
-        }
-    }
-    paywalled && !subscribed
-}
-
 /// What the profile view says about a user: their display name and avatar,
 /// each when Spotify gives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1453,6 +1328,212 @@ fn profile_from_json(json: &serde_json::Value) -> UserProfile {
     UserProfile {
         name: text("name"),
         image_url: text("image_url"),
+    }
+}
+
+/// A navigable card in Spotify's public profile view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileEntry {
+    pub page: crate::model::Page,
+    pub name: String,
+    pub image: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProfileView {
+    pub user: UserProfile,
+    pub playlist_count: Option<u64>,
+    pub followers_count: Option<u64>,
+    pub following_count: Option<u64>,
+    pub playlists: Option<Vec<ProfileEntry>>,
+    pub followers: Vec<ProfileEntry>,
+    pub following: Vec<ProfileEntry>,
+    /// The followers list was not read: it is missing, not empty.
+    pub followers_failed: bool,
+    /// The following list was not read: it is missing, not empty.
+    pub following_failed: bool,
+}
+
+fn profile_entries(json: &serde_json::Value, key: &str, people: bool) -> Option<Vec<ProfileEntry>> {
+    use crate::model::Page;
+    Some(
+        json.get(key)?
+            .as_array()?
+            .iter()
+            .filter_map(|item| {
+                let uri = crate::link::canonical_context_uri(item.get("uri")?.as_str()?);
+                let page = Page::from_uri(&uri)?;
+                match (&page, people) {
+                    (Page::Artist(_) | Page::User(_), true) | (Page::Playlist(_), false) => {}
+                    _ => return None,
+                }
+                let name = match item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(name) => name.to_owned(),
+                    // The account id as people read it, for want of a name.
+                    None => match &page {
+                        Page::User(id) => crate::link::shown_user_id(id).into_owned(),
+                        _ => uri.rsplit(':').next().unwrap_or_default().to_owned(),
+                    },
+                };
+                let image = item
+                    .get("image_url")
+                    .and_then(|v| v.as_str())
+                    .and_then(card_image_url);
+                Some(ProfileEntry { page, name, image })
+            })
+            .collect(),
+    )
+}
+
+/// Why a profile could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileError {
+    /// What the page says. It never names the person, so it can be logged.
+    pub message: String,
+    /// Spotify answered that there is nothing to show; asking again cannot
+    /// change that.
+    pub definitive: bool,
+}
+
+impl ProfileError {
+    fn passing(message: &str) -> Self {
+        Self {
+            message: message.into(),
+            definitive: false,
+        }
+    }
+}
+
+/// A person's public profile. A failed read is an error and never an empty
+/// profile, which would pass for a person with nothing to show.
+pub async fn profile_view(session: &Session, id: &str) -> Result<ProfileView, ProfileError> {
+    let client = session.spclient();
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client.get_user_profile(id, Some(50), Some(0)),
+    );
+    let bytes = match read.await {
+        Ok(Ok(bytes)) => bytes,
+        // The kind alone: the whole error can name the person.
+        Ok(Err(error)) => {
+            return Err(ProfileError {
+                message: format!("Spotify could not show this profile ({}).", error.kind),
+                definitive: matches!(
+                    error.kind,
+                    ErrorKind::NotFound | ErrorKind::PermissionDenied
+                ),
+            });
+        }
+        Err(_) => return Err(ProfileError::passing("Spotify took too long to answer.")),
+    };
+    let json = profile_json(&bytes)?;
+    let mut view = ProfileView {
+        user: profile_from_json(&json),
+        playlist_count: json["total_public_playlists_count"].as_u64(),
+        followers_count: json["followers_count"].as_u64(),
+        following_count: json["following_count"].as_u64(),
+        playlists: profile_entries(&json, "public_playlists", false),
+        ..Default::default()
+    };
+    if json["show_follows"].as_bool() != Some(false) {
+        let (followers, following) = tokio::join!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                client.get_user_followers(id)
+            ),
+            tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                client.get_user_following(id)
+            )
+        );
+        for (list, response, entries, failed) in [
+            (
+                "followers",
+                followers,
+                &mut view.followers,
+                &mut view.followers_failed,
+            ),
+            (
+                "following",
+                following,
+                &mut view.following,
+                &mut view.following_failed,
+            ),
+        ] {
+            // The profile still shows without a list. The list's page says it
+            // was not read and offers it again, and the log says why.
+            let reason = match response {
+                Ok(Ok(bytes)) => match profile_people(&bytes) {
+                    Some(people) => {
+                        *entries = people;
+                        continue;
+                    }
+                    None => "Spotify's answer was not a list".to_owned(),
+                },
+                Ok(Err(error)) => error.kind.to_string(),
+                Err(_) => "Spotify took too long to answer".to_owned(),
+            };
+            log::warn!("profile {list} not read: {reason}");
+            *failed = true;
+        }
+    }
+    if let Some(playlists) = &view.playlists {
+        let missing = playlists.iter().filter(|e| e.image.is_none()).count();
+        if missing > 0 {
+            // Only the scheme, so the log says what Spotify sent and not
+            // which picture.
+            let unknown = json["public_playlists"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("image_url")?.as_str())
+                .find(|reference| card_image_url(reference).is_none())
+                .map(reference_scheme);
+            log::info!(
+                "{missing} of {} profile playlist cards have no cover; first unknown reference scheme: {}",
+                playlists.len(),
+                unknown.unwrap_or("none")
+            );
+        }
+    }
+    Ok(view)
+}
+
+/// A profile answer, which is an object. Anything else, `null` included,
+/// is a failed read to be asked again, never a profile with nothing on it.
+fn profile_json(bytes: &[u8]) -> Result<serde_json::Value, ProfileError> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .ok_or_else(|| ProfileError::passing("Spotify's answer was not a profile."))
+}
+
+/// The people in a followers or following answer. An answer without the
+/// list holds nobody; one that is no list at all is a failed read, never an
+/// empty one.
+fn profile_people(bytes: &[u8]) -> Option<Vec<ProfileEntry>> {
+    let json: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    if !json.is_object() {
+        return None;
+    }
+    if json.get("profiles").is_none_or(serde_json::Value::is_null) {
+        return Some(Vec::new());
+    }
+    profile_entries(&json, "profiles", true)
+}
+
+/// A reference up to its second colon, such as `spotify:mosaic`. One
+/// without a colon has no scheme to name, and is not logged whole.
+fn reference_scheme(reference: &str) -> &str {
+    match reference.match_indices(':').nth(1) {
+        Some((at, _)) => &reference[..at],
+        None => reference
+            .split_once(':')
+            .map_or("no scheme", |(scheme, _)| scheme),
     }
 }
 
@@ -1931,6 +2012,25 @@ fn image_url(reference: &str) -> Option<String> {
     bare.then(|| format!("{IMAGE_HOST}{reference}"))
 }
 
+/// A card's picture on a profile page: as `image_url`, and also a list's
+/// four-cover mosaic, which the profile names `spotify:mosaic:<id>:<id>...`
+/// and the Web API serves from the mosaic host with the ids joined.
+fn card_image_url(reference: &str) -> Option<String> {
+    image_url(reference).or_else(|| mosaic_url(reference))
+}
+
+fn mosaic_url(reference: &str) -> Option<String> {
+    let ids: Vec<&str> = reference
+        .strip_prefix("spotify:mosaic:")?
+        .split(':')
+        .collect();
+    let valid = (1..=4).contains(&ids.len())
+        && ids
+            .iter()
+            .all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    valid.then(|| format!("https://mosaic.scdn.co/300/{}", ids.concat()))
+}
+
 /// The rows at `offset`, at most `limit` of them, within rows that start at
 /// `position`: the `from` asked for, or zero should Spotify send the whole
 /// list.
@@ -2029,6 +2129,25 @@ pub(crate) fn normalize_local_track_labels(track: &mut Track) {
     if let Some(album) = &mut track.album {
         decode(&mut album.name, &album_title);
     }
+}
+
+/// Track and episode details for the given URIs, in one batched request.
+/// The queue can use the available answers while others are missing.
+pub(crate) async fn queue_details(
+    session: &Session,
+    uris: &[String],
+) -> Result<HashMap<String, PlayableItem>, Failure> {
+    let uris: Vec<_> = uris
+        .iter()
+        .filter_map(|uri| SpotifyUri::from_uri(uri).ok())
+        .collect();
+    let tolerated = uris.iter().map(SpotifyUri::to_uri).collect();
+    let market = Market::of(session);
+    let mut details =
+        metadata_tolerating(session, market.as_ref(), uris.iter(), &tolerated).await?;
+    // These details decorate an existing row whose URI must stay the same.
+    details.retain(|uri, item| uri == item.uri());
+    Ok(details)
 }
 
 /// Track and episode details for the given URIs, in one batched request.
@@ -2464,10 +2583,7 @@ fn playable(kind: ExtensionKind, bytes: &[u8], market: Option<&Market>) -> Optio
     match kind {
         ExtensionKind::TRACK_V4 => {
             let message = librespot_protocol::metadata::Track::parse_from_bytes(bytes).ok()?;
-            Some(PlayableItem::Track(track(
-                SessionTrack::try_from(&message).ok()?,
-                market,
-            )))
+            track_of(&message, market).map(PlayableItem::Track)
         }
         ExtensionKind::EPISODE_V4 => {
             let message = librespot_protocol::metadata::Episode::parse_from_bytes(bytes).ok()?;
@@ -2485,18 +2601,41 @@ fn playable(kind: ExtensionKind, bytes: &[u8], market: Option<&Market>) -> Optio
     }
 }
 
+fn track_of(
+    message: &librespot_protocol::metadata::Track,
+    market: Option<&Market>,
+) -> Option<Track> {
+    let mut track = track(SessionTrack::try_from(message).ok()?, market);
+    // The typed album fills a missing month or day in with the first, so
+    // the date comes from the message, as precise as Spotify knows it.
+    if let Some(album) = &mut track.album {
+        album.release_date = message.album.date.as_ref().and_then(release_date);
+    }
+    Some(track)
+}
+
+/// A release date as the Web API writes it: a year alone stays a year, and
+/// a month without a day stays a month.
+fn release_date(date: &librespot_protocol::metadata::Date) -> Option<String> {
+    let year = date.year.filter(|year| *year > 0)?;
+    Some(match (date.month, date.day) {
+        (Some(month), Some(day)) => format!("{year:04}-{month:02}-{day:02}"),
+        (Some(month), None) => format!("{year:04}-{month:02}"),
+        _ => format!("{year:04}"),
+    })
+}
+
 /// A song as the Web API gives it. With the account's market known, the
 /// song says whether the account may play it, as the Web API's does.
 fn track(track: SessionTrack, market: Option<&Market>) -> Track {
+    let isrc = track
+        .external_ids
+        .iter()
+        .find(|id| id.external_type.eq_ignore_ascii_case("isrc") && !id.id.is_empty())
+        .map(|id| id.id.clone());
     Track {
         is_playable: market.and_then(|market| market.plays(&track)),
-        external_ids: ExternalIds {
-            isrc: track
-                .external_ids
-                .iter()
-                .find(|id| id.external_type.eq_ignore_ascii_case("isrc") && !id.id.is_empty())
-                .map(|id| id.id.clone()),
-        },
+        external_ids: crate::api::models::ExternalIds { isrc },
         id: Some(track.id.to_id()),
         uri: track.id.to_uri(),
         name: track.name,
@@ -3098,6 +3237,22 @@ mod tests {
         assert_eq!(iso8601(0), None, "never recorded");
     }
 
+    #[test]
+    fn mixed_profile_entries_keep_their_kind_and_ignore_unknown_uris() {
+        use crate::model::Page;
+        let json = serde_json::json!({"profiles":[{"uri":"spotify:user:juniper","name":"Juniper"},
+            {"uri":"spotify:artist:abc","image_url":"spotify:image:ab12"}, {"uri":"spotify:track:abc"}, {}]});
+        let entries = profile_entries(&json, "profiles", true).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].page, Page::User("juniper".into()));
+        assert_eq!(entries[1].page, Page::Artist("abc".into()));
+        assert_eq!(
+            entries[1].image.as_deref(),
+            Some("https://i.scdn.co/image/ab12")
+        );
+        assert!(profile_entries(&json, "public_playlists", false).is_none());
+    }
+
     /// The profile view gives a user's name and avatar; blanks and nulls
     /// read as absent.
     #[test]
@@ -3144,6 +3299,72 @@ mod tests {
             "a bare image id is a file on the image host"
         );
         assert_eq!(image_url("spotify:mosaic:x"), None);
+    }
+
+    /// A profile's list without its own picture shows its four-cover
+    /// mosaic, from the host the Web API serves mosaics on.
+    #[test]
+    fn profile_cards_resolve_mosaics_to_the_mosaic_host() {
+        assert_eq!(
+            card_image_url("spotify:mosaic:ab01:cd02:ef03:0a04").as_deref(),
+            Some("https://mosaic.scdn.co/300/ab01cd02ef030a04")
+        );
+        assert_eq!(
+            card_image_url("spotify:mosaic:ab01").as_deref(),
+            Some("https://mosaic.scdn.co/300/ab01")
+        );
+        assert_eq!(
+            card_image_url("spotify:image:ab12").as_deref(),
+            Some("https://i.scdn.co/image/ab12")
+        );
+        for odd in [
+            "spotify:mosaic:",
+            "spotify:mosaic:ab01::cd02",
+            "spotify:mosaic:zz",
+            "spotify:mosaic:a:b:c:d:e",
+            "spotify:other:ab01",
+        ] {
+            assert_eq!(card_image_url(odd), None, "{odd}");
+        }
+        assert_eq!(reference_scheme("spotify:other:ab01:cd"), "spotify:other");
+        assert_eq!(reference_scheme("data:abc"), "data");
+        assert_eq!(reference_scheme("ab01cd02"), "no scheme");
+    }
+
+    #[test]
+    fn a_profile_answer_that_is_no_object_is_a_failed_read() {
+        let broken: [&[u8]; 5] = [b"null", b"[]", b"3", b"\"profile\"", b"not json"];
+        for broken in broken {
+            let error = profile_json(broken).unwrap_err();
+            assert!(!error.definitive, "asked again");
+        }
+        let empty: [&[u8]; 2] = [b"{}", br#"{"public_playlists":[],"show_follows":false}"#];
+        for profile in empty {
+            assert!(
+                profile_json(profile).is_ok(),
+                "nothing to show is a profile"
+            );
+        }
+    }
+
+    #[test]
+    fn a_people_answer_that_is_no_list_is_a_failed_read() {
+        let answer = br#"{"profiles":[{"uri":"spotify:user:juniper"}]}"#;
+        let people = profile_people(answer).unwrap();
+        assert_eq!(people[0].page, crate::model::Page::User("juniper".into()));
+        assert_eq!(people[0].name, "juniper", "the id, for want of a name");
+        let answer = br#"{"profiles":[{"uri":"spotify:user:zo%C3%A9"}]}"#;
+        let people = profile_people(answer).unwrap();
+        assert_eq!(people[0].page, crate::model::Page::User("zo%C3%A9".into()));
+        assert_eq!(people[0].name, "zoé", "as people read it");
+        let nobody: [&[u8]; 2] = [b"{}", br#"{"profiles":null}"#];
+        for answer in nobody {
+            assert_eq!(profile_people(answer).map(|p| p.len()), Some(0));
+        }
+        let broken: [&[u8]; 3] = [b"not json", b"[]", br#"{"profiles":3}"#];
+        for broken in broken {
+            assert!(profile_people(broken).is_none());
+        }
     }
 
     #[test]
@@ -3559,6 +3780,29 @@ mod tests {
         assert_eq!(album.images[1].width, None, "a size Spotify left out");
     }
 
+    /// A song read through the session carries its album's release date, as
+    /// precise as Spotify knows it, as one read through the Web API does.
+    #[test]
+    fn a_tracks_album_keeps_its_release_date() {
+        let dated = |year, month, day| {
+            let mut message = librespot_protocol::metadata::Track::new();
+            message.set_gid(GID.to_vec());
+            let album = message.album.mut_or_insert_default();
+            album.set_gid(vec![0x03; 16]);
+            let date = album.date.mut_or_insert_default();
+            date.year = year;
+            date.month = month;
+            date.day = day;
+            let track = super::track_of(&message, None).unwrap();
+            track.album.unwrap().release_date
+        };
+
+        assert_eq!(dated(Some(1987), Some(3), Some(9)).unwrap(), "1987-03-09");
+        assert_eq!(dated(Some(1987), Some(3), None).unwrap(), "1987-03");
+        assert_eq!(dated(Some(1987), None, None).unwrap(), "1987");
+        assert_eq!(dated(None, None, None), None, "an undated album");
+    }
+
     /// An episode brings its show and its date along.
     #[test]
     fn an_episode_maps_with_its_show_and_date() {
@@ -3922,80 +4166,6 @@ mod tests {
             "only shows are asked about"
         );
         assert_eq!(request.entity_request[0].entity_uri, book);
-    }
-
-    /// The bytes Spotify sent for a subscriber-only episode (#1361) lock
-    /// it. A subscriber, an episode outside the paywall, an episode Spotify
-    /// does not answer for, and a garbled answer all stay playable.
-    #[test]
-    fn only_paywalled_episodes_without_a_subscription_are_locked() {
-        // is_paywalled = true, field 5 = 1 (as sent by Spotify).
-        assert!(locked_by_paywall(&[0x08, 0x01, 0x28, 0x01]));
-        // ... and is_user_subscribed = true.
-        assert!(!locked_by_paywall(&[0x08, 0x01, 0x10, 0x01]));
-        assert!(!locked_by_paywall(&[0x08, 0x00]));
-        assert!(!locked_by_paywall(&[]));
-        assert!(!locked_by_paywall(&[0x08]));
-        assert!(!locked_by_paywall(&[0x08, 0x01, 0x00, 0x00]));
-
-        let locked = "spotify:episode:locked";
-        let answers = response([
-            answer(
-                ExtensionKind::EPISODE_ACCESS,
-                locked,
-                200,
-                Some(vec![0x08, 0x01, 0x28, 0x01]),
-            ),
-            answer(
-                ExtensionKind::EPISODE_ACCESS,
-                "spotify:episode:subscribed",
-                200,
-                Some(vec![0x08, 0x01, 0x10, 0x01]),
-            ),
-            answer(
-                ExtensionKind::EPISODE_ACCESS,
-                "spotify:episode:free",
-                404,
-                None,
-            ),
-            answer(
-                ExtensionKind::SHOW_V4,
-                "spotify:episode:odd",
-                200,
-                Some(vec![0x08, 0x01]),
-            ),
-        ]);
-        let asked: Vec<String> = ["locked", "subscribed", "free", "odd"]
-            .map(|id| format!("spotify:episode:{id}"))
-            .to_vec();
-        assert_eq!(
-            subscriber_only_in(&answers, &asked),
-            vec![locked.to_string()]
-        );
-        // Neither an answer nobody asked for nor an empty one locks anything.
-        assert!(subscriber_only_in(&answers, &asked[1..]).is_empty());
-        assert!(subscriber_only_in(&BatchedExtensionResponse::new(), &asked).is_empty());
-        let empty = [None, Some(Vec::new())]
-            .map(|bytes| answer(ExtensionKind::EPISODE_ACCESS, locked, 200, bytes));
-        assert!(subscriber_only_in(&response(empty), &asked).is_empty());
-
-        // A failed metadata provider locks nothing.
-        let mut failed = answer(
-            ExtensionKind::EPISODE_ACCESS,
-            locked,
-            200,
-            Some(vec![0x08, 0x01]),
-        );
-        failed.header.mut_or_insert_default().provider_error_status = 503;
-        assert!(subscriber_only_in(&response([failed]), &asked).is_empty());
-
-        let request = episode_access_request(&[locked.into(), "spotify:track:song".into()]);
-        assert_eq!(
-            request.entity_request.len(),
-            1,
-            "only episodes are asked about"
-        );
-        assert_eq!(request.entity_request[0].entity_uri, locked);
     }
 
     fn asked(uris: &[&str]) -> BTreeSet<String> {
@@ -4772,41 +4942,5 @@ mod tests {
         assert_eq!(friends[0].album_uri, None);
         assert_eq!(friends[1].context_name.as_deref(), Some("Mix"));
         assert!(friends_from_json(&serde_json::json!({})).is_empty());
-    }
-
-    /// The request spotatui found the service to take: a JSON body, both
-    /// tokens, and nothing added to the address (#1630).
-    #[tokio::test]
-    async fn device_settings_are_sent_as_the_service_takes_them() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let settings = serde_json::json!({"device_descriptor": {"device_id": "own"}});
-        for (status, stored) in [("200 OK", true), ("404 Not Found", false)] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let endpoint = format!("http://{}/write", listener.local_addr().unwrap());
-            let server = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"}}") {
-                    let mut chunk = [0; 1024];
-                    let read = stream.read(&mut chunk).await.unwrap();
-                    assert_ne!(read, 0);
-                    request.extend_from_slice(&chunk[..read]);
-                }
-                let answer =
-                    format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-                stream.write_all(answer.as_bytes()).await.unwrap();
-                String::from_utf8(request).unwrap()
-            });
-            let http = crate::http::build_collection_client(&Default::default()).unwrap();
-            let result =
-                write_device_settings(&http, &endpoint, "bearer", "client", &settings).await;
-            assert_eq!(result.is_ok(), stored, "{result:?}");
-            let request = server.await.unwrap();
-            assert!(request.starts_with("POST /write HTTP/1.1\r\n"), "{request}");
-            assert!(request.contains("authorization: Bearer bearer\r\n"));
-            assert!(request.contains("client-token: client\r\n"));
-            assert!(request.contains("content-type: application/json\r\n"));
-            assert!(request.ends_with(&settings.to_string()));
-        }
     }
 }

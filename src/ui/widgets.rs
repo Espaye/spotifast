@@ -2877,8 +2877,13 @@ fn track_row_contents(
         x += cols.cover;
     }
     let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
-    let text_right =
-        rect.right() - right_fixed - cols.plays - cols.added - cols.released - cols.added_by - cols.album;
+    let text_right = rect.right()
+        - right_fixed
+        - cols.plays
+        - cols.added
+        - cols.released
+        - cols.added_by
+        - cols.album;
     let title_rect = Rect::from_min_max(
         pos2(x, rect.top()),
         pos2((text_right - 12.0).max(x), rect.bottom()),
@@ -3110,7 +3115,7 @@ pub(crate) fn set_row_drag(
         | RowContext::View {
             editable_playlist: Some((id, _)),
             ..
-                } => Some((
+        } => Some((
             id.clone(),
             if row.picked && !row.picked_songs.is_empty() {
                 row.picked_positions.to_vec()

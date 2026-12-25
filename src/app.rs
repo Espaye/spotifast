@@ -4235,7 +4235,10 @@ impl App {
         if crate::dj::is_dj_line(uri) {
             return Some(self.dj_speaking(blank));
         }
-        let track = self.track_cache.get(util::uri_id(uri)?).filter(|cached| cached.answers_to(uri))?;
+        let track = self
+            .track_cache
+            .get(util::uri_id(uri)?)
+            .filter(|cached| cached.answers_to(uri))?;
         Some(NowPlaying {
             id: track.id.clone(),
             title: track.name.clone(),
@@ -17293,9 +17296,8 @@ impl App {
             self.queued_play = Some(request);
             return;
         }
-        // Soloist cannot open DJ's session from its playlist: it is sent
-        // the session itself, and where it takes none of that the built-in
-        // player opens it and playback then moves to Soloist.
+        // Only the managed Soloist needs a choice between ordinary
+        // playlist playback and the older session workaround.
         if dj
             && let Target::Remote(Some(device_id)) = &target
             && self.soloist_device_id.as_deref() == Some(device_id.as_str())
@@ -20256,13 +20258,19 @@ impl App {
             return None;
         }
         let unresolved = items.iter().any(|item| {
-            let PlayableItem::Track(track) = item else { return false; };
-            page.items.items.iter().filter_map(PlaylistItem::playable).any(|row| {
-                matches!(row, PlayableItem::Track(candidate)
+            let PlayableItem::Track(track) = item else {
+                return false;
+            };
+            page.items
+                .items
+                .iter()
+                .filter_map(PlaylistItem::playable)
+                .any(|row| {
+                    matches!(row, PlayableItem::Track(candidate)
                     if track.could_be_same_recording(candidate)
                         && (!self.track_recordings.contains_key(&track.uri)
                             || !self.track_recordings.contains_key(&candidate.uri)))
-            })
+                })
         });
         (!unresolved || !duplicates.is_empty()).then_some(duplicates)
     }
@@ -29149,7 +29157,7 @@ mod tests {
         };
         let answer = |app: &mut App, saved: bool, taken: bool| {
             app.handle_api(ApiResponse::SavedChanged {
-            done: usize::from(taken),
+                done: usize::from(taken),
                 uris: vec![uri.into()],
                 saved,
                 result: if taken {
@@ -53642,7 +53650,10 @@ mod tests {
                         playlist_name: playlist_name.clone(),
                         items: items.clone(),
                         position: *position,
-                        result: Ok(PlaylistDuplicates { confirmed: duplicates, similar: Vec::new() }),
+                        result: Ok(PlaylistDuplicates {
+                            confirmed: duplicates,
+                            similar: Vec::new(),
+                        }),
                     });
                 }
                 if selection.contains(&"existing") {
@@ -60789,7 +60800,65 @@ mod tests {
         assert!(app.dj_direct.is_none());
     }
 
-    /// A DJ start on Soloist is sent to Soloist itself first, with the
+    #[test]
+    fn current_soloist_plays_the_dj_playlist_once_without_a_handoff() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        for (version, connected) in [("2.1.1.13", false), ("2.1.1.16", true)] {
+            let (_ctx, mut app) = listening_on_soloist("soloist-dj-playlist");
+            app.selected_device = Some("own".into());
+            app.soloist_status = crate::soloist::Status::Ready {
+                name: "owned".into(),
+                version: version.into(),
+                expires: u64::MAX,
+            };
+            app.local_ready = connected;
+            app.local.connected = connected;
+            app.shuffle_wanted = true;
+            if connected {
+                app.dj_song = Some("spotify:track:heard".into());
+            }
+            app.backend.take_player_commands();
+            app.backend.take_transfer_requests();
+            app.backend.take_remote_play_requests();
+            app.play_request(PlayRequest::context(dj).starting_at_index(2), true);
+            let sent = app.backend.take_remote_play_requests();
+            assert!(
+                matches!(
+                    sent.as_slice(),
+                    [ApiRequest::Remote { play: Some(play), device_id: Some(device), .. }]
+                        if *play == PlayRequest::context(dj) && device == "own"
+                ),
+                "{version}: {sent:?}"
+            );
+            assert!(app.dj_direct.is_none() && app.dj_handoff.is_none());
+            assert!(app.believed_playing());
+            assert!(app.shuffle_wanted);
+            assert_eq!(app.dj_start.as_ref().unwrap().left_on, app.dj_song);
+            assert!(dj_loads(&app.backend.take_player_commands()).is_empty());
+            assert!(app.backend.take_transfer_requests().is_empty());
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_rollback_to_old_soloist_keeps_the_session_start() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-dj-rollback");
+        app.selected_device = Some("own".into());
+        app.local_ready = true;
+        app.local.connected = true;
+        app.soloist_status = crate::soloist::Status::Ready {
+            name: "owned".into(),
+            version: "1.3.10.31".into(),
+            expires: u64::MAX,
+        };
+        app.backend.take_remote_play_requests();
+        app.play_request(PlayRequest::context(DJ_PLAYLIST), false);
+        assert!(app.dj_direct.is_some());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.backend.shutdown();
+    }
+
+    /// On older Soloist, a DJ start goes to Soloist first, with the
     /// session it cannot open from DJ's playlist. Where Soloist plays it,
     /// nothing starts here and nothing moves.
     #[test]

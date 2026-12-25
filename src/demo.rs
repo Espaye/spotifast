@@ -2352,7 +2352,7 @@ mod tests {
                     let (ctx, mut app) = accessible_app("duplicate-buttons");
                     app.locale = locale;
                     app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
-                similar_uris: Vec::new(),
+                        similar_uris: Vec::new(),
                         playlist_id: "pl1".into(),
                         playlist_name: "Long Way Home".into(),
                         items: vec![PlayableItem::Track(track(1)), PlayableItem::Track(track(2))],
@@ -13595,7 +13595,10 @@ mod tests {
                 vec![egui::Event::PointerMoved(start + egui::vec2(20.0, -10.0))],
             );
             let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("playlist drag");
-            assert_eq!(payload.source_playlist.as_ref().map(|(id, _)| id.as_str()), Some("pl1"));
+            assert_eq!(
+                payload.source_playlist.as_ref().map(|(id, _)| id.as_str()),
+                Some("pl1")
+            );
             assert_eq!(payload.items[0].uri(), uri);
             frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
             frame_events(&ctx, &mut app, vec![button(end, false)]);
@@ -13962,10 +13965,20 @@ mod tests {
                 egui::pos2(from_row.left() + 80.0, from_row.center().y),
                 egui::pos2(to_row.left() + 130.0, to_row.bottom() - 1.0),
             );
-            assert!(payload.queue_origin.is_some(), "{from} is a row of the queue");
+            assert!(
+                payload.queue_origin.is_some(),
+                "{from} is a row of the queue"
+            );
             let (kind, index) = payload.from.as_ref().unwrap();
             assert_eq!(rows[*index as usize], payload.items[0].uri());
-            assert_eq!(kind, if from == "Otomo" { crate::model::UPCOMING_ROW } else { crate::model::QUEUED_ROW });
+            assert_eq!(
+                kind,
+                if from == "Otomo" {
+                    crate::model::UPCOMING_ROW
+                } else {
+                    crate::model::QUEUED_ROW
+                }
+            );
             assert!(!app.can_edit_play_order());
             assert_eq!(
                 app.manual_queue, uris,
@@ -13988,58 +14001,61 @@ mod tests {
     #[test]
     fn dragging_a_next_up_row_into_playing_next_adds_no_copy() {
         for slot in [Some(1), Some(3), None] {
-        let (ctx, mut app) = accessible_app("queue-next-up-row-drag");
-        app.show_queue_panel = true;
-        let uris = seed_queued_songs(&mut app);
-        assert!(app.queue_locally_reorderable());
-        for _ in 0..3 {
-            frame_events(&ctx, &mut app, vec![]);
-        }
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let rows = queue_row_uris(&app);
-        let next_up_row = queue_panel_row(&tree, "Otomo");
-        let start = egui::pos2(next_up_row.left() + 80.0, next_up_row.center().y);
-        let otomo = rows[uris.len()].clone();
+            let (ctx, mut app) = accessible_app("queue-next-up-row-drag");
+            app.show_queue_panel = true;
+            let uris = seed_queued_songs(&mut app);
+            assert!(app.queue_locally_reorderable());
+            for _ in 0..3 {
+                frame_events(&ctx, &mut app, vec![]);
+            }
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let rows = queue_row_uris(&app);
+            let next_up_row = queue_panel_row(&tree, "Otomo");
+            let start = egui::pos2(next_up_row.left() + 80.0, next_up_row.center().y);
+            let otomo = rows[uris.len()].clone();
 
-        // On top of "Queued 1", then past the last queued row: both are
-        // slots a song from elsewhere would be inserted at.
-        let target_row = queue_panel_row(&tree, "Queued 1");
-        let last_row = queue_panel_row(&tree, "Queued 2");
-        let button = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| {
-                node.role() == egui::accesskit::Role::Button
-                    && node.label() == Some("Queue")
-                    && node.bounds().is_some_and(|bounds| {
-                        bounds.y0 >= f64::from(800.0 - crate::theme::PLAYER_BAR_HEIGHT)
-                    })
-            })
-            .and_then(|(_, node)| node.bounds())
-            .expect("the player bar's Queue button");
-        let button = egui::pos2(
-            (button.x0 + button.x1) as f32 / 2.0,
-            (button.y0 + button.y1) as f32 / 2.0,
-        );
-        let end = match slot {
-            Some(1) => egui::pos2(target_row.left() + 130.0, target_row.top() + 1.0),
-            Some(_) => egui::pos2(last_row.left() + 130.0, last_row.bottom() - 1.0),
-            None => button,
-        };
-        let payload = drag_row(&ctx, &mut app, start, end);
-        assert_eq!(payload.items[0].uri(), otomo);
-        assert_eq!(payload.from, Some((crate::model::UPCOMING_ROW.into(), uris.len() as u32)));
-        // A queue editor can move this occurrence. The queue button moves
-        // it to the end of the manual rows. Neither adds a second copy.
-        let mut expected = rows.clone();
-        let mut manual = uris.clone();
-        let at = slot.unwrap_or(uris.len());
-        expected.remove(uris.len());
-        expected.insert(at, otomo.clone());
-        manual.insert(at, otomo);
-        assert_eq!(queue_row_uris(&app), expected, "drop {slot:?}");
-        assert_eq!(app.manual_queue, manual, "drop {slot:?}");
-        app.backend.shutdown();
+            // On top of "Queued 1", then past the last queued row: both are
+            // slots a song from elsewhere would be inserted at.
+            let target_row = queue_panel_row(&tree, "Queued 1");
+            let last_row = queue_panel_row(&tree, "Queued 2");
+            let button = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == egui::accesskit::Role::Button
+                        && node.label() == Some("Queue")
+                        && node.bounds().is_some_and(|bounds| {
+                            bounds.y0 >= f64::from(800.0 - crate::theme::PLAYER_BAR_HEIGHT)
+                        })
+                })
+                .and_then(|(_, node)| node.bounds())
+                .expect("the player bar's Queue button");
+            let button = egui::pos2(
+                (button.x0 + button.x1) as f32 / 2.0,
+                (button.y0 + button.y1) as f32 / 2.0,
+            );
+            let end = match slot {
+                Some(1) => egui::pos2(target_row.left() + 130.0, target_row.top() + 1.0),
+                Some(_) => egui::pos2(last_row.left() + 130.0, last_row.bottom() - 1.0),
+                None => button,
+            };
+            let payload = drag_row(&ctx, &mut app, start, end);
+            assert_eq!(payload.items[0].uri(), otomo);
+            assert_eq!(
+                payload.from,
+                Some((crate::model::UPCOMING_ROW.into(), uris.len() as u32))
+            );
+            // A queue editor can move this occurrence. The queue button moves
+            // it to the end of the manual rows. Neither adds a second copy.
+            let mut expected = rows.clone();
+            let mut manual = uris.clone();
+            let at = slot.unwrap_or(uris.len());
+            expected.remove(uris.len());
+            expected.insert(at, otomo.clone());
+            manual.insert(at, otomo);
+            assert_eq!(queue_row_uris(&app), expected, "drop {slot:?}");
+            assert_eq!(app.manual_queue, manual, "drop {slot:?}");
+            app.backend.shutdown();
         }
     }
 
@@ -14090,7 +14106,10 @@ mod tests {
                 vec![egui::Event::PointerMoved(start + egui::vec2(15.0, -10.0))],
             );
             let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("a queue row drags");
-            assert!(payload.queue_origin.is_some(), "{name} is a row of the queue");
+            assert!(
+                payload.queue_origin.is_some(),
+                "{name} is a row of the queue"
+            );
 
             // The held song starts mid-drag, so its row leaves the queue.
             app.manual_queue.clear();
@@ -14721,8 +14740,10 @@ mod tests {
                     queue_origin: None,
                     source_playlist: match mode {
                         "foreign" => Some(("pl2".into(), vec![5])),
-                        "own-multiple" | "own-sorted" | "own-filtered" => Some(("pl1".into(), Vec::new())),
-                        "own-moved" => Some(("pl1".into(), vec![102,104])),
+                        "own-multiple" | "own-sorted" | "own-filtered" => {
+                            Some(("pl1".into(), Vec::new()))
+                        }
+                        "own-moved" => Some(("pl1".into(), vec![102, 104])),
                         _ => None,
                     },
                 },

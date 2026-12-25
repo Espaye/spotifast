@@ -122,7 +122,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         pos2(rect.right() - side, rect.bottom()),
     );
 
-            // egui's cross-axis centring is unreliable across nested layouts of
+    // egui's cross-axis centring is unreliable across nested layouts of
     // mixed heights, so each region is placed in an explicit band that
     // is sized to its content and centred on the bar's midline.
     now_playing_block(app, ui, left, now.as_ref());

@@ -1904,10 +1904,14 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let mut drag_scrolls = false;
     let drop_target = drop_playlist.and_then(|playlist_id| {
         let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx());
-        if held.is_none() && !egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx()) {
+        if held.is_none()
+            && !egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx())
+        {
             return None;
         }
-        if held.is_some_and(|track| own_rows(&track, playlist_id).is_some_and(|rows| !positional || rows.is_empty())) {
+        if held.is_some_and(|track| {
+            own_rows(&track, playlist_id).is_some_and(|rows| !positional || rows.is_empty())
+        }) {
             return None;
         }
         drag_scrolls = true;
@@ -2289,24 +2293,43 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         && ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
     {
         let to = slot.map(|slot| {
-            if finite.is_some() { slot as u32 } else { table.row_offset.saturating_add(slot as u32) }
+            if finite.is_some() {
+                slot as u32
+            } else {
+                table.row_offset.saturating_add(slot as u32)
+            }
         });
         if egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx())
             && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
         {
             if let Some(rows) = own_rows(&track, playlist_id) {
-                if let Some(to) = to && !crate::model::range_moves(&rows, to).is_empty() {
-                    app.actions.push(Action::MoveInPlaylist { playlist_id: playlist_id.clone(), rows, to });
+                if let Some(to) = to
+                    && !crate::model::range_moves(&rows, to).is_empty()
+                {
+                    app.actions.push(Action::MoveInPlaylist {
+                        playlist_id: playlist_id.clone(),
+                        rows,
+                        to,
+                    });
                 }
             } else {
-                app.actions.push(Action::DropInPlaylist { playlist_id: playlist_id.clone(), position: to, items: track.items.clone() });
+                app.actions.push(Action::DropInPlaylist {
+                    playlist_id: playlist_id.clone(),
+                    position: to,
+                    items: track.items.clone(),
+                });
             }
-        } else if let Some(album) = egui::DragAndDrop::take_payload::<crate::model::DragAlbum>(ui.ctx())
+        } else if let Some(album) =
+            egui::DragAndDrop::take_payload::<crate::model::DragAlbum>(ui.ctx())
             && let Some(name) = table.editable_playlist_name
         {
             app.actions.push(Action::AddAlbumToTarget {
                 album: album.as_ref().clone(),
-                target: crate::model::AlbumAddTarget::Playlist { id: playlist_id.clone(), name: name.to_string(), position: to },
+                target: crate::model::AlbumAddTarget::Playlist {
+                    id: playlist_id.clone(),
+                    name: name.to_string(),
+                    position: to,
+                },
             });
         }
     }
@@ -3042,7 +3065,10 @@ pub(crate) fn playlist_row(
                     .and_then(|name| name.clone())
                     .unwrap_or_else(|| id.to_string())
             };
-            Adder { id: Some(id.to_string()), name }
+            Adder {
+                id: Some(id.to_string()),
+                name,
+            }
         });
     Some((playable, item.added_at.clone(), adder))
 }
@@ -6387,7 +6413,10 @@ mod tests {
                 (
                     PlayableItem::Track(track),
                     None,
-                    Some(Adder { id: Some(format!("user{index}")), name: name.into() }),
+                    Some(Adder {
+                        id: Some(format!("user{index}")),
+                        name: name.into(),
+                    }),
                 )
             })
             .collect();
@@ -7600,7 +7629,10 @@ mod tests {
                     (
                         PlayableItem::Track(track),
                         None,
-                        Some(Adder { id: Some(format!("user{index}")), name: name.into() }),
+                        Some(Adder {
+                            id: Some(format!("user{index}")),
+                            name: name.into(),
+                        }),
                     )
                 })
                 .collect();

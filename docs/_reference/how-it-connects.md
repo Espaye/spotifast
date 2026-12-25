@@ -400,6 +400,15 @@ extraction and softened loading previews use 64-pixel thumbnails. These URLs
 remain unchanged and follow the configured proxy and normal artwork cache.
 Choosing an artwork size and reusing known details add no Web API request.
 
+In the test build, starting DJ on the managed Soloist uses the ordinary
+Spotify playlist playback request from Soloist 2.1.1.13 onwards, the first
+build reported working in [#1152](https://github.com/crmne/spotifast/issues/1152).
+The running version decides this, including after a rollback. Older or
+unidentified builds still use the playback session to send Soloist the
+resolved DJ context and can fall back to a transfer from the built-in player.
+The DJ button uses Connect to change sets on receivers. On a repeat start,
+the client watches for the same opening song before asking for another set.
+
 When the DJ playlist lists `DJ-Beta-CoverArt-300.jpg` on
 `lexicon-assets.spotifycdn.com`, the full-size cover during DJ introductions
 uses `DJ-Beta-CoverArt-640.jpg` from the same host through the normal artwork

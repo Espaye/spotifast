@@ -2025,7 +2025,7 @@ impl Backend {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
     }
 
-    /// Previous and seek commands sent to another device.
+    /// Previous, seek and pause commands sent to another device.
     #[cfg(test)]
     pub(crate) fn take_remote_step_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_step_requests.lock().unwrap())
@@ -3469,14 +3469,9 @@ impl Worker {
                     sent,
                 } => {
                     if let Some(engine) = self.engine.clone() {
-                        let commands = self.commands.clone();
                         tokio::spawn(async move {
-                            if crate::dj::soloist_plays(&engine, &device_id, sent, &cancelled).await
-                            {
-                                Self::skip_dj_repeat(
-                                    &engine, device_id, heard, &cancelled, commands,
-                                )
-                                .await;
+                            if crate::dj::soloist_plays(&engine, &device_id, sent, &cancelled).await {
+                                crate::dj::skip_heard(&engine, &device_id, &heard, &cancelled, None::<fn()>).await;
                             }
                         });
                     }
@@ -5326,19 +5321,21 @@ impl Worker {
         };
         let commands = self.commands.clone();
         tokio::spawn(async move {
-            let played = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
+            use crate::dj::DirectAnswer;
+            let answer = crate::dj::play_on_soloist(&engine, &device_id, &cancelled).await;
+            let played = answer != DirectAnswer::Other;
             let _ = commands.send(Command::DjDirectDone {
                 cancelled: cancelled.clone(),
                 played,
             });
-            if played && let Some(heard) = heard {
+            if answer == DirectAnswer::Plays && let Some(heard) = heard {
                 Self::skip_dj_repeat(&engine, device_id, heard, &cancelled, commands).await;
             }
         });
     }
 
     /// A set opening on the same song would repeat its introduction.
-    /// Both Soloist routes skip it through the ordinary Next command.
+    /// Only older Soloist needs a Next during the repeated introduction.
     async fn skip_dj_repeat(
         engine: &crate::player::Engine,
         device_id: String,
@@ -5360,7 +5357,7 @@ impl Worker {
                 }));
             }
         };
-        crate::dj::skip_heard(engine, &device_id, &heard, cancelled, next).await;
+        crate::dj::skip_heard(engine, &device_id, &heard, cancelled, Some(next)).await;
     }
 
     /// Makes DJ leave its set for the next one and reports whether it
@@ -5392,7 +5389,7 @@ impl Worker {
                         false
                     }
                 },
-                Some(device) => crate::dj::jump(&engine, &device, &cancelled, false).await,
+                Some(device) => crate::dj::jump(&engine, &device, &cancelled, None).await,
                 None => {
                     log::warn!("DJ jump: no device plays");
                     false

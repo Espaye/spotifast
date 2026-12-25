@@ -407,7 +407,9 @@ The running version decides this, including after a rollback. Older or
 unidentified builds still use the playback session to send Soloist the
 resolved DJ context and can fall back to a transfer from the built-in player.
 The DJ button uses Connect to change sets on receivers. On a repeat start,
-the client watches for the same opening song before asking for another set.
+recent Soloist handles narration without an automatic Next. The client
+asks for another set only while the repeated opening song is playing.
+A pause, manual skip or change of device ends the automatic switch.
 
 When the DJ playlist lists `DJ-Beta-CoverArt-300.jpg` on
 `lexicon-assets.spotifycdn.com`, the full-size cover during DJ introductions

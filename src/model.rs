@@ -1525,6 +1525,8 @@ pub enum Action {
     SetSleepTimer(Option<u64>),
     SleepAtTrackEnd,
     TogglePlay,
+    /// A media or control command that names the desired playback state.
+    SetPlaying(bool),
     Next,
     Previous,
     /// Spotify's DJ button: the DJ leaves the set it plays for its next.

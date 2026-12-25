@@ -115,25 +115,25 @@ pub(crate) async fn play_on_soloist(
     engine: &crate::player::Engine,
     device: &str,
     cancelled: &AtomicBool,
-) -> bool {
+) -> DirectAnswer {
     let session = engine.session();
     // The playlist is an empty shell whose metadata names the session.
     let shell = match session.spclient().get_context(CONTEXT_URI).await {
         Ok(shell) => shell,
         Err(error) => {
             log::warn!("DJ direct play: its playlist could not be read: {error}");
-            return false;
+            return DirectAnswer::Other;
         }
     };
     let Some(address) = shell.metadata.get(SESSION_KEY).cloned() else {
         log::warn!("DJ direct play: its playlist names no session");
-        return false;
+        return DirectAnswer::Other;
     };
     let metadata = json!(shell.metadata);
     for play in 1..=DIRECT_PLAYS {
         if cancelled.load(Ordering::Relaxed) {
             log::info!("DJ direct play: left for a newer play");
-            return false;
+            return DirectAnswer::Other;
         }
         let (context, told) = match direct_context(session, play, &address, &metadata).await {
             Ok(context) => context,
@@ -143,7 +143,7 @@ pub(crate) async fn play_on_soloist(
             }
         };
         if cancelled.load(Ordering::Relaxed) {
-            return false;
+            return DirectAnswer::Other;
         }
         log::info!("DJ direct play {play} to Soloist: {told}");
         let sent = Instant::now();
@@ -155,7 +155,7 @@ pub(crate) async fn play_on_soloist(
         let plays = soloist_plays(engine, device, sent, cancelled).await;
         if cancelled.load(Ordering::Relaxed) {
             log::info!("DJ direct play: left for a newer play");
-            return false;
+            return DirectAnswer::Other;
         }
         match direct_answer(plays, engine.heard_since(sent)) {
             DirectAnswer::Plays => {
@@ -163,7 +163,7 @@ pub(crate) async fn play_on_soloist(
                     "DJ direct play {play}: Soloist plays DJ after {} ms",
                     sent.elapsed().as_millis()
                 );
-                return true;
+                return DirectAnswer::Plays;
             }
             DirectAnswer::Unheard => {
                 log::warn!(
@@ -172,7 +172,7 @@ pub(crate) async fn play_on_soloist(
                     sent.elapsed().as_millis(),
                     engine.last_push()
                 );
-                return true;
+                return DirectAnswer::Unheard;
             }
             DirectAnswer::Other => log::warn!(
                 "DJ direct play {play}: Soloist does not play DJ after {} ms",
@@ -180,12 +180,12 @@ pub(crate) async fn play_on_soloist(
             ),
         }
     }
-    false
+    DirectAnswer::Other
 }
 
 /// What a direct play came to once its wait ended.
 #[derive(Debug, PartialEq, Eq)]
-enum DirectAnswer {
+pub(crate) enum DirectAnswer {
     /// Soloist told it plays the DJ.
     Plays,
     /// No cluster push came in at all, from any device.
@@ -358,7 +358,10 @@ impl Jump {
         let row = |track: &ProvidedTrack| (track.uri.clone(), track.uid.clone());
         Some(Self {
             from: state.track.uid.clone(),
-            signal: state.signals.iter().any(|signal| signal == JUMP_SIGNAL),
+            signal: !state.is_paused
+                && !state.is_buffering
+                && !is_dj_line(&state.track.uri)
+                && state.signals.iter().any(|signal| signal == JUMP_SIGNAL),
             line: line.map(row),
             song: song.map(|at| row(&next[at])),
         })
@@ -385,16 +388,16 @@ impl Jump {
 
     /// Whether `state` shows the jump made: the device plays another item,
     /// and it is a line into another set or a set's first song. The jump
-    /// is asked during a song, so any line that follows is the one into
-    /// the next set: a Sonos names its lines' kind nowhere, and gives each
-    /// line a new id as it plays it.
+    /// is asked during a song. Only a receiver without a named line,
+    /// such as Sonos, can give that line a fresh id when it plays it.
     pub(crate) fn landed(&self, state: &PlayerState) -> bool {
         let track = &state.track;
         let named =
             |row: &Option<(String, String)>| row.as_ref().is_some_and(|(uri, _)| *uri == track.uri);
-        track.uid != self.from
+        (is_dj_context(&state.context_uri) || is_dj_context(&state.context_url))
+            && track.uid != self.from
             && (track.provider == JUMP_PROVIDER
-                || is_dj_line(&track.uri)
+                || (self.line.is_none() && is_dj_line(&track.uri))
                 || track.metadata.contains_key(SET_START)
                 || named(&self.line)
                 || named(&self.song))
@@ -414,13 +417,28 @@ pub(crate) async fn jump(
     engine: &crate::player::Engine,
     device: &str,
     cancelled: &AtomicBool,
-    automatic: bool,
+    repeat: Option<&str>,
 ) -> bool {
-    let wait = if automatic { SONG_WAIT } else { UNSEEN_WAIT };
+    let wait = if repeat.is_some() { SONG_WAIT } else { UNSEEN_WAIT };
     let asked = Instant::now();
     let jump = loop {
         if cancelled.load(Ordering::Relaxed) {
             return false;
+        }
+        // An automatic switch belongs only to the repeated song. A
+        // user skip, pause or a change of device ends that permission.
+        if let Some(song) = repeat {
+            match engine.dj_heard(device, song) {
+                Heard::Elsewhere => return false,
+                Heard::Welcome | Heard::Introduced => {
+                    if asked.elapsed() >= wait {
+                        return false;
+                    }
+                    tokio::time::sleep(DIRECT_POLL).await;
+                    continue;
+                }
+                Heard::Playing => {}
+            }
         }
         match engine.dj_jump(device) {
             Some(jump) if jump.signal => break jump,
@@ -433,6 +451,7 @@ pub(crate) async fn jump(
                     log::info!("DJ jump: the DJ speaks; waiting for its song");
                 }
             }
+            None if repeat.is_some() || engine.pushed_since(device, asked) => return false,
             None if asked.elapsed() > UNSEEN_WAIT => {
                 log::warn!(
                     "DJ jump: no push shows the DJ on the device, asking all the same; {}",
@@ -497,13 +516,19 @@ pub(crate) fn next_set(state: &PlayerState) -> Option<(String, usize)> {
 /// the first after the line it speaks. `None` until the device lists one.
 pub(crate) fn opening(state: &PlayerState) -> Option<String> {
     let track = &state.track;
+    if (!is_dj_context(&state.context_uri) && !is_dj_context(&state.context_url))
+        || state.is_paused
+        || track.provider == "queue"
+    {
+        return None;
+    }
     if track.uri.starts_with(SONG_PREFIX) {
         return Some(track.uri.clone());
     }
     state
         .next_tracks
         .iter()
-        .find(|next| next.uri.starts_with(SONG_PREFIX))
+        .find(|next| next.provider != "queue" && next.uri.starts_with(SONG_PREFIX))
         .map(|next| next.uri.clone())
 }
 
@@ -523,13 +548,22 @@ pub(crate) enum Heard {
 /// Where `state`, a start that opens with `song`, stands.
 pub(crate) fn heard(state: &PlayerState, song: &str) -> Heard {
     let track = &state.track;
-    if !is_dj_context(&state.context_uri) && !is_dj_context(&state.context_url) {
+    if (!is_dj_context(&state.context_uri) && !is_dj_context(&state.context_url))
+        || state.is_paused
+        || !state.is_playing
+        || track.provider == "queue"
+    {
         Heard::Elsewhere
+    } else if state.is_buffering {
+        Heard::Welcome
     } else if track.uri == song {
         Heard::Playing
-    } else if track.uri == line_for(song) {
+    } else if track.uri == line_for(song) && track.provider == "narration/intro" {
         Heard::Introduced
-    } else if track.provider == WELCOME_PROVIDER || track.uri.is_empty() {
+    } else if track.provider == WELCOME_PROVIDER
+        || track.uri == "spotify:media:0000000000000000000000"
+        || track.uri.is_empty()
+    {
         Heard::Welcome
     } else {
         Heard::Elsewhere
@@ -549,7 +583,7 @@ pub(crate) async fn skip_heard(
     device: &str,
     heard: &str,
     cancelled: &AtomicBool,
-    next: impl FnOnce(),
+    next: Option<impl FnOnce()>,
 ) {
     let asked = Instant::now();
     loop {
@@ -576,8 +610,12 @@ pub(crate) async fn skip_heard(
         }
         match engine.dj_heard(device, heard) {
             Heard::Introduced => {
-                log::info!("DJ start: a Next passes over the introduction heard before");
-                next();
+                // Only the legacy direct route needs a Next. Recent
+                // Soloist runs the transition itself, including overlap.
+                if let Some(next) = next {
+                    log::info!("DJ start: passing the repeated introduction on old Soloist");
+                    next();
+                }
                 break;
             }
             Heard::Playing => break,
@@ -594,7 +632,7 @@ pub(crate) async fn skip_heard(
             }
         }
     }
-    if !jump(engine, device, cancelled, true).await {
+    if !jump(engine, device, cancelled, Some(heard)).await {
         log::warn!("DJ start: no jump made; the song plays again");
     }
 }
@@ -799,6 +837,34 @@ mod tests {
     }
 
     #[test]
+    fn a_dj_repeat_never_skips_a_queued_song_a_pause_or_an_outro() {
+        let mut state = playing();
+        state.is_playing = true;
+        let song = "spotify:track:a";
+        let queued = row(song, "uq", "queue");
+        state.next_tracks.insert(0, queued.clone());
+        let jump = Jump::of(&state).unwrap();
+        state.track = protobuf::MessageField::some(row("spotify:media:a", "la", "narration/outro"));
+        assert_eq!(opening(&state).as_deref(), Some("spotify:track:b"));
+        assert_eq!(heard(&state, song), Heard::Elsewhere);
+        assert!(!Jump::of(&state).unwrap().signal);
+        assert!(!jump.landed(&state));
+        state.track = protobuf::MessageField::some(queued);
+        assert_eq!(opening(&state), None);
+        assert_eq!(heard(&state, song), Heard::Elsewhere);
+        state.track = protobuf::MessageField::some(set_start(song, "ua"));
+        state.is_paused = true;
+        assert_eq!(heard(&state, song), Heard::Elsewhere);
+        assert!(!Jump::of(&state).unwrap().signal);
+        state.is_paused = false;
+        state.is_playing = false;
+        assert_eq!(heard(&state, song), Heard::Elsewhere);
+        state.context_uri = "spotify:album:other".into();
+        assert_eq!(opening(&state), None);
+        assert!(!jump.landed(&state));
+    }
+
+    #[test]
     fn a_start_opens_with_the_first_song_it_lists() {
         // #given a start still speaking its welcome
         let mut state = PlayerState {
@@ -834,6 +900,7 @@ mod tests {
         // #given a start that opens with the song, on its welcome
         let mut state = PlayerState {
             context_uri: CONTEXT_URI.into(),
+            is_playing: true,
             ..Default::default()
         };
         state.track = protobuf::MessageField::some(row(

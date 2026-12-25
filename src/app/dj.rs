@@ -442,6 +442,9 @@ impl App {
             && uri.starts_with("spotify:track:")
             && self.dj_song.as_deref() != Some(uri)
             && self.dj_direct.is_none()
+            && !self.dj_start.as_ref().is_some_and(|start| {
+                !start.spoke && start.before.as_deref() == Some(uri)
+            })
             && !self.any_play_pending()
             && self.dj_playing()
             && !self

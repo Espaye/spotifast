@@ -16381,6 +16381,19 @@ impl App {
 
     /// Undoes what a refused remote action showed and says why.
     fn remote_failed(&mut self, action: RemoteAction, error: &crate::api::ApiError) {
+        // A refused start has no opening song. Release its optimistic
+        // context and watcher so a click on DJ can retry instead of
+        // toggling whatever the device was playing before.
+        if action == RemoteAction::Play
+            && self.remote_plays_pending == 0
+            && self.dj_start.is_some()
+            && self.dj_direct.is_none()
+            && self.dj_handoff.is_none()
+        {
+            self.cancel_dj_work();
+            self.assumed_context = None;
+            self.queue_start_pending = None;
+        }
         self.optimistic_playing = None;
         self.pending_remote_position = None;
         if action == RemoteAction::Previous {
@@ -21139,6 +21152,17 @@ impl App {
                 self.cancel_queued_play();
             }
             return;
+        }
+        // The listener has chosen where to go. A late report of the
+        // repeated opening must not skip the song they chose.
+        if matches!(
+            &action,
+            Action::Next | Action::Previous | Action::PlayFromRow { context: RowContext::Queue, .. }
+        ) && self.dj_direct.is_none()
+            && self.dj_handoff.is_none()
+            && (self.dj_start.is_some() || self.dj_jump.is_some() || self.dj_playing())
+        {
+            self.cancel_dj_work();
         }
         if matches!(self.sleep_timer, Some(SleepTimer::Track { .. })) {
             let changes_song = self.changes_song_by_hand(&action);
@@ -60929,6 +60953,47 @@ mod tests {
                 ..
             }] if device == "own"
         ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_manual_step_ends_the_soloist_dj_opening_watch() {
+        for action in [Action::Next, Action::Previous] {
+            let (ctx, mut app) = dj_on_soloist("soloist-dj-manual-step");
+            app.soloist_status = crate::soloist::Status::Ready {
+                name: "owned".into(),
+                version: "2.1.1.16".into(),
+                expires: u64::MAX,
+            };
+            app.dj_song = Some("spotify:track:heard".into());
+            app.play_request(PlayRequest::context(DJ_PLAYLIST), false);
+            let work = app.dj_work.clone();
+            assert!(app.dj_start.is_some());
+            app.apply(action, &ctx);
+            assert!(work.load(std::sync::atomic::Ordering::Relaxed));
+            assert!(app.dj_start.is_none());
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_refused_soloist_dj_start_can_be_retried_without_toggling() {
+        let (_ctx, mut app) = dj_on_soloist("soloist-dj-refused");
+        app.soloist_status = crate::soloist::Status::Ready {
+            name: "owned".into(),
+            version: "2.1.1.16".into(),
+            expires: u64::MAX,
+        };
+        app.play_request(PlayRequest::context(DJ_PLAYLIST), false);
+        let work = app.dj_work.clone();
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Err(crate::api::ApiError::Network("refused".into())),
+        });
+        assert!(work.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(app.dj_start.is_none());
+        assert!(!app.dj_playing());
+        assert!(matches!(app.dj_click(), Some(Action::PlayContext { .. })));
         app.backend.shutdown();
     }
 

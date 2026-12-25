@@ -3462,12 +3462,21 @@ impl Worker {
                     cancelled,
                     heard,
                 } => self.start_dj_direct(device_id, cancelled, heard),
-                Command::DjOpening { device_id, cancelled, heard, sent } => {
+                Command::DjOpening {
+                    device_id,
+                    cancelled,
+                    heard,
+                    sent,
+                } => {
                     if let Some(engine) = self.engine.clone() {
                         let commands = self.commands.clone();
                         tokio::spawn(async move {
-                            if crate::dj::soloist_plays(&engine, &device_id, sent, &cancelled).await {
-                                Self::skip_dj_repeat(&engine, device_id, heard, &cancelled, commands).await;
+                            if crate::dj::soloist_plays(&engine, &device_id, sent, &cancelled).await
+                            {
+                                Self::skip_dj_repeat(
+                                    &engine, device_id, heard, &cancelled, commands,
+                                )
+                                .await;
                             }
                         });
                     }

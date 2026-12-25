@@ -547,7 +547,10 @@ impl App {
             log::info!("DJ start: sending the playlist to Soloist");
             self.send_remote_play(Some(device_id.to_owned()), request.clone(), false);
             self.optimistic_playing = Some((true, sent));
-            if self.local_ready && self.local.connected && let Some(heard) = self.dj_song.clone() {
+            if self.local_ready
+                && self.local.connected
+                && let Some(heard) = self.dj_song.clone()
+            {
                 if let Some(start) = &mut self.dj_start {
                     start.left_on = Some(heard.clone());
                 }

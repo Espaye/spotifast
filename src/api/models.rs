@@ -419,6 +419,16 @@ impl Track {
                     .map(|track| format!("linked:{}", track.uri))
             })
     }
+
+    /// Whether this track is the one `uri` asked for: its own URI, or the
+    /// release it was substituted for when the market relinked one.
+    pub fn answers_to(&self, uri: &str) -> bool {
+        self.uri == uri
+            || self
+                .linked_from
+                .as_ref()
+                .is_some_and(|track| track.uri == uri)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -1084,6 +1094,15 @@ pub struct Recommendations {
 pub struct SnapshotId {
     #[serde(default)]
     pub snapshot_id: Option<String>,
+}
+
+/// One of Spotify's playlist reorders: `length` rows from `start` go before
+/// the row at `before`, both positions counted before the move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RangeMove {
+    pub start: u32,
+    pub length: u32,
+    pub before: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

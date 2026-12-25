@@ -472,6 +472,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
                 show_album: limit == usize::MAX,
                 added_at: None,
                 added_by: None,
+                added_by_id: None,
                 show_added_by: false,
                 show_plays: false,
                 show_released: false,
@@ -568,6 +569,13 @@ fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Albu
         &album.name,
         subtitle.trim_start_matches(" • "),
         widgets::CardCover::square(playing_here),
+    );
+    widgets::set_album_drag(
+        ui.ctx(),
+        &card.response,
+        &album.uri,
+        &album.name,
+        pick_image(&album.images, card_art),
     );
     if card.play {
         if context_here {

@@ -8,7 +8,7 @@ use egui::{
 use crate::api::models::*;
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
-use crate::model::{Action, Dialog, DragEntry, DragTrack, Page, RowContext, RowPick};
+use crate::model::{Action, Dialog, DragAlbum, DragEntry, DragTrack, Page, RowContext, RowPick};
 use crate::theme::{self, Icon, Palette};
 use crate::util;
 use egui::emath::GuiRounding as _;
@@ -66,6 +66,25 @@ pub fn paint_cover(
         fallback,
         art,
     );
+}
+
+pub(crate) fn set_album_drag(
+    ctx: &egui::Context,
+    response: &egui::Response,
+    uri: &str,
+    title: &str,
+    image: Option<&str>,
+) {
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        egui::DragAndDrop::set_payload(
+            ctx,
+            DragAlbum {
+                uri: uri.to_string(),
+                title: title.to_string(),
+                image: image.map(str::to_string),
+            },
+        );
+    }
 }
 
 /// Paints the requested cover, keeping a softened thumbnail visible until it
@@ -1910,6 +1929,10 @@ fn item_menu_at(
             uri: uri.clone(),
         });
     }
+    // The timer pauses what plays now, so only that item's menu offers it.
+    if app.current_track_uri().as_deref() == Some(uri.as_str()) {
+        sleep_timer_menu(ui, app);
+    }
     if item.is_track() {
         let saved = app.is_saved(&uri).unwrap_or(false);
         let (icon, text) = if saved {
@@ -1958,7 +1981,7 @@ fn item_menu_at(
             {
                 app.actions.push(Action::MoveInPlaylist {
                     playlist_id: playlist_id.clone(),
-                    from: index as u32,
+                    rows: vec![index as u32],
                     to: index as u32 - 1,
                 });
             }
@@ -1970,7 +1993,7 @@ fn item_menu_at(
             ) {
                 app.actions.push(Action::MoveInPlaylist {
                     playlist_id: playlist_id.clone(),
-                    from: index as u32,
+                    rows: vec![index as u32],
                     to: index as u32 + 2,
                 });
             }
@@ -2135,6 +2158,52 @@ fn item_menu_at(
     }
 }
 
+/// Sets, shows and cancels the sleep timer, in the menu of what is playing.
+fn sleep_timer_menu(ui: &mut MenuUi<'_>, app: &mut App) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let status = match &app.sleep_timer {
+        Some(crate::app::SleepTimer::Deadline(end)) => {
+            let remaining = end.saturating_duration_since(std::time::Instant::now());
+            let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+            Some(format!("{}:{:02}", seconds / 60, seconds % 60))
+        }
+        Some(crate::app::SleepTimer::Track { .. }) => {
+            Some(gettext(locale, "End of track").into_owned())
+        }
+        None => None,
+    };
+    let title = gettext(locale, "Sleep timer");
+    let label = status.map_or_else(|| title.to_string(), |status| format!("{title}: {status}"));
+    menu_submenu(ui, &palette, Some(Icon::Clock), &label, |ui| {
+        ui.ui().set_min_width(200.0);
+        for minutes in [5_u64, 10, 15, 30, 45, 60] {
+            // Translators: A length of time, abbreviated. Keep {minutes}.
+            let label = gettext(locale, "{minutes} min").replace("{minutes}", &minutes.to_string());
+            if menu_item(ui, &palette, None, &label) {
+                app.actions.push(Action::SetSleepTimer(Some(minutes * 60)));
+            }
+        }
+        let can_end = app
+            .now_playing()
+            .is_some_and(|now| !now.resuming && now.duration_ms > 0);
+        if menu_item_enabled(
+            ui,
+            &palette,
+            None,
+            &gettext(locale, "End of track"),
+            can_end,
+        ) {
+            app.actions.push(Action::SleepAtTrackEnd);
+        }
+        if app.sleep_timer.is_some()
+            && menu_item(ui, &palette, None, &gettext(locale, "Cancel timer"))
+        {
+            app.actions.push(Action::SetSleepTimer(None));
+        }
+    });
+}
+
 /// Menu for a context (playlist, album, artist, show).
 pub fn context_menu_items(
     ui: &mut MenuUi<'_>,
@@ -2295,6 +2364,44 @@ pub(crate) fn row_playable(item: &PlayableItem) -> bool {
             if track.is_local || track.is_playable == Some(false))
 }
 
+/// The size of the round picture beside an adder's name.
+const ADDER_AVATAR: f32 = 18.0;
+
+/// The picture Spotify holds for a row's adder, when it gave one.
+pub(crate) fn adder_avatar<'a>(app: &'a App, id: Option<&str>) -> Option<&'a str> {
+    id.and_then(|id| app.user_images.get(id))
+        .and_then(|image| image.as_deref())
+}
+
+/// The square an adder's avatar fills at the reading edge of its cell.
+fn adder_avatar_rect(cell: Rect, rtl: bool, size: f32) -> Rect {
+    let left = if rtl {
+        cell.right() - size
+    } else {
+        cell.left()
+    };
+    Rect::from_min_size(pos2(left, cell.center().y - size / 2.0), Vec2::splat(size))
+}
+
+/// The part of its cell the adder's name may fill: the whole cell without
+/// an avatar, otherwise after the avatar that leads the name in a
+/// left-to-right cell and trails it in a right-to-left one.
+fn adder_text_span(cell: Rect, rtl: bool, avatar: Option<f32>) -> (f32, f32) {
+    const GAP: f32 = 6.0;
+    match avatar {
+        None => (cell.left(), cell.right()),
+        Some(size) if rtl => (cell.left(), cell.right() - size - GAP),
+        Some(size) => (cell.left() + size + GAP, cell.right()),
+    }
+}
+
+/// The room a non-empty adder's name leaves for an avatar whenever the
+/// cell is wide enough, even when Spotify has no picture and the round
+/// user placeholder stands in.
+fn adder_avatar_size(cell: Rect, name: &str) -> Option<f32> {
+    (!name.is_empty() && cell.width() > ADDER_AVATAR + 24.0).then_some(ADDER_AVATAR)
+}
+
 /// Describes one row of a track table.
 pub struct TrackRow<'a> {
     pub index: usize,
@@ -2305,7 +2412,10 @@ pub struct TrackRow<'a> {
     pub show_album: bool,
     pub added_at: Option<&'a str>,
     /// Who put the song here, on playlists made together.
-    pub added_by: Option<&'a (String, String)>,
+    pub added_by: Option<&'a str>,
+    /// The adder's Spotify id, so the row can paint the picture the name
+    /// lookup found for it.
+    pub added_by_id: Option<&'a str>,
     pub show_added_by: bool,
     /// Spotify's play count for the song, on album pages and an artist's
     /// popular songs once the counts arrived.
@@ -2767,8 +2877,13 @@ fn track_row_contents(
         x += cols.cover;
     }
     let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
-    let text_right =
-        rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
+    let text_right = rect.right()
+        - right_fixed
+        - cols.plays
+        - cols.added
+        - cols.released
+        - cols.added_by
+        - cols.album;
     let title_rect = Rect::from_min_max(
         pos2(x, rect.top()),
         pos2((text_right - 12.0).max(x), rect.bottom()),
@@ -2803,6 +2918,11 @@ fn track_row_contents(
         x += cols.added;
     }
     // Plays.
+    if cols.released > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.released, row_height));
+        released_cell(ui, app, &row, cell);
+        x += cols.released;
+    }
     if cols.plays > 0.0 {
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.plays, row_height));
         plays_cell(ui, app, &row, cell);
@@ -2985,6 +3105,8 @@ pub(crate) fn set_row_drag(
         return;
     }
     let items = dragged_items(row.item, row.picked, row.picked_songs);
+    // The rows' positions travel with them, so dropped back between
+    // their own playlist's rows they move instead of adding copies.
     let source_playlist = match row.context {
         RowContext::Context {
             editable_playlist: Some((id, _)),
@@ -2993,7 +3115,14 @@ pub(crate) fn set_row_drag(
         | RowContext::View {
             editable_playlist: Some((id, _)),
             ..
-        } => Some(id.clone()),
+        } => Some((
+            id.clone(),
+            if row.picked && !row.picked_songs.is_empty() {
+                row.picked_positions.to_vec()
+            } else {
+                row.position.into_iter().collect()
+            },
+        )),
         _ => None,
     };
     // Keep the source index for moves within an editable playlist. A
@@ -3321,17 +3450,35 @@ pub(crate) fn album_cell(
     let clip = ui.clip_rect();
     ui.set_clip_rect(album_rect.intersect(clip));
     let spacing = ui.spacing().item_spacing.x;
-    album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    let response = album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    if let Some(response) = response
+        && let PlayableItem::Track(track) = row.item
+        && let Some(album) = &track.album
+        && !album.id.is_empty()
+    {
+        set_album_drag(
+            ui.ctx(),
+            &response,
+            &album.uri,
+            &album.name,
+            pick_image(&album.images, 64),
+        );
+    }
     ui.set_clip_rect(clip);
 }
 
 /// The link to the song's album, where `ui` puts it.
-fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowLook) {
+fn album_link(
+    ui: &mut impl Flow,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+) -> Option<egui::Response> {
     let PlayableItem::Track(track) = row.item else {
-        return;
+        return None;
     };
     let Some(album) = &track.album else {
-        return;
+        return None;
     };
     let palette = app.palette;
     let subtitle_color = if look.hovered {
@@ -3339,11 +3486,12 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     } else {
         palette.secondary
     };
-    let response = ui.link(&album.name, theme::regular(13.0), subtitle_color);
+    let response = ui.draggable_link(&album.name, theme::regular(13.0), subtitle_color);
     if response.clicked() && !album.id.is_empty() {
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
     }
+    Some(response)
 }
 
 /// The cell naming who added the song, as a link to their profile, drawn
@@ -3356,19 +3504,52 @@ pub(crate) fn added_by_link_cell(
     row: &TrackRow<'_>,
     cell: Rect,
 ) {
-    let Some((user, name)) = row.added_by else {
+    let Some(adder) = row.added_by else {
         return;
     };
+    let palette = app.palette;
+    let rtl = crate::bidi::is_rtl(adder);
+    let room = adder_avatar_size(cell, adder);
+    let (mut left, right) = adder_text_span(cell, rtl, room);
+    if room.is_some() {
+        paint_cover(
+            ui,
+            &palette,
+            adder_avatar(app, row.added_by_id),
+            adder_avatar_rect(cell, rtl, ADDER_AVATAR),
+            ADDER_AVATAR / 2.0,
+            Icon::User,
+            Some(app.backend.art()),
+        );
+    }
+    let font = theme::regular(13.0);
+    if rtl {
+        // A line starts at its left edge, and this name ends at the right.
+        let name = crate::bidi::layout(
+            ui.painter(),
+            adder,
+            font.clone(),
+            palette.secondary,
+            right - left,
+            1,
+            Some(crate::bidi::ELLIPSIS),
+        );
+        left = left.max(right - name.size().x.ceil() - 1.0);
+    }
     let clip = ui.clip_rect();
     ui.set_clip_rect(cell.intersect(clip));
     let spacing = ui.spacing().item_spacing.x;
-    let mut line = Line::new(ui, id, cell, spacing);
-    if line
-        .link(name, theme::regular(13.0), app.palette.secondary)
-        .clicked()
-        && let Some(user) = crate::link::user_id(user)
-    {
-        app.actions.push(Action::Open(Page::User(user)));
+    let span = Rect::from_x_y_ranges(left..=right, cell.y_range());
+    let mut line = Line::new(ui, id, span, spacing);
+    match row.added_by_id.and_then(crate::link::user_id) {
+        Some(user) => {
+            if line.link(adder, font, palette.secondary).clicked() {
+                app.actions.push(Action::Open(Page::User(user)));
+            }
+        }
+        None => {
+            line.text(adder, font, palette.secondary);
+        }
     }
     ui.set_clip_rect(clip);
 }
@@ -3836,6 +4017,10 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
     let chip = egui::DragAndDrop::payload::<DragTrack>(ctx)
         .map(|track| (drag_label(locale, &track), track.image.clone()))
         .or_else(|| {
+            egui::DragAndDrop::payload::<DragAlbum>(ctx)
+                .map(|album| (album.title.clone(), album.image.clone()))
+        })
+        .or_else(|| {
             egui::DragAndDrop::payload::<DragEntry>(ctx)
                 .map(|entry| (entry.title.clone(), entry.image.clone()))
         });
@@ -4020,7 +4205,8 @@ pub fn card(
     });
     let height =
         PAD + image_size + TITLE_GAP + title_row + SUBTITLE_GAP + 2.0 * subtitle_row + BOTTOM_PAD;
-    let (rect, response) = ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Button,
@@ -4157,10 +4343,26 @@ const SHELF_ARROW: f32 = 32.0;
 /// How far inside the shelf's edge an arrow sits.
 const SHELF_ARROW_INSET: f32 = 8.0;
 
+/// Whether the widget with the keyboard's focus shows inside `area` of `ui`.
+fn keyboard_within(ui: &Ui, area: Rect) -> bool {
+    // Reading a widget's response while the pointer presses elsewhere takes
+    // the focus from it, even when it was given in this same frame.
+    if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_click()) {
+        return false;
+    }
+    ui.memory(|memory| memory.focused())
+        .and_then(|id| ui.ctx().read_response(id))
+        .is_some_and(|focused| {
+            let shown = focused.interact_rect.intersect(area);
+            focused.layer_id == ui.layer_id() && shown.is_positive()
+        })
+}
+
 /// A shelf's cards in one row that scrolls sideways. It draws no scroll bar:
-/// a round arrow over each edge with more beyond it glides the
-/// shelf a page that way. The cards also scroll when dragged, as on a touch
-/// screen, and with a sideways wheel, a trackpad, or Shift and the wheel.
+/// while the pointer is over the row, or the keyboard is in it, a round arrow
+/// over each edge with more beyond it glides the shelf a page that way. The
+/// cards also scroll when dragged, as on a touch screen, and with a sideways
+/// wheel, a trackpad, or Shift and the wheel.
 pub(super) fn shelf_cards(
     ui: &mut Ui,
     palette: &Palette,
@@ -4197,7 +4399,8 @@ pub(super) fn shelf_cards(
     // without moving them as the page scrolls.
     view.max.y = view.top() + shelf.content_size.y;
     let end = shelf.content_size.x - view.width();
-    if end > 1.0 && ui.is_rect_visible(view) {
+    // At rest nothing covers the cards.
+    if end > 1.0 && (ui.rect_contains_pointer(view) || keyboard_within(ui, view)) {
         let offset = shelf.state.clamped_offset().x;
         // Centre on the complete card, including its title and subtitle.
         let y = view.center().y;
@@ -6379,6 +6582,7 @@ mod tests {
                                     show_album: false,
                                     added_at: None,
                                     added_by: None,
+                                    added_by_id: None,
                                     show_added_by: false,
                                     show_plays: false,
                                     show_released: false,
@@ -6565,6 +6769,7 @@ mod tests {
                                 show_album: true,
                                 added_at: None,
                                 added_by: None,
+                                added_by_id: None,
                                 show_added_by: false,
                                 show_plays: false,
                                 show_released: false,
@@ -6771,6 +6976,44 @@ mod tests {
         assert!(
             text.x1 <= control.x0,
             "the control moved: description {text:?}, control {control:?}"
+        );
+    }
+
+    /// The adder's avatar sits at the reading edge of its cell: before the
+    /// name left to right, after it right to left. A name without a
+    /// picture keeps the whole cell.
+    #[test]
+    fn an_adder_avatar_sits_at_the_cells_reading_edge() {
+        let cell = Rect::from_min_max(pos2(100.0, 0.0), pos2(230.0, 32.0));
+        assert_eq!(adder_text_span(cell, false, None), (100.0, 230.0));
+        assert_eq!(adder_text_span(cell, false, Some(18.0)), (124.0, 230.0));
+        assert_eq!(adder_text_span(cell, true, Some(18.0)), (100.0, 206.0));
+        assert_eq!(
+            adder_avatar_rect(cell, false, 18.0),
+            Rect::from_min_size(pos2(100.0, 7.0), vec2(18.0, 18.0))
+        );
+        assert_eq!(
+            adder_avatar_rect(cell, true, 18.0),
+            Rect::from_min_size(pos2(212.0, 7.0), vec2(18.0, 18.0))
+        );
+    }
+
+    /// A name whose adder has no picture still leaves room for the round
+    /// user placeholder, so the text starts at the same edge either way.
+    #[test]
+    fn an_adder_without_a_picture_keeps_the_placeholder_span() {
+        let cell = Rect::from_min_max(pos2(100.0, 0.0), pos2(230.0, 32.0));
+        let room = adder_avatar_size(cell, "Sam");
+        assert_eq!(room, Some(18.0));
+        assert_eq!(adder_text_span(cell, false, room), (124.0, 230.0));
+        assert_eq!(adder_text_span(cell, true, room), (100.0, 206.0));
+        assert_eq!(
+            adder_avatar_rect(cell, false, 18.0),
+            Rect::from_min_size(pos2(100.0, 7.0), vec2(18.0, 18.0))
+        );
+        assert_eq!(
+            adder_avatar_rect(cell, true, 18.0),
+            Rect::from_min_size(pos2(212.0, 7.0), vec2(18.0, 18.0))
         );
     }
 

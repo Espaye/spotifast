@@ -117,8 +117,12 @@ You can rename it in Settings.
   first. Type a playlist name to find it, or choose **New playlist**. Typing
   chooses the first match, so `Enter` adds to it; the up and down arrows
   choose another. You can add one song or a selection.
-  If the playlist already contains the song, Spotifast asks before adding
-  another copy.
+If the playlist already contains any selected songs, Spotifast asks whether
+  to add duplicates, skip them, or cancel. Skipping duplicates adds only the
+  selected songs the playlist does not already contain. If the duplicate check
+  fails, known duplicates still require confirmation, but **Skip duplicates**
+  is disabled until the playlist can be checked completely. If no duplicates
+  are known and the check fails, Spotifast adds all selected songs.
 - **The heart files a song in your playlists.** Every heart, in the player
   bar and on song rows, opens a list of your playlists with their covers. A
   heart is green when its song is in Liked Songs or in any of your playlists.
@@ -175,9 +179,9 @@ Long titles are shortened with dots to fit the available space.
 Spotifast uses your computer's language when it has a translation for it, and
 English otherwise. To pick another language, open **Settings → Appearance →
 Language**. Each language is listed under its own name, and the change applies
-at once. Choose **System** to follow the computer again. Spanish, Turkish and
-Ukrainian are complete; other translations are in progress, and anything not yet
-translated appears in English. See [Translating Spotifast](/translating/) to help.
+at once. Choose **System** to follow the computer again. All bundled translations
+are complete, and anything not yet translated appears in English. See
+[Translating Spotifast](/translating/) to help.
 
 ## Choosing which app opens Spotify links
 

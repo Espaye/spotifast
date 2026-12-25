@@ -11,7 +11,6 @@
 
 use std::sync::Arc;
 
-use egui::epaint::text::Row;
 use egui::text::LayoutJob;
 use egui::{Align, Align2, Color32, FontId, Galley, Painter, Pos2, Rect, pos2};
 use unicode_bidi::{BidiClass, bidi_class};
@@ -88,23 +87,17 @@ pub fn layout(
     galley
 }
 
-/// Lays `text` out in `font` on the rows it takes in `wrap_font` within
-/// `wrap_width`, so a line drawn at any size up to `wrap_font` keeps every
-/// word on the same row. Scaling a font does not scale its widths exactly,
-/// so a column scaled with the font would still move a word now and then.
-pub fn layout_on_rows_of(
-    painter: &Painter,
-    text: &str,
-    font: FontId,
-    wrap_font: FontId,
-    color: Color32,
-    wrap_width: f32,
-) -> Arc<Galley> {
+/// `text` with a line break wherever it wraps within `wrap_width` in
+/// `wrap_font`, less the space it wraps at. A line laid out on these rows
+/// keeps every word on the same row at any size up to `wrap_font`. Scaling a
+/// font does not scale its widths exactly, so a column scaled with the font
+/// would still move a word now and then.
+pub fn rows_of(painter: &Painter, text: &str, wrap_font: FontId, wrap_width: f32) -> String {
     let sized = layout(
         painter,
         text,
         wrap_font,
-        color,
+        Color32::PLACEHOLDER,
         wrap_width,
         usize::MAX,
         None,
@@ -141,6 +134,17 @@ pub fn layout_on_rows_of(
         wrapped = !placed.ends_with_newline;
         rows.push_str(if wrapped { piece.trim_end() } else { piece });
     }
+    rows
+}
+
+/// Lays out the `rows` that [`rows_of`] broke `text` into.
+pub fn layout_rows(
+    painter: &Painter,
+    text: &str,
+    rows: String,
+    font: FontId,
+    color: Color32,
+) -> Arc<Galley> {
     let mut job = LayoutJob::simple(rows, font, color, f32::INFINITY);
     if text.split('\n').any(is_rtl) {
         job.halign = Align::RIGHT;
@@ -153,7 +157,7 @@ pub fn layout_on_rows_of(
 }
 
 /// Where in its galley's text a row begins, if it holds anything.
-fn row_start(row: &Row) -> Option<usize> {
+fn row_start(row: &egui::epaint::text::Row) -> Option<usize> {
     row.glyphs.iter().map(|glyph| glyph.cluster as usize).min()
 }
 
@@ -308,6 +312,19 @@ mod tests {
     use super::*;
     use egui::epaint::text::Glyph;
     use unicode_bidi::{BidiInfo, Level};
+
+    /// `text` in `font` on the rows it takes in `wrap_font`.
+    fn layout_on_rows_of(
+        painter: &Painter,
+        text: &str,
+        font: FontId,
+        wrap_font: FontId,
+        color: Color32,
+        wrap_width: f32,
+    ) -> Arc<Galley> {
+        let rows = rows_of(painter, text, wrap_font, wrap_width);
+        layout_rows(painter, text, rows, font, color)
+    }
 
     /// One unit of width per character, so a row's width is its length.
     fn by_character(piece: &str) -> f32 {

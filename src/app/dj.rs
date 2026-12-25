@@ -1,9 +1,9 @@
 //! Spotify DJ: its playlist is an empty shell naming a DJ session, so DJ
 //! starts as its context alone, never as a list of songs or at a row.
 //!
-//! A remote device and the built-in player open the session themselves.
-//! Soloist cannot: handed the context through the Web API it loads the
-//! empty shell. So a start on Soloist first sends it the session itself,
+//! Recent Soloist builds, other receivers and the built-in player open the
+//! session themselves. Old Soloist builds load an empty playlist instead.
+//! For those builds only, Spotifast first sends the session itself,
 //! over the streaming session (`crate::dj::play_on_soloist`). Where it
 //! takes none of that, the built-in player starts DJ and playback is
 //! then moved to Soloist. DJ plays here meanwhile: a paused load does not
@@ -519,11 +519,47 @@ impl App {
         }
     }
 
-    /// Starts DJ on Soloist with plays sent straight to it, which name
-    /// DJ's session. Returns whether the play was taken: sent, or handed
-    /// to `start_dj_for_soloist` without this computer's Spotify
-    /// connection, which carries those plays.
+    /// The earliest Soloist build reported to play the DJ playlist in
+    /// stock Spotifast (#1152). Check the running build, since Soloist can
+    /// roll back after a crash and a staged update has not started yet.
+    fn soloist_opens_dj(&self) -> bool {
+        let crate::soloist::Status::Ready { version, .. } = &self.soloist_status else {
+            return false;
+        };
+        let mut parts = version.split('.');
+        let mut build = [0_u32; 4];
+        for part in &mut build {
+            let Some(number) = parts.next().and_then(|word| word.parse().ok()) else {
+                return false;
+            };
+            *part = number;
+        }
+        parts.next().is_none() && build >= [2, 1, 1, 13]
+    }
+
+    /// The normal playlist request carries no song, offset or shuffle.
+    /// Only a repeat start needs a watcher for the song DJ last played.
     pub(super) fn start_dj_on_soloist(&mut self, device_id: &str, request: &PlayRequest) -> bool {
+        if self.soloist_opens_dj() {
+            self.queued_play = None;
+            self.note_playback_choice(Some(device_id));
+            let sent = Instant::now();
+            log::info!("DJ start: sending the playlist to Soloist");
+            self.send_remote_play(Some(device_id.to_owned()), request.clone(), false);
+            self.optimistic_playing = Some((true, sent));
+            if self.local_ready && self.local.connected && let Some(heard) = self.dj_song.clone() {
+                if let Some(start) = &mut self.dj_start {
+                    start.left_on = Some(heard.clone());
+                }
+                self.backend.send(crate::backend::Command::DjOpening {
+                    device_id: device_id.to_owned(),
+                    cancelled: self.dj_work.clone(),
+                    heard,
+                    sent,
+                });
+            }
+            return true;
+        }
         if !self.local_ready || !self.local.connected {
             return self.start_dj_for_soloist(device_id, request);
         }

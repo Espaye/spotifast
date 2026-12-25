@@ -1113,7 +1113,15 @@ pub enum Command {
     AlbumTypes(Vec<String>),
     /// Ask the streaming session which saved shows are audiobooks.
     AudiobookShows(Vec<String>),
-    /// Start DJ on Soloist with plays sent straight to it over the
+    /// The playlist play has already gone to Soloist. Watch only for
+    /// a repeat of the last opening, using a fresh playback report.
+    DjOpening {
+        device_id: String,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        heard: String,
+        sent: Instant,
+    },
+    /// Start DJ on older Soloist with plays sent straight to it over the
     /// streaming session, until `cancelled` is set (DJ test build). A
     /// start that opens with `heard` again jumps to the next set.
     DjDirect {
@@ -3454,6 +3462,16 @@ impl Worker {
                     cancelled,
                     heard,
                 } => self.start_dj_direct(device_id, cancelled, heard),
+                Command::DjOpening { device_id, cancelled, heard, sent } => {
+                    if let Some(engine) = self.engine.clone() {
+                        let commands = self.commands.clone();
+                        tokio::spawn(async move {
+                            if crate::dj::soloist_plays(&engine, &device_id, sent, &cancelled).await {
+                                Self::skip_dj_repeat(&engine, device_id, heard, &cancelled, commands).await;
+                            }
+                        });
+                    }
+                }
                 Command::DjDirectDone { cancelled, played } => {
                     self.emit(Event::DjDirect { cancelled, played });
                 }
@@ -5304,29 +5322,36 @@ impl Worker {
                 cancelled: cancelled.clone(),
                 played,
             });
-            // DJ opening with the song it was left on would introduce it
-            // a second time: it goes on to its next set. The Next that
-            // passes over the introduction goes the way the Next button's
-            // does.
             if played && let Some(heard) = heard {
-                let next = {
-                    let commands = commands.clone();
-                    let device_id = device_id.clone();
-                    move || {
-                        let _ = commands.send(Command::Api(ApiRequest::Remote {
-                            action: RemoteAction::Next,
-                            device_id: Some(device_id),
-                            play: None,
-                            position_ms: 0,
-                            percent: 0,
-                            flag: false,
-                            repeat: String::new(),
-                        }));
-                    }
-                };
-                crate::dj::skip_heard(&engine, &device_id, &heard, &cancelled, next).await;
+                Self::skip_dj_repeat(&engine, device_id, heard, &cancelled, commands).await;
             }
         });
+    }
+
+    /// A set opening on the same song would repeat its introduction.
+    /// Both Soloist routes skip it through the ordinary Next command.
+    async fn skip_dj_repeat(
+        engine: &crate::player::Engine,
+        device_id: String,
+        heard: String,
+        cancelled: &std::sync::atomic::AtomicBool,
+        commands: mpsc::UnboundedSender<Command>,
+    ) {
+        let next = {
+            let device_id = device_id.clone();
+            move || {
+                let _ = commands.send(Command::Api(ApiRequest::Remote {
+                    action: RemoteAction::Next,
+                    device_id: Some(device_id),
+                    play: None,
+                    position_ms: 0,
+                    percent: 0,
+                    flag: false,
+                    repeat: String::new(),
+                }));
+            }
+        };
+        crate::dj::skip_heard(engine, &device_id, &heard, cancelled, next).await;
     }
 
     /// Makes DJ leave its set for the next one and reports whether it

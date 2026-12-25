@@ -11,8 +11,8 @@
 //! introduces. The player bar shows such an item as the DJ speaking, never as
 //! a song.
 //!
-//! Soloist loads the DJ's playlist as the empty shell it is, so a start on
-//! Soloist is sent the session itself (`play_on_soloist`).
+//! Older Soloist loads the DJ's playlist as the empty shell it is, so a start on
+//! those builds is sent the session itself (`play_on_soloist`).
 //!
 //! The DJ plays its songs in sets, each opened by a spoken line. The DJ
 //! button of Spotify's apps leaves the set playing for the next one, and so
@@ -263,7 +263,7 @@ async fn direct_context(
 }
 
 /// Waits for Soloist to tell, after `sent`, that it plays the DJ.
-async fn soloist_plays(
+pub(crate) async fn soloist_plays(
     engine: &crate::player::Engine,
     device: &str,
     sent: Instant,

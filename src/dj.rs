@@ -74,9 +74,13 @@ const OPENING_WAIT: Duration = Duration::from_secs(2);
 /// to get from its welcome to that song's introduction.
 const HEARD_WAIT: Duration = Duration::from_secs(20);
 
-/// The title the player bar shows while the DJ speaks. "DJ" is Spotify's
-/// name for the feature, so it is not translated.
+/// The title the player bar shows while the DJ starts or its song is still
+/// unknown. "DJ" is Spotify's name for the feature, so it is not translated.
 pub(crate) const TITLE: &str = "DJ";
+
+/// Who speaks the DJ's lines, under "Up next" in the player bar. It is
+/// Spotify's name for the voice, so it is not translated.
+pub(crate) const VOICE: &str = "DJ X";
 
 /// Whether a context URI, or the URL of a running session, is the DJ.
 pub(crate) fn is_dj_context(uri_or_url: &str) -> bool {

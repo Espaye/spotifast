@@ -4491,7 +4491,7 @@ msgid "A similar version is already in this playlist"
 msgstr ""
 
 #: src/app.rs
-msgid "DJ is speaking"
+msgid "Up next"
 msgstr ""
 
 #: src/app/dj.rs

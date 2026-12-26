@@ -202,15 +202,12 @@ struct Behind {
 impl Behind {
     /// The colour painted at `pos`.
     fn at(&self, pos: egui::Pos2) -> Color32 {
-        let along = |at: f32, from: f32, length: f32| ((at - from) / length.max(1.0)).clamp(0.0, 1.0);
+        let along =
+            |at: f32, from: f32, length: f32| ((at - from) / length.max(1.0)).clamp(0.0, 1.0);
         let x = along(pos.x, self.rect.left(), self.rect.width());
         let y = along(pos.y, self.rect.top(), self.rect.height());
         let bare = match &self.art {
-            Some((art, uv)) => sampled(
-                art,
-                uv.left() + uv.width() * x,
-                uv.top() + uv.height() * y,
-            ),
+            Some((art, uv)) => sampled(art, uv.left() + uv.width() * x, uv.top() + uv.height() * y),
             None => {
                 let [r, g, b, _] = theme::Palette::dark().window.to_array();
                 [r, g, b].map(f32::from)
@@ -232,7 +229,11 @@ fn sampled(image: &egui::ColorImage, u: f32, v: f32) -> [f32; 3] {
     let place = |at: f32, length: usize| {
         let at = (at * length as f32 - 0.5).clamp(0.0, (length - 1) as f32);
         let first = at.floor();
-        (first as usize, (first as usize + 1).min(length - 1), at - first)
+        (
+            first as usize,
+            (first as usize + 1).min(length - 1),
+            at - first,
+        )
     };
     let (left, right, across) = place(u, width);
     let (top, bottom, down) = place(v, height);
@@ -2387,7 +2388,8 @@ mod tests {
                 let color = quad[0].color;
                 for y in 0..(to.y - from.y) as i32 {
                     for x in 0..(to.x - from.x) as i32 {
-                        let texel = (from.y as i32 + y) as usize * width + (from.x as i32 + x) as usize;
+                        let texel =
+                            (from.y as i32 + y) as usize * width + (from.x as i32 + x) as usize;
                         let ink = f32::from(atlas.pixels()[texel].a()) / 255.0;
                         let pixel = canvas
                             .entry((at.x as i32 + x, at.y as i32 + y))
@@ -2453,10 +2455,8 @@ mod tests {
     /// the backdrop paints it there.
     #[test]
     fn the_colour_behind_the_words_follows_the_art_and_its_shade() {
-        let art = egui::ColorImage::from_rgba_unmultiplied(
-            [2, 1],
-            &[200, 100, 0, 255, 0, 100, 200, 255],
-        );
+        let art =
+            egui::ColorImage::from_rgba_unmultiplied([2, 1], &[200, 100, 0, 255, 0, 100, 200, 255]);
         let behind = super::Behind {
             rect: Rect::from_min_size(pos2(10.0, 20.0), egui::vec2(100.0, 200.0)),
             art: Some((
@@ -2482,7 +2482,10 @@ mod tests {
         assert!(shown.is_opaque());
         assert!((i32::from(shown.r()) - 138).abs() <= 1, "{shown:?}");
         assert_eq!(super::over(egui::Color32::TRANSPARENT, behind), behind);
-        assert_eq!(super::over(egui::Color32::WHITE, behind), egui::Color32::WHITE);
+        assert_eq!(
+            super::over(egui::Color32::WHITE, behind),
+            egui::Color32::WHITE
+        );
         assert_eq!(super::over(quiet, behind.gamma_multiply(0.5)), quiet);
     }
 

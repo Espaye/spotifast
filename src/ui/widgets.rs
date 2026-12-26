@@ -85,6 +85,31 @@ pub(crate) fn set_album_drag(
             },
         );
     }
+    note_card_press(response, true);
+}
+
+/// The card the primary button went down on, for the row it stands in, which
+/// takes the drag over (`shelf_grab`).
+#[derive(Clone, Copy)]
+struct CardPress {
+    card: egui::Id,
+    /// Whether it is an album, to be dragged out of its row onto a playlist.
+    album: bool,
+    pass: u64,
+}
+
+const CARD_PRESS: &str = "card-press";
+
+fn note_card_press(response: &egui::Response, album: bool) {
+    let ctx = &response.ctx;
+    if response.is_pointer_button_down_on() && ctx.input(|input| input.pointer.primary_pressed()) {
+        let press = CardPress {
+            card: response.id,
+            album,
+            pass: ctx.cumulative_pass_nr(),
+        };
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(CARD_PRESS), press));
+    }
 }
 
 /// Paints the requested cover, keeping a softened thumbnail visible until it
@@ -4002,7 +4027,6 @@ fn drag_label(locale: Locale, track: &DragTrack) -> String {
 }
 
 const PLAYLIST_APPEND_HINT: &str = "playlist-append-hint";
-const DRAGGING_SHELF: &str = "dragging-card-shelf";
 
 /// Mark a valid append target for the drag preview drawn at the end of this pass.
 pub fn show_playlist_append_hint(ctx: &egui::Context) {
@@ -4014,14 +4038,6 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
     let append = ctx
         .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(PLAYLIST_APPEND_HINT)))
         .unwrap_or(false);
-    // Keep an album available to drop outside its row without showing a
-    // floating copy over the cards while the row follows the pointer.
-    if ctx
-        .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(DRAGGING_SHELF)))
-        .is_some()
-    {
-        return;
-    }
     // A song and a sidebar row ride the pointer the same way.
     let chip = egui::DragAndDrop::payload::<DragTrack>(ctx)
         .map(|track| (drag_label(locale, &track), track.image.clone()))
@@ -4216,6 +4232,7 @@ pub fn card(
         PAD + image_size + TITLE_GAP + title_row + SUBTITLE_GAP + 2.0 * subtitle_row + BOTTOM_PAD;
     let (rect, response) =
         ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click_and_drag());
+    note_card_press(&response, false);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Button,
@@ -4371,7 +4388,8 @@ fn keyboard_within(ui: &Ui, area: Rect) -> bool {
 /// while the pointer is over the row, or the keyboard is in it, a round arrow
 /// over each edge with more beyond it glides the shelf a page that way. The
 /// cards also scroll when dragged, as on a touch screen, and with a sideways
-/// wheel, a trackpad, or Shift and the wheel.
+/// wheel, a trackpad, or Shift and the wheel. An album dragged out of the row
+/// comes along with the pointer, to be dropped on a playlist.
 pub(super) fn shelf_cards(
     ui: &mut Ui,
     palette: &Palette,
@@ -4383,6 +4401,9 @@ pub(super) fn shelf_cards(
     let shelf_id = ui.make_persistent_id(("shelf", id));
     let page_key = shelf_id.with("page");
     let paged = ui.ctx().data_mut(|data| data.remove_temp::<f32>(page_key));
+    // Where the scroll area below senses drags of its own.
+    let area = ui.make_persistent_id(egui::IdSalt::new(id)).with("area");
+    shelf_drag_out(ui, area);
     let shelf = crate::autoscroll::show(
         ui,
         id,
@@ -4400,15 +4421,19 @@ pub(super) fn shelf_cards(
                 ui.spacing_mut().item_spacing.x = CARD_GAP / 2.0;
                 add_contents(ui);
             });
-            shelf_drag(ui, row.response.rect);
+            shelf_swipe(ui, row.response.rect, area);
         },
     );
+    debug_assert_eq!(shelf.id.with("area"), area, "the row's own drag area");
     let mut view = shelf.inner_rect;
     // The available height can be taller than a card or shrink to almost
     // nothing at the foot of the page. Clip the arrows with the cards
     // without moving them as the page scrolls.
     view.max.y = view.top() + shelf.content_size.y;
     let end = shelf.content_size.x - view.width();
+    if end > 1.0 {
+        shelf_grab(ui, view, area);
+    }
     // At rest nothing covers the cards.
     if end > 1.0 && (ui.rect_contains_pointer(view) || keyboard_within(ui, view)) {
         let offset = shelf.state.clamped_offset().x;
@@ -4465,48 +4490,125 @@ pub(super) fn shelf_cards(
     ui.add_space(12.0);
 }
 
-/// A card senses drags itself so albums can be dropped on a playlist.
-/// While the pointer stays in its row, pass that drag to the shelf.
-/// Drags starting in the gaps already reach the scroll area directly.
-fn shelf_drag(ui: &Ui, row: Rect) {
-    if !ui.is_enabled() {
+/// How far above or below its row the pointer may stray while it drags the
+/// row, and how many seconds it may be out before the album it holds comes
+/// out of the row with it. A hand wanders, and a row flung towards the
+/// sidebar is let go over a playlist, which must not take the album then.
+const SHELF_STRAY: f32 = 32.0;
+const SHELF_OUT: f64 = 0.2;
+
+/// The album whose card was pressed to drag its row, and since when the
+/// pointer has been out of the row.
+#[derive(Clone, Copy)]
+struct ShelfGrab {
+    card: egui::Id,
+    out_since: Option<f64>,
+}
+
+/// Hands a press on a card to the row's own drag `area`, as if the cards
+/// sensed only clicks: the row follows the pointer from the press on, glides
+/// on when let go and gives way at its ends. The click stays the card's.
+fn shelf_grab(ui: &Ui, view: Rect, area: egui::Id) {
+    let ctx = ui.ctx();
+    let pressed = ctx.input(|input| {
+        input.pointer.primary_pressed() && input.pointer.primary_down() && !input.any_touches()
+    });
+    // A handle that drags from its press on, such as a panel's edge over the
+    // row, keeps its drag. A finger's way shows first (`shelf_swipe`).
+    if !pressed
+        || !ui.is_enabled()
+        || ctx.dragged_id().is_some()
+        || !ui.rect_contains_pointer(view)
+    {
         return;
     }
-    let touch = ui.input(|input| input.any_touches());
-    let view = row.intersect(ui.clip_rect());
-    if !touch && (row.width() <= view.width() || !ui.rect_contains_pointer(view)) {
+    let press = ctx
+        .data(|data| data.get_temp::<CardPress>(egui::Id::unique(CARD_PRESS)))
+        .filter(|press| press.pass == ctx.cumulative_pass_nr());
+    let Some(press) = press else {
+        return;
+    };
+    if press.album {
+        let grab = ShelfGrab {
+            card: press.card,
+            out_since: None,
+        };
+        ctx.data_mut(|data| data.insert_temp(area, grab));
+    }
+    ctx.set_dragged_id(area);
+}
+
+/// Hands the drag of a row back to the album it was grabbed by once the
+/// pointer has left the row. Called before the row is drawn, so the row sees
+/// its drag end and settles, and the card sees one start.
+fn shelf_drag_out(ui: &Ui, area: egui::Id) {
+    let ctx = ui.ctx();
+    if ctx.dragged_id() != Some(area) || ctx.input(|input| input.pointer.primary_pressed()) {
+        ctx.data_mut(|data| data.remove::<ShelfGrab>(area));
         return;
     }
-    if let Some(id) = ui.ctx().dragged_id()
-        && let Some(card) = ui.ctx().read_response(id)
+    let (Some(mut grab), Some(row), Some(pointer)) = (
+        ctx.data(|data| data.get_temp::<ShelfGrab>(area)),
+        ctx.read_response(area).map(|area| area.interact_rect),
+        ctx.pointer_latest_pos(),
+    ) else {
+        return;
+    };
+    let now = ctx.input(|input| input.time);
+    if row.expand2(vec2(0.0, SHELF_STRAY)).contains(pointer) {
+        grab.out_since = None;
+    } else {
+        let left = SHELF_OUT - (now - *grab.out_since.get_or_insert(now));
+        if left <= 0.0 {
+            ctx.data_mut(|data| data.remove::<ShelfGrab>(area));
+            ctx.set_dragged_id(grab.card);
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    ctx.data_mut(|data| data.insert_temp(area, grab));
+}
+
+/// A finger that goes down on a card scrolls one way: sideways the row takes
+/// the drag, as with the mouse, and up or down the page moves. It never picks
+/// up an album.
+fn shelf_swipe(ui: &Ui, row: Rect, area: egui::Id) {
+    if !ui.is_enabled() || !ui.input(|input| input.any_touches()) {
+        return;
+    }
+    let ctx = ui.ctx();
+    if let Some(id) = ctx.dragged_id()
+        && let Some(card) = ctx.read_response(id)
         && card.layer_id == ui.layer_id()
         && card.sense.senses_click()
         && row.contains(card.rect.center())
         && card.dragged_by(egui::PointerButton::Primary)
     {
         let delta = card.drag_delta();
-        if touch {
-            // A finger also generates primary-button events. Keep the swipe
-            // on its initial axis and leave vertical movement for the page.
-            let axis = id.with("shelf-vertical");
-            if card.drag_started() {
-                if egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ui.ctx()) {
-                    egui::DragAndDrop::clear_payload(ui.ctx());
-                }
-                let travel = ui.input(|input| input.pointer.total_drag_delta().unwrap_or(delta));
-                ui.data_mut(|data| data.insert_temp(axis, travel.y.abs() > travel.x.abs()));
+        let vertical = id.with("shelf-vertical");
+        if card.drag_started() {
+            if egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ctx) {
+                egui::DragAndDrop::clear_payload(ctx);
             }
-            if ui.data(|data| data.get_temp::<bool>(axis)).unwrap_or(false) {
+            let travel = ui.input(|input| input.pointer.total_drag_delta().unwrap_or(delta));
+            let down = travel.y.abs() > travel.x.abs();
+            ui.data_mut(|data| data.insert_temp(vertical, down));
+            if !down && row.width() > ui.clip_rect().width() {
+                // The way gone before the axis was known comes along.
                 ui.scroll_with_delta_animation(
-                    vec2(0.0, delta.y),
+                    vec2(travel.x, 0.0),
                     egui::style::ScrollAnimation::none(),
                 );
+                ctx.set_dragged_id(area);
                 return;
             }
         }
-        ui.scroll_with_delta_animation(vec2(delta.x, 0.0), egui::style::ScrollAnimation::none());
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(egui::Id::unique(DRAGGING_SHELF), true));
+        if ui.data(|data| data.get_temp::<bool>(vertical)).unwrap_or(false) {
+            ui.scroll_with_delta_animation(
+                vec2(0.0, delta.y),
+                egui::style::ScrollAnimation::none(),
+            );
+        }
     }
 }
 

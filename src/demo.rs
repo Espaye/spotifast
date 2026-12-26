@@ -14970,7 +14970,9 @@ mod tests {
                     None,
                 );
                 assert!(
-                    matches!(app.actions.as_slice(), [Action::MoveInPlaylist { playlist_id, rows, to }] if playlist_id == "pl1" && rows == &[from as u32] && *to == if upwards { 0 } else { count as u32 })
+                    matches!(app.actions.as_slice(), [Action::MoveInPlaylist { playlist_id, rows, to }] if playlist_id == "pl1" && rows == &[from as u32] && *to == if upwards { 0 } else { count as u32 }),
+                    "compact {compact}, upwards {upwards}: {:?}",
+                    app.actions
                 );
                 for action in std::mem::take(&mut app.actions) {
                     app.apply(action, &ctx);

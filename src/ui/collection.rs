@@ -1895,9 +1895,11 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         } else {
             0.0
         };
-    let drop_rect = ui.clip_rect().intersect(egui::Rect::from_min_max(
-        egui::pos2(ui.max_rect().left(), list_top),
-        ui.max_rect().right_bottom(),
+    // Down to the view's end: before the rows are drawn, the bottom of
+    // `max_rect` is one view below the page's top, which scrolls away.
+    let drop_rect = ui.clip_rect().intersect(egui::Rect::from_x_y_ranges(
+        ui.max_rect().x_range(),
+        list_top..=f32::INFINITY,
     ));
     // Whether a drag the playlist could take scrolls the page, which
     // happens after the table, whose own scroll area would take it.

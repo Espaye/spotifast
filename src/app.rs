@@ -13712,7 +13712,16 @@ impl App {
                             known.is_active = true;
                             known.volume_percent = device.volume_percent;
                         }
+                        // A report from before a song asked for says how the
+                        // song before it plays: the press stands until the
+                        // device speaks of its own song, which may show as
+                        // not playing for a moment while it loads.
+                        let song_on_its_way = self.intent_track.as_ref().is_some_and(|intent| {
+                            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+                                && intent.at.elapsed() < PLAYBACK_HOLD
+                        });
                         if let Some((wanted, _)) = self.optimistic_playing
+                            && !song_on_its_way
                             && self
                                 .remote
                                 .as_ref()
@@ -36410,6 +36419,74 @@ mod tests {
             assert!(app.row_is_current(&pl1_row(), 0, selected));
             assert_eq!(app.intent_track.is_some(), reported != Some(selected));
         }
+        app.backend.shutdown();
+    }
+
+    /// Reports about the song before a clicked one say nothing about how the
+    /// clicked one plays, and a device that loads it is not playing for a
+    /// moment. The row's button keeps its pause icon through both.
+    #[test]
+    fn a_clicked_song_keeps_showing_as_playing_while_the_device_loads_it() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("own".into());
+        app.soloist_device_id = Some("own".into());
+        let previous = "spotify:track:previous";
+        let selected = "spotify:track:selected";
+        for uri in [previous, selected] {
+            let PlayableItem::Track(track) = queued_song(uri) else {
+                unreachable!()
+            };
+            app.track_cache
+                .insert(util::uri_id(uri).unwrap().into(), track);
+        }
+        let state = |uri: &str, playing| PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some("own".into()),
+                ..Default::default()
+            }),
+            item: Some(queued_song(uri)),
+            is_playing: playing,
+            ..Default::default()
+        };
+        let report = |app: &mut App, uri: &str, playing| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state(uri, playing))),
+            });
+            app.refresh_frame_now();
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: state(previous, true),
+            received_at: Instant::now(),
+        });
+        app.apply(
+            Action::PlayFromRow {
+                context: pl1_row(),
+                uri: selected.into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+
+        for (uri, playing) in [
+            (previous, true),
+            (previous, false),
+            (selected, false),
+            (selected, true),
+        ] {
+            report(&mut app, uri, playing);
+            let case = format!("after a report of {uri}, playing: {playing}");
+            assert!(app.row_is_current(&pl1_row(), 0, selected), "{case}");
+            assert!(app.believed_playing(), "{case}");
+            assert!(app.now_playing().is_some_and(|now| now.playing), "{case}");
+        }
+
+        // Once the song has come, the device's own word counts again.
+        assert!(app.optimistic_playing.is_none());
+        report(&mut app, selected, false);
+        assert!(!app.believed_playing());
         app.backend.shutdown();
     }
 

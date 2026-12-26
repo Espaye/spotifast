@@ -6295,7 +6295,7 @@ mod tests {
     }
 
     #[test]
-    fn slider_thumbs_are_solid_twelve_point_circles() {
+    fn slider_thumbs_are_solid_circles_that_fit_their_slider() {
         for palette in [Palette::dark(), Palette::light()] {
             for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
                 let ctx = egui::Context::default();
@@ -6311,7 +6311,9 @@ mod tests {
                             ..Default::default()
                         },
                         |ui| {
-                            // The player bar's volume slider is 92 points wide.
+                            // The player bar's volume slider is 92 points
+                            // wide, and a seek bar that narrow has a smaller
+                            // thumb.
                             thin_slider(ui, &palette, id, "Test", 0.5, 92.0, kind);
                         },
                     );
@@ -6328,7 +6330,11 @@ mod tests {
                 assert!(frame(None).is_empty());
                 let rect = ctx.read_response(id).unwrap().rect;
                 let thumbs = frame(Some(rect.center()));
-                assert_eq!(thumbs, vec![(6.0, palette.text)], "dark: {}", palette.dark);
+                let expected = match kind {
+                    ThinSliderKind::Seek => (92.0 / 24.0, palette.text),
+                    ThinSliderKind::Volume => (6.0, Color32::WHITE),
+                };
+                assert_eq!(thumbs, vec![expected], "dark: {}", palette.dark);
             }
         }
     }

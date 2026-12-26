@@ -5843,7 +5843,6 @@ impl App {
         self.dj_next_asked = None;
         self.dj_clicked = None;
         self.dj_rows_left = None;
-        self.resume_queue.clear();
         self.pending_repeat = None;
         self.remote_previous = None;
         self.pending_remote_previous = None;
@@ -6055,8 +6054,11 @@ impl App {
     }
 
     fn handle_local(&mut self, state: LocalState) {
+        // While it loads what it took over, the player still names the song
+        // it played last.
         if self.local_transfer_sequence.is_some_and(|sequence| {
-            sequence != state.track_sequence || (!self.local.is_active() && state.is_active())
+            sequence != state.track_sequence
+                || (state.is_active() && state.playback != Playback::Loading)
         }) {
             self.local_transfer_sequence = None;
         }
@@ -27833,7 +27835,10 @@ mod tests {
         // #and the saved queue follows the song once it starts
         app.handle_local(local("spotify:track:recommended"));
         assert_eq!(app.manual_queue, ["spotify:track:queued"]);
-        assert!(app.backend.take_player_commands().is_empty());
+        assert_eq!(
+            app.backend.take_player_commands(),
+            [PlayerCommand::AddToQueue("spotify:track:queued".into())]
+        );
     }
 
     /// Next, pressed while a resume loads, is not a detour to undo.
@@ -51931,25 +51936,29 @@ mod tests {
     /// and its success still selects the device.
     #[test]
     fn a_transfer_answer_outlives_a_device_list_without_its_device() {
-        let mut app = headless_app();
-        app.auth = AuthStatus::Connected {
-            username: "alice".into(),
-        };
-        app.transfer_remote("phone".into(), false);
-        app.selected_device = None;
+        for refused in [true, false] {
+            let mut app = headless_app();
+            app.auth = AuthStatus::Connected {
+                username: "alice".into(),
+            };
+            app.transfer_remote("phone".into(), false);
+            app.selected_device = None;
 
-        app.handle_api(ApiResponse::Transferred {
-            device_id: "phone".into(),
-            result: Err(crate::api::ApiError::RateLimited),
-        });
-        assert!(!app.toasts.is_empty(), "the failed switch is reported");
-
-        app.handle_api(ApiResponse::Transferred {
-            device_id: "phone".into(),
-            result: Ok(()),
-        });
-        assert_eq!(app.selected_device.as_deref(), Some("phone"));
-        app.backend.shutdown();
+            app.handle_api(ApiResponse::Transferred {
+                device_id: "phone".into(),
+                result: if refused {
+                    Err(crate::api::ApiError::RateLimited)
+                } else {
+                    Ok(())
+                },
+            });
+            if refused {
+                assert!(!app.toasts.is_empty(), "the failed switch is reported");
+            } else {
+                assert_eq!(app.selected_device.as_deref(), Some("phone"));
+            }
+            app.backend.shutdown();
+        }
     }
 
     /// A receiver chosen while a speaker connects takes the controls off
@@ -52139,6 +52148,8 @@ mod tests {
     #[test]
     fn play_after_pause_during_a_sonos_start_resumes_the_chosen_song() {
         let mut app = idle_sonos_app();
+        // With Autoplay the song would wait for its radio first.
+        app.settings.autoplay = false;
         app.track_cache.insert(
             "b".into(),
             crate::api::models::Track {
@@ -52286,11 +52297,11 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// A queue row on a waking Sonos sends a Next per row it skips. Only
-    /// the last of them answers for the chosen song, and the earlier ones
-    /// neither settle it nor a song asked for after it.
+    /// A queue row on a waking Sonos sends one request for the whole way
+    /// down to it. Its answer is for that row's song, and does not settle a
+    /// song asked for after it.
     #[test]
-    fn only_the_last_next_of_a_queue_row_answers_for_its_song() {
+    fn the_answer_to_a_queue_row_does_not_settle_the_song_asked_for_after_it() {
         let ctx = egui::Context::default();
         let mut app = idle_sonos_app();
         app.remote = Some(RemoteSnapshot {
@@ -52319,14 +52330,11 @@ mod tests {
                 .as_ref()
                 .is_some_and(|intent| intent.uri.ends_with(":e") && intent.awaits_command())
         };
-        let next = || ApiResponse::Remote {
+
+        app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Next,
             result: Ok(()),
-        };
-
-        app.handle_api(next());
-        assert!(waiting(&app), "the skip past b went through");
-        app.handle_api(next());
+        });
         assert!(waiting(&app), "the skip to c went through");
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Play,

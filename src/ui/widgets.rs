@@ -4371,7 +4371,7 @@ fn keyboard_within(ui: &Ui, area: Rect) -> bool {
 /// while the pointer is over the row, or the keyboard is in it, a round arrow
 /// over each edge with more beyond it glides the shelf a page that way. The
 /// cards also scroll when dragged, as on a touch screen, and with a sideways
-/// wheel, a trackpad, or Shift or Ctrl and the wheel.
+/// wheel, a trackpad, or Shift and the wheel.
 pub(super) fn shelf_cards(
     ui: &mut Ui,
     palette: &Palette,
@@ -4400,7 +4400,7 @@ pub(super) fn shelf_cards(
                 ui.spacing_mut().item_spacing.x = CARD_GAP / 2.0;
                 add_contents(ui);
             });
-            shelf_input(ui, row.response.rect);
+            shelf_drag(ui, row.response.rect);
         },
     );
     let mut view = shelf.inner_rect;
@@ -4468,56 +4468,24 @@ pub(super) fn shelf_cards(
 /// A card senses drags itself so albums can be dropped on a playlist.
 /// While the pointer stays in its row, pass that drag to the shelf.
 /// Drags starting in the gaps already reach the scroll area directly.
-fn shelf_input(ui: &Ui, row: Rect) {
+fn shelf_drag(ui: &Ui, row: Rect) {
     let view = row.intersect(ui.clip_rect());
     if !ui.is_enabled() || row.width() <= view.width() || !ui.rect_contains_pointer(view) {
         return;
     }
-    if let Some(id) = ui.ctx().dragged_id() {
-        if let Some(card) = ui.ctx().read_response(id)
-            && card.layer_id == ui.layer_id()
-            && card.sense.senses_click()
-            && row.contains(card.rect.center())
-            && card.dragged_by(egui::PointerButton::Primary)
-        {
-            ui.scroll_with_delta_animation(
-                vec2(card.drag_delta().x, 0.0),
-                egui::style::ScrollAnimation::none(),
-            );
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::unique(DRAGGING_SHELF), true));
-        }
-        return;
-    }
-    // egui routes Ctrl+wheel to zoom, so it contributes no scroll delta.
-    // Read just that gesture here. Shift and trackpads use the native path.
-    let line = ui
-        .ctx()
-        .options(|options| options.input_options.line_scroll_speed);
-    let delta = ui.input(|input| {
-        input
-            .events
-            .iter()
-            .map(|event| match event {
-                egui::Event::MouseWheel {
-                    unit,
-                    delta,
-                    modifiers,
-                    ..
-                } if modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd => {
-                    delta.y
-                        * match unit {
-                            egui::MouseWheelUnit::Point => 1.0,
-                            egui::MouseWheelUnit::Line => line,
-                            egui::MouseWheelUnit::Page => view.width(),
-                        }
-                }
-                _ => 0.0,
-            })
-            .sum::<f32>()
-    });
-    if delta != 0.0 {
-        ui.scroll_with_delta(vec2(delta, 0.0));
+    if let Some(id) = ui.ctx().dragged_id()
+        && let Some(card) = ui.ctx().read_response(id)
+        && card.layer_id == ui.layer_id()
+        && card.sense.senses_click()
+        && row.contains(card.rect.center())
+        && card.dragged_by(egui::PointerButton::Primary)
+    {
+        ui.scroll_with_delta_animation(
+            vec2(card.drag_delta().x, 0.0),
+            egui::style::ScrollAnimation::none(),
+        );
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(egui::Id::unique(DRAGGING_SHELF), true));
     }
 }
 

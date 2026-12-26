@@ -6,7 +6,7 @@ index 6db8553..f1b524d 100644
      fallback: Option<String>,
      update: ContextType,
      action: ContextAction,
-+    /// Started by the listener rather than restored, so a session like DJ's
++    /// Requested a new set from a running session, so a context like DJ's
 +    /// begins with a set it hasn't played yet.
 +    fresh: bool,
  }
@@ -93,7 +93,7 @@ index 6db8553..f1b524d 100644
 +                    ctx = self.session.spclient().get_context_url(&session).await;
 +                    dj_url = Some(session.clone());
 +                    // The session holds every set since it began, and nothing tells which
-+                    // were heard, so a fresh start asks for a new set, as "Let DJ pick" does.
++                    // were heard, so a jump asks for a new set, as "Let DJ pick" does.
 +                    let new_set = ctx
 +                        .as_ref()
 +                        .ok()
@@ -212,8 +212,8 @@ index 7aadf83..f35bf40 100644
          let current_context_uri = self.connect_state.context_uri();
 -
 -        if current_context_uri == &context_uri && fallback == context_uri {
-+        // A session like DJ's moves on to a new set each time it starts afresh.
-+        let new_set = fresh
++        // A DJ jump reloads the same context. A first start keeps the welcome.
++        let new_set = fresh && current_context_uri == &context_uri
 +            && self
 +                .connect_state
 +                .get_context(update_context)
@@ -237,7 +237,7 @@ index 7aadf83..f35bf40 100644
 +                    update_context,
 +                    ContextAction::Replace,
 +                )
-+                .starting_fresh(fresh),
++                .starting_fresh(new_set),
 +            );
              let context = self.context_resolver.get_next_context(Vec::new).await;
              self.handle_next_context(context);
@@ -1411,6 +1411,32 @@ index f72e041..f913460 100644
                              self.handle_packet(result, normalisation_factor);
                          }
                          Err(e) => {
+@@ -1891,6 +1994,7 @@ impl Future for PlayerInternal {
+                 };
+             }
+ 
++            let playing = self.state.is_playing();
+             if let PlayerState::Playing {
+                 ref track_id,
+                 play_request_id,
+@@ -1912,10 +2016,13 @@ impl Future for PlayerInternal {
+             {
+                 let track_id = track_id.clone();
+ 
+-                if (!*suggested_to_preload_next_track)
+-                    && ((duration_ms as i64 - stream_position_ms as i64)
+-                        < PRELOAD_NEXT_TRACK_BEFORE_END_DURATION_MS as i64)
+-                    && stream_loader_controller.range_to_end_available()
++                // Once audio is flowing, prepare one decoder for an early Next.
++                // A paused player keeps the ordinary gapless preload policy.
++                let near_end = (duration_ms as i64 - stream_position_ms as i64)
++                    < PRELOAD_NEXT_TRACK_BEFORE_END_DURATION_MS as i64;
++                if !*suggested_to_preload_next_track
++                    && ((playing && stream_position_ms > 0)
++                        || (near_end && stream_loader_controller.range_to_end_available()))
+                 {
+                     *suggested_to_preload_next_track = true;
+                     self.send_event(PlayerEvent::TimeToPreloadNextTrack {
 @@ -2205,20 +2308,28 @@ impl PlayerInternal {
          loaded_track: PlayerLoadedTrackData,
          start_playback: bool,

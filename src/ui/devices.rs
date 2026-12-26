@@ -492,7 +492,9 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                     .retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
 
                 let active_id = match app.remote_output() {
-                    Some(output) if output.id == active_id => include_output(&mut devices, output),
+                    Some(output) if output.id == active_id && (soloist_id.is_some() || output.is_restricted) => {
+                        include_output(&mut devices, output)
+                    }
                     _ => active_id,
                 };
 

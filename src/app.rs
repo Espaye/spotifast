@@ -414,6 +414,9 @@ struct PendingRemotePrevious {
     at: Instant,
     /// A poll sent before the Previous cannot say where it went.
     after_poll: u64,
+    // Soloist can restart the same song. Only a read sent after the
+    // acknowledgement may confirm that, even on a burst of presses.
+    soloist_answered: bool,
 }
 
 impl PendingRemotePrevious {
@@ -6956,11 +6959,15 @@ impl App {
         {
             return;
         }
-        let track = if self.dj_playing() {
-            // The DJ lines up its songs out of sight, so Next up names none.
+        let ahead = if self.dj_playing() {
             let Some(uri) = self.dj_next_song(&now.uri) else {
                 return;
             };
+            Some(uri)
+        } else {
+            self.local_next_before_queue(&now.uri)
+        };
+        let track = if let Some(uri) = ahead {
             let id = util::uri_id(&uri).unwrap_or_default();
             let queued = self.queue.get().and_then(|queue| {
                 queue.queue.iter().find_map(|item| match item {
@@ -12279,12 +12286,42 @@ impl App {
         queue.queue.first().map(|item| item.uri().to_string())
     }
 
+    // The engine publishes its order before the queue read has the
+    // songs' details. Use only a snapshot anchored on the playing song.
+    fn local_next_before_queue(&self, current: &str) -> Option<String> {
+        if !self.queue_locally_reorderable()
+            || self.queue_skip_in_flight()
+            || self.queue_edit_in_flight()
+            || !self.pending_queue_adds.is_empty()
+            || self.queue_shuffle_pending.is_some()
+            || self.queue.get().is_some_and(|queue| {
+                queue.currently_playing.as_ref().map(PlayableItem::uri) == Some(current)
+                    && !queue.queue.is_empty()
+            })
+        {
+            return None;
+        }
+        let view = self.local_queue.as_ref()?;
+        if self.local_device_id.as_ref() != Some(&view.device) || view.track != current {
+            return None;
+        }
+        let (uri, _) = view.rows.first()?;
+        (uri.starts_with("spotify:track:") && uri != current).then(|| uri.clone())
+    }
+
     /// Shows the song Next plays as playing before the engine confirms it.
     fn pop_queue_head(&mut self, target: &Target) {
         // A restored or stale queue has no trustworthy relationship to the
         // current player state. It can stay visible while the live queue is
         // fetched, but must not be used to guess where Next will land.
         let current = self.current_track_uri();
+        if matches!(target, Target::Local)
+            && let Some(uri) = current.as_deref().and_then(|uri| self.local_next_before_queue(uri))
+        {
+            self.mark_queue_start(target.clone());
+            self.expect_track_on(target, uri, 0);
+            return;
+        }
         let Loadable::Loaded(queue) = &self.queue else {
             return;
         };
@@ -13396,6 +13433,22 @@ impl App {
                             .is_some_and(|(before, now)| {
                                 before != now && now != self.queue_skip_device
                             });
+                        if let Some(pending) = &self.pending_remote_previous
+                            && pending.soloist_answered
+                            && seq > pending.after_poll
+                            && self.remote.as_ref().is_some_and(|remote| {
+                                let state = &remote.state;
+                                state.device.as_ref().and_then(|d| d.id.as_ref())
+                                    == Some(&pending.device)
+                                    && state.item.as_ref().map(PlayableItem::uri)
+                                        == pending.passed.first().map(String::as_str)
+                                    && state.progress_ms.is_some_and(|ms| ms < RESTART_BEFORE_PREVIOUS)
+                            })
+                        {
+                            // A restart is not a step to another song. Let the
+                            // normal poll reconcile the preview and keep Repeat One.
+                            self.pending_remote_previous = None;
+                        }
                         if let Some(pending) = &self.pending_remote_previous
                             && pending.at.elapsed() < PLAYBACK_HOLD
                             && seq > pending.after_poll
@@ -15655,6 +15708,14 @@ impl App {
                         log::info!("the DJ's line does not resume ({error}); DJ starts again");
                     }
                     return;
+                }
+                if action == RemoteAction::Previous
+                    && result.is_ok()
+                    && let Some(pending) = &mut self.pending_remote_previous
+                    && self.soloist_device_id.as_ref() == Some(&pending.device)
+                {
+                    pending.soloist_answered = true;
+                    pending.after_poll = self.remote_poll_seq;
                 }
                 let resumed = action == RemoteAction::Play && result.is_ok();
                 match result {
@@ -18747,12 +18808,16 @@ impl App {
                 device: device.to_owned(),
                 passed,
                 at: Instant::now(),
+                soloist_answered: false,
                 after_poll: self.remote_poll_seq,
             })
         });
         // The song shown stays shown until the device names where it went,
         // even over a poll sent before the press.
-        if !held && let Some(pending) = &pending {
+        if !held
+            && let Some(pending) = &pending
+            && self.soloist_device_id.as_ref() != Some(&pending.device)
+        {
             self.expect_track(pending.passed[0].clone(), 0);
         }
         self.pending_remote_previous = pending;
@@ -35442,6 +35507,38 @@ mod tests {
         let now = app.now_playing().expect("the next song is on show");
         assert_eq!(now.uri, "spotify:track:b");
         assert_eq!(now.title, "Second Song");
+    }
+
+    #[test]
+    fn built_in_next_shows_the_engines_song_before_the_queue_read() {
+        let mut app = headless_app();
+        app.offline = false;
+        app.local_ready = true;
+        app.local_device_id = Some("here".into());
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.local_queue = Some(crate::player::RemoteQueueView {
+            device: "here".into(),
+            published_at: Some(Instant::now()),
+            track: "spotify:track:a".into(),
+            rows: vec![("spotify:track:b".into(), String::new())],
+            ..Default::default()
+        });
+        app.track_cache.insert("b".into(), Track {
+            id: Some("b".into()),
+            uri: "spotify:track:b".into(),
+            name: "Second Song".into(),
+            ..Default::default()
+        });
+        assert!(app.local_next_before_queue("spotify:track:other").is_none());
+        app.apply(Action::Next, &egui::Context::default());
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.uri, "spotify:track:b");
+        assert_eq!(shown.title, "Second Song");
+        app.backend.shutdown();
     }
 
     /// Shuffle switched just before Next: the shown queue is still the old
@@ -65869,6 +65966,31 @@ mod tests {
         app.remote_previous.as_mut().unwrap().first = false;
         app.apply(Action::Previous, &ctx);
         assert!(app.pending_remote_previous.is_some());
+
+        // Without reliable history, Soloist itself can restart the song.
+        // A poll already in flight cannot settle the latest press.
+        for _ in 0..3 {
+            app.apply(Action::Previous, &ctx);
+            assert!(!app.now_playing().unwrap().loading);
+            let state = app.remote.as_ref().unwrap().state.clone();
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Previous,
+                result: Ok(()),
+            });
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state.clone())),
+            });
+            assert!(app.pending_remote_previous.is_some());
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+            assert!(app.pending_remote_previous.is_none());
+            assert!(!app.now_playing().unwrap().loading);
+        }
         app.backend.shutdown();
     }
 

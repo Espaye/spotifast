@@ -4543,7 +4543,10 @@ mod tests {
         let body = crate::sonos::carried_play(&list);
         let context = &body["command"]["context"];
         assert_eq!(context["uri"], "");
-        assert_eq!(context["pages"][0]["tracks"][2]["uri"], "spotify:track:next");
+        assert_eq!(
+            context["pages"][0]["tracks"][2]["uri"],
+            "spotify:track:next"
+        );
         state.is_paused = true;
         let paused = super::Carried::web_api_list(&state, 11_000).unwrap();
         assert!(paused.paused);

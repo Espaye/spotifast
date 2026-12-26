@@ -27406,7 +27406,11 @@ mod tests {
                 shelf_frame(&mut app, &ctx, step + 1, events);
                 assert!(egui::DragAndDrop::payload::<crate::model::DragAlbum>(&ctx).is_none());
             }
-            let up = vec![touch(TouchPhase::End, at), primary(at, false), Event::PointerGone];
+            let up = vec![
+                touch(TouchPhase::End, at),
+                primary(at, false),
+                Event::PointerGone,
+            ];
             let (row, _, offset) = shelf_frame(&mut app, &ctx, 10, up);
             if vertical {
                 assert_eq!(row.left(), start.left());

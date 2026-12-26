@@ -4504,10 +4504,7 @@ fn shelf_drag(ui: &Ui, row: Rect) {
                 return;
             }
         }
-        ui.scroll_with_delta_animation(
-            vec2(delta.x, 0.0),
-            egui::style::ScrollAnimation::none(),
-        );
+        ui.scroll_with_delta_animation(vec2(delta.x, 0.0), egui::style::ScrollAnimation::none());
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique(DRAGGING_SHELF), true));
     }

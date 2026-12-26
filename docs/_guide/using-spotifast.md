@@ -457,6 +457,10 @@ Winamp skins do not yet have equivalent accessibility coverage.
 On macOS, `Cmd` replaces `Ctrl`. A focused text field keeps its usual keys
 for its own text.
 
+In the test build, the built-in player starts preparing the next song as
+soon as audio plays. **Next** can show that song before the queue finishes
+loading. A network delay can still hold up the sound.
+
 In the built-in player, **Previous** restarts the current song when there
 is no earlier song in the play order. This works with Shuffle on too. On
 a restored, paused playlist, **Previous** at the first song returns it to

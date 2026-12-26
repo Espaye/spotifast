@@ -83,9 +83,11 @@ fn include_output(devices: &mut Vec<Device>, output: &Device) -> Option<String> 
     if !output.is_restricted || output.name.is_empty() {
         return None;
     }
-    let mut matching = devices
-        .iter()
-        .filter(|device| device.is_restricted && device.name == output.name);
+    let mut matching = devices.iter().filter(|device| {
+        device.id.is_some()
+            && (device.is_restricted || device.kind.eq_ignore_ascii_case("speaker"))
+            && device.name == output.name
+    });
     let first = matching.next()?;
     if matching.next().is_some() {
         return None;
@@ -681,8 +683,15 @@ mod tests {
         assert_eq!(devices.len(), 1);
         output.name = "Kitchen".into();
         output.is_restricted = true;
-        output.id = Some("speaker".into());
-        devices.push(output.clone());
+        let receiver = crate::zeroconf::Receiver {
+            name: output.name.clone(),
+            device_id: Some("speaker".into()),
+            address: "127.0.0.1".parse().unwrap(),
+            port: 1400,
+            path: "/spotifyzc".into(),
+            cast: false,
+        };
+        devices.push(crate::sonos::device_row(&receiver, false).unwrap());
         output.id = None;
         let active = super::include_output(&mut devices, &output);
         assert_eq!(active.as_deref(), Some("speaker"));

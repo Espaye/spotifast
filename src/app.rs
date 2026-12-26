@@ -6054,8 +6054,11 @@ impl App {
     }
 
     fn handle_local(&mut self, state: LocalState) {
+        // While it loads what it took over, the player still names the song
+        // it played last.
         if self.local_transfer_sequence.is_some_and(|sequence| {
-            sequence != state.track_sequence || (!self.local.is_active() && state.is_active())
+            sequence != state.track_sequence
+                || (state.is_active() && state.playback != Playback::Loading)
         }) {
             self.local_transfer_sequence = None;
         }

@@ -6959,11 +6959,15 @@ impl App {
         {
             return;
         }
-        let track = if self.dj_playing() {
-            // The DJ lines up its songs out of sight, so Next up names none.
+        let ahead = if self.dj_playing() {
             let Some(uri) = self.dj_next_song(&now.uri) else {
                 return;
             };
+            Some(uri)
+        } else {
+            self.local_next_before_queue(&now.uri)
+        };
+        let track = if let Some(uri) = ahead {
             let id = util::uri_id(&uri).unwrap_or_default();
             let queued = self.queue.get().and_then(|queue| {
                 queue.queue.iter().find_map(|item| match item {
@@ -12282,12 +12286,42 @@ impl App {
         queue.queue.first().map(|item| item.uri().to_string())
     }
 
+    // The engine publishes its order before the queue read has the
+    // songs' details. Use only a snapshot anchored on the playing song.
+    fn local_next_before_queue(&self, current: &str) -> Option<String> {
+        if !self.queue_locally_reorderable()
+            || self.queue_skip_in_flight()
+            || self.queue_edit_in_flight()
+            || !self.pending_queue_adds.is_empty()
+            || self.queue_shuffle_pending.is_some()
+            || self.queue.get().is_some_and(|queue| {
+                queue.currently_playing.as_ref().map(PlayableItem::uri) == Some(current)
+                    && !queue.queue.is_empty()
+            })
+        {
+            return None;
+        }
+        let view = self.local_queue.as_ref()?;
+        if self.local_device_id.as_ref() != Some(&view.device) || view.track != current {
+            return None;
+        }
+        let (uri, _) = view.rows.first()?;
+        (uri.starts_with("spotify:track:") && uri != current).then(|| uri.clone())
+    }
+
     /// Shows the song Next plays as playing before the engine confirms it.
     fn pop_queue_head(&mut self, target: &Target) {
         // A restored or stale queue has no trustworthy relationship to the
         // current player state. It can stay visible while the live queue is
         // fetched, but must not be used to guess where Next will land.
         let current = self.current_track_uri();
+        if matches!(target, Target::Local)
+            && let Some(uri) = current.as_deref().and_then(|uri| self.local_next_before_queue(uri))
+        {
+            self.mark_queue_start(target.clone());
+            self.expect_track_on(target, uri, 0);
+            return;
+        }
         let Loadable::Loaded(queue) = &self.queue else {
             return;
         };
@@ -35473,6 +35507,38 @@ mod tests {
         let now = app.now_playing().expect("the next song is on show");
         assert_eq!(now.uri, "spotify:track:b");
         assert_eq!(now.title, "Second Song");
+    }
+
+    #[test]
+    fn built_in_next_shows_the_engines_song_before_the_queue_read() {
+        let mut app = headless_app();
+        app.offline = false;
+        app.local_ready = true;
+        app.local_device_id = Some("here".into());
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.local_queue = Some(crate::player::RemoteQueueView {
+            device: "here".into(),
+            published_at: Some(Instant::now()),
+            track: "spotify:track:a".into(),
+            rows: vec![("spotify:track:b".into(), String::new())],
+            ..Default::default()
+        });
+        app.track_cache.insert("b".into(), Track {
+            id: Some("b".into()),
+            uri: "spotify:track:b".into(),
+            name: "Second Song".into(),
+            ..Default::default()
+        });
+        assert!(app.local_next_before_queue("spotify:track:other").is_none());
+        app.apply(Action::Next, &egui::Context::default());
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.uri, "spotify:track:b");
+        assert_eq!(shown.title, "Second Song");
+        app.backend.shutdown();
     }
 
     /// Shuffle switched just before Next: the shown queue is still the old

@@ -16097,8 +16097,10 @@ mod tests {
                 vec![accessible_action(add, AccessibleAction::Click, None)],
             );
             let mut widths: Vec<f32> = Vec::new();
-            for _ in 0..6 {
-                let output = draw(&mut app, vec![]);
+            // The bar shows while the pointer is over the list.
+            let mut pointer = Vec::new();
+            for frame in 0..8 {
+                let output = draw(&mut app, std::mem::take(&mut pointer));
                 let tree = output.platform_output.accesskit_update.unwrap();
                 let bounds = |id| {
                     let bounds = tree
@@ -16126,9 +16128,7 @@ mod tests {
                     .iter()
                     .filter(|(_, node)| node.role() == Role::ScrollBar)
                     .map(|(id, _)| bounds(*id))
-                    .find(|bar| {
-                        menu.expand(1.0).contains_rect(*bar) && bar.left() > row.center().x
-                    })
+                    .find(|bar| menu.expand(1.0).contains_rect(*bar) && bar.left() > row.center().x)
                     .unwrap_or_else(|| panic!("no scroll bar in {menu:?}, heart {heart}"));
                 assert!(
                     (bar.right() - menu.right()).abs() < 1.1,
@@ -16139,16 +16139,29 @@ mod tests {
                         < 1.1,
                     "the rows {row:?} keep the menu's padding {menu:?}, heart {heart}"
                 );
+                pointer = vec![egui::Event::PointerMoved(row.center())];
+                if frame < 4 {
+                    continue;
+                }
                 // What is painted there is not cut by the padding.
-                let painted = output.shapes.iter().any(|shape| {
-                    let rect = shape.shape.visual_bounding_rect();
-                    rect.width() < 16.0
-                        && rect.height() > 16.0
-                        && (rect.right() - menu.right()).abs() < 1.6
-                        && rect.center().x > row.right()
-                        && shape.clip_rect.right() >= rect.right() - 0.1
-                });
-                assert!(painted, "the bar is not painted whole, heart {heart}");
+                let painted: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .map(|shape| (shape.shape.visual_bounding_rect(), shape.clip_rect))
+                    .filter(|(rect, _)| {
+                        rect.width() < 16.0
+                            && rect.height() > 16.0
+                            && (rect.right() - bar.right()).abs() < 1.1
+                            && bar.y_range().contains(rect.center().y)
+                    })
+                    .collect();
+                assert!(
+                    !painted.is_empty()
+                        && painted
+                            .iter()
+                            .all(|(rect, clip)| clip.right() >= rect.right() - 0.1),
+                    "the bar {bar:?} is not painted whole: {painted:?}, heart {heart}"
+                );
             }
             assert!(
                 widths.windows(2).skip(1).all(|pair| pair[0] == pair[1]),

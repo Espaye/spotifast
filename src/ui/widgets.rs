@@ -642,6 +642,14 @@ pub fn edge_faded<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -
     shown
 }
 
+/// Whether a play button takes the press in `response`. While the play it
+/// asked for is `pending` the button already shows what comes next, so the
+/// second click of a double-click would undo the first.
+pub(crate) fn play_pressed(response: &egui::Response, pending: bool) -> bool {
+    let repeated = response.double_clicked() || response.triple_clicked();
+    response.clicked() && !(pending && repeated)
+}
+
 /// A side panel's or menu's list that reaches across the padding its frame
 /// leaves on the right, so its scroll bar touches the panel's edge instead
 /// of floating inside the padding. The rows stay where the padding put
@@ -3004,6 +3012,7 @@ pub(crate) struct RowLook {
     /// recording. The play button still uses the row's own playback
     /// state (`App::row_is_current`).
     pub is_current: bool,
+    /// Whether its play has gone unanswered long enough to show a spinner.
     pub pending: bool,
     pub playing: bool,
     pub hovered: bool,
@@ -3036,7 +3045,7 @@ pub(crate) fn row_look(
     RowLook {
         unavailable: !app.row_playable(row.item),
         is_current: highlighted,
-        pending: played_copy && app.play_pending(row.item.uri()),
+        pending: played_copy && app.play_wait_shown(row.item.uri()),
         playing: highlighted && app.believed_playing(),
         hovered: ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus()),
     }

@@ -3148,7 +3148,7 @@ mod tests {
 
             // A reported pause uses the same control with its new label.
             // Offline demo requests have no backend acknowledgment, so a
-            // requested remote pause would keep the pending spinner visible.
+            // requested remote pause would leave its button a spinner.
             app.remote.as_mut().unwrap().state.is_playing = false;
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             assert_eq!(
@@ -16169,6 +16169,37 @@ mod tests {
             );
             app.backend.shutdown();
         }
+    }
+
+    /// A double-click on Play starts the music and leaves it playing: the
+    /// second click lands while the button already says Pause.
+    #[test]
+    fn double_clicking_play_does_not_pause_what_it_started() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("double-click-play");
+        app.backend.set_offline(true);
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let play = lowest_node(&tree, "Play", Role::Button);
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(node, _)| *node == play)
+            .and_then(|(_, node)| node.bounds())
+            .unwrap();
+        let pos = egui::pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        for click in double_click(pos) {
+            accessible_frame(&ctx, &mut app, click);
+        }
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert!(app.now_playing().unwrap().playing, "it plays on");
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        lowest_node(&tree, "Pause", Role::Button);
+        app.backend.shutdown();
     }
 
     /// Once a touch screen was used, a scrolled page takes drags itself. A

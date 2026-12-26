@@ -821,7 +821,10 @@ here, and `initially_paused` plus a `pause` when this computer is paused. The
 songs queued by hand follow as queue additions, in their order. A shuffled
 list is shuffled again where it goes. While a song queued by hand plays, when
 another device plays, or when the device refuses the command, the move is a
-transfer as before.
+transfer as before. So is a move of Spotify's DJ, whose songs come from a
+session: a `play` naming its playlist starts a new session, and a transfer
+takes the running one along, followed by a `pause` when this computer is
+paused.
 
 Shuffle Play enables shuffle before starting the context, as it does for
 Web API devices. For context plays, if enabling shuffle fails, playback does

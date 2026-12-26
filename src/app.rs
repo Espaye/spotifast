@@ -6980,6 +6980,10 @@ impl App {
                 })
             });
             let Some(track) = queued.or_else(|| self.track_cache.get(id)) else {
+                // On their way with those of the songs around it.
+                if self.queue_details_pending.contains(&uri) {
+                    return;
+                }
                 // Its details are asked for once: an answer that fails is
                 // not asked again every frame.
                 if self.dj_next_asked.as_deref() != Some(uri.as_str())
@@ -12238,20 +12242,28 @@ impl App {
     }
 
     /// The song the DJ plays after `playing`, for its cover and lyrics to
-    /// be ready: the first song the device playing lists, songs queued by
-    /// hand first, past the lines the DJ speaks. Without the device's own
-    /// list, the Web API's queue names it.
+    /// be ready: the first song the device playing lists after it, songs
+    /// queued by hand first, past the lines the DJ speaks. Without the
+    /// device's own list, the Web API's queue names it. A list that tells
+    /// nothing of `playing` is from before a move or a jump, and names none.
     fn dj_next_song(&self, playing: &str) -> Option<String> {
         let song = |uri: &&str| uri.starts_with("spotify:track:") && *uri != playing;
         let next = match self.dj_device_list() {
-            Some(view) => view.rows.iter().map(|(uri, _)| uri.as_str()).find(song),
-            None => self
-                .queue
-                .get()?
-                .queue
-                .iter()
-                .map(PlayableItem::uri)
-                .find(song),
+            Some(view) => {
+                let row = self.dj_row_after(view, playing, self.queue_locally_reorderable())?;
+                view.rows
+                    .iter()
+                    .skip(row)
+                    .map(|(uri, _)| uri.as_str())
+                    .find(song)
+            }
+            None => {
+                let queue = self.queue.get()?;
+                if queue.currently_playing.as_ref().map(PlayableItem::uri) != Some(playing) {
+                    return None;
+                }
+                queue.queue.iter().map(PlayableItem::uri).find(song)
+            }
         };
         next.map(str::to_string)
     }
@@ -13451,6 +13463,7 @@ impl App {
                         {
                             // A restart is not a step to another song. Let the
                             // normal poll reconcile the preview and keep Repeat One.
+                            log::info!("Connect Previous: the same song started again");
                             self.pending_remote_previous = None;
                         }
                         if let Some(pending) = &self.pending_remote_previous
@@ -18654,8 +18667,11 @@ impl App {
                             && self.current_track_uri().as_deref() == Some(view.track.as_str())
                     })
             }
+            // DJ lists nothing before the first song of a set, though it
+            // played songs before it: only Soloist knows where it goes.
             Target::Remote(Some(id)) => {
                 self.soloist_at_first_song(&id)
+                    && !self.dj_playing()
                     && !self.dj_line_playing()
                     && self.remote_song_before().is_none()
             }
@@ -21828,6 +21844,15 @@ impl App {
                             None => "waiting for the receiver to identify the track",
                         };
                         log::info!("Connect Previous at {position} ms: {preview}");
+                        // DJ test build diagnostics
+                        if self.dj_playing() {
+                            log::info!(
+                                "DJ Previous from {:?}: goes to {:?}, {:?} song(s) listed before",
+                                self.remote_previous.as_ref().map(|push| &push.track),
+                                before.as_ref().map(|(uri, _)| uri),
+                                self.remote_previous.as_ref().map(|push| push.previous.len()),
+                            );
+                        }
                     }
                 }
                 if let Some((uri, _)) = before {
@@ -24444,6 +24469,7 @@ impl App {
         self.pixels_per_point = ctx.pixels_per_point();
         self.refresh_frame_now();
         self.prepare_adjacent_songs(ui);
+        self.prepare_dj_songs();
         self.prepare_next_song(ctx);
         self.apply_theme(ctx);
         let autoscroll_on = crate::autoscroll::enabled(self.settings.middle_click_autoscroll);
@@ -65474,14 +65500,169 @@ mod tests {
             "a failed answer is not asked again"
         );
 
-        // #and without the device's own list, the Web API's queue names it
+        // #and a song further down the list is followed by the one after it,
+        // while a list from before a move or a jump names none
+        assert_eq!(
+            next(&app, "spotify:track:pick").as_deref(),
+            Some("spotify:track:after")
+        );
+        assert_eq!(next(&app, "spotify:track:elsewhere"), None);
+
+        // #and without the device's own list, the Web API's queue names it,
+        // once that read is about the song playing
         app.remote_queue = None;
         app.queue = loaded_queue("spotify:track:now", &["spotify:media:x", "spotify:track:b"]);
         assert_eq!(
             next(&app, "spotify:track:now").as_deref(),
             Some("spotify:track:b")
         );
+        assert_eq!(next(&app, "spotify:track:elsewhere"), None);
         app.backend.shutdown();
+    }
+
+    /// On a speaker the bar kept the old song after Next during DJ: the
+    /// queue read had the new song's details, but the bar did not. With
+    /// neither of them having any, the songs on both sides are asked for in
+    /// one request, also while paused.
+    #[test]
+    fn the_djs_songs_on_both_sides_show_the_moment_they_are_asked_for() {
+        let ctx = egui::Context::default();
+        let detailed = |id: &str| {
+            PlayableItem::Track(Track {
+                id: Some(id.into()),
+                uri: format!("spotify:track:{id}"),
+                name: id.to_uppercase(),
+                duration_ms: 200_000,
+                ..Default::default()
+            })
+        };
+        let dj_app = || {
+            let mut app = app_with_connect_edit_rows();
+            app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
+                uri: DJ_PLAYLIST.into(),
+                ..Default::default()
+            });
+            let view = app.remote_queue.as_mut().unwrap();
+            view.queued.clear();
+            view.previous = vec!["spotify:track:before".into()];
+            view.rows = ["spotify:track:b", "spotify:media:line", "spotify:track:c"]
+                .map(|uri| (uri.to_string(), String::new()))
+                .to_vec();
+            app.remote_previous = Some(RemotePrevious {
+                device: "sonos".into(),
+                track: "spotify:track:now".into(),
+                previous: vec!["spotify:track:before".into()],
+                stepped: None,
+                first: false,
+            });
+            app.network_reachable = true;
+            assert!(app.dj_playing());
+            app
+        };
+        let shown = |app: &mut App, action: Action| {
+            app.apply(action, &ctx);
+            app.refresh_frame_now();
+            app.now_playing().expect("something shows").title
+        };
+
+        // #given only the queue read names the next song
+        let mut app = dj_app();
+        app.queue.get_mut().unwrap().queue = vec![detailed("b")];
+        // #then Next shows it at once
+        assert_eq!(shown(&mut app, Action::Next), "B");
+        app.backend.shutdown();
+
+        // #given nothing names the songs, and DJ is paused
+        let mut app = dj_app();
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        app.prepare_dj_songs();
+        // #then all are asked for in one request
+        let mut asked = app.queue_details_pending.clone();
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "spotify:track:b",
+                "spotify:track:before",
+                "spotify:track:c",
+                "spotify:track:now"
+            ]
+        );
+        let named = ["b", "before", "now"].map(|id| (format!("spotify:track:{id}"), detailed(id)));
+        app.handle_api(ApiResponse::QueueDetails {
+            items: Some(named.into_iter().collect()),
+        });
+        // #and a song without an answer is not asked for again
+        app.prepare_dj_songs();
+        assert!(app.queue_details_pending.is_empty());
+        // #and both directions show their song at once
+        assert_eq!(shown(&mut app, Action::Next), "B");
+        assert_eq!(shown(&mut app, Action::Previous), "NOW");
+        app.backend.shutdown();
+        let mut app = dj_app();
+        app.track_cache
+            .insert("before".into(), match detailed("before") {
+                PlayableItem::Track(track) => track,
+                PlayableItem::Episode(_) => unreachable!(),
+            });
+        app.remote.as_mut().unwrap().state.progress_ms = Some(500);
+        app.remote.as_mut().unwrap().received_at = Instant::now();
+        assert_eq!(shown(&mut app, Action::Previous), "BEFORE");
+        app.backend.shutdown();
+    }
+
+    /// Soloist lists nothing before the first song of a DJ set, though the
+    /// DJ played songs before it. The app started that song again by itself,
+    /// so Previous never got past the DJ's words before it. During DJ the
+    /// press goes to Soloist, which says where it lands.
+    #[test]
+    fn previous_on_the_first_song_of_a_dj_set_goes_to_soloist() {
+        let ctx = egui::Context::default();
+        for (context, steps) in [(DJ_PLAYLIST, true), ("spotify:playlist:other", false)] {
+            let mut app = headless_app();
+            app.local_device_id = Some("this-computer".into());
+            app.soloist_device_id = Some("soloist".into());
+            app.selected_device = Some("soloist".into());
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some("soloist".into()),
+                        ..Default::default()
+                    }),
+                    context: Some(crate::api::models::Context {
+                        uri: context.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(queued_song("spotify:track:first")),
+                    progress_ms: Some(900),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.remote_previous = Some(RemotePrevious {
+                device: "soloist".into(),
+                track: "spotify:track:first".into(),
+                previous: Vec::new(),
+                stepped: None,
+                first: true,
+            });
+            app.backend.take_remote_step_requests();
+            app.apply(Action::Previous, &ctx);
+            let sent = app.backend.take_remote_step_requests();
+            let stepped = sent.iter().any(|request| {
+                matches!(
+                    request,
+                    ApiRequest::Remote {
+                        action: RemoteAction::Previous,
+                        ..
+                    }
+                )
+            });
+            assert_eq!(stepped, steps, "{context}: {sent:?}");
+            assert_eq!(app.pending_remote_previous.is_some(), steps, "{context}");
+            app.backend.shutdown();
+        }
     }
 
     /// Next while the DJ plays shows what comes on the moment it is

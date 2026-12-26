@@ -47,6 +47,12 @@ const DJ_START_HOLD: Duration = DJ_DIRECT_WAIT;
 /// (`crate::dj::skip_heard`), and one that does not plays it on.
 const DJ_LEFT_ON_HOLD: Duration = Duration::from_secs(15);
 
+/// How many of the songs DJ goes on to have their details read ahead: a
+/// set is about five.
+const DJ_SONGS_AHEAD: usize = 6;
+/// The same for the songs Previous steps back through.
+const DJ_SONGS_BEHIND: usize = 3;
+
 /// A DJ start, until the DJ speaks or plays a song of its own. Until then
 /// the player shows the DJ, not the song left playing before, nor the one
 /// DJ was left on and moves on from at once (see `App::dj_start_holds`).
@@ -310,36 +316,35 @@ impl App {
         let Some(current) = self.current_track_uri() else {
             return true;
         };
-        let next = self.dj_device_list().and_then(|view| {
-            let previous = self
-                .intent_track
-                .as_ref()
-                .filter(|intent| intent.uri == current)
-                .and_then(|intent| intent.dj_row)
-                .filter(|(at, row)| {
-                    *at == view.published_at
-                        && view.rows.get(*row).is_some_and(|(uri, _)| *uri == current)
-                });
-            // This computer's player speaks a line inside its song, so the
-            // line shown stands at that song's own place in its list.
-            let speaking_here =
-                matches!(target, Target::Local) && crate::dj::line_for(&view.track) == current;
-            let row = if let Some((_, row)) = previous {
-                row + 1
-            } else if view.track == current || speaking_here {
-                0
-            } else {
-                view.rows.iter().position(|(uri, _)| *uri == current)? + 1
-            };
+        let listed = self.dj_device_list();
+        let next = listed.and_then(|view| {
+            let row = self.dj_row_after(view, &current, matches!(target, Target::Local))?;
             view.rows
                 .get(row)
                 .map(|(uri, _)| (uri.clone(), (view.published_at, row)))
         });
+        let listed = listed.is_some();
         let Some((next, cursor)) =
             next.filter(|(uri, _)| uri.starts_with("spotify:track:") || crate::dj::is_dj_line(uri))
         else {
+            // DJ test build diagnostics
+            log::info!(
+                "DJ Next after {current}: nothing to show, {}",
+                if listed {
+                    "the device's list has no song after it"
+                } else {
+                    "no list from the device"
+                }
+            );
             return true;
         };
+        // The player bar names a song from its details alone.
+        let known = crate::dj::is_dj_line(&next) || self.keep_queued_details(&next);
+        // DJ test build diagnostics
+        log::info!(
+            "DJ Next after {current}: shows {next}{}",
+            if known { "" } else { " once its details arrive" }
+        );
         let next_from = (matches!(target, Target::Remote(_))
             && current.starts_with("spotify:track:"))
         .then(|| (target.clone(), current));
@@ -349,6 +354,121 @@ impl App {
             intent.next_from = next_from;
             intent.dj_row = Some(cursor);
         }
+        true
+    }
+
+    /// Where what follows `current` stands in `view`, the list of the device
+    /// playing DJ, or nothing where that list tells nothing of `current`.
+    /// `here` is for this computer's player.
+    pub(super) fn dj_row_after(
+        &self,
+        view: &crate::player::RemoteQueueView,
+        current: &str,
+        here: bool,
+    ) -> Option<usize> {
+        let stepped = self
+            .intent_track
+            .as_ref()
+            .filter(|intent| intent.uri == current)
+            .and_then(|intent| intent.dj_row)
+            .filter(|(at, row)| {
+                *at == view.published_at
+                    && view.rows.get(*row).is_some_and(|(uri, _)| *uri == current)
+            });
+        // This computer's player speaks a line inside its song, so the line
+        // shown stands at that song's own place in its list.
+        let speaking_here = here && crate::dj::line_for(&view.track) == current;
+        if let Some((_, row)) = stepped {
+            Some(row + 1)
+        } else if view.track == current || speaking_here {
+            Some(0)
+        } else {
+            let row = view.rows.iter().position(|(uri, _)| *uri == current)?;
+            Some(row + 1)
+        }
+    }
+
+    /// Keeps the details of the songs around the one DJ plays, so that Next
+    /// and Previous show the song they go to the moment they are pressed,
+    /// also right after playback moved to another device or while paused.
+    /// The queue read has some of them; the rest are asked for at once.
+    pub(super) fn prepare_dj_songs(&mut self) {
+        if !self.dj_playing() {
+            return;
+        }
+        let Some(view) = self.dj_device_list() else {
+            return;
+        };
+        let song = |uri: &&String| uri.starts_with("spotify:track:");
+        let ahead = view.rows.iter().map(|(uri, _)| uri).filter(song);
+        let around: Vec<String> = std::iter::once(&view.track)
+            .filter(song)
+            .chain(ahead.take(DJ_SONGS_AHEAD))
+            .chain(view.previous.iter().rev().take(DJ_SONGS_BEHIND))
+            .filter(|uri| !self.has_details(uri))
+            .cloned()
+            .collect();
+        let mut wanted: Vec<String> = Vec::new();
+        for uri in around {
+            if !self.keep_queued_details(&uri) && !wanted.contains(&uri) {
+                wanted.push(uri);
+            }
+        }
+        let now = Instant::now();
+        self.queue_details_retry_at.retain(|_, until| *until > now);
+        wanted.retain(|uri| !self.queue_details_retry_at.contains_key(uri));
+        if wanted.is_empty()
+            || self.offline
+            || !self.network_reachable
+            || !self.queue_details_pending.is_empty()
+            || self
+                .queue_details_paused_until
+                .is_some_and(|until| now < until)
+        {
+            return;
+        }
+        // Asked for once: an answer without a song is not asked for again
+        // every frame.
+        for uri in &wanted {
+            self.queue_details_retry_at
+                .insert(uri.clone(), now + QUEUE_DETAILS_RETRY);
+        }
+        self.queue_details_pending = wanted.clone();
+        self.backend.api(ApiRequest::QueueDetails { uris: wanted });
+    }
+
+    /// Whether the player bar can name the song `uri` at once.
+    fn has_details(&self, uri: &str) -> bool {
+        util::uri_id(uri)
+            .and_then(|id| self.track_cache.get(id))
+            .is_some_and(|track| {
+                track.answers_to(uri) && !track.name.is_empty() && !track.needs_queue_details()
+            })
+    }
+
+    /// Keeps the details the queue read has of the song `uri`, for the
+    /// player bar to name it. Returns whether they are known now.
+    fn keep_queued_details(&mut self, uri: &str) -> bool {
+        if self.has_details(uri) {
+            return true;
+        }
+        let track = self.queue.get().and_then(|queue| {
+            queue.queue.iter().find_map(|item| match item {
+                PlayableItem::Track(track)
+                    if track.uri == uri
+                        && !track.name.is_empty()
+                        && !track.needs_queue_details() =>
+                {
+                    Some(track.clone())
+                }
+                _ => None,
+            })
+        });
+        let Some((id, track)) = util::uri_id(uri).zip(track) else {
+            return false;
+        };
+        self.track_cache.insert(id.to_owned(), track);
+        self.track_used.insert(id.to_owned(), Instant::now());
         true
     }
 

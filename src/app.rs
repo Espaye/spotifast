@@ -1508,6 +1508,9 @@ pub struct App {
     repeat_request: u64,
     /// Last local shuffle change, used to ignore its echo from the engine.
     shuffle_set_at: Option<Instant>,
+    /// The shuffle mode another device last reported, or was last asked for
+    /// here, which its next report is held against.
+    shuffle_reported: Option<bool>,
     /// When tracks recently came up unavailable, to spot a key-service
     /// cascade and reconnect once instead of skipping through an album.
     unavailable_at: Vec<Instant>,
@@ -2370,6 +2373,7 @@ impl App {
             pending_repeat: None,
             repeat_request: 0,
             shuffle_set_at: None,
+            shuffle_reported: None,
             unavailable_at: Vec::new(),
             last_unavailable_reconnect: None,
             premium_notice_shown: false,
@@ -13400,10 +13404,6 @@ impl App {
                                 .map(|item| item.uri().to_string())
                         });
                         let skip_held = self.queue_skip.is_some();
-                        let previous_shuffle = self
-                            .remote
-                            .as_ref()
-                            .map(|remote| remote.state.shuffle_state);
                         let reported_device = |remote: Option<&RemoteSnapshot>| {
                             remote
                                 .and_then(|remote| remote.state.device.as_ref())
@@ -13504,25 +13504,7 @@ impl App {
                             self.track_cache.insert(id.clone(), track);
                             self.track_used.insert(id, Instant::now());
                         }
-                        if let (Some(previous), Some(current)) = (
-                            previous_shuffle,
-                            self.remote
-                                .as_ref()
-                                .map(|remote| remote.state.shuffle_state),
-                        ) && previous != current
-                            && !self.dj_playing()
-                            && !self
-                                .remote
-                                .as_ref()
-                                .and_then(|r| r.state.context.as_ref())
-                                .is_some_and(|context| crate::dj::is_dj_context(&context.uri))
-                            && self
-                                .shuffle_set_at
-                                .is_none_or(|at| at.elapsed() > Duration::from_secs(5))
-                        {
-                            // Accept shuffle changes from another device.
-                            self.shuffle_wanted = current;
-                        }
+                        self.follow_reported_shuffle();
                         if let Some(context) = self
                             .remote
                             .as_ref()
@@ -17356,6 +17338,15 @@ impl App {
         {
             target = Target::Remote(Some(soloist));
         }
+        if shuffle && matches!(target, Target::Remote(_)) {
+            // One song on its own, or a podcast, does not shuffle. A device
+            // that says so must not end the mode for the next list.
+            let shuffles = match request.context_uri.as_deref() {
+                Some(uri) => !matches!(util::uri_kind(uri), Some("track" | "episode" | "show")),
+                None => request.uris.len() > 1,
+            };
+            self.shuffle_reported = shuffles.then_some(true);
+        }
         let expected_track = keys.iter().find(|key| key.contains(":track:")).cloned();
         if let Some(uri) = expected_track {
             if let Some(context) = &request.context_uri {
@@ -18433,6 +18424,44 @@ impl App {
         }
     }
 
+    /// Follows the shuffle mode the device playing elsewhere reports: one
+    /// changed in another app, and one asked for here that it did not take.
+    /// A report is held against the last one that counted, or what was asked
+    /// since. Those that come while DJ plays, which never shuffles, or before
+    /// a choice made here has reached the device do not count: the one after
+    /// them would match them and hide the difference.
+    fn follow_reported_shuffle(&mut self) {
+        let settling = self
+            .shuffle_set_at
+            .is_some_and(|at| at.elapsed() <= Duration::from_secs(5))
+            || self.waking_device.is_some();
+        let Some(state) = self.remote.as_ref().map(|remote| &remote.state) else {
+            if !settling {
+                self.shuffle_reported = None;
+            }
+            return;
+        };
+        let reported = state.shuffle_state;
+        let context = state.context.as_ref().map(|context| context.uri.as_str());
+        let before_the_start = self.assumed_context.as_ref().is_some_and(|assumed| {
+            assumed.at.elapsed() < ASSUMED_CONTEXT_HOLD && assumed.uri != context.unwrap_or("")
+        });
+        if settling
+            || before_the_start
+            // A speaker names no song while the DJ speaks.
+            || state.item.is_none()
+            || context.is_some_and(crate::dj::is_dj_context)
+            || self.dj_playing()
+        {
+            return;
+        }
+        let before = self.shuffle_reported.replace(reported);
+        if before.is_some_and(|before| before != reported) {
+            log::info!("Shuffle follows the device playing: {reported}");
+            self.shuffle_wanted = reported;
+        }
+    }
+
     fn set_shuffle(&mut self, shuffle: bool) {
         // A Shuffle Play still waiting for Liked Songs follows this newer
         // choice, which `shuffle_wanted` now holds, rather than turning
@@ -18460,6 +18489,7 @@ impl App {
                 if let Some(remote) = self.remote.as_mut() {
                     remote.state.shuffle_state = shuffle;
                 }
+                self.shuffle_reported = Some(shuffle);
                 self.backend.api(ApiRequest::Remote {
                     action: RemoteAction::Shuffle,
                     device_id,
@@ -27393,15 +27423,17 @@ mod tests {
             show(vec![primary(at, true)]);
             if way < 0.0 {
                 at.x -= 4.0;
-                let moved = show(vec![egui::Event::PointerMoved(at)]);
+                show(vec![egui::Event::PointerMoved(at)]);
+                // egui places the cards before it takes the frame's drag.
+                let moved = show(vec![]);
                 assert!((moved + 4.0).abs() < 1.0, "it moves at once: {moved}");
             }
-            let mut held = 0.0;
             for _ in 0..8 {
                 at += way * step;
-                held = show(vec![egui::Event::PointerMoved(at)]);
+                show(vec![egui::Event::PointerMoved(at)]);
             }
-            let mut rest = show(vec![primary(at, false)]);
+            let held = show(vec![primary(at, false)]);
+            let mut rest = held;
             for _ in 0..180 {
                 rest = show(vec![]);
             }
@@ -27532,7 +27564,8 @@ mod tests {
     #[test]
     fn an_album_dragged_out_of_a_shelf_can_still_be_dropped() {
         let album = |ctx: &egui::Context| {
-            egui::DragAndDrop::payload::<crate::model::DragAlbum>(ctx).map(|album| album.uri.clone())
+            egui::DragAndDrop::payload::<crate::model::DragAlbum>(ctx)
+                .map(|album| album.uri.clone())
         };
         for (x, stays, uri) in [
             (300.0, true, Some("spotify:album:one".to_string())),
@@ -27562,19 +27595,16 @@ mod tests {
             assert_eq!(offset, 0.0);
             // The album has the pointer now, or the row still has.
             let aside = outside - egui::vec2(40.0, 0.0);
-            let (row, _, _) = shelf_frame(
-                &mut app,
-                &ctx,
-                25,
-                vec![egui::Event::PointerMoved(aside)],
-            );
+            let aside_event = vec![egui::Event::PointerMoved(aside)];
+            shelf_frame(&mut app, &ctx, 25, aside_event);
+            let (row, _, _) = shelf_frame(&mut app, &ctx, 26, vec![]);
             let moved = start.left() - row.left();
             if stays && uri.is_none() {
                 assert!((moved - 40.0).abs() < 1.0, "the row follows: {moved}");
             } else {
                 assert_eq!(moved, 0.0);
             }
-            shelf_frame(&mut app, &ctx, 26, vec![primary(aside, false)]);
+            shelf_frame(&mut app, &ctx, 27, vec![primary(aside, false)]);
             assert_eq!(album(&ctx), None);
             app.backend.shutdown();
         }
@@ -44291,6 +44321,90 @@ mod tests {
         assert!(matches!(sent[..], [ApiRequest::ShufflePlay { .. }]));
         poll(&mut app, false);
         assert!(app.shuffle_wanted, "the list is still starting");
+        app.backend.shutdown();
+    }
+
+    /// Shuffle shows what the device does once a choice made here had its
+    /// time: a list it started in order after DJ, or a press it refused,
+    /// turns the button off again. What it says meanwhile, or of a song on
+    /// its own, leaves the mode alone.
+    #[test]
+    fn shuffle_shows_what_the_device_made_of_it() {
+        let dj = crate::made_for_you::UNSUPPORTED_DJ_URI;
+        let list = "spotify:playlist:list";
+        let poll = |app: &mut App, context: &str, shuffle_state| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(Device {
+                        id: Some("own".into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    shuffle_state,
+                    context: Some(crate::api::models::Context {
+                        uri: context.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(PlayableItem::Track(Track {
+                        uri: "spotify:track:a".into(),
+                        id: Some("a".into()),
+                        duration_ms: 200_000,
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                })),
+            });
+        };
+        let settled = |app: &mut App| {
+            let long_ago = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+            app.shuffle_set_at = Some(long_ago);
+            if let Some(assumed) = &mut app.assumed_context {
+                assumed.at = long_ago;
+            }
+        };
+        for shuffled in [false, true] {
+            let (_ctx, mut app) = listening_on_soloist("shuffle-after-dj");
+            app.assumed_context = None;
+            app.shuffle_wanted = true;
+            poll(&mut app, dj, false);
+            poll(&mut app, dj, false);
+            assert!(app.shuffle_wanted, "DJ never shuffles");
+            app.play_request(PlayRequest::context(list), false);
+            poll(&mut app, dj, false);
+            poll(&mut app, list, false);
+            assert!(app.shuffle_wanted, "the list is still starting");
+            settled(&mut app);
+            poll(&mut app, list, shuffled);
+            assert_eq!(app.shuffle_wanted, shuffled);
+
+            // A press the device refuses, and one it takes.
+            app.set_shuffle(!shuffled);
+            poll(&mut app, list, shuffled);
+            assert_eq!(app.shuffle_wanted, !shuffled, "the press shows at once");
+            settled(&mut app);
+            poll(&mut app, list, shuffled);
+            assert_eq!(app.shuffle_wanted, shuffled, "refused");
+            app.set_shuffle(!shuffled);
+            settled(&mut app);
+            poll(&mut app, list, !shuffled);
+            assert_eq!(app.shuffle_wanted, !shuffled);
+            // Another app's change is followed as before.
+            poll(&mut app, list, shuffled);
+            assert_eq!(app.shuffle_wanted, shuffled);
+            app.backend.shutdown();
+        }
+
+        // One song on its own: the mode waits for the next list.
+        let (_ctx, mut app) = listening_on_soloist("shuffle-one-song");
+        app.assumed_context = None;
+        app.shuffle_wanted = true;
+        app.play_request(PlayRequest::tracks(vec!["spotify:track:a".into()]), false);
+        settled(&mut app);
+        poll(&mut app, "spotify:track:a", false);
+        poll(&mut app, "spotify:track:a", false);
+        assert!(app.shuffle_wanted);
         app.backend.shutdown();
     }
 

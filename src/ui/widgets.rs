@@ -4515,10 +4515,7 @@ fn shelf_grab(ui: &Ui, view: Rect, area: egui::Id) {
     });
     // A handle that drags from its press on, such as a panel's edge over the
     // row, keeps its drag. A finger's way shows first (`shelf_swipe`).
-    if !pressed
-        || !ui.is_enabled()
-        || ctx.dragged_id().is_some()
-        || !ui.rect_contains_pointer(view)
+    if !pressed || !ui.is_enabled() || ctx.dragged_id().is_some() || !ui.rect_contains_pointer(view)
     {
         return;
     }
@@ -4603,7 +4600,10 @@ fn shelf_swipe(ui: &Ui, row: Rect, area: egui::Id) {
                 return;
             }
         }
-        if ui.data(|data| data.get_temp::<bool>(vertical)).unwrap_or(false) {
+        if ui
+            .data(|data| data.get_temp::<bool>(vertical))
+            .unwrap_or(false)
+        {
             ui.scroll_with_delta_animation(
                 vec2(0.0, delta.y),
                 egui::style::ScrollAnimation::none(),

@@ -380,6 +380,15 @@ fn play_command(request: &PlayRequest) -> Value {
     })
 }
 
+/// The play of a Shuffle Play, which names shuffle itself. A device whose
+/// playing list forbids shuffle, as DJ does, drops the shuffle command sent
+/// before it, and the new list then played in order.
+pub fn shuffled_play(request: &PlayRequest) -> Value {
+    let mut command = play_command(request);
+    command["options"]["player_options_override"] = json!({ "shuffling_context": true });
+    json!({ "command": command })
+}
+
 /// A play of a context given whole, for the device to open as it stands:
 /// DJ's session, which no context URI names.
 pub fn context_play(context: Value) -> Value {
@@ -1502,6 +1511,25 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// A Shuffle Play started over DJ stays in order when only the command
+    /// before it asks for shuffle, which DJ forbids.
+    #[test]
+    fn a_shuffled_play_names_shuffle_itself() {
+        let request =
+            PlayRequest::context("spotify:playlist:a").starting_at_uri("spotify:track:t10");
+        let mut plain = command_body(RemoteAction::Play, Some(&request), 0, false, "").unwrap();
+        let shuffled = shuffled_play(&request);
+        let options = "/command/options/player_options_override";
+        assert_eq!(*plain.pointer(options).unwrap(), json!({}));
+        assert_eq!(
+            *shuffled.pointer(options).unwrap(),
+            json!({ "shuffling_context": true })
+        );
+        // Nothing else of the play differs.
+        *plain.pointer_mut(options).unwrap() = json!({ "shuffling_context": true });
+        assert_eq!(shuffled, plain);
     }
 
     /// A move of playback names the collection, the song and its position,

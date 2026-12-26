@@ -27350,22 +27350,30 @@ mod tests {
             let at = from - egui::vec2(20.0 * step as f32, 0.0);
             steps.push(vec![egui::Event::PointerMoved(at)]);
         }
-        steps.push(vec![primary(to, false)]);
-        let mut shelf = start;
-        let mut page_offset = 0.0;
-        for (frame, events) in (1..).zip(steps) {
-            (shelf, _, page_offset) = shelf_frame(&mut app, &ctx, frame, events);
+        let mut frame = 0;
+        for events in steps {
+            frame += 1;
+            shelf_frame(&mut app, &ctx, frame, events);
         }
-        assert!(
-            start.left() - shelf.left() > 100.0,
-            "dragging the cards must scroll the shelf: moved {}",
-            start.left() - shelf.left()
-        );
-        assert_eq!(page_offset, 0.0, "the page must stay put");
+        frame += 1;
+        let (left, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+        assert!(start.left() - left.left() > 100.0);
+        assert_eq!(offset, 0.0);
+
+        // Reverse direction without releasing the primary mouse button.
+        for step in 1..=8 {
+            let at = to + egui::vec2(20.0 * step as f32, 0.0);
+            frame += 1;
+            shelf_frame(&mut app, &ctx, frame, vec![egui::Event::PointerMoved(at)]);
+        }
+        let end = to + egui::vec2(160.0, 0.0);
+        let (right, _, offset) = shelf_frame(&mut app, &ctx, frame + 1, vec![primary(end, false)]);
+        assert!(right.left() - left.left() > 100.0);
+        assert_eq!(offset, 0.0, "the page must stay put");
     }
 
     #[test]
-    fn ctrl_wheel_over_cards_scrolls_only_the_shelf() {
+    fn ctrl_wheel_does_not_move_a_card_row() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -27396,7 +27404,7 @@ mod tests {
             assert_eq!(offset, 0.0);
             shelf = row;
         }
-        assert!(shelf.left() < start.left());
+        assert_eq!(shelf.left(), start.left());
         assert_eq!(ctx.zoom_factor(), zoom);
         shelf_frame(&mut app, &ctx, 32, wheel(egui::Modifiers::NONE));
         let (row, _, offset) = shelf_frame(&mut app, &ctx, 33, vec![]);

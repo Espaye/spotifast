@@ -642,7 +642,7 @@ pub fn edge_faded<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -
     shown
 }
 
-/// A side panel's list that reaches across the padding its panel's frame
+/// A side panel's or menu's list that reaches across the padding its frame
 /// leaves on the right, so its scroll bar touches the panel's edge instead
 /// of floating inside the padding. The rows stay where the padding put
 /// them: the list pads them by the reach, and the panel lays out as if the
@@ -999,7 +999,7 @@ pub fn menu_frame(palette: &Palette) -> egui::Frame {
         .fill(palette.overlay)
         .stroke(Stroke::new(1.0, palette.outline))
         .corner_radius(CornerRadius::same(theme::RADIUS))
-        .inner_margin(egui::Margin::same(6))
+        .inner_margin(egui::Margin::same(theme::MENU_PADDING))
         .shadow(egui::epaint::Shadow {
             offset: [0, 6],
             blur: 20,
@@ -1591,7 +1591,8 @@ pub(crate) fn playlist_picker(
     if opened {
         list = list.vertical_scroll_offset(0.0);
     }
-    crate::autoscroll::show(
+    // Both menus that hold the picker leave this padding on its right.
+    EdgeList::new(ui, theme::MENU_PADDING).autoscroll(
         ui,
         "filtered-playlists",
         list,

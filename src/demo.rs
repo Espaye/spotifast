@@ -3148,7 +3148,7 @@ mod tests {
 
             // A reported pause uses the same control with its new label.
             // Offline demo requests have no backend acknowledgment, so a
-            // requested remote pause would keep the pending spinner visible.
+            // requested remote pause would leave its button a spinner.
             app.remote.as_mut().unwrap().state.is_playing = false;
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             assert_eq!(
@@ -16028,6 +16028,161 @@ mod tests {
                 "the {name}'s bar must end at {edge}: {bars:?}"
             );
         }
+        app.backend.shutdown();
+    }
+
+    /// The playlist picker's scroll bar runs along its menu's edge, whole,
+    /// from the heart and from a song's menu alike, and neither menu grows
+    /// for it from one frame to the next.
+    #[test]
+    fn the_playlist_pickers_scroll_bar_touches_its_menus_edge() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let songs = vec![PlayableItem::Track(track(0))];
+        for heart in [true, false] {
+            let (ctx, mut app) = accessible_app(&format!("picker-scroll-bar-{heart}"));
+            app.backend.set_offline(true);
+            let owner = app.user_id().unwrap().to_string();
+            app.library.playlists = Loadable::Loaded(
+                (0..60)
+                    .map(|n| Playlist {
+                        id: format!("p{n}"),
+                        uri: format!("spotify:playlist:p{n}"),
+                        name: format!("Picked list {n}"),
+                        owner: crate::api::models::Owner {
+                            id: Some(owner.clone()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .collect(),
+            );
+            let time = std::cell::Cell::new(0.0);
+            let draw = |app: &mut App, events| {
+                // A quarter of a second a frame, so fades have settled.
+                time.set(time.get() + 0.25);
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        time: Some(time.get()),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if heart {
+                            app.frame_ui(ui);
+                        } else {
+                            crate::ui::widgets::open_menu(ui, |ui| {
+                                crate::ui::widgets::picked_menu(ui, app, &songs, &[], None)
+                            });
+                        }
+                    },
+                );
+                output.textures_delta.clear();
+                output
+            };
+            // A menu's first frame only measures it.
+            draw(&mut app, vec![]);
+            let output = draw(&mut app, vec![]);
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let add = if heart {
+                lowest_node(&tree, "Add to playlist", Role::Button)
+            } else {
+                accessible_node(&tree, "Add to playlist", Role::Button)
+            };
+            draw(
+                &mut app,
+                vec![accessible_action(add, AccessibleAction::Click, None)],
+            );
+            let mut widths: Vec<f32> = Vec::new();
+            for _ in 0..6 {
+                let output = draw(&mut app, vec![]);
+                let tree = output.platform_output.accesskit_update.unwrap();
+                let bounds = |id| {
+                    let bounds = tree
+                        .nodes
+                        .iter()
+                        .find(|(node, _)| *node == id)
+                        .and_then(|(_, node)| node.bounds())
+                        .expect("bounds");
+                    egui::Rect::from_min_max(
+                        egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                        egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                    )
+                };
+                let role = if heart { Role::CheckBox } else { Role::Button };
+                let row = bounds(accessible_node(&tree, "Picked list 1", role));
+                // The menu holding the row: the topmost layer there.
+                let menu = ctx
+                    .layer_id_at(row.center())
+                    .and_then(|layer| ctx.memory(|memory| memory.area_rect(layer.id)))
+                    .expect("the menu's area");
+                widths.push(menu.width());
+                let bar = tree
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.role() == Role::ScrollBar)
+                    .map(|(id, _)| bounds(*id))
+                    .find(|bar| menu.expand(1.0).contains_rect(*bar) && bar.top() <= row.top() + 1.0)
+                    .unwrap_or_else(|| panic!("no scroll bar in {menu:?}, heart {heart}"));
+                assert!(
+                    (bar.right() - menu.right()).abs() < 1.1,
+                    "the bar {bar:?} must end at the menu's edge {menu:?}, heart {heart}"
+                );
+                assert!(
+                    (menu.right() - row.right() - f32::from(crate::theme::MENU_PADDING)).abs()
+                        < 1.1,
+                    "the rows {row:?} keep the menu's padding {menu:?}, heart {heart}"
+                );
+                // What is painted there is not cut by the padding.
+                let painted = output.shapes.iter().any(|shape| {
+                    let rect = shape.shape.visual_bounding_rect();
+                    rect.width() < 16.0
+                        && rect.height() > 16.0
+                        && (rect.right() - menu.right()).abs() < 1.6
+                        && rect.center().x > row.right()
+                        && shape.clip_rect.right() >= rect.right() - 0.1
+                });
+                assert!(painted, "the bar is not painted whole, heart {heart}");
+            }
+            assert!(
+                widths.windows(2).skip(1).all(|pair| pair[0] == pair[1]),
+                "the menu keeps its width: {widths:?}, heart {heart}"
+            );
+            app.backend.shutdown();
+        }
+    }
+
+    /// A double-click on Play starts the music and leaves it playing: the
+    /// second click lands while the button already says Pause.
+    #[test]
+    fn double_clicking_play_does_not_pause_what_it_started() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("double-click-play");
+        app.backend.set_offline(true);
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let play = lowest_node(&tree, "Play", Role::Button);
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(node, _)| *node == play)
+            .and_then(|(_, node)| node.bounds())
+            .unwrap();
+        let pos = egui::pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        for click in double_click(pos) {
+            accessible_frame(&ctx, &mut app, click);
+        }
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert!(app.now_playing().unwrap().playing, "it plays on");
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        lowest_node(&tree, "Pause", Role::Button);
         app.backend.shutdown();
     }
 

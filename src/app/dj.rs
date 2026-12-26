@@ -57,7 +57,7 @@ const DJ_SONGS_BEHIND: usize = 3;
 /// the player shows the DJ, not the song left playing before, nor the one
 /// DJ was left on and moves on from at once (see `App::dj_start_holds`).
 pub(super) struct DjStart {
-    asked: Instant,
+    pub(super) asked: Instant,
     /// The song DJ was left on, where the start moves on from it.
     pub(super) left_on: Option<String>,
     /// The song shown when DJ was started.

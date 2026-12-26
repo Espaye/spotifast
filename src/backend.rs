@@ -8298,12 +8298,17 @@ async fn over_connect(
         ApiRequest::Transfer { device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
             // What plays on this computer goes along by name. Anything
-            // else, a song queued by hand playing or another device's
-            // playback, is left for Spotify to move.
+            // else, a song queued by hand playing, the DJ's session or
+            // another device's playback, is left for Spotify to move.
             let here = playing
                 .as_deref()
                 .is_none_or(|device| device == engine.device_id());
             let carried = here.then(|| engine.carried()).flatten();
+            let dj_paused = here.then(|| engine.own_dj_paused()).flatten();
+            if let Some(paused) = dj_paused {
+                // DJ test build diagnostics
+                log::info!("moving the DJ's session to {device_id}, paused {paused}");
+            }
             let known_sonos = connect.speaker(device_id).is_some();
             let move_playback = async {
                 let _turn = if known_sonos {
@@ -8319,14 +8324,18 @@ async fn over_connect(
                         }
                     }
                 }
-                connect
+                let moved = connect
                     .transfer(
                         session,
                         device_id,
                         carried.as_ref(),
-                        playing.is_some() || carried.is_some(),
+                        playing.is_some() || carried.is_some() || dj_paused.is_some(),
                     )
-                    .await
+                    .await;
+                if moved.is_ok() && dj_paused == Some(true) {
+                    connect.pause_moved(session, device_id).await;
+                }
+                moved
             };
             let result = if known_sonos {
                 tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, move_playback)

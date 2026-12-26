@@ -95,6 +95,10 @@ const PLAYLISTS_RETRY: Duration = Duration::from_secs(60);
 /// How long background work goes on before the top bar's spinner shows it,
 /// so fast answers never flash it.
 const BACKGROUND_QUIET: Duration = Duration::from_secs(1);
+/// How long a play goes unanswered before its play button turns into a
+/// spinner. Most devices answer within a few hundred milliseconds, and a
+/// Sonos within a second, so an ordinary press never flashes one.
+const PLAY_QUIET: Duration = Duration::from_secs(1);
 /// How often coming back to the window reads the playlist tree again.
 const ROOTLIST_REFRESH: Duration = Duration::from_secs(5);
 /// How far into a song Previous restarts it rather than stepping back,
@@ -635,6 +639,11 @@ fn advance_sleep_timer(
             }
         },
     }
+}
+
+/// Whether a play waiting since `since` has outlasted a quick answer.
+fn lasts(since: Option<Instant>) -> bool {
+    since.is_some_and(|since| since.elapsed() >= PLAY_QUIET)
 }
 
 fn sleep_track_wait(end: Instant, now: Instant, loading: bool) -> Duration {
@@ -1339,6 +1348,11 @@ pub struct App {
     /// Context and track URIs whose pending play buttons show a spinner.
     pending_play_keys: Vec<String>,
     pending_play_at: Option<Instant>,
+    /// When the wait `pending_play_keys` names began, which a play held for
+    /// a player to connect keeps when it is sent at last.
+    play_wait_since: Option<Instant>,
+    /// When this computer's player began to load the song it now loads.
+    local_loading_at: Option<Instant>,
     /// A play request made while the local engine was still connecting; it
     /// starts the moment the engine reports ready.
     queued_play: Option<PlayRequest>,
@@ -2296,6 +2310,8 @@ impl App {
             volume_before_mute: None,
             pending_play_keys: Vec::new(),
             pending_play_at: None,
+            play_wait_since: None,
+            local_loading_at: None,
             queued_play: None,
             play_sent: None,
             remote_plays_pending: 0,
@@ -4319,6 +4335,53 @@ impl App {
         self.pending_fresh() && !self.pending_play_keys.is_empty()
     }
 
+    /// Whether the play button for `key` (a context or track URI) spins: its
+    /// play has gone unanswered for longer than a quick answer takes.
+    pub(crate) fn play_wait_shown(&self, key: &str) -> bool {
+        self.play_pending(key) && lasts(self.play_wait_since)
+    }
+
+    /// Whether the player bar's play button spins over `now`: a press or the
+    /// song on show has waited for longer than a quick answer takes.
+    pub(crate) fn transport_wait_shown(&self, now: Option<&NowPlaying>) -> bool {
+        self.transport_waits(now).into_iter().any(lasts)
+    }
+
+    /// When each wait the player bar's play button shows began: the press
+    /// not answered yet, and the song on show that does not play yet.
+    fn transport_waits(&self, now: Option<&NowPlaying>) -> [Option<Instant>; 2] {
+        [
+            self.pending_play_at.filter(|_| self.any_play_pending()),
+            now.and_then(|now| self.loading_since(now)),
+        ]
+    }
+
+    /// Since when the song `now` shows has been on its way. `None` once it
+    /// plays, or once another device has taken it: its clock runs from then,
+    /// though that device reports the song a moment later.
+    fn loading_since(&self, now: &NowPlaying) -> Option<Instant> {
+        if !now.loading {
+            return None;
+        }
+        if let Some(start) = &self.dj_start
+            && crate::dj::is_dj_line(&now.uri)
+        {
+            return Some(start.asked);
+        }
+        let Some(intent) = self
+            .intent_track
+            .as_ref()
+            .filter(|intent| intent.uri == now.uri)
+        else {
+            return self.local_loading_at;
+        };
+        let taken = matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+            && self
+                .remote_started_at
+                .is_some_and(|started| started >= intent.at);
+        (!taken).then_some(intent.at)
+    }
+
     /// Whether a play waits for this computer's player or Soloist to connect.
     pub(crate) fn play_held(&self) -> bool {
         self.queued_play.is_some()
@@ -4351,11 +4414,23 @@ impl App {
     fn set_play_pending(&mut self, keys: Vec<String>) {
         self.pending_play_keys = keys;
         self.pending_play_at = Some(Instant::now());
+        self.play_wait_since = self.pending_play_at;
     }
 
     fn clear_play_pending(&mut self) {
         self.pending_play_keys.clear();
         self.pending_play_at = None;
+        self.play_wait_since = None;
+    }
+
+    /// Sends a play held until now. Its button has been waiting since it was
+    /// pressed, so a spinner it already shows stays.
+    fn start_held_play(&mut self, request: PlayRequest, shuffle_first: bool) {
+        let since = self.play_wait_since;
+        self.start_play(request, shuffle_first);
+        if self.play_wait_since.is_some() && since.is_some() {
+            self.play_wait_since = since;
+        }
     }
 
     /// A pause cancels a play still waiting for the engine, along with the
@@ -6203,6 +6278,14 @@ impl App {
         if self.local.is_active() && !state.is_active() {
             self.poll_remote_soon();
         }
+        if !state.loading {
+            self.local_loading_at = None;
+        } else if !self.local.loading
+            || track_changed
+            || state.loading_uri != self.local.loading_uri
+        {
+            self.local_loading_at = Some(Instant::now());
+        }
         self.local = state;
         self.note_dj_loaded();
         if self.queue_target.is_some() {
@@ -7328,6 +7411,17 @@ impl App {
             .map(|since| since.elapsed())
             .filter(|elapsed| *elapsed < BACKGROUND_QUIET)
             .map(|elapsed| BACKGROUND_QUIET - elapsed)
+            .min()
+        {
+            ctx.request_repaint_after(remaining);
+        }
+        // So does a play button's, once a play outlasts its own.
+        if let Some(remaining) = self
+            .transport_waits(self.now_playing().as_ref())
+            .into_iter()
+            .chain([self.play_wait_since])
+            .flatten()
+            .filter_map(|since| PLAY_QUIET.checked_sub(since.elapsed()))
             .min()
         {
             ctx.request_repaint_after(remaining);
@@ -17144,7 +17238,7 @@ impl App {
             return;
         }
         if let Some((request, shuffle_first)) = self.liked_play_wait.take() {
-            self.start_play(request, shuffle_first);
+            self.start_held_play(request, shuffle_first);
         }
     }
 
@@ -17171,7 +17265,7 @@ impl App {
                 self.subscriber_only_notice();
                 return;
             }
-            self.start_play(request, false);
+            self.start_held_play(request, false);
         }
     }
 
@@ -33169,15 +33263,39 @@ mod tests {
         ));
     }
 
-    /// Play and a song pick spin until Spotify reacts, though both show as
-    /// playing at once. The same pick held for a connecting engine keeps the
-    /// pause control, which cancels it (#1324).
+    /// Makes every play `app` waits for as old as a play button's quiet
+    /// spell.
+    fn outlast_play_quiet(app: &mut App) {
+        let before = Instant::now().checked_sub(PLAY_QUIET).unwrap();
+        for at in [
+            &mut app.pending_play_at,
+            &mut app.play_wait_since,
+            &mut app.local_loading_at,
+        ] {
+            *at = at.map(|_| before);
+        }
+        if let Some(intent) = &mut app.intent_track {
+            intent.at = before;
+        }
+        if let Some(start) = &mut app.dj_start {
+            start.asked = before;
+        }
+    }
+
+    /// Play and a song pick show as playing at once, and spin once Spotify
+    /// has not reacted for a while. The same pick held for a connecting
+    /// engine keeps the pause control, which cancels it (#1324).
     #[test]
     fn only_a_held_play_takes_the_spinner_away() {
-        let spins = |app: &App| {
-            let now = app.now_playing().expect("a song is showing");
-            assert!(now.playing, "a play shows as playing at once");
-            crate::ui::player_bar::transport_shows_spinner(app, Some(&now))
+        let spins = |app: &mut App| {
+            let shown = |app: &App| {
+                let now = app.now_playing().expect("a song is showing");
+                assert!(now.playing, "a play shows as playing at once");
+                crate::ui::player_bar::transport_shows_spinner(app, Some(&now))
+            };
+            assert!(!shown(app), "a quick answer never shows a spinner");
+            outlast_play_quiet(app);
+            shown(app)
         };
         let song = |id: &str| Track {
             id: Some(id.into()),
@@ -33202,13 +33320,13 @@ mod tests {
             received_at: Instant::now(),
         });
         app.toggle_play();
-        assert!(spins(&app), "Play on another device spins");
+        assert!(spins(&mut app), "Play on another device spins");
         app.start_play(
             PlayRequest::tracks(vec!["spotify:track:picked".into()]),
             false,
         );
         assert!(!app.play_held());
-        assert!(spins(&app), "a song picked on another device spins");
+        assert!(spins(&mut app), "a song picked on another device spins");
         app.backend.shutdown();
 
         let local = |connected| {
@@ -33234,16 +33352,123 @@ mod tests {
         };
         let mut app = local(true);
         assert!(!app.play_held());
-        assert!(spins(&app), "a song picked on this computer spins");
+        assert!(spins(&mut app), "a song picked on this computer spins");
         app.backend.shutdown();
         let mut app = local(false);
         assert!(app.play_held(), "the engine is still connecting");
-        assert!(!spins(&app), "a held pick can be paused");
+        assert!(!spins(&mut app), "a held pick can be paused");
         app.backend.shutdown();
     }
 
-    /// A requested song is still loading: its preview spins, unless the
-    /// request is held for a connecting engine (#1324).
+    /// Every play button waits out a quick answer before it spins: the
+    /// player bar's, a page's and a song row's. The answer ends the wait.
+    #[test]
+    fn play_buttons_spin_only_once_an_answer_takes_long() {
+        const PLAYLIST: &str = "spotify:playlist:mine";
+        const SONG: &str = "spotify:track:picked";
+        let mut app = headless_app();
+        app.start_play(
+            PlayRequest {
+                offset_uri: Some(SONG.into()),
+                ..PlayRequest::context(PLAYLIST)
+            },
+            false,
+        );
+        for key in [PLAYLIST, SONG] {
+            assert!(app.play_pending(key));
+            assert!(!app.play_wait_shown(key), "{key} spins at once");
+        }
+        assert!(app.any_play_pending());
+        assert!(!app.transport_wait_shown(None));
+
+        outlast_play_quiet(&mut app);
+        for key in [PLAYLIST, SONG] {
+            assert!(app.play_wait_shown(key), "{key} never spins");
+        }
+        assert!(!app.play_wait_shown("spotify:playlist:other"));
+        assert!(app.transport_wait_shown(None));
+
+        app.clear_play_pending();
+        assert!(!app.play_wait_shown(PLAYLIST));
+        assert!(!app.transport_wait_shown(None));
+        app.backend.shutdown();
+    }
+
+    /// A play held for a player to connect is one wait from its press on:
+    /// sending it does not take away a spinner its page already shows. A
+    /// play pressed afterwards waits on its own.
+    #[test]
+    fn a_held_play_sent_at_last_keeps_its_spinner() {
+        let mut app = headless_app();
+        let request = || PlayRequest::context("spotify:playlist:mine");
+        app.start_play(request(), false);
+        outlast_play_quiet(&mut app);
+        app.start_held_play(request(), false);
+        assert!(app.play_wait_shown("spotify:playlist:mine"));
+        app.start_play(request(), false);
+        assert!(!app.play_wait_shown("spotify:playlist:mine"));
+        app.backend.shutdown();
+    }
+
+    /// Another device that took a song plays it, and its clock runs, though
+    /// its report of the song comes a moment later: that is no wait to show.
+    #[test]
+    fn a_song_another_device_took_does_not_spin() {
+        let mut app = headless_app();
+        app.track_cache.insert(
+            "next".into(),
+            Track {
+                id: Some("next".into()),
+                uri: "spotify:track:next".into(),
+                name: "Next".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("sonos".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("before".into()),
+                    uri: "spotify:track:before".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.intent_track = Some(TrackIntent {
+            uri: "spotify:track:next".into(),
+            position_ms: 0,
+            at: Instant::now().checked_sub(PLAY_QUIET).unwrap(),
+            confirmation: TrackConfirmation::Local,
+            previous_remote: None,
+            playlist_play: false,
+            earlier_commands: 0,
+            next_from: None,
+            dj_row: None,
+        });
+        let now = app.now_playing().expect("the song asked for is showing");
+        assert_eq!(now.uri, "spotify:track:next");
+        assert!(now.loading, "the device still reports the song before it");
+        app.intent_track.as_mut().unwrap().confirmation = TrackConfirmation::Remote {
+            after_poll: 0,
+            mismatches: 0,
+        };
+        app.remote_started_at = None;
+        assert!(app.transport_wait_shown(Some(&now)), "nothing took it yet");
+        app.remote_started_at = Some(Instant::now());
+        assert!(!app.transport_wait_shown(Some(&now)));
+        app.backend.shutdown();
+    }
+
+    /// A requested song is still loading: its preview spins once that takes
+    /// a while, unless the request is held for a connecting engine (#1324).
     #[test]
     fn a_requested_track_preview_keeps_the_pause_control_only_while_held() {
         let mut app = headless_app();
@@ -33290,8 +33515,13 @@ mod tests {
         assert!(now.loading, "the requested song is still loading");
         assert!(now.playing, "another song is already playing");
         assert!(
+            !crate::ui::player_bar::transport_shows_spinner(&app, Some(&now)),
+            "a song picked in ordinary use starts before a spinner shows"
+        );
+        outlast_play_quiet(&mut app);
+        assert!(
             crate::ui::player_bar::transport_shows_spinner(&app, Some(&now)),
-            "a song picked in ordinary use spins until it starts"
+            "a song that is slow to start spins"
         );
         app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:requested".into()]));
         let now = app.now_playing().expect("the requested song is showing");
@@ -61102,9 +61332,9 @@ mod tests {
     }
 
     /// Every skip and end-of-track advance loads the next track while the
-    /// previous one still shows as playing. The engine's loading report must
-    /// turn the transport's spinner on without disturbing that playing face,
-    /// and the track that starts must turn it off again.
+    /// previous one still shows as playing. A load that takes long must turn
+    /// the transport's spinner on without disturbing that playing face, and
+    /// the track that starts must turn it off again.
     #[test]
     fn a_load_reported_mid_song_shows_the_button_spinner() {
         let mut app = headless_app();
@@ -61130,6 +61360,15 @@ mod tests {
         let now = app.now_playing().unwrap();
         assert!(now.playing, "the transport keeps its playing face");
         assert!(now.loading, "the disc follows the engine's load");
+        let spins = |app: &App| {
+            crate::ui::player_bar::transport_shows_spinner(app, app.now_playing().as_ref())
+        };
+        assert!(!spins(&app), "an ordinary load never shows a spinner");
+        outlast_play_quiet(&mut app);
+        // The engine reports the same load again, which is no new wait.
+        let again = app.local.clone();
+        app.handle_local(again);
+        assert!(spins(&app), "a slow one does");
 
         let mut started = app.local.clone();
         started.loading = false;
@@ -61143,6 +61382,7 @@ mod tests {
         app.handle_local(started);
         app.refresh_frame_now();
         assert!(!app.now_playing().unwrap().loading);
+        assert!(!spins(&app));
         app.backend.shutdown();
     }
 

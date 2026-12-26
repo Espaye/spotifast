@@ -635,8 +635,14 @@ impl Carried {
     }
 
     /// `None` while a song queued by hand plays: no play names a place
-    /// between two songs of a collection.
+    /// between two songs of a collection. Nor does one name a place in the
+    /// DJ, whose songs come from its session: a play of its playlist starts
+    /// a new session, whatever song it names, and a move of playback is what
+    /// takes the session along.
     fn of(state: &PlayerState, position_ms: u32, paused: bool) -> Option<Self> {
+        if plays_dj(state) {
+            return None;
+        }
         let playing = state.track.as_ref()?;
         if playing.uri.is_empty() || playing.provider == QUEUE_PROVIDER {
             return None;
@@ -723,6 +729,11 @@ impl Carried {
     }
 }
 
+/// Whether `state` is of the DJ, by its playlist or its running session.
+fn plays_dj(state: &PlayerState) -> bool {
+    crate::dj::is_dj_context(&state.context_uri) || crate::dj::is_dj_context(&state.context_url)
+}
+
 /// Where a device playing elsewhere has got to in its song, `now_ms` by
 /// Spotify's clock: it tells its position as of a moment, not as it plays.
 fn position_elsewhere(state: &PlayerState, now_ms: i64) -> u32 {
@@ -734,6 +745,10 @@ fn position_elsewhere(state: &PlayerState, now_ms: i64) -> u32 {
         position = position.min(state.duration);
     }
     u32::try_from(position).unwrap_or(0)
+}
+
+fn is_paused(state: &LocalState) -> bool {
+    !matches!(state.playback, Playback::Playing | Playback::Loading)
 }
 
 const DELIMITER: &str = "spotify:delimiter";
@@ -2390,8 +2405,7 @@ impl Engine {
         queue.device == device
             && queue.published_at.is_some_and(|at| at > since)
             && queue.state.as_ref().is_some_and(|state| {
-                (crate::dj::is_dj_context(&state.context_uri)
-                    || crate::dj::is_dj_context(&state.context_url))
+                plays_dj(state)
                     && !state.track.uri.is_empty()
                     && state.is_playing
                     && !state.is_paused
@@ -2565,7 +2579,7 @@ impl Engine {
             (
                 state.track.as_ref()?.uri.clone(),
                 state.position_now(),
-                !matches!(state.playback, Playback::Playing | Playback::Loading),
+                is_paused(&state),
             )
         };
         let (published, _) = self.queue_state(self.device_id(), None)?;
@@ -2573,6 +2587,14 @@ impl Engine {
             return None;
         }
         Carried::of(&published, position_ms, paused)
+    }
+
+    /// Whether the DJ this computer plays is paused. `None` when this
+    /// computer does not play the DJ.
+    pub(crate) fn own_dj_paused(&self) -> Option<bool> {
+        let (published, _) = self.queue_state(self.device_id(), None)?;
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        (state.is_active() && plays_dj(&published)).then(|| is_paused(&state))
     }
 
     /// Notes a Next about to be sent to `device`, playing elsewhere, for a
@@ -4677,6 +4699,38 @@ mod tests {
         );
         assert!(super::Carried::of(&state, 0, false).is_none());
         assert!(super::Carried::of(&PlayerState::default(), 0, false).is_none());
+    }
+
+    /// The DJ restarted on a Sonos it was moved to: the move was a play of
+    /// its playlist at the playing song, which starts a new session. The DJ
+    /// is not carried, by its playlist or by its session, so the move is
+    /// Spotify's own, which takes the session along. Songs queued by hand do
+    /// not change that.
+    #[test]
+    fn the_dj_is_not_carried_but_moved_with_its_session() {
+        const DJ: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+        let session = "hm://lexicon-session-provider/context-resolve/v2/session?contextUri=x";
+        let song = || provided("spotify:track:dj", "", "context");
+        for (uri, url) in [
+            (DJ, String::new()),
+            (DJ, session.to_owned()),
+            (session, String::new()),
+            ("", session.to_owned()),
+        ] {
+            let mut state = carried_state(uri, song());
+            state.context_url = url;
+            state.next_tracks = vec![
+                provided("spotify:track:q", "q0", "queue"),
+                provided("spotify:track:later", "", "context"),
+            ];
+            assert!(
+                super::Carried::of(&state, 42_000, false).is_none(),
+                "{uri:?} {:?}",
+                state.context_url
+            );
+        }
+        let playlist = carried_state("spotify:playlist:mine", song());
+        assert!(super::Carried::of(&playlist, 42_000, false).is_some());
     }
 
     #[test]

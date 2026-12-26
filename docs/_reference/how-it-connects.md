@@ -406,6 +406,9 @@ build reported working in [#1152](https://github.com/crmne/spotifast/issues/1152
 The running version decides this, including after a rollback. Older or
 unidentified builds still use the playback session to send Soloist the
 resolved DJ context and can fall back to a transfer from the built-in player.
+While DJ plays, one Web API request reads the details of its next six songs and
+the last three, where they are not known yet, so Next and Previous can show
+their song at once.
 The DJ button uses Connect to change sets on receivers. On a repeat start,
 recent Soloist handles narration without an automatic Next. The client
 asks for another set only while the repeated opening song is playing.

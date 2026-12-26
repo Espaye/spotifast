@@ -166,6 +166,122 @@ fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
     egui::Color32::from(egui::Rgba::from(from) * (1.0 - t) + egui::Rgba::from(to) * t)
 }
 
+/// The solid colour that see-through `color` shows over `behind`. Letters
+/// that touch, as in "little" and "lift", are painted over each other where
+/// they do, and a see-through colour painted twice shows as a lighter patch.
+/// Over a `behind` that is itself see-through, `color` stays as it is.
+fn over(color: Color32, behind: Color32) -> Color32 {
+    if !behind.is_opaque() {
+        return color;
+    }
+    let through = 255 - u16::from(color.a());
+    let channel = |color: u8, behind: u8| {
+        let shows = (u16::from(behind) * through + 127) / 255;
+        (u16::from(color) + shows).min(255) as u8
+    };
+    Color32::from_rgb(
+        channel(color.r(), behind.r()),
+        channel(color.g(), behind.g()),
+        channel(color.b(), behind.b()),
+    )
+}
+
+/// What full screen lyrics have painted behind the words, to draw a quiet
+/// line in the solid colours its see-through ones would show (see [`over`]).
+struct Behind {
+    /// Where it is painted.
+    rect: Rect,
+    /// The blurred art, and the part of it that fills `rect`. Without art
+    /// the bare window shows.
+    art: Option<(std::sync::Arc<egui::ColorImage>, Rect)>,
+    /// How much of its light that keeps at the top of `rect` and at the
+    /// bottom.
+    light: [f32; 2],
+}
+
+impl Behind {
+    /// The colour painted at `pos`.
+    fn at(&self, pos: egui::Pos2) -> Color32 {
+        let along = |at: f32, from: f32, length: f32| ((at - from) / length.max(1.0)).clamp(0.0, 1.0);
+        let x = along(pos.x, self.rect.left(), self.rect.width());
+        let y = along(pos.y, self.rect.top(), self.rect.height());
+        let bare = match &self.art {
+            Some((art, uv)) => sampled(
+                art,
+                uv.left() + uv.width() * x,
+                uv.top() + uv.height() * y,
+            ),
+            None => {
+                let [r, g, b, _] = theme::Palette::dark().window.to_array();
+                [r, g, b].map(f32::from)
+            }
+        };
+        let light = self.light[0] + (self.light[1] - self.light[0]) * y;
+        let [r, g, b] = bare.map(|channel| (channel * light).round() as u8);
+        Color32::from_rgb(r, g, b)
+    }
+}
+
+/// The colour of `image` at `u`, `v` of its width and height, mixed from the
+/// four pixels around it as the renderer does.
+fn sampled(image: &egui::ColorImage, u: f32, v: f32) -> [f32; 3] {
+    let [width, height] = image.resolution();
+    if width == 0 || height == 0 {
+        return [0.0; 3];
+    }
+    let place = |at: f32, length: usize| {
+        let at = (at * length as f32 - 0.5).clamp(0.0, (length - 1) as f32);
+        let first = at.floor();
+        (first as usize, (first as usize + 1).min(length - 1), at - first)
+    };
+    let (left, right, across) = place(u, width);
+    let (top, bottom, down) = place(v, height);
+    let pixel = |x: usize, y: usize| image.pixels()[y * width + x].to_array();
+    let corners = [
+        (pixel(left, top), (1.0 - across) * (1.0 - down)),
+        (pixel(right, top), across * (1.0 - down)),
+        (pixel(left, bottom), (1.0 - across) * down),
+        (pixel(right, bottom), across * down),
+    ];
+    std::array::from_fn(|channel| {
+        corners
+            .iter()
+            .map(|(pixel, weight)| f32::from(pixel[channel]) * weight)
+            .sum()
+    })
+}
+
+/// `galley`, to be drawn at `pos` and `opacity` visible, with its letters in
+/// the solid colours that shows over `behind` (see [`over`]).
+fn solid(
+    mut galley: std::sync::Arc<egui::Galley>,
+    pos: egui::Pos2,
+    opacity: f32,
+    behind: &Behind,
+) -> std::sync::Arc<egui::Galley> {
+    let see_through = |section: &egui::text::LayoutSection| !section.format.color.is_opaque();
+    if opacity >= 1.0 && !galley.job.sections.iter().any(see_through) {
+        return galley;
+    }
+    for placed in &mut std::sync::Arc::make_mut(&mut galley).rows {
+        let origin = pos + placed.pos.to_vec2();
+        let visuals = &mut std::sync::Arc::make_mut(&mut placed.row).visuals;
+        let letters = visuals.glyph_vertex_range.clone();
+        for vertex in &mut visuals.mesh.vertices[letters] {
+            let color = vertex.color.gamma_multiply(opacity);
+            vertex.color = over(color, behind.at(origin + vertex.pos.to_vec2()));
+        }
+    }
+    galley
+}
+
+/// Whether `text` may hold an emoji. Its picture fades only with the opacity
+/// it is painted at, not with the colour of the letters.
+fn may_hold_emoji(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\u{2190}'..='\u{2bff}' | '\u{fe0f}' | '\u{1f000}'..='\u{1faff}'))
+}
+
 /// What a line `grown` times its quiet size is drawn from: the size its
 /// letters are laid out at, as a multiple of the quiet size, and how far
 /// that picture is then scaled. Letters are only ever drawn at the quiet
@@ -562,7 +678,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // The line being sung is bold and in the accent colour; every other
     // line is quiet, regular text, the same before and after it has been
     // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
-    let quiet = palette.text.gamma_multiply(0.45);
+    let quiet = over(palette.text.gamma_multiply(0.45), palette.panel);
     let mut sung_in_view = false;
     let scroll = list.autoscroll(
         ui,
@@ -860,14 +976,15 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui, controls: f32) {
         .show(ui, |ui| {
             // The whole window, edges included, is the view's own.
             let rect = ui.ctx().viewport_rect().union(ui.max_rect());
-            background(app, ui, rect);
+            let behind = background(app, ui, rect);
+            let behind = behind.as_ref();
             let room = Rect::from_min_max(
                 rect.min,
                 pos2(rect.right(), rect.bottom() - theme::PLAYER_BAR_HEIGHT),
             );
             let top = theme::titlebar_inset(ui.ctx()) + 24.0;
             if app.now_playing().is_some() && room.width() >= COVER_BESIDE_MIN_WIDTH {
-                with_cover(app, ui, room, top, controls);
+                with_cover(app, ui, room, top, controls, behind);
                 sync_button(app, ui, room, &theme::Palette::dark());
                 return;
             }
@@ -881,7 +998,7 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui, controls: f32) {
             content.add_space(20.0);
             track_heading(app, &mut content);
             content.add_space(16.0);
-            fullscreen_contents(app, &mut content, room.right(), controls);
+            fullscreen_contents(app, &mut content, room.right(), controls, behind);
             sync_button(app, ui, room, &theme::Palette::dark());
         });
 }
@@ -910,7 +1027,14 @@ const COVER_BESIDE_MIN_WIDTH: f32 = 900.0;
 /// Full screen with the cover large: beside the lyrics when there are
 /// words to follow, and alone in the middle when there are none, a calm
 /// view of what is playing.
-fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32, controls: f32) {
+fn with_cover(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    rect: Rect,
+    top: f32,
+    controls: f32,
+    behind: Option<&Behind>,
+) {
     let outer = Rect::from_min_max(
         pos2(rect.left() + 48.0, rect.top() + top),
         pos2(rect.right() - 48.0, rect.bottom() - 40.0),
@@ -984,7 +1108,7 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32, controls: 
                 pos2(lyrics_x + lyrics_width, below.bottom()),
             );
             let mut content = ui.new_child(UiBuilder::new().max_rect(lyrics));
-            fullscreen_contents(app, &mut content, lyrics_end, controls);
+            fullscreen_contents(app, &mut content, lyrics_end, controls, behind);
         } else {
             // The cover and the lyrics are one group, centred in the window.
             let side = (below.width() * 0.38)
@@ -1002,7 +1126,7 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32, controls: 
                 pos2(column.right() + gap + lyrics_width, below.bottom()),
             );
             let mut content = ui.new_child(UiBuilder::new().max_rect(lyrics));
-            fullscreen_contents(app, &mut content, rect.right(), controls);
+            fullscreen_contents(app, &mut content, rect.right(), controls, behind);
         }
     } else {
         let span = Rect::from_min_max(
@@ -1336,11 +1460,14 @@ pub fn immersive_click(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
+/// Paints the backdrop over `rect` and returns what it painted. `None` where
+/// that is not known: MilkDrop draws a new picture every frame, and a cover
+/// with see-through parts shows the window through them.
+fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) -> Option<Behind> {
     theme::apply_local(ui, &theme::Palette::dark());
     #[cfg(feature = "milkdrop")]
     if milkdrop_backdrop(app, ui, rect) {
-        return;
+        return None;
     }
     let art = app
         .now_playing()
@@ -1362,6 +1489,23 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     if let Some(veil) = veil {
         let [top, bottom] = veil.map(Color32::from_black_alpha);
         painter.add(widgets::vertical_gradient(rect, top, bottom));
+    }
+    let kept = |shade: u8| f32::from(shade) / 255.0;
+    match (image, tint, veil) {
+        (Some((_, size)), Some(tint), None) => Some(Behind {
+            rect,
+            art: Some((
+                app.lyrics_backdrop.picture()?.clone(),
+                cover_uv(rect.size(), size),
+            )),
+            light: tint.map(kept),
+        }),
+        (None, _, Some(veil)) => Some(Behind {
+            rect,
+            art: None,
+            light: veil.map(|black| 1.0 - kept(black)),
+        }),
+        _ => None,
     }
 }
 
@@ -1574,7 +1718,13 @@ fn track_heading(app: &mut App, ui: &mut egui::Ui) {
 /// The words in `ui`'s column. Their scroll area runs on to `scroll_right`,
 /// so its bar sits at the window's edge, or the queue's, rather than in the
 /// space beside the words; it shows as much as the player bar does.
-fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, controls: f32) {
+fn fullscreen_contents(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    scroll_right: f32,
+    controls: f32,
+    behind: Option<&Behind>,
+) {
     let palette = theme::Palette::dark();
     let Some(now) = app.now_playing() else {
         widgets::empty_state(
@@ -1816,6 +1966,18 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
                 // sit nearer the top than the fade reaches.
                 let edge = widgets::edge_opacity(line_rect, viewport, edge_fade(size));
                 let opacity = edge.max(lit);
+                // Solid letters have the fade in their colours already.
+                let (galley, opacity) = match (galley, behind) {
+                    (Some(galley), Some(behind))
+                        if viewport.intersects(line_rect)
+                            && (opacity >= 1.0 || !may_hold_emoji(&line.text)) =>
+                    {
+                        let text = Rect::from_min_size(line_rect.min, galley.size());
+                        let pos = crate::bidi::galley_pos(text, &galley);
+                        (Some(solid(galley, pos, opacity, behind)), 1.0)
+                    }
+                    (galley, _) => (galley, opacity),
+                };
                 let response = ui
                     .scope(|ui| {
                         ui.multiply_opacity(opacity);
@@ -2202,6 +2364,126 @@ mod tests {
         let under = |veil: u8| (180.0 * (1.0 - f32::from(veil) / 255.0)).round() as u8;
         let (whole, _) = super::backdrop_layers(Some(true));
         assert_eq!(whole, Some([under(120), under(170)]));
+    }
+
+    /// What `galley` drawn at the origin leaves of a canvas painted `behind`,
+    /// as the brightness of each pixel it touches.
+    fn painted(
+        ctx: &egui::Context,
+        galley: &egui::Galley,
+        behind: u8,
+    ) -> std::collections::HashMap<(i32, i32), f32> {
+        let atlas = ctx.fonts(|fonts| fonts.image());
+        let width = atlas.resolution()[0];
+        let mut canvas = std::collections::HashMap::new();
+        for placed in &galley.rows {
+            let visuals = &placed.row.visuals;
+            let letters = &visuals.mesh.vertices[visuals.glyph_vertex_range.clone()];
+            // Each letter is a quad: top left, top right, bottom left and
+            // bottom right.
+            for quad in letters.chunks_exact(4) {
+                let at = (placed.pos + quad[0].pos.to_vec2()).round();
+                let (from, to) = (quad[0].uv.round(), quad[3].uv.round());
+                let color = quad[0].color;
+                for y in 0..(to.y - from.y) as i32 {
+                    for x in 0..(to.x - from.x) as i32 {
+                        let texel = (from.y as i32 + y) as usize * width + (from.x as i32 + x) as usize;
+                        let ink = f32::from(atlas.pixels()[texel].a()) / 255.0;
+                        let pixel = canvas
+                            .entry((at.x as i32 + x, at.y as i32 + y))
+                            .or_insert(f32::from(behind));
+                        let through = 1.0 - ink * f32::from(color.a()) / 255.0;
+                        *pixel = ink * f32::from(color.r()) + *pixel * through;
+                    }
+                }
+            }
+        }
+        canvas
+    }
+
+    /// Letters that touch are painted over each other where they do. Drawn
+    /// see-through that part was lighter than the rest of the line; drawn in
+    /// the solid colour it shows, a quiet or fading line is even.
+    #[test]
+    fn a_quiet_line_is_even_where_its_letters_touch() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        // Fonts set on a context take effect from its next pass.
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let window = crate::theme::Palette::dark().window;
+        let behind = super::Behind {
+            rect: Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(2_000.0, 1_000.0)),
+            art: None,
+            light: [1.0, 1.0],
+        };
+        let quiet = egui::Color32::WHITE.gamma_multiply(0.42);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for text in ["little", "throttle", "lift"] {
+                let galley = crate::bidi::layout(
+                    ui.painter(),
+                    text,
+                    crate::theme::bold(44.0),
+                    quiet,
+                    f32::INFINITY,
+                    usize::MAX,
+                    None,
+                );
+                let lightest = |galley: &egui::Galley| {
+                    let canvas = painted(&ctx, galley, window.r());
+                    canvas.into_values().fold(0.0_f32, f32::max)
+                };
+                let once = f32::from(super::over(quiet, window).r());
+                let twice = lightest(&galley);
+                assert!(twice > once + 20.0, "{text}: {twice} over {once}");
+                for opacity in [1.0, 0.5] {
+                    let shown = quiet.gamma_multiply(opacity);
+                    let once = f32::from(super::over(shown, window).r());
+                    let line = super::solid(galley.clone(), pos2(0.0, 0.0), opacity, &behind);
+                    let even = lightest(&line);
+                    assert!((even - once).abs() < 1.0, "{text}: {even}, not {once}");
+                }
+            }
+        });
+        output.textures_delta.clear();
+    }
+
+    /// The colour behind the words is the art's at that place, as dark as
+    /// the backdrop paints it there.
+    #[test]
+    fn the_colour_behind_the_words_follows_the_art_and_its_shade() {
+        let art = egui::ColorImage::from_rgba_unmultiplied(
+            [2, 1],
+            &[200, 100, 0, 255, 0, 100, 200, 255],
+        );
+        let behind = super::Behind {
+            rect: Rect::from_min_size(pos2(10.0, 20.0), egui::vec2(100.0, 200.0)),
+            art: Some((
+                std::sync::Arc::new(art),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            )),
+            light: [0.5, 0.25],
+        };
+        let rgb = egui::Color32::from_rgb;
+        assert_eq!(behind.at(pos2(10.0, 20.0)), rgb(100, 50, 0));
+        assert_eq!(behind.at(pos2(110.0, 20.0)), rgb(0, 50, 100));
+        assert_eq!(behind.at(pos2(60.0, 20.0)), rgb(50, 50, 50));
+        assert_eq!(behind.at(pos2(10.0, 220.0)), rgb(50, 25, 0));
+    }
+
+    /// A solid colour is what the see-through one shows, and nothing is known
+    /// of what shows over a see-through background.
+    #[test]
+    fn a_solid_colour_is_what_the_see_through_one_shows() {
+        let behind = egui::Color32::from_rgb(20, 40, 60);
+        let quiet = egui::Color32::WHITE.gamma_multiply(0.5);
+        let shown = super::over(quiet, behind);
+        assert!(shown.is_opaque());
+        assert!((i32::from(shown.r()) - 138).abs() <= 1, "{shown:?}");
+        assert_eq!(super::over(egui::Color32::TRANSPARENT, behind), behind);
+        assert_eq!(super::over(egui::Color32::WHITE, behind), egui::Color32::WHITE);
+        assert_eq!(super::over(quiet, behind.gamma_multiply(0.5)), quiet);
     }
 
     /// A line asks for frames only while one of its words is filling: before

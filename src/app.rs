@@ -414,6 +414,9 @@ struct PendingRemotePrevious {
     at: Instant,
     /// A poll sent before the Previous cannot say where it went.
     after_poll: u64,
+    // Soloist can restart the same song. Only a read sent after the
+    // acknowledgement may confirm that, even on a burst of presses.
+    soloist_answered: bool,
 }
 
 impl PendingRemotePrevious {
@@ -13397,6 +13400,22 @@ impl App {
                                 before != now && now != self.queue_skip_device
                             });
                         if let Some(pending) = &self.pending_remote_previous
+                            && pending.soloist_answered
+                            && seq > pending.after_poll
+                            && self.remote.as_ref().is_some_and(|remote| {
+                                let state = &remote.state;
+                                state.device.as_ref().and_then(|d| d.id.as_ref())
+                                    == Some(&pending.device)
+                                    && state.item.as_ref().map(PlayableItem::uri)
+                                        == pending.passed.first().map(String::as_str)
+                                    && state.progress_ms.is_some_and(|ms| ms < RESTART_BEFORE_PREVIOUS)
+                            })
+                        {
+                            // A restart is not a step to another song. Let the
+                            // normal poll reconcile the preview and keep Repeat One.
+                            self.pending_remote_previous = None;
+                        }
+                        if let Some(pending) = &self.pending_remote_previous
                             && pending.at.elapsed() < PLAYBACK_HOLD
                             && seq > pending.after_poll
                             && self.remote.as_ref().is_some_and(|remote| {
@@ -15655,6 +15674,14 @@ impl App {
                         log::info!("the DJ's line does not resume ({error}); DJ starts again");
                     }
                     return;
+                }
+                if action == RemoteAction::Previous
+                    && result.is_ok()
+                    && let Some(pending) = &mut self.pending_remote_previous
+                    && self.soloist_device_id.as_ref() == Some(&pending.device)
+                {
+                    pending.soloist_answered = true;
+                    pending.after_poll = self.remote_poll_seq;
                 }
                 let resumed = action == RemoteAction::Play && result.is_ok();
                 match result {
@@ -18747,12 +18774,16 @@ impl App {
                 device: device.to_owned(),
                 passed,
                 at: Instant::now(),
+                soloist_answered: false,
                 after_poll: self.remote_poll_seq,
             })
         });
         // The song shown stays shown until the device names where it went,
         // even over a poll sent before the press.
-        if !held && let Some(pending) = &pending {
+        if !held
+            && let Some(pending) = &pending
+            && self.soloist_device_id.as_ref() != Some(&pending.device)
+        {
             self.expect_track(pending.passed[0].clone(), 0);
         }
         self.pending_remote_previous = pending;
@@ -65869,6 +65900,31 @@ mod tests {
         app.remote_previous.as_mut().unwrap().first = false;
         app.apply(Action::Previous, &ctx);
         assert!(app.pending_remote_previous.is_some());
+
+        // Without reliable history, Soloist itself can restart the song.
+        // A poll already in flight cannot settle the latest press.
+        for _ in 0..3 {
+            app.apply(Action::Previous, &ctx);
+            assert!(!app.now_playing().unwrap().loading);
+            let state = app.remote.as_ref().unwrap().state.clone();
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Previous,
+                result: Ok(()),
+            });
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state.clone())),
+            });
+            assert!(app.pending_remote_previous.is_some());
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+            assert!(app.pending_remote_previous.is_none());
+            assert!(!app.now_playing().unwrap().loading);
+        }
         app.backend.shutdown();
     }
 

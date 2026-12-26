@@ -90,8 +90,9 @@ its other apps. This needs local playback.
 On Home, in Search and on artist and listener pages, point at a row of cards, or move into
 it with `Tab`, to see a round arrow at each edge with more cards beyond it.
 Click an arrow to move one page. Hold the left mouse button on a card and
-drag left or right to move the row. You can also swipe on a trackpad or
-hold `Shift` while turning the mouse wheel.
+drag left or right to move the row. On a touchscreen, swipe sideways over a
+card to move the row or vertically to scroll the page. You can also swipe on
+a trackpad or hold `Shift` while turning the mouse wheel.
 The wheel alone scrolls the page. To drop an album on a playlist, drag it
 out of the row and onto the playlist.
 

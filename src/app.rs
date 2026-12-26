@@ -27373,6 +27373,54 @@ mod tests {
     }
 
     #[test]
+    fn a_finger_swipe_on_an_album_scrolls_one_axis_without_picking_it_up() {
+        use egui::{Event, TouchPhase};
+        for vertical in [false, true] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+            let from = egui::pos2(page.center().x, start.center().y);
+            let touch = |phase, pos| Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: None,
+            };
+            // egui-winit pairs a first finger with an emulated primary press.
+            let down = vec![
+                touch(TouchPhase::Start, from),
+                Event::PointerMoved(from),
+                primary(from, true),
+            ];
+            shelf_frame(&mut app, &ctx, 1, down);
+            let mut at = from;
+            for step in 1..=8 {
+                at -= if vertical {
+                    egui::vec2(2.0, 10.0)
+                } else {
+                    egui::vec2(15.0, 2.0)
+                };
+                let events = vec![touch(TouchPhase::Move, at), Event::PointerMoved(at)];
+                shelf_frame(&mut app, &ctx, step + 1, events);
+                assert!(egui::DragAndDrop::payload::<crate::model::DragAlbum>(&ctx).is_none());
+            }
+            let up = vec![touch(TouchPhase::End, at), primary(at, false), Event::PointerGone];
+            let (row, _, offset) = shelf_frame(&mut app, &ctx, 10, up);
+            if vertical {
+                assert_eq!(row.left(), start.left());
+                assert!(offset > 40.0);
+            } else {
+                assert!(start.left() - row.left() > 70.0);
+                assert_eq!(offset, 0.0);
+            }
+            assert!(ctx.dragged_id().is_none());
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
     fn ctrl_wheel_does_not_move_a_card_row() {
         let mut app = headless_app();
         let ctx = egui::Context::default();

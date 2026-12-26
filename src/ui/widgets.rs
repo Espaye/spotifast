@@ -4469,8 +4469,12 @@ pub(super) fn shelf_cards(
 /// While the pointer stays in its row, pass that drag to the shelf.
 /// Drags starting in the gaps already reach the scroll area directly.
 fn shelf_drag(ui: &Ui, row: Rect) {
+    if !ui.is_enabled() {
+        return;
+    }
+    let touch = ui.input(|input| input.any_touches());
     let view = row.intersect(ui.clip_rect());
-    if !ui.is_enabled() || row.width() <= view.width() || !ui.rect_contains_pointer(view) {
+    if !touch && (row.width() <= view.width() || !ui.rect_contains_pointer(view)) {
         return;
     }
     if let Some(id) = ui.ctx().dragged_id()
@@ -4480,8 +4484,28 @@ fn shelf_drag(ui: &Ui, row: Rect) {
         && row.contains(card.rect.center())
         && card.dragged_by(egui::PointerButton::Primary)
     {
+        let delta = card.drag_delta();
+        if touch {
+            // A finger also generates primary-button events. Keep the swipe
+            // on its initial axis and leave vertical movement for the page.
+            let axis = id.with("shelf-vertical");
+            if card.drag_started() {
+                if egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ui.ctx()) {
+                    egui::DragAndDrop::clear_payload(ui.ctx());
+                }
+                let travel = ui.input(|input| input.pointer.total_drag_delta().unwrap_or(delta));
+                ui.data_mut(|data| data.insert_temp(axis, travel.y.abs() > travel.x.abs()));
+            }
+            if ui.data(|data| data.get_temp::<bool>(axis)).unwrap_or(false) {
+                ui.scroll_with_delta_animation(
+                    vec2(0.0, delta.y),
+                    egui::style::ScrollAnimation::none(),
+                );
+                return;
+            }
+        }
         ui.scroll_with_delta_animation(
-            vec2(card.drag_delta().x, 0.0),
+            vec2(delta.x, 0.0),
             egui::style::ScrollAnimation::none(),
         );
         ui.ctx()

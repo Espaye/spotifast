@@ -829,7 +829,9 @@ playing in order. On the Web API path, including Soloist, a request that starts
 a list of songs rather than a context, such as Liked Songs on Soloist, starts
 before shuffle is enabled, because Spotify resets shuffle when it starts such
 a list; if shuffle cannot be enabled, the list keeps playing in order. The
-Connect path above keeps shuffle before play for every request.
+Connect path above keeps shuffle before play for every request, and its play
+names shuffle too: what plays now, such as Spotify's DJ, may ignore the command
+sent before it.
 
 Playing a row of Next up is one `skip_next` command that names the row, as
 Spotify's own apps send it: the song's URI, and the row's uid when the latest

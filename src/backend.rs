@@ -8256,7 +8256,7 @@ async fn over_connect(
             // After the Next of a skip to a Next up row already sent.
             let _skips = connect.queue_skip_turn().await;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
-            let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
+            let start = crate::sonos::shuffled_play(play);
             note_step(engine, &to, request);
             let known_sonos = connect.speaker(&to).is_some();
             let steps = async {

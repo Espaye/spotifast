@@ -12316,7 +12316,9 @@ impl App {
         // fetched, but must not be used to guess where Next will land.
         let current = self.current_track_uri();
         if matches!(target, Target::Local)
-            && let Some(uri) = current.as_deref().and_then(|uri| self.local_next_before_queue(uri))
+            && let Some(uri) = current
+                .as_deref()
+                .and_then(|uri| self.local_next_before_queue(uri))
         {
             self.mark_queue_start(target.clone());
             self.expect_track_on(target, uri, 0);
@@ -13442,7 +13444,9 @@ impl App {
                                     == Some(&pending.device)
                                     && state.item.as_ref().map(PlayableItem::uri)
                                         == pending.passed.first().map(String::as_str)
-                                    && state.progress_ms.is_some_and(|ms| ms < RESTART_BEFORE_PREVIOUS)
+                                    && state
+                                        .progress_ms
+                                        .is_some_and(|ms| ms < RESTART_BEFORE_PREVIOUS)
                             })
                         {
                             // A restart is not a step to another song. Let the
@@ -35527,12 +35531,15 @@ mod tests {
             rows: vec![("spotify:track:b".into(), String::new())],
             ..Default::default()
         });
-        app.track_cache.insert("b".into(), Track {
-            id: Some("b".into()),
-            uri: "spotify:track:b".into(),
-            name: "Second Song".into(),
-            ..Default::default()
-        });
+        app.track_cache.insert(
+            "b".into(),
+            Track {
+                id: Some("b".into()),
+                uri: "spotify:track:b".into(),
+                name: "Second Song".into(),
+                ..Default::default()
+            },
+        );
         assert!(app.local_next_before_queue("spotify:track:other").is_none());
         app.apply(Action::Next, &egui::Context::default());
         let shown = app.now_playing().unwrap();

@@ -31,7 +31,7 @@ jobs:
           sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-dj-linux-v8
+          cache-generation: try-dj-linux-v9
           save-on-protected-branch: true
       - name: Apply the DJ patch to the pinned librespot checkout
         run: |

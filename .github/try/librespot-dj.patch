@@ -1,5 +1,5 @@
 diff --git a/connect/src/context_resolver.rs b/connect/src/context_resolver.rs
-index 6db8553..f1b524d 100644
+index 6db8553..aeba312 100644
 --- a/connect/src/context_resolver.rs
 +++ b/connect/src/context_resolver.rs
 @@ -34,18 +34,27 @@ pub(super) struct ResolveContext {
@@ -125,7 +125,7 @@ index 6db8553..f1b524d 100644
  
                  ctx
 diff --git a/connect/src/spirc.rs b/connect/src/spirc.rs
-index 7aadf83..f35bf40 100644
+index 7aadf83..ac8003e 100644
 --- a/connect/src/spirc.rs
 +++ b/connect/src/spirc.rs
 @@ -1,6 +1,6 @@
@@ -1197,7 +1197,7 @@ index 0000000..28aa14c
 +    }
 +}
 diff --git a/playback/src/player.rs b/playback/src/player.rs
-index f72e041..f913460 100644
+index d9eb582..de0b5e3 100644
 --- a/playback/src/player.rs
 +++ b/playback/src/player.rs
 @@ -1,5 +1,5 @@
@@ -1353,7 +1353,7 @@ index f72e041..f913460 100644
      ) -> Result<PlayerLoadedTrackData, LoadError> {
          match track_uri {
              SpotifyUri::Track { .. } | SpotifyUri::Episode { .. } => {
-@@ -1758,6 +1834,8 @@ impl Future for PlayerInternal {
+@@ -1767,6 +1843,8 @@ impl Future for PlayerInternal {
  
              if self.state.is_playing() {
                  self.ensure_sink_running();
@@ -1362,7 +1362,7 @@ index f72e041..f913460 100644
  
                  if let PlayerState::Playing {
                      ref track_id,
-@@ -1772,6 +1850,16 @@ impl Future for PlayerInternal {
+@@ -1781,6 +1859,16 @@ impl Future for PlayerInternal {
                      let track_id = track_id.clone();
                      match decoder.next_packet() {
                          Ok(result) => {
@@ -1379,7 +1379,7 @@ index f72e041..f913460 100644
                              if let Some((ref packet_position, ref packet)) = result {
                                  let new_stream_position_ms = packet_position.position_ms;
                                  let expected_position_ms = std::mem::replace(
-@@ -1791,9 +1879,16 @@ impl Future for PlayerInternal {
+@@ -1800,9 +1888,16 @@ impl Future for PlayerInternal {
                                              // Only notify if we're skipped some packets *or* we are behind.
                                              // If we're ahead it's probably due to a buffer of the backend
                                              // and we're actually in time.
@@ -1396,7 +1396,7 @@ index f72e041..f913460 100644
                                                      Some(reported_nominal_start_time) => {
                                                          let mut notify = false;
  
-@@ -1864,6 +1959,14 @@ impl Future for PlayerInternal {
+@@ -1873,6 +1968,14 @@ impl Future for PlayerInternal {
                                  }
                              }
  
@@ -1437,7 +1437,7 @@ index f72e041..f913460 100644
                  {
                      *suggested_to_preload_next_track = true;
                      self.send_event(PlayerEvent::TimeToPreloadNextTrack {
-@@ -2205,20 +2308,28 @@ impl PlayerInternal {
+@@ -2214,20 +2321,28 @@ impl PlayerInternal {
          loaded_track: PlayerLoadedTrackData,
          start_playback: bool,
      ) {
@@ -1474,7 +1474,7 @@ index f72e041..f913460 100644
          let normalisation_factor =
              NormalisationData::get_factor(&config, loaded_track.normalisation_data);
          if let Some(report) = &config.normalisation_report {
-@@ -2275,6 +2386,22 @@ impl PlayerInternal {
+@@ -2284,6 +2399,22 @@ impl PlayerInternal {
          }
      }
  
@@ -1497,7 +1497,7 @@ index f72e041..f913460 100644
      fn handle_command_load(
          &mut self,
          track_id: SpotifyUri,
-@@ -2308,7 +2435,7 @@ impl PlayerInternal {
+@@ -2317,7 +2448,7 @@ impl PlayerInternal {
              ..
          } = &self.state
          {
@@ -1506,7 +1506,7 @@ index f72e041..f913460 100644
                  let mut loaded_track = match mem::replace(&mut self.state, PlayerState::Invalid) {
                      PlayerState::EndOfTrack { loaded_track, .. } => loaded_track,
                      _ => {
-@@ -2336,6 +2463,7 @@ impl PlayerInternal {
+@@ -2345,6 +2476,7 @@ impl PlayerInternal {
          }
  
          // Check if we are already playing the track. If so, just do a seek and update our info.
@@ -1514,7 +1514,7 @@ index f72e041..f913460 100644
          if let PlayerState::Playing {
              track_id: ref current_track_id,
              ref mut stream_position_ms,
-@@ -2349,7 +2477,7 @@ impl PlayerInternal {
+@@ -2358,7 +2490,7 @@ impl PlayerInternal {
              ..
          } = self.state
          {
@@ -1523,7 +1523,7 @@ index f72e041..f913460 100644
                  // we can use the current decoder. Ensure it's at the correct position.
                  if position_ms != *stream_position_ms {
                      // This may be blocking.
-@@ -2491,6 +2619,7 @@ impl PlayerInternal {
+@@ -2500,6 +2632,7 @@ impl PlayerInternal {
              session: self.session.clone(),
              config: self.config.clone(),
              local_file_lookup: self.local_file_lookup.clone(),
@@ -1531,7 +1531,7 @@ index f72e041..f913460 100644
          }
      }
  
-@@ -2571,7 +2700,7 @@ impl PlayerInternal {
+@@ -2580,7 +2713,7 @@ impl PlayerInternal {
              ..
          } = &self.state
          {
@@ -1540,7 +1540,7 @@ index f72e041..f913460 100644
                  // we already have the requested track loaded.
                  preload_track = false;
              }
-@@ -2740,6 +2869,37 @@ impl PlayerInternal {
+@@ -2749,6 +2882,37 @@ impl PlayerInternal {
                  prev_tracks,
              }),
  
@@ -1578,7 +1578,7 @@ index f72e041..f913460 100644
              PlayerCommand::EmitFilterExplicitContentChangedEvent(filter) => {
                  self.send_event(PlayerEvent::FilterExplicitContentChanged { filter });
  
-@@ -2801,6 +2961,7 @@ impl PlayerInternal {
+@@ -2810,6 +2974,7 @@ impl PlayerInternal {
              .expect(PREFETCHES_POISON_MSG)
              .remove(&spotify_uri)
              .map(Prefetch::into_prefetched);
@@ -1586,7 +1586,7 @@ index f72e041..f913460 100644
  
          let (result_tx, result_rx) = oneshot::channel();
  
-@@ -2809,7 +2970,7 @@ impl PlayerInternal {
+@@ -2818,7 +2983,7 @@ impl PlayerInternal {
  
          let load_handle = thread::spawn(move || {
              let mut result_tx = result_tx;
@@ -1595,7 +1595,7 @@ index f72e041..f913460 100644
              if let Some(data) = handle.block_on(unless_abandoned(&mut result_tx, load)) {
                  let _ = result_tx.send(data);
              }
-@@ -2906,6 +3067,14 @@ impl fmt::Debug for PlayerCommand {
+@@ -2915,6 +3080,14 @@ impl fmt::Debug for PlayerCommand {
                  .debug_tuple("SetAutoNormaliseAsAlbum")
                  .field(&setting)
                  .finish(),

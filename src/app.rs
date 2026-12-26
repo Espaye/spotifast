@@ -5843,7 +5843,6 @@ impl App {
         self.dj_next_asked = None;
         self.dj_clicked = None;
         self.dj_rows_left = None;
-        self.resume_queue.clear();
         self.pending_repeat = None;
         self.remote_previous = None;
         self.pending_remote_previous = None;

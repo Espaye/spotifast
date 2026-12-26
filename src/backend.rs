@@ -6337,6 +6337,19 @@ impl Worker {
                         };
                         let account = api.account();
                         let soloist_id = soloist.device_id();
+                        if let ApiRequest::Transfer { device_id, .. } = &request
+                            && soloist_id.as_ref() == Some(device_id)
+                            && let Some(engine) = engine.as_deref()
+                            && same_account(&engine.session().username(), account.as_ref())
+                            && let Some(list) = engine.list_for_soloist(device_id)
+                        {
+                            let result = connect.carry(engine.session(), device_id, &list).await;
+                            let response = ApiResponse::Transferred {
+                                device_id: device_id.clone(),
+                                result,
+                            };
+                            return (response, Vec::new());
+                        }
                         let named = soloist_named_skip(
                             &request,
                             soloist_id.clone(),

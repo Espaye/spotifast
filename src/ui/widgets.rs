@@ -4016,7 +4016,10 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
         .unwrap_or(false);
     // Keep an album available to drop outside its row without showing a
     // floating copy over the cards while the row follows the pointer.
-    if ctx.data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(DRAGGING_SHELF))).is_some() {
+    if ctx
+        .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(DRAGGING_SHELF)))
+        .is_some()
+    {
         return;
     }
     // A song and a sidebar row ride the pointer the same way.
@@ -4481,26 +4484,37 @@ fn shelf_input(ui: &Ui, row: Rect) {
                 vec2(card.drag_delta().x, 0.0),
                 egui::style::ScrollAnimation::none(),
             );
-            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(DRAGGING_SHELF), true));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(egui::Id::unique(DRAGGING_SHELF), true));
         }
         return;
     }
     // egui routes Ctrl+wheel to zoom, so it contributes no scroll delta.
     // Read just that gesture here. Shift and trackpads use the native path.
-    let line = ui.ctx().options(|options| options.input_options.line_scroll_speed);
+    let line = ui
+        .ctx()
+        .options(|options| options.input_options.line_scroll_speed);
     let delta = ui.input(|input| {
-        input.events.iter().map(|event| match event {
-            egui::Event::MouseWheel { unit, delta, modifiers, .. }
-                if modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd =>
-            {
-                delta.y * match unit {
-                    egui::MouseWheelUnit::Point => 1.0,
-                    egui::MouseWheelUnit::Line => line,
-                    egui::MouseWheelUnit::Page => view.width(),
+        input
+            .events
+            .iter()
+            .map(|event| match event {
+                egui::Event::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                    ..
+                } if modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd => {
+                    delta.y
+                        * match unit {
+                            egui::MouseWheelUnit::Point => 1.0,
+                            egui::MouseWheelUnit::Line => line,
+                            egui::MouseWheelUnit::Page => view.width(),
+                        }
                 }
-            }
-            _ => 0.0,
-        }).sum::<f32>()
+                _ => 0.0,
+            })
+            .sum::<f32>()
     });
     if delta != 0.0 {
         ui.scroll_with_delta(vec2(delta, 0.0));

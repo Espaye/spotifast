@@ -2961,6 +2961,10 @@ impl App {
         })
     }
 
+    pub(crate) fn remote_output(&self) -> Option<&Device> {
+        self.remote_elsewhere()?.state.device.as_ref()
+    }
+
     /// Where playback commands go: this computer's player or a remote device.
     pub fn target(&self) -> Target {
         if self.local_ready && self.local.is_active() {
@@ -13507,8 +13511,32 @@ impl App {
                             .filter(|remote| fresh && remote.state.is_playing)
                             .and_then(|remote| remote.state.device.as_ref())
                             .and_then(|device| device.id.clone());
+                        // Soloist may have bound before the first playback report.
+                        // There is then no previous playing device to switch from.
+                        // A Sonos may also report its name without any device id.
+                        let soloist = self
+                            .selected_device
+                            .clone()
+                            .filter(|id| Some(id) == self.soloist_device_id.as_ref());
+                        if fresh
+                            && soloist.is_some()
+                            && self.remote_elsewhere().is_some_and(|remote| {
+                                remote.state.is_playing
+                                    && remote.state.device.as_ref().is_some_and(|device| {
+                                        device.is_restricted && device.id.is_none()
+                                    })
+                            })
+                            && !self.takeover_held()
+                        {
+                            self.cancel_dj_work();
+                            self.selected_device = None;
+                            self.deferred_takeover = None;
+                            self.bind_playback_queue();
+                            self.recheck_visible_queue();
+                        }
                         if let Some(device) = playing_on {
-                            let from = self.takeover_origin.replace(device.clone());
+                            let previous = self.takeover_origin.replace(device.clone());
+                            let from = soloist.or(previous);
                             if let Some(from) = from
                                 && from != device
                                 && self.queue_skip_device.as_deref() != Some(device.as_str())
@@ -27028,11 +27056,20 @@ mod tests {
                     |ui| {
                         for index in 0..9 {
                             let card = widgets::card(
-                                ui, app, None, "A title", "Artist", widgets::CardCover::square(false),
+                                ui,
+                                app,
+                                None,
+                                "A title",
+                                "Artist",
+                                widgets::CardCover::square(false),
                             );
                             if index == 1 {
                                 widgets::set_album_drag(
-                                    ui.ctx(), &card.response, "spotify:album:one", "A title", None,
+                                    ui.ctx(),
+                                    &card.response,
+                                    "spotify:album:one",
+                                    "A title",
+                                    None,
                                 );
                             }
                             content = content.union(card.response.rect);
@@ -27265,18 +27302,25 @@ mod tests {
         theme::install(&ctx);
         let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
         let at = egui::pos2(page.center().x, start.center().y);
-        let wheel = |modifiers| vec![
-            egui::Event::PointerMoved(at),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Line,
-                delta: egui::vec2(0.0, -3.0),
-                phase: egui::TouchPhase::Move,
-                modifiers,
-                source: egui::MouseWheelSource::Unknown,
-            },
-        ];
+        let wheel = |modifiers| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -3.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ]
+        };
         let zoom = ctx.zoom_factor();
-        shelf_frame(&mut app, &ctx, 1, wheel(egui::Modifiers::CTRL | egui::Modifiers::COMMAND));
+        shelf_frame(
+            &mut app,
+            &ctx,
+            1,
+            wheel(egui::Modifiers::CTRL | egui::Modifiers::COMMAND),
+        );
         let mut shelf = start;
         for frame in 2..32 {
             let (row, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
@@ -44480,6 +44524,38 @@ mod tests {
         app.remote = None;
         assert_eq!(app.target(), Target::Remote(Some("own".into())));
         app.backend.shutdown();
+    }
+
+    #[test]
+    fn first_playback_report_after_soloist_binding_shows_the_actual_output() {
+        for (id, name) in [(Some("phone"), "S23"), (None, "Kitchen")] {
+            let (_ctx, mut app) = listening_on_soloist(name);
+            assert!(app.targets_own_soloist());
+            let mut state = sonos_playing("spotify:track:now");
+            let device = state.device.as_mut().unwrap();
+            device.name = name.into();
+            device.id = id.map(str::to_owned);
+            device.is_restricted = id.is_none();
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state.clone())),
+            });
+            assert_eq!(app.target(), Target::Remote(id.map(str::to_owned)));
+            assert!(!app.targets_own_soloist());
+            let now = app.now_playing().unwrap();
+            assert!(!now.local);
+            assert_eq!(now.device_name.as_deref(), Some(name));
+
+            app.transfer_remote("own".into(), true);
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+            assert!(app.targets_own_soloist());
+            app.backend.shutdown();
+        }
     }
 
     #[test]

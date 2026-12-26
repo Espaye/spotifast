@@ -624,6 +624,16 @@ pub struct Carried {
 const CONTEXT_PROVIDER: &str = "context";
 
 impl Carried {
+    // Soloist tries to open a transferred Web API list as a playlist.
+    // Its synthetic URI names no playlist. Send the actual rows instead.
+    fn web_api_list(state: &PlayerState, now_ms: i64) -> Option<Self> {
+        if !state.context_uri.starts_with("spotify:webapi:") {
+            return None;
+        }
+        let paused = state.is_paused || !state.is_playing;
+        Self::of(state, position_elsewhere(state, now_ms), paused)
+    }
+
     /// `None` while a song queued by hand plays: no play names a place
     /// between two songs of a collection.
     fn of(state: &PlayerState, position_ms: u32, paused: bool) -> Option<Self> {
@@ -2827,13 +2837,26 @@ impl Engine {
         Ok(())
     }
 
+    pub(crate) fn list_for_soloist(&self, destination: &str) -> Option<Carried> {
+        let source = self.active_device()?;
+        if source == destination {
+            return None;
+        }
+        let (state, _) = self.queue_state(&source, None)?;
+        Carried::web_api_list(&state, self.spotify_now_ms())
+    }
+
+    fn spotify_now_ms(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as i64)
+            + 1000 * self.session.time_delta()
+    }
+
     /// What `device`, playing elsewhere, plays by its latest Connect push.
     fn carried_from(&self, device: &str) -> Option<Carried> {
         let (state, _) = self.queue_state(device, None)?;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as i64)
-            + 1000 * self.session.time_delta();
+        let now_ms = self.spotify_now_ms();
         let paused = state.is_paused || !state.is_playing;
         Carried::of(&state, position_elsewhere(&state, now_ms), paused)
     }
@@ -4496,6 +4519,37 @@ mod tests {
             context_uri: context.into(),
             ..player_state(playing, Vec::new())
         }
+    }
+
+    #[test]
+    fn soloist_receives_web_api_rows_instead_of_a_temporary_playlist_link() {
+        let mut state = carried_state(
+            "spotify:webapi:temporary",
+            provided("spotify:track:now", "", "context"),
+        );
+        state.is_playing = true;
+        state.timestamp = 10_000;
+        state.position_as_of_timestamp = 2_000;
+        state.prev_tracks = vec![provided("spotify:track:before", "", "context")];
+        state.next_tracks = vec![
+            provided("spotify:track:q", "q0", "queue"),
+            provided("spotify:track:next", "", "context"),
+        ];
+        let list = super::Carried::web_api_list(&state, 11_000).unwrap();
+        assert_eq!(list.play.context_uri, None);
+        assert_eq!(list.play.offset_position, Some(1));
+        assert_eq!(list.play.position_ms, 3_000);
+        assert_eq!(list.queued, ["spotify:track:q"]);
+        let body = crate::sonos::carried_play(&list);
+        let context = &body["command"]["context"];
+        assert_eq!(context["uri"], "");
+        assert_eq!(context["pages"][0]["tracks"][2]["uri"], "spotify:track:next");
+        state.is_paused = true;
+        let paused = super::Carried::web_api_list(&state, 11_000).unwrap();
+        assert!(paused.paused);
+        assert_eq!(paused.play.position_ms, 2_000);
+        state.context_uri = "spotify:playlist:real".into();
+        assert!(super::Carried::web_api_list(&state, 11_000).is_none());
     }
 
     /// An album moved at its tenth song is named with that song, so the

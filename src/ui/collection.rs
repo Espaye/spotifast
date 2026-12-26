@@ -410,7 +410,9 @@ pub fn actions_row(
                         )
                     })
                     .inner
-                    .on_disabled_hover_text(gettext(locale, "No playable songs in this view").as_ref());
+                    .on_disabled_hover_text(
+                        gettext(locale, "No playable songs in this view").as_ref(),
+                    );
                 let pending = app.play_pending(uri);
                 let pressed = super::widgets::play_pressed(&button, pending);
                 if pressed && (context_here || !pending) {

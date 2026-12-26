@@ -16120,12 +16120,15 @@ mod tests {
                     .and_then(|layer| ctx.memory(|memory| memory.area_rect(layer.id)))
                     .expect("the menu's area");
                 widths.push(menu.width());
+                // The Library behind the menu has a bar of its own.
                 let bar = tree
                     .nodes
                     .iter()
                     .filter(|(_, node)| node.role() == Role::ScrollBar)
                     .map(|(id, _)| bounds(*id))
-                    .find(|bar| menu.expand(1.0).contains_rect(*bar) && bar.top() <= row.top() + 1.0)
+                    .find(|bar| {
+                        menu.expand(1.0).contains_rect(*bar) && bar.left() > row.center().x
+                    })
                     .unwrap_or_else(|| panic!("no scroll bar in {menu:?}, heart {heart}"));
                 assert!(
                     (bar.right() - menu.right()).abs() < 1.1,

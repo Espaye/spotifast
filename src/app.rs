@@ -18667,8 +18667,11 @@ impl App {
                             && self.current_track_uri().as_deref() == Some(view.track.as_str())
                     })
             }
+            // DJ lists nothing before the first song of a set, though it
+            // played songs before it: only Soloist knows where it goes.
             Target::Remote(Some(id)) => {
                 self.soloist_at_first_song(&id)
+                    && !self.dj_playing()
                     && !self.dj_line_playing()
                     && self.remote_song_before().is_none()
             }
@@ -65610,6 +65613,60 @@ mod tests {
         app.remote.as_mut().unwrap().received_at = Instant::now();
         assert_eq!(shown(&mut app, Action::Previous), "BEFORE");
         app.backend.shutdown();
+    }
+
+    /// Soloist lists nothing before the first song of a DJ set, though the
+    /// DJ played songs before it. The app started that song again by itself,
+    /// so Previous never got past the DJ's words before it. During DJ the
+    /// press goes to Soloist, which says where it lands.
+    #[test]
+    fn previous_on_the_first_song_of_a_dj_set_goes_to_soloist() {
+        let ctx = egui::Context::default();
+        for (context, steps) in [(DJ_PLAYLIST, true), ("spotify:playlist:other", false)] {
+            let mut app = headless_app();
+            app.local_device_id = Some("this-computer".into());
+            app.soloist_device_id = Some("soloist".into());
+            app.selected_device = Some("soloist".into());
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some("soloist".into()),
+                        ..Default::default()
+                    }),
+                    context: Some(crate::api::models::Context {
+                        uri: context.into(),
+                        ..Default::default()
+                    }),
+                    item: Some(queued_song("spotify:track:first")),
+                    progress_ms: Some(900),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.remote_previous = Some(RemotePrevious {
+                device: "soloist".into(),
+                track: "spotify:track:first".into(),
+                previous: Vec::new(),
+                stepped: None,
+                first: true,
+            });
+            app.backend.take_remote_step_requests();
+            app.apply(Action::Previous, &ctx);
+            let sent = app.backend.take_remote_step_requests();
+            let stepped = sent.iter().any(|request| {
+                matches!(
+                    request,
+                    ApiRequest::Remote {
+                        action: RemoteAction::Previous,
+                        ..
+                    }
+                )
+            });
+            assert_eq!(stepped, steps, "{context}: {sent:?}");
+            assert_eq!(app.pending_remote_previous.is_some(), steps, "{context}");
+            app.backend.shutdown();
+        }
     }
 
     /// Next while the DJ plays shows what comes on the moment it is

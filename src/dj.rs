@@ -286,8 +286,11 @@ pub(crate) async fn soloist_plays(
 pub(crate) struct Jump {
     /// The item it plays, as its uid names it.
     from: String,
-    /// Whether it offers the jump signal, which it does during a song.
+    /// Whether it offers the jump signal, which it does during a song,
+    /// playing or paused.
     signal: bool,
+    /// Whether it is paused, where only a jump the listener asks for goes.
+    paused: bool,
     /// The line that leads into the next set, as a row of its next tracks:
     /// its URI and its uid.
     line: Option<(String, String)>,
@@ -358,8 +361,8 @@ impl Jump {
         let row = |track: &ProvidedTrack| (track.uri.clone(), track.uid.clone());
         Some(Self {
             from: state.track.uid.clone(),
-            signal: !state.is_paused
-                && !state.is_buffering
+            paused: state.is_paused,
+            signal: !state.is_buffering
                 && !is_dj_line(&state.track.uri)
                 && state.signals.iter().any(|signal| signal == JUMP_SIGNAL),
             line: line.map(row),
@@ -373,6 +376,7 @@ impl Jump {
         Self {
             from: String::new(),
             signal: false,
+            paused: false,
             line: None,
             song: None,
         }
@@ -445,6 +449,7 @@ pub(crate) async fn jump(
             }
         }
         match engine.dj_jump(device) {
+            Some(jump) if jump.paused && repeat.is_some() => return false,
             Some(jump) if jump.signal => break jump,
             Some(_) => {
                 if asked.elapsed() > wait {
@@ -859,7 +864,9 @@ mod tests {
         state.track = protobuf::MessageField::some(set_start(song, "ua"));
         state.is_paused = true;
         assert_eq!(heard(&state, song), Heard::Elsewhere);
-        assert!(!Jump::of(&state).unwrap().signal);
+        let paused = Jump::of(&state).unwrap();
+        assert!(paused.paused, "the DJ switches no set by itself");
+        assert!(paused.signal, "the DJ button does during a pause");
         state.is_paused = false;
         state.is_playing = false;
         assert_eq!(heard(&state, song), Heard::Elsewhere);

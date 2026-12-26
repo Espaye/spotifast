@@ -343,7 +343,11 @@ impl App {
         // DJ test build diagnostics
         log::info!(
             "DJ Next after {current}: shows {next}{}",
-            if known { "" } else { " once its details arrive" }
+            if known {
+                ""
+            } else {
+                " once its details arrive"
+            }
         );
         let next_from = (matches!(target, Target::Remote(_))
             && current.starts_with("spotify:track:"))

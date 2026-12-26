@@ -21850,7 +21850,9 @@ impl App {
                                 "DJ Previous from {:?}: goes to {:?}, {:?} song(s) listed before",
                                 self.remote_previous.as_ref().map(|push| &push.track),
                                 before.as_ref().map(|(uri, _)| uri),
-                                self.remote_previous.as_ref().map(|push| push.previous.len()),
+                                self.remote_previous
+                                    .as_ref()
+                                    .map(|push| push.previous.len()),
                             );
                         }
                     }
@@ -65600,11 +65602,13 @@ mod tests {
         assert_eq!(shown(&mut app, Action::Previous), "NOW");
         app.backend.shutdown();
         let mut app = dj_app();
-        app.track_cache
-            .insert("before".into(), match detailed("before") {
+        app.track_cache.insert(
+            "before".into(),
+            match detailed("before") {
                 PlayableItem::Track(track) => track,
                 PlayableItem::Episode(_) => unreachable!(),
-            });
+            },
+        );
         app.remote.as_mut().unwrap().state.progress_ms = Some(500);
         app.remote.as_mut().unwrap().received_at = Instant::now();
         assert_eq!(shown(&mut app, Action::Previous), "BEFORE");

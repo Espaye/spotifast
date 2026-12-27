@@ -49,6 +49,7 @@ pub mod playlist_cover;
 mod playlist_membership;
 pub mod power;
 pub mod prerelease;
+mod recordings;
 pub mod resample;
 pub mod session_reads;
 pub mod settings;

@@ -1564,13 +1564,10 @@ pub(crate) mod tests {
                 );
             });
             output.textures_delta.clear();
-            output
-                .shapes
-                .iter()
-                .find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Circle(disc) => Some(disc.fill),
-                    _ => None,
-                })
+            output.shapes.iter().find_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(disc) => Some(disc.fill),
+                _ => None,
+            })
         };
         let at = cell.center();
         frame(vec![egui::Event::PointerMoved(at)]);

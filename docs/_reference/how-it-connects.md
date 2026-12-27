@@ -554,16 +554,21 @@ explains it for listeners. The banner reads the engine's own event and adds no r
 Before adding songs to an existing playlist, Spotifast checks the rows it
 already holds. A known duplicate produces an immediate confirmation naming the
 song. The check uses exact track URIs and known recording matches, including
-different releases with the same ISRC or an explicit link from Spotify.
-Different Spotify tracks with the same title and primary artist ID and
-durations within two seconds can also prompt a similar-version warning.
+different releases with the same ISRC, a shared artist and durations within
+five seconds, or an explicit link from Spotify.
+Different Spotify tracks with the same title and main artist and durations
+within two seconds can also prompt a similar-version warning. The songs of one
+selection are compared with each other the same way, also for a new playlist,
+and with songs added to that playlist in the last two minutes.
 The playlist checklist shows known similar versions using already-read track
 details. Its checked similar rows are informational, so removing one requires
 selecting the actual release in the playlist.
 Only a playlist that has not been fully loaded needs a background scan.
 Playlist hearts also recognize known matches. Artist Popular can search the
 catalogue once for a recording code to check playlist IDs without opening
-their pages. If the destination playlist contains a plausible duplicate with
+their pages. The playing song and a song whose heart is opened do the same,
+at most once every five minutes per code and only when no playlist is known
+to hold the song. If the destination playlist contains a plausible duplicate with
 missing recording details, the background check reads those details before
 deciding. Playlist rows retain their own release and artwork.
 While local playback is signed in as the same account,
@@ -583,7 +588,13 @@ and confirmation retain the chosen position; partial loaded pages keep the
 correct continuation offset. A
 successful write advances the cached playlist to Spotify's returned snapshot
 instead of downloading the playlist again. If Spotify cannot answer the scan,
-Spotifast preserves the requested edit and lets the write report its result.
+Spotifast preserves the requested edit, says that the playlist could not be
+checked, and lets the write report its result.
+
+A device can stream another release of a song under the same track ID and
+then reports that release's title, album and cover. The player bar shows the
+ones from the playlist, album or queue the song was started from. Only when
+none of them holds the song does it show the device's version.
 
 A heart is green when its song is in Liked Songs or in any playlist the account
 can edit, and its checklist ticks each playlist that holds the song. To know

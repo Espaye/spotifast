@@ -237,7 +237,10 @@ the [play counts](#play-counts), so it needs playback on this computer.
 Two releases that match the playlist duplicate check show green while either
 one plays, including when you view the other release in another playlist.
 When a speaker starts a matching release in response to your click, the
-player bar keeps the cover and album link of the row you selected.
+player bar keeps the cover and album link of the row you selected. The same
+goes for songs a speaker moves on to: the player bar shows the title, album
+and cover from the playlist or queue, also when the speaker streams another
+release of the song.
 
 When Spotify leaves playability unknown, a song in an owned or followed
 playlist is also dimmed if its title, artist credit or positive duration is

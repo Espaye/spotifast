@@ -1822,6 +1822,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     } else {
                         vec![PlayableItem::Track(track(1)), PlayableItem::Track(track(2))]
                     },
+                    repeated_uris: Vec::new(),
                     duplicate_check_complete: surface != "duplicates-unchecked",
                     duplicate_uris: if surface == "duplicates-all" {
                         vec!["spotify:track:trk1".into(), "spotify:track:trk2".into()]
@@ -2358,6 +2359,7 @@ mod tests {
                         items: vec![PlayableItem::Track(track(1)), PlayableItem::Track(track(2))],
                         position: Some(3),
                         duplicate_uris: vec![track(1).uri],
+                        repeated_uris: Vec::new(),
                         duplicate_check_complete: true,
                     });
                     let render = |app: &mut App, events| {
@@ -2433,6 +2435,7 @@ mod tests {
             items: vec![PlayableItem::Track(track(1)), PlayableItem::Track(track(2))],
             position: Some(3),
             duplicate_uris: vec![track(1).uri],
+            repeated_uris: Vec::new(),
             duplicate_check_complete: false,
         });
         let _ = accessible_frame(&ctx, &mut app, vec![]);
@@ -11957,6 +11960,7 @@ mod tests {
                 owned: true,
             },
             Dialog::ConfirmPlaylistDuplicates {
+                repeated_uris: Vec::new(),
                 duplicate_check_complete: true,
                 position: None,
                 playlist_id: "pl1".into(),

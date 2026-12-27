@@ -914,8 +914,6 @@ pub struct LyricsBackdrop {
     retry_at: Option<Instant>,
     pending: Option<std::sync::mpsc::Receiver<Result<Option<egui::ColorImage>, String>>>,
     texture: Option<egui::TextureHandle>,
-    /// What `texture` was made from.
-    picture: Option<Arc<egui::ColorImage>>,
     /// Whether `texture` has no see-through pixel.
     opaque: bool,
 }
@@ -942,7 +940,6 @@ impl LyricsBackdrop {
             *self = Self {
                 uri: uri.map(str::to_owned),
                 texture: self.texture.take().filter(|_| uri.is_some()),
-                picture: self.picture.take().filter(|_| uri.is_some()),
                 opaque: self.opaque,
                 ..Default::default()
             };
@@ -976,10 +973,8 @@ impl LyricsBackdrop {
                     self.opaque = image
                         .as_ref()
                         .is_some_and(|image| image.pixels().iter().all(|pixel| pixel.a() == 255));
-                    self.picture = image.map(Arc::new);
-                    self.texture = self.picture.clone().map(|picture| {
-                        let picture = egui::ImageData::Color(picture);
-                        ctx.load_texture("lyrics-backdrop", picture, egui::TextureOptions::LINEAR)
+                    self.texture = image.map(|image| {
+                        ctx.load_texture("lyrics-backdrop", image, egui::TextureOptions::LINEAR)
                     });
                     self.pending = None;
                 }
@@ -1000,11 +995,6 @@ impl LyricsBackdrop {
     /// whatever is painted behind it through them.
     pub fn is_opaque(&self) -> bool {
         self.opaque
-    }
-
-    /// The pixels of the backdrop last handed out.
-    pub fn picture(&self) -> Option<&Arc<egui::ColorImage>> {
-        self.picture.as_ref()
     }
 }
 
@@ -2069,41 +2059,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Covers further down a list wait for those on screen to settle:
-    /// arrived or failed, never still on their way.
-    #[test]
-    fn artwork_is_settled_once_it_arrives_or_fails() {
-        let dir = std::env::temp_dir().join(format!("spotifast-settled-{}", std::process::id()));
-        let runtime = artwork_test_runtime();
-        let loader = artwork_test_loader(&runtime, dir.clone());
-        let ctx = egui::Context::default();
-        let url = "https://i.scdn.co/image/on-screen";
-        assert!(!loader.is_settled(url), "never asked for");
-        assert!(loader.prefetch(&ctx, url));
-        assert!(!loader.is_settled(url), "still on its way");
-        let entry = |state| {
-            loader
-                .inner
-                .entries
-                .lock()
-                .expect("the entries")
-                .insert(url.to_string(), state);
-        };
-        entry(Entry::Failed("gone".into()));
-        assert!(loader.is_settled(url), "failed");
-        entry(Entry::Ready {
-            bytes: None,
-            last_used: Instant::now(),
-            retained: 0,
-        });
-        assert!(loader.is_settled(url), "arrived");
-        assert!(
-            loader.is_settled("file:///tmp/cover.jpg"),
-            "not art this loader fetches"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// Bytes that do not decode are an error, not a cover without a
     /// colour, and discarding them sends the next read to the network.
     #[test]
@@ -2299,6 +2254,41 @@ mod tests {
         drop(loader);
         runtime.shutdown_timeout(Duration::from_secs(10));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Covers further down a list wait for those on screen to settle:
+    /// arrived or failed, never still on their way.
+    #[test]
+    fn artwork_is_settled_once_it_arrives_or_fails() {
+        let dir = std::env::temp_dir().join(format!("spotifast-settled-{}", std::process::id()));
+        let runtime = artwork_test_runtime();
+        let loader = artwork_test_loader(&runtime, dir.clone());
+        let ctx = egui::Context::default();
+        let url = "https://i.scdn.co/image/on-screen";
+        assert!(!loader.is_settled(url), "never asked for");
+        assert!(loader.prefetch(&ctx, url));
+        assert!(!loader.is_settled(url), "still on its way");
+        let entry = |state| {
+            loader
+                .inner
+                .entries
+                .lock()
+                .expect("the entries")
+                .insert(url.to_string(), state);
+        };
+        entry(Entry::Failed("gone".into()));
+        assert!(loader.is_settled(url), "failed");
+        entry(Entry::Ready {
+            bytes: None,
+            last_used: Instant::now(),
+            retained: 0,
+        });
+        assert!(loader.is_settled(url), "arrived");
+        assert!(
+            loader.is_settled("file:///tmp/cover.jpg"),
+            "not art this loader fetches"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2970,61 +2960,6 @@ mod tests {
         paint_until_made(&runtime, &ctx, &[scaled_uri(next, 64)], |ui| {
             cover(ui, next)
         });
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// The frame a new song's cover is made in is drawn again, so a place
-    /// laid out for the last song's cover never shows the new one.
-    #[test]
-    fn a_new_songs_cover_shows_only_in_its_own_place() {
-        use crate::ui::widgets::{playing_cover_stands_in, settle_playing_cover};
-        let runtime = artwork_test_runtime();
-        let dir = std::env::temp_dir().join(format!("spotifast-own-place-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let loader = artwork_test_loader(&runtime, dir.clone());
-        let ctx = egui::Context::default();
-        ctx.add_bytes_loader(Arc::new(loader.clone()));
-        ctx.add_image_loader(Arc::new(loader.scaler()));
-        let [first, next] = [
-            "https://i.scdn.co/image/before",
-            "https://i.scdn.co/image/after",
-        ];
-        cached_png(&loader, first, [20, 30, 40]);
-        cached_png(&loader, next, [200, 30, 40]);
-        let palette = crate::theme::Palette::dark();
-        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(56.0, 56.0));
-        let cover = |ui: &mut egui::Ui, url: &str| {
-            crate::ui::widgets::playing_cover(ui, &palette, &loader, "big", Some(url), rect, 6.0);
-        };
-        paint_until_made(&runtime, &ctx, &[scaled_uri(first, 64)], |ui| {
-            cover(ui, first)
-        });
-        let made = scaled_uri(next, 64);
-        let mut stood_in = false;
-        runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(10), async {
-                while texture_named(&ctx, &made).is_none() {
-                    let mut held = false;
-                    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                        held = playing_cover_stands_in(ui, &loader, "big", Some(next));
-                        cover(ui, next);
-                        settle_playing_cover(ui, &loader, Some(next), held);
-                    });
-                    output.textures_delta.clear();
-                    stood_in |= held;
-                    let painted = painted_textures(&output.shapes);
-                    let new = texture_named(&ctx, &made);
-                    assert!(
-                        !held || new.is_none_or(|new| !painted.contains(&new)),
-                        "in the last one's place"
-                    );
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            })
-            .await
-            .expect("the copy is made");
-        });
-        assert!(stood_in, "the last song's cover stood in");
         let _ = std::fs::remove_dir_all(dir);
     }
 

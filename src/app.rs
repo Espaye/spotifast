@@ -36674,7 +36674,7 @@ mod tests {
         app.apply(
             Action::PlayFromRow {
                 context: pl1_row(),
-                uri: previous.into(),
+                uri: selected.into(),
                 index: 0,
             },
             &egui::Context::default(),
@@ -36683,9 +36683,9 @@ mod tests {
         assert!(!app.believed_playing());
         app.toggle_play();
         assert!(app.believed_playing());
-        report(&mut app, selected, false);
-        report(&mut app, selected, false);
-        assert_eq!(app.current_track_uri().as_deref(), Some(selected));
+        report(&mut app, previous, false);
+        report(&mut app, previous, false);
+        assert_eq!(app.current_track_uri().as_deref(), Some(previous));
         assert!(app.believed_playing());
         app.backend.shutdown();
     }

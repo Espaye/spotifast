@@ -2853,6 +2853,12 @@ impl Engine {
             }
             return Ok(());
         }
+        if !playing_elsewhere(playing.as_deref(), self.device_id()) {
+            // Perhaps this computer is not registered with Spotify yet:
+            // Spirc holds its commands until it is.
+            self.spirc.transfer(None)?;
+            return Ok(());
+        }
         let session = self.session.clone();
         tokio::spawn(async move {
             let device = session.device_id().to_owned();
@@ -3117,6 +3123,12 @@ fn dj_removals(state: &PlayerState) -> Option<Vec<(usize, &str)>> {
 /// stopping on them, as librespot's does.
 fn next_stops_on(track: &ProvidedTrack) -> bool {
     !track.uid.starts_with("delimiter") && track.provider != "unavailable"
+}
+
+/// Whether Spotify has named a device other than `own` as the one playing,
+/// which it does only once this computer is registered.
+fn playing_elsewhere(active: Option<&str>, own: &str) -> bool {
+    active.is_some_and(|device| !device.is_empty() && device != own)
 }
 
 /// What to pick up: `resume` as it was when the session dropped, or where a
@@ -6172,6 +6184,14 @@ mod tests {
         assert_eq!(RepeatMode::Track.next(), RepeatMode::Off);
         assert_eq!(RepeatMode::from_api("track"), RepeatMode::Track);
         assert_eq!(RepeatMode::Context.api_name(), "context");
+    }
+
+    #[test]
+    fn a_move_here_skips_the_registration_wait_only_when_another_device_plays() {
+        assert!(super::playing_elsewhere(Some("sonos"), "own"));
+        assert!(!super::playing_elsewhere(None, "own"));
+        assert!(!super::playing_elsewhere(Some(""), "own"));
+        assert!(!super::playing_elsewhere(Some("own"), "own"));
     }
 
     #[test]

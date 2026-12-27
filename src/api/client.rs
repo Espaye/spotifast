@@ -18,6 +18,7 @@ use tokio::sync::Semaphore;
 use super::ApiSource;
 use super::models::*;
 use crate::http::Http;
+use crate::recordings::{DuplicateScan, repeats_in};
 
 const BASE_URL: &str = "https://api.spotify.com/v1";
 
@@ -27,6 +28,17 @@ struct PlaylistImages {
     #[serde(default)]
     images: Option<Vec<Image>>,
 }
+
+/// What Spotify said of songs that came without their recording code, during
+/// one duplicate check.
+#[derive(Default)]
+struct RecordingAnswers {
+    /// By track ID: the recording code, and the URI Spotify plays it by.
+    known: HashMap<String, (Option<String>, String)>,
+    /// Some request got no answer.
+    missing: bool,
+}
+
 const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
@@ -997,57 +1009,21 @@ impl ApiClient {
         if items.is_empty() {
             return Ok(PlaylistDuplicates::default());
         }
-        let mut wanted: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, item) in items.iter().enumerate() {
-            let known = known_uris.get(item.uri()).into_iter().flatten().cloned();
-            for key in item.recording_match_keys().chain(known) {
-                wanted.entry(key).or_default().push(index);
-            }
-        }
-        let mut found = vec![false; items.len()];
-        let mut similar = vec![false; items.len()];
-        let mut recording_details = HashMap::new();
+        let mut scan = DuplicateScan::new(items, known_uris);
+        let mut answers = RecordingAnswers::default();
         let mut offset = 0;
         loop {
             let page = self.playlist_items(id, offset, 50).await?;
             for row in page.items.iter().filter_map(PlaylistItem::playable) {
-                for key in row.recording_match_keys() {
-                    if let Some(matches) = wanted.remove(&key) {
-                        for index in matches {
-                            found[index] = true;
-                        }
-                    }
-                }
-                let PlayableItem::Track(candidate) = row else {
-                    continue;
-                };
-                for (index, item) in items.iter().enumerate() {
-                    let PlayableItem::Track(track) = item else {
-                        continue;
-                    };
-                    if !found[index] && !similar[index] && track.similar_release(candidate) {
-                        similar[index] = true;
-                    }
-                    if found[index]
-                        || (track.recording_key().is_some() && candidate.recording_key().is_some())
-                        || !track.could_be_same_recording(candidate)
+                for index in scan.take(row) {
+                    if !scan.found(index)
+                        && self.one_recording(&items[index], row, &mut answers).await
                     {
-                        continue;
-                    }
-                    if let Some(key) = self
-                        .duplicate_recording_key(track, &mut recording_details)
-                        .await
-                        && self
-                            .duplicate_recording_key(candidate, &mut recording_details)
-                            .await
-                            .as_ref()
-                            == Some(&key)
-                    {
-                        found[index] = true;
+                        scan.confirm(index);
                     }
                 }
             }
-            if found.iter().all(|found| *found) {
+            if scan.all_found() {
                 break;
             }
             let Some(next) = page.next_offset() else {
@@ -1055,38 +1031,66 @@ impl ApiClient {
             };
             offset = next;
         }
-        let mut result = PlaylistDuplicates::default();
-        for ((item, confirmed), similar) in items.iter().zip(found).zip(similar) {
-            if confirmed {
-                result.confirmed.push(item.uri().to_owned());
-            } else if similar {
-                result.similar.push(item.uri().to_owned());
+        let repeats = repeats_in(items);
+        let mut repeated = repeats.uris;
+        for (earlier, later) in repeats.unsure {
+            if !(scan.found(earlier) && scan.found(later))
+                && self
+                    .one_recording(&items[earlier], &items[later], &mut answers)
+                    .await
+            {
+                repeated.push(items[later].uri().to_owned());
             }
         }
-        Ok(result)
+        Ok(scan.finish(repeated, answers.missing))
     }
 
-    /// Complete missing details only for a plausible duplicate, at most
-    /// once per ID within a check of the destination playlist.
-    async fn duplicate_recording_key(
+    /// Whether Spotify names two songs one recording: by the same recording
+    /// code, or by answering a request for one with the other.
+    async fn one_recording(
+        &self,
+        left: &PlayableItem,
+        right: &PlayableItem,
+        answers: &mut RecordingAnswers,
+    ) -> bool {
+        let (PlayableItem::Track(left), PlayableItem::Track(right)) = (left, right) else {
+            return false;
+        };
+        let (left_code, left_uri) = self.recording_answer(left, answers).await;
+        let (right_code, right_uri) = self.recording_answer(right, answers).await;
+        left_uri == right_uri || (left_code.is_some() && left_code == right_code)
+    }
+
+    /// A song's recording code and the URI Spotify plays it by. Asks only
+    /// when the song came without its code, at most once per ID within a
+    /// check of the destination playlist.
+    async fn recording_answer(
         &self,
         track: &Track,
-        details: &mut HashMap<String, Option<String>>,
-    ) -> Option<String> {
-        if let Some(key) = track.recording_key() {
-            return Some(key);
-        }
-        let id = track.uri.strip_prefix("spotify:track:")?;
-        if let Some(known) = details.get(id) {
+        answers: &mut RecordingAnswers,
+    ) -> (Option<String>, String) {
+        let own = (track.recording_code(), track.uri.clone());
+        let Some(id) = track
+            .uri
+            .strip_prefix("spotify:track:")
+            .filter(|_| own.0.is_none())
+        else {
+            return own;
+        };
+        if let Some(known) = answers.known.get(id) {
             return known.clone();
         }
-        let key = self
-            .track(id)
-            .await
-            .ok()
-            .and_then(|details| details.recording_key());
-        details.insert(id.to_owned(), key.clone());
-        key
+        let answer = match self.track(id).await {
+            Ok(details) if details.uri.is_empty() => (details.recording_code(), own.1),
+            Ok(details) => (details.recording_code(), details.uri),
+            Err(error) => {
+                log::debug!("could not read a song's recording code: {error}");
+                answers.missing = true;
+                own
+            }
+        };
+        answers.known.insert(id.to_owned(), answer.clone());
+        answer
     }
 
     pub async fn create_playlist(
@@ -1534,6 +1538,99 @@ mod tests {
             "a slow network reply must not block another caller"
         );
         assert_eq!(second.unwrap().unwrap()["ok"], true);
+    }
+
+    /// Songs without a recording code are looked up, so a duplicate under
+    /// another title and one inside the selection are found. A lookup that
+    /// fails leaves the check unsure rather than sure of no duplicate.
+    #[tokio::test]
+    async fn a_duplicate_check_looks_up_missing_recording_codes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let song = |id: &str, name: &str, isrc: Option<&str>| {
+            serde_json::json!({
+                "type": "track",
+                "id": id,
+                "uri": format!("spotify:track:{id}"),
+                "name": name,
+                "duration_ms": 214_840,
+                "artists": [{ "id": "singer", "name": "Singer" }],
+                "external_ids": { "isrc": isrc },
+            })
+        };
+        let track = |value: serde_json::Value| {
+            PlayableItem::Track(serde_json::from_value::<Track>(value).unwrap())
+        };
+        let rows = serde_json::json!({
+            "items": [{ "track": song("held", "Break Free", None) }],
+            "total": 1, "limit": 50, "offset": 0,
+        });
+        for answers in [true, false] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let rows = rows.to_string();
+            let held = song("held", "Break Free", Some("USUM71409719")).to_string();
+            let server = tokio::spawn(async move {
+                loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut bytes = [0u8; 4096];
+                    let read = socket.read(&mut bytes).await.unwrap();
+                    let request = String::from_utf8_lossy(&bytes[..read]).into_owned();
+                    let (status, body) = if request.contains("/playlists/") {
+                        ("200 OK", rows.as_str())
+                    } else if answers {
+                        ("200 OK", held.as_str())
+                    } else {
+                        ("404 Not Found", "{}")
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    socket.write_all(reply.as_bytes()).await.unwrap();
+                }
+            });
+            let http = crate::http::plain_builder().no_proxy().build().unwrap();
+            let source = ApiSource::Personal;
+            let mut client = ApiClient::new(
+                http.clone(),
+                Arc::new(NetActivity::default()),
+                20,
+                50,
+                source,
+            );
+            client.base_url = Some(format!("http://{address}"));
+            client.set_token_provider(Some(TokenProvider::Web(WebTokens::new(
+                http,
+                crate::auth::StoredToken {
+                    access_token: "test-only".into(),
+                    expires_at: u64::MAX,
+                    ..Default::default()
+                },
+                crate::credentials::Store::in_memory(crate::paths::AppDirs {
+                    config: std::env::temp_dir().join("unused-duplicate-token/config"),
+                    state: std::env::temp_dir().join("unused-duplicate-token/state"),
+                    cache: std::env::temp_dir().join("unused-duplicate-token/cache"),
+                })
+                .lease(crate::credentials::Slot::Personal),
+                source,
+                Arc::new(|_| {}),
+            ))));
+            let code = Some("USUM71409719");
+            let items = [
+                track(song("again", "Break Free (feat. Zedd)", code)),
+                track(song("one", "Alone", Some("A1"))),
+                track(song("two", "Alone (Remastered)", Some("A1"))),
+            ];
+            let found = client
+                .playlist_duplicates("mix", &items, &HashMap::new())
+                .await
+                .unwrap();
+            server.abort();
+            assert_eq!(found.repeated, ["spotify:track:two"]);
+            assert_eq!(found.unchecked, !answers);
+            assert_eq!(found.confirmed.is_empty(), !answers);
+        }
     }
 
     /// Only the shared app's "too many requests" counts towards suggesting a

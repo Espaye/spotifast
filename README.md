@@ -209,6 +209,8 @@ control, Spotifast tries to sign it in with a Sonos authorization code, sent
 to the speaker over an encrypted connection, and finish the same request. If activation is refused, start the speaker in
 Spotify once, then select it again in Spotifast. A song you pick stays
 highlighted while Spotify still reports the previous song during startup.
+When you move a list of songs back from Sonos to Soloist, Spotifast uses
+the songs and playback position the speaker reports over Spotify Connect.
 
 ## Acknowledgements
 

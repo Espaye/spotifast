@@ -129,3 +129,23 @@ jobs:
         with:
           name: librespot-logs
           path: check/
+
+  launcher-and-docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Test Linux launcher packaging
+        run: python3 packaging/test-launchers.py
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+          working-directory: docs
+      - name: Check documentation site
+        working-directory: docs
+        env:
+          JEKYLL_ENV: production
+        run: bundle exec jekyll-vitepress build --destination "$RUNNER_TEMP/spotifast-site"

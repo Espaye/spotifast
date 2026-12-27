@@ -13,6 +13,8 @@ use crate::theme::{self, Icon, Palette};
 
 const DEFAULT_ROW_HEIGHT: f32 = 60.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
+/// The padding inside the sidebar's right edge.
+const RIGHT_PADDING: i8 = 8;
 
 struct Entry {
     image: Option<String>,
@@ -313,6 +315,8 @@ fn finish_entry_interaction(
         && response.double_clicked()
         && entry.folder.is_none()
         && !cover_took_click
+        // DJ's row starts and pauses it by a click already.
+        && !crate::dj::is_dj_page(&entry.page)
         && let Some(uri) = entry_play_uri(app, entry)
     {
         app.actions.push(Action::PlayContext {
@@ -454,6 +458,43 @@ fn first_ranks<'a>(
     ranks
 }
 
+/// Sort keys for library names in the interface language, in the order the
+/// names come. The library is ordered again on every frame, so each name's
+/// key is kept until the language changes instead of being collated again.
+fn name_sort_keys<'a>(locale: Locale, names: impl Iterator<Item = &'a str>) -> Vec<Vec<u8>> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct Memo {
+        locale: Option<Locale>,
+        keys: HashMap<String, Vec<u8>>,
+    }
+    thread_local! {
+        static MEMO: RefCell<Memo> = RefCell::default();
+    }
+    MEMO.with_borrow_mut(|memo| {
+        // A library holds a few thousand names at most. The limit only keeps
+        // renamed and removed playlists from piling up in a long session.
+        if memo.locale != Some(locale) || memo.keys.len() > 20_000 {
+            memo.locale = Some(locale);
+            memo.keys.clear();
+        }
+        let keys = &mut memo.keys;
+        let mut sort_key = None;
+        names
+            .map(|name| {
+                if let Some(key) = keys.get(name) {
+                    return key.clone();
+                }
+                let key = sort_key.get_or_insert_with(|| locale.sort_key())(name);
+                keys.insert(name.to_owned(), key.clone());
+                key
+            })
+            .collect()
+    })
+}
+
 /// Applies the selected library order, then places pins first in their saved
 /// order. New playlists precede a saved local arrangement, and pinned playlists
 /// are shown at the top level rather than inside their folders.
@@ -463,13 +504,16 @@ fn order_entries(app: &App, shelf: Filter, sort: LibrarySort, entries: &mut [Ent
             // Each row sorts under the folders that hold it: its key is the
             // path of names down to it, so a folder's rows follow the folder
             // in name order and the folders sort among their siblings.
-            let mut folders: Vec<(String, String)> = Vec::new();
-            let paths: Vec<Vec<(String, String)>> = entries
+            let names = entries.iter().map(|entry| entry.name.as_str());
+            let names = name_sort_keys(app.locale, names);
+            let mut folders: Vec<(Vec<u8>, String)> = Vec::new();
+            let paths: Vec<Vec<(Vec<u8>, String)>> = entries
                 .iter()
-                .map(|entry| {
+                .zip(names)
+                .map(|(entry, name)| {
                     folders.truncate(entry.depth as usize);
                     let key = (
-                        entry.name.to_lowercase(),
+                        name,
                         match &entry.folder {
                             Some((id, _, _)) => id.clone(),
                             None => entry.uri.clone(),
@@ -585,7 +629,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
             left: 12,
-            right: 8,
+            right: RIGHT_PADDING,
             top,
             bottom: if expanded_art { 0 } else { 8 },
         }));
@@ -602,6 +646,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    super::resize_from_outside(ui, "sidebar");
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
@@ -1139,11 +1184,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             )
             .clicked()
             {
-                app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
-                    name: String::new(),
-                    public: false,
-                    add_uris: Vec::new(),
-                }));
+                app.actions.push(Action::ShowDialog(Dialog::new_playlist(
+                    String::new(),
+                    Vec::new(),
+                )));
             }
             if theme::icon_button(
                 ui,
@@ -1399,7 +1443,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
-    crate::autoscroll::show(
+    // The scroll bar touches the sidebar's edge; the resize handle works
+    // from just outside it.
+    let list = super::widgets::EdgeList::new(ui, RIGHT_PADDING);
+    list.autoscroll(
         ui,
         "sidebar-list",
         egui::ScrollArea::vertical().auto_shrink([false, false]),
@@ -2078,19 +2125,24 @@ fn entry_menu(app: &mut App, response: &egui::Response, entry: &Entry, custom_or
             // stretches as wide as the window.
             ui.ui().set_min_width(200.0);
             ui.ui().set_max_width(300.0);
+            let Some(user) = &app.user else {
+                pin_menu(app, ui, entry.ordering_key());
+                return;
+            };
+            let uri = crate::link::liked_songs_uri(&user.id);
             if super::widgets::menu_item(
                 ui,
                 &app.palette,
                 Some(Icon::Play),
                 &gettext(app.locale, "Play"),
-            ) && let Some(user) = &app.user
-            {
+            ) {
                 app.actions.push(Action::PlayContext {
-                    uri: crate::link::liked_songs_uri(&user.id),
+                    uri: uri.clone(),
                     offset_uri: None,
                     offset_index: None,
                 });
             }
+            super::widgets::collection_queue_menu_item(ui, app, &uri, &entry.name);
             pin_menu(app, ui, entry.ordering_key());
         });
     }
@@ -2712,6 +2764,46 @@ mod ordering_tests {
         order_entries(&app, Filter::Playlists, LibrarySort::Name, &mut entries);
         assert_eq!(ids(&entries), ["a", "b", "c", "d"]);
         assert_eq!(ids(&rows(&app)), ["a", "b", "c", "d"]);
+        app.backend.shutdown();
+    }
+
+    /// The Name sort compares names as a reader of the interface language
+    /// does: Ñ follows N in Spanish and is an accented N in English, and
+    /// numbers sort by their value.
+    #[test]
+    fn name_sort_follows_the_interface_language() {
+        let mut app = app("name-locale");
+        app.library.playlists = Loadable::Loaded(
+            [
+                ("a", "Ñandú"),
+                ("b", "Nube"),
+                ("c", "Omega"),
+                ("d", "Track 10"),
+                ("e", "Track 2"),
+            ]
+            .into_iter()
+            .map(|(id, name)| Playlist {
+                id: id.into(),
+                name: name.into(),
+                uri: uri(id),
+                ..Default::default()
+            })
+            .collect(),
+        );
+        let sorted = |app: &App| {
+            let mut entries = rows(app);
+            order_entries(app, Filter::Playlists, LibrarySort::Name, &mut entries);
+            ids(&entries)
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(sorted(&app), ["a", "b", "c", "e", "d"]);
+        app.locale = Locale::Spanish;
+        assert_eq!(sorted(&app), ["b", "a", "c", "e", "d"]);
+        app.locale = Locale::English;
+        assert_eq!(sorted(&app), ["a", "b", "c", "e", "d"]);
         app.backend.shutdown();
     }
 

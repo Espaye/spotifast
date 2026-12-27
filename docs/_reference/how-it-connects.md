@@ -826,10 +826,12 @@ This uses the existing playback session's Connect transfer request and needs
 no additional authorization. An old or unavailable Web API playback snapshot
 does not cause the previous local song to restart or replace the remote queue.
 
-The request goes out from a task of its own. Spotify answers it only after
-this computer has taken the transfer it sends meanwhile, and librespot's own
-transfer command waits for that answer in the task that takes the transfer:
-Spotify gave up after about three seconds, and the song started only then.
+The request goes out from a task of its own, so the task that takes incoming
+transfers is free while Spotify's answer is pending. While that task waited for
+the answer itself, moves from a Sonos stood still for about three seconds, until
+Spotify answered 410 Gone. Before Spotify has named another device as the one
+playing, as right after a start, the request waits until this computer is
+registered with Spotify.
 
 A device chosen in the picker stays the target while Spotifast runs, also
 while it waits in the tray, until a device list no longer has it. When the Web

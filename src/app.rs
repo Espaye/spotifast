@@ -3600,6 +3600,11 @@ impl App {
                 release.reported_uri = reported.map(str::to_owned);
             }
             self.intent_track = None;
+            // Another song came instead: the device says how that one plays,
+            // not the press that asked for this one.
+            if !arrived && matches!(self.optimistic_playing, Some((true, _))) {
+                self.optimistic_playing = None;
+            }
         } else if recheck {
             self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
         }
@@ -36615,6 +36620,22 @@ mod tests {
         assert!(app.optimistic_playing.is_none());
         report(&mut app, selected, false);
         assert!(!app.believed_playing());
+
+        // So it does for a song that comes instead of the clicked one.
+        app.apply(
+            Action::PlayFromRow {
+                context: pl1_row(),
+                uri: previous.into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+        report(&mut app, selected, true);
+        assert!(app.believed_playing());
+        report(&mut app, "spotify:track:another", false);
+        report(&mut app, "spotify:track:another", false);
+        assert!(!app.believed_playing());
+        assert!(app.now_playing().is_some_and(|now| !now.playing));
         app.backend.shutdown();
     }
 

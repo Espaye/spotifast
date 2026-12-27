@@ -1024,7 +1024,9 @@ Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Sync lyrics** to resume it, or choose a line to jump to that part of the song.
 Scrolling to the end of synced lyrics removes the empty room once the lines
 below the sung line fill the view. Near the end, just enough room remains for
-the sung line to reach its follow position about a fifth of the way down.
+the sung line to reach its follow position: about a fifth of the way down in
+the side panel, and a third of the way down in full screen (where the initial
+top spacing stays the same).
 Untimed lyrics stop with only a small margin below the last line.
 Where Spotify's synced lyrics mark a stretch without singing, a music note
 stands in for it and lights up while the band plays on.

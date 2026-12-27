@@ -33617,7 +33617,7 @@ mod tests {
 
         // Nor of one held until its songs are there.
         app.set_play_pending(vec!["spotify:album:held".into()]);
-        app.liked_play_wait = Some((PlayRequest::context("spotify:album:held".into()), false));
+        app.liked_play_wait = Some((PlayRequest::context("spotify:album:held"), false));
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Next,
             result: Ok(()),

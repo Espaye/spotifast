@@ -27,6 +27,10 @@ edit("demo.rs", [
     (">holding ", ">throttle ", 1),
     (">markers ", ">lifts ", 1),
     (">map ", ">letter ", 1),
+    # The quiet lines on show at the demo's place in the song.
+    (">cold ", ">little ", 1),
+    (">gear ", ">throttle ", 1),
+    (">past ", ">lifts ", 1),
     (">nowhere ", ">nothing ", 2),
     (">rather ", ">better ", 2),
     ("    \"Road trip\",\n    \"Kitchen jams\",\n];", "    \"Road trip\",\n    \"Kitchen jams\",\n"

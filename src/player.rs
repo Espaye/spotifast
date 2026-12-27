@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use librespot_connect::{
-    ClusterUpdateEvent, ClusterUpdateReason, ConnectConfig, LoadContextOptions, LoadRequest,
-    LoadRequestOptions, Options, PlayingTrack, Spirc,
+    ClusterUpdateEvent, ClusterUpdateReason, ConnectConfig, DjOpenings, LoadContextOptions,
+    LoadRequest, LoadRequestOptions, Options, PlayingTrack, Spirc,
 };
 use librespot_core::{
     FileId, SpotifyUri,
@@ -67,6 +67,9 @@ pub struct EngineConfig {
     pub proxy: crate::settings::ProxyConfig,
     /// The folder a playlist's `spotify:local:` songs play from.
     pub local_files: Option<PathBuf>,
+    /// The songs DJ's sets opened with here, shared with the window that
+    /// keeps them, so that DJ started again plays on instead of over.
+    pub dj_openings: DjOpenings,
 }
 
 impl EngineConfig {
@@ -2008,6 +2011,7 @@ impl Engine {
             disable_volume: false,
             volume_steps: 64,
             emit_set_queue_events: true,
+            dj_openings: Arc::clone(&config.dj_openings),
             ..ConnectConfig::default()
         };
         let (spirc, spirc_task) = Spirc::new(
@@ -6188,6 +6192,7 @@ mod tests {
             audio_cache_limit: None,
             proxy: crate::settings::ProxyConfig::Off,
             local_files: None,
+            dj_openings: DjOpenings::default(),
         };
         let id = config.device_id();
         assert_eq!(id.len(), 40);

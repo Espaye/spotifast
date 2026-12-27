@@ -254,8 +254,6 @@ fn status_detail(status: Option<fastframe_theme::Status>, locale: Locale) -> Cow
     }
 }
 
-/// The room a menu leaves around its rows.
-pub const MENU_PADDING: i8 = 6;
 pub const RADIUS: u8 = 8;
 pub const RADIUS_SMALL: u8 = 4;
 pub const ROW_HEIGHT: f32 = 56.0;
@@ -267,8 +265,6 @@ pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
 /// take the same edge and swap places there, so a width that suits one
 /// has to suit the other, or the window would jump on the swap.
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 280.0;
-/// The padding inside each right-hand panel's edges.
-pub const SIDE_PANEL_PADDING: i8 = 12;
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 48.0;
 
@@ -505,7 +501,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.interact_size = Vec2::new(40.0, 28.0);
-    style.spacing.menu_margin = egui::Margin::same(MENU_PADDING);
+    style.spacing.menu_margin = egui::Margin::same(6);
     style.spacing.window_margin = egui::Margin::same(16);
     style.spacing.scroll = egui::style::ScrollStyle {
         bar_width: 8.0,
@@ -513,8 +509,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         floating_allocated_width: 0.0,
         handle_min_length: 28.0,
         bar_inner_margin: 3.0,
-        // Every bar touches the edge it runs along.
-        bar_outer_margin: 0.0,
+        bar_outer_margin: 2.0,
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,
@@ -598,7 +593,6 @@ fastframe_icons::icons! {
         Lock => lucide "lock",
         LogOut => lucide "log-out",
         Mic => lucide "mic",
-        MicVocal => "mic-vocal",
         Minus => lucide "minus",
         Monitor => lucide "monitor",
         Moon => lucide "moon",
@@ -695,30 +689,6 @@ pub fn icon_button(
     hover: Color32,
     tooltip: &str,
 ) -> Response {
-    icon_button_in_ui(ui, icon, size, color, Some(hover), tooltip)
-}
-
-/// A toggle keeps its state colour under the pointer and grows a little
-/// instead of lifting to a hover colour ([`crate::look::ToggleIconStyle`]).
-pub fn toggle_icon_button(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    size: f32,
-    color: Color32,
-    tooltip: &str,
-) -> Response {
-    icon_button_in_ui(ui, icon, size, color, None, tooltip)
-}
-
-/// An icon button in `ui`'s layout; `hover` as [`show_icon_button`].
-fn icon_button_in_ui(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    size: f32,
-    color: Color32,
-    hover: Option<Color32>,
-    tooltip: &str,
-) -> Response {
     // A hidden row button (a song row's heart and More off hover) keeps its
     // place, focus and name but paints nothing anyway.
     let hidden = ui.opacity() == 0.0;
@@ -749,7 +719,7 @@ pub fn icon_button_at(
     hidden: bool,
     tooltip: &str,
 ) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, Some(hover), hidden, |button| {
+    let response = show_icon_button(ui.ctx(), icon, size, color, hover, hidden, |button| {
         button.show_at(ui, id, rect)
     });
     name_icon_button(ui, response, tooltip)
@@ -773,43 +743,19 @@ pub fn icon_button_in_cell(
     hidden: bool,
     tooltip: &str,
 ) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, Some(hover), hidden, |button| {
+    let response = show_icon_button(ui.ctx(), icon, size, color, hover, hidden, |button| {
         button.show_in_cell(ui, id, cell)
     });
     name_icon_button(ui, response, tooltip)
 }
 
-/// A [`toggle_icon_button`] in `cell`, as [`icon_button_in_cell`] draws an
-/// [`icon_button`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "toggle_icon_button's own arguments and where to draw it"
-)]
-pub fn toggle_icon_button_in_cell(
-    ui: &egui::Ui,
-    id: egui::Id,
-    cell: Rect,
-    icon: Icon,
-    size: f32,
-    color: Color32,
-    hidden: bool,
-    tooltip: &str,
-) -> Response {
-    let response = show_icon_button(ui.ctx(), icon, size, color, None, hidden, |button| {
-        button.show_in_cell(ui, id, cell)
-    });
-    name_icon_button(ui, response, tooltip)
-}
-
-/// Builds an icon button and hands it to `show`. `hover` is its colour
-/// under the pointer; without one it is a toggle, which keeps `color` and
-/// grows instead.
+/// Builds an icon button and hands it to `show`.
 fn show_icon_button(
     ctx: &egui::Context,
     icon: Icon,
     size: f32,
     color: Color32,
-    hover: Option<Color32>,
+    hover: Color32,
     hidden: bool,
     show: impl FnOnce(fastframe_ui::Button<'_>) -> Response,
 ) -> Response {
@@ -827,19 +773,16 @@ fn show_icon_button(
         // Hidden, it would paint nothing anyway: skip loading its icon,
         // which every row would pay every frame.
         show(button.style(&Unpainted))
-    } else if let Some(hover) = hover.filter(|_| frameless) {
+    } else if frameless {
         let style = fastframe_ui::button_styles::FramelessIcon { color, hover };
         show(button.style(&style))
-    } else if let Some(hover) = hover {
+    } else {
         let style = crate::look::PlayIconStyle {
             icon,
             size,
             color,
             hover,
         };
-        show(button.style(&style))
-    } else {
-        let style = crate::look::ToggleIconStyle { icon, size, color };
         show(button.style(&style))
     }
 }
@@ -986,9 +929,7 @@ fn paint_circle_button(
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
     if ui.is_rect_visible(rect) {
-        // A row of cards takes the drag of a press on a card's button.
-        let hovered = response.hovered()
-            || (response.is_pointer_button_down_on() && response.contains_pointer());
+        let hovered = response.hovered();
         let grow = if hovered { 1.05 } else { 1.0 };
         let radius = diameter / 2.0 * grow;
         let fill = if hovered { fill_hover } else { fill };
@@ -1533,56 +1474,6 @@ pub(crate) mod tests {
                 }
             }
         }
-    }
-
-    /// A row of cards takes the drag of a press on a card's play button. The
-    /// button stays lit while it is held all the same.
-    #[test]
-    fn a_held_circle_button_stays_lit_while_its_row_takes_the_drag() {
-        let ctx = egui::Context::default();
-        install(&ctx);
-        let cell = Rect::from_min_size(egui::pos2(40.0, 30.0), Vec2::splat(44.0));
-        let (row, button) = (egui::Id::unique("row"), egui::Id::unique("play"));
-        let (dark, lit) = (Color32::GRAY, Color32::WHITE);
-        let frame = |events| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                ui.interact(cell.expand(20.0), row, Sense::drag());
-                circle_button_in_cell(
-                    ui,
-                    button,
-                    cell,
-                    Icon::PlayFilled,
-                    44.0,
-                    dark,
-                    lit,
-                    dark,
-                    "Play",
-                );
-            });
-            output.textures_delta.clear();
-            output.shapes.iter().find_map(|clipped| match &clipped.shape {
-                egui::Shape::Circle(disc) => Some(disc.fill),
-                _ => None,
-            })
-        };
-        let at = cell.center();
-        frame(vec![egui::Event::PointerMoved(at)]);
-        assert_eq!(frame(vec![]), Some(lit), "hovered");
-        frame(vec![egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        }]);
-        ctx.set_dragged_id(row);
-        assert_eq!(frame(vec![]), Some(lit), "held");
-        assert_eq!(ctx.dragged_id(), Some(row));
-        frame(vec![egui::Event::PointerMoved(at + Vec2::splat(200.0))]);
-        assert_eq!(frame(vec![]), Some(dark), "left");
     }
 
     /// Palette files name the sixteen colours every app shares and

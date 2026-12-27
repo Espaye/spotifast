@@ -118,7 +118,9 @@ impl Controller {
         self.known.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn speakers(receivers: &[crate::zeroconf::Receiver]) -> impl Iterator<Item = (String, Speaker)> {
+    fn speakers(
+        receivers: &[crate::zeroconf::Receiver],
+    ) -> impl Iterator<Item = (String, Speaker)> {
         receivers.iter().filter(|r| is_sonos(r)).filter_map(|r| {
             let id = r.device_id.as_ref()?;
             Some((

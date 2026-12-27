@@ -366,7 +366,10 @@ pub fn merge_discovered(current: &mut Vec<Receiver>, discovered: Vec<Receiver>) 
         let same_speaker =
             |known: &Receiver| known.address == receiver.address && known.name == receiver.name;
         if receiver.cast {
-            if current.iter().any(|known| !known.cast && same_speaker(known)) {
+            if current
+                .iter()
+                .any(|known| !known.cast && same_speaker(known))
+            {
                 continue;
             }
         } else {
@@ -518,7 +521,11 @@ fn probe_during(
             });
         }
         let result = browse(&probes);
-        probes.scan.lock().unwrap_or_else(|p| p.into_inner()).finished = true;
+        probes
+            .scan
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .finished = true;
         probes.work.notify_all();
         result
     })?;

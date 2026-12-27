@@ -4748,3 +4748,23 @@ msgstr "Farklı yayınlardan birden fazla kez seçildi: {names}. Hepsi eklensin 
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "“{playlist}” listesinde yinelenen şarkılar kontrol edilemedi"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Yinelenenleri göster"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Tüm şarkıları göster"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Yinelenenler gösteriliyor"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Bu çalma listesinde yinelenen şarkı yok"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Her şarkı yalnızca bir kez var."

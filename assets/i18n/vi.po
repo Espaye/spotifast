@@ -4684,3 +4684,23 @@ msgstr "Được chọn nhiều lần, từ các bản phát hành khác nhau: {
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "Không thể kiểm tra bài hát trùng lặp trong “{playlist}”"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Hiện bài hát trùng lặp"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Hiện tất cả bài hát"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Đang hiện bài hát trùng lặp"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Không có bài hát trùng lặp trong playlist này"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Mỗi bài hát chỉ có một lần."

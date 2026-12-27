@@ -4785,3 +4785,23 @@ msgstr "Mehrfach ausgewählt, aus verschiedenen Veröffentlichungen: {names}. Al
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "„{playlist}“ konnte nicht auf Dubletten geprüft werden"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Dubletten anzeigen"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Alle Songs anzeigen"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Dubletten werden angezeigt"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Keine Dubletten in dieser Playlist"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Jeder Song ist nur einmal enthalten."

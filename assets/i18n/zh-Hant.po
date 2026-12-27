@@ -4584,3 +4584,23 @@ msgstr "從不同發行版本中重複選取：{names}。要全部加入嗎？"
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "無法檢查「{playlist}」中的重複歌曲"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "顯示重複歌曲"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "顯示所有歌曲"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "正在顯示重複歌曲"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "此播放清單中沒有重複歌曲"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "每首歌曲只出現一次。"

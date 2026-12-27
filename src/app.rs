@@ -10412,7 +10412,7 @@ impl App {
                 }
                 let restart_from_top = self.playlist_pages.get(&id).is_some_and(|page| {
                     page.items.base_offset > 0
-                        && (!page.filter.trim().is_empty()
+                        && (page.shows_some_rows()
                             || self.table_sorts.contains_key(&Page::Playlist(id.clone())))
                 });
                 if restart_from_top {
@@ -10554,7 +10554,7 @@ impl App {
                 };
                 if page.pending_writes > 0
                     || page.optimistic_snapshot.is_some()
-                    || !page.filter.trim().is_empty()
+                    || page.shows_some_rows()
                     || self.table_sorts.contains_key(&Page::Playlist(id.clone()))
                 {
                     return;
@@ -10693,7 +10693,7 @@ impl App {
             || self
                 .playlist_pages
                 .get(id)
-                .is_some_and(|page| !page.filter.trim().is_empty())
+                .is_some_and(PlaylistPage::shows_some_rows)
     }
 
     fn load_playlist_items_at(&mut self, id: &str, offset: u32) {
@@ -22564,6 +22564,12 @@ impl App {
                 self.add_to_playlist_now(playlist_id, playlist_name, items, position);
             }
             Action::FindInPlaylists(uri) => self.find_in_playlists(uri),
+            Action::ShowDuplicates { playlist_id, shown } => {
+                if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
+                    page.duplicates_only = shown;
+                    self.clear_picked_rows();
+                }
+            }
             Action::SkipPlaylistDuplicates {
                 playlist_id,
                 playlist_name,
@@ -24292,6 +24298,18 @@ impl App {
     pub(crate) fn liked_similar(&self, item: &PlayableItem) -> bool {
         self.similar_playlist_tracks(item)
             .any(|uri| self.is_saved(uri) == Some(true))
+    }
+
+    /// The rows whose song is among `rows` more than once, copies together.
+    pub(crate) fn duplicates_among(&self, rows: &[&PlayableItem]) -> Vec<usize> {
+        recordings::duplicates_among(rows, |uri| {
+            self.track_recordings.get(uri).map(String::as_str)
+        })
+    }
+
+    /// Grows as Spotify names more songs' recordings.
+    pub(crate) fn recordings_known(&self) -> usize {
+        self.track_recordings.len()
     }
 
     pub(crate) fn playlist_holds_similar(&self, id: &str, item: &PlayableItem) -> bool {
@@ -59484,6 +59502,7 @@ mod tests {
                         reload: None,
                         name: "Test",
                         save_radio: None,
+                        duplicates: None,
                         plays_shown_rows: false,
                     },
                     None,

@@ -986,6 +986,8 @@ pub struct PlaylistPage {
     pub playlist: Loadable<Playlist>,
     pub items: PagedList<PlaylistItem>,
     pub filter: String,
+    /// Show only the songs that are in the playlist more than once.
+    pub duplicates_only: bool,
     /// Contributor IDs from loaded pages and a sample of the final page.
     pub contributors: std::collections::BTreeSet<String>,
     /// Whether contributors were sampled from the final page.
@@ -1046,6 +1048,14 @@ pub struct PlaylistPage {
     pub cover_reads: u8,
     /// When to ask the Web API for that cover again.
     pub cover_read_at: Option<Instant>,
+}
+
+impl PlaylistPage {
+    /// Whether the page leaves rows out, and so needs all of them to be sure
+    /// of the ones it shows.
+    pub fn shows_some_rows(&self) -> bool {
+        self.duplicates_only || !self.filter.trim().is_empty()
+    }
 }
 
 /// A contiguous playlist prefix on disk, valid for exactly one snapshot.
@@ -1695,6 +1705,11 @@ pub enum Action {
     SaveRadio(String),
     /// Find out which playlists hold a song, for the heart's checklist.
     FindInPlaylists(String),
+    /// Show only a playlist's duplicate songs, or all of its songs again.
+    ShowDuplicates {
+        playlist_id: String,
+        shown: bool,
+    },
     /// Hide a song in one of Spotify's playlists, or show it again (#779).
     SetHiddenInPlaylist {
         playlist_uri: String,

@@ -4688,3 +4688,23 @@ msgstr "Dipilih lebih dari sekali, dari rilisan berbeda: {names}. Tambahkan semu
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "Tidak dapat memeriksa duplikat di “{playlist}”"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Tampilkan duplikat"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Tampilkan semua lagu"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Menampilkan duplikat"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Tidak ada duplikat di playlist ini"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Setiap lagu hanya ada satu kali."

@@ -4732,3 +4732,23 @@ msgstr "異なるリリースから重複して選択されています：{names
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "「{playlist}」の重複を確認できませんでした"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "重複を表示"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "すべての曲を表示"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "重複を表示中"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "このプレイリストに重複はありません"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "どの曲も1回だけ入っています。"

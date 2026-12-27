@@ -185,6 +185,64 @@ pub(crate) fn known_key(recordings: &HashMap<String, Release>, track: &Track) ->
     None
 }
 
+/// The rows whose song is among `rows` more than once: under one id, as two
+/// releases of one recording, or as two songs a listener would take for the
+/// same. Copies stand together, where the first of them does. `key_of` names
+/// a song's recording, when it is known.
+pub(crate) fn duplicates_among<'a>(
+    rows: &[&PlayableItem],
+    key_of: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<usize> {
+    fn first_of(groups: &mut [usize], mut row: usize) -> usize {
+        while groups[row] != row {
+            groups[row] = groups[groups[row]];
+            row = groups[row];
+        }
+        row
+    }
+    fn join(groups: &mut [usize], left: usize, right: usize) {
+        let (left, right) = (first_of(groups, left), first_of(groups, right));
+        groups[left.max(right)] = left.min(right);
+    }
+    let mut groups: Vec<usize> = (0..rows.len()).collect();
+    let mut keys: HashMap<&str, usize> = HashMap::new();
+    let mut titles: HashMap<String, Vec<(usize, Release)>> = HashMap::new();
+    for (row, item) in rows.iter().enumerate() {
+        let uri = item.uri();
+        if uri.is_empty() {
+            continue;
+        }
+        let first = *keys.entry(uri).or_insert(row);
+        if first != row {
+            join(&mut groups, first, row);
+            continue;
+        }
+        if let Some(key) = key_of(uri) {
+            let first = *keys.entry(key).or_insert(row);
+            join(&mut groups, first, row);
+        }
+        if let PlayableItem::Track(track) = item {
+            let release = Release::of(track);
+            let alike = titles.entry(loose_title(&track.name)).or_default();
+            for (other, held) in alike.iter() {
+                if held.similar(&release) {
+                    join(&mut groups, *other, row);
+                }
+            }
+            alike.push((row, release));
+        }
+    }
+    let mut copies: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    for row in 0..rows.len() {
+        copies[first_of(&mut groups, row)].push(row);
+    }
+    copies
+        .into_iter()
+        .filter(|copies| copies.len() > 1)
+        .flatten()
+        .collect()
+}
+
 /// Songs in one selection that repeat another.
 #[derive(Debug, Default)]
 pub(crate) struct Repeats {
@@ -498,6 +556,29 @@ mod tests {
         let row = track("b", "Cheap Thrills (feat. Sean Paul)", "Sia", 224_813, "X");
         assert!(scan.take(&PlayableItem::Track(row)).is_empty());
         assert!(scan.finish(Vec::new(), false).is_empty());
+    }
+
+    /// Copies far apart in a list stand together, and a different song that
+    /// only shares the title is left out.
+    #[test]
+    fn duplicates_stand_together_in_the_order_of_their_first_copies() {
+        let rows = items(vec![
+            track("a", "Alone", "Left", 200_000, ""),
+            track("b", "Break Free", "Ariana Grande", 214_840, ""),
+            track("c", "Cupid", "Fifty", 174_253, ""),
+            track("d", "Alone", "Right", 200_000, ""),
+            track("e", "Cupid", "Fifty", 173_462, ""),
+            track("f", "Break Free (feat. Zedd)", "Ariana Grande", 216_653, ""),
+            track("c", "Cupid", "Fifty", 174_253, ""),
+        ]);
+        let rows: Vec<&PlayableItem> = rows.iter().collect();
+        let key_of = |uri: &str| {
+            ["spotify:track:b", "spotify:track:f"]
+                .contains(&uri)
+                .then_some("isrc:USUM71409719")
+        };
+        assert_eq!(duplicates_among(&rows, key_of), [1, 5, 2, 4, 6]);
+        assert!(duplicates_among(&rows[..2], key_of).is_empty());
     }
 
     #[test]

@@ -4184,10 +4184,10 @@ impl App {
     }
 
     /// One of the DJ's spoken lines, shown as "Up next" by "DJ X" under the
-    /// DJ's own cover, as Spotify's apps show it. The line is named after the song it introduces, so
-    /// nothing of that song may show: no title, artist, cover or heart,
-    /// and no song to save, drag or look up lyrics for, as with an episode.
-    /// The player bar shows no times or seek bar for it.
+    /// DJ's own cover, as Spotify's apps show it. The line is named after the
+    /// song it introduces, so nothing of that song may show: no title, artist,
+    /// cover or heart, and no song to save, drag or look up lyrics for, as
+    /// with an episode. The player bar shows no times or seek bar for it.
     fn dj_speaking(&self, now: NowPlaying) -> NowPlaying {
         let cover = |target: u32| -> Option<String> {
             let id = crate::made_for_you::UNSUPPORTED_DJ_URI.strip_prefix("spotify:playlist:")?;
@@ -65765,9 +65765,9 @@ mod tests {
 
         // #then Next up shows neither the DJ nor an empty queue
         assert!(
-            !drawn
-                .iter()
-                .any(|text| [crate::dj::TITLE, crate::dj::VOICE, "Up next"].contains(&text.as_str())),
+            !drawn.iter().any(
+                |text| [crate::dj::TITLE, crate::dj::VOICE, "Up next"].contains(&text.as_str())
+            ),
             "{drawn:?}"
         );
         assert!(!drawn.contains(&empty), "{drawn:?}");

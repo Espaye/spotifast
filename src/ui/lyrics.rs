@@ -2418,7 +2418,7 @@ mod tests {
             let letters = &visuals.mesh.vertices[visuals.glyph_vertex_range.clone()];
             // Each letter is a quad: top left, top right, bottom left and
             // bottom right.
-            for quad in letters.chunks_exact(4) {
+            for quad in letters.as_chunks::<4>().0 {
                 let at = (placed.pos + quad[0].pos.to_vec2()).round();
                 let (from, to) = (quad[0].uv.round(), quad[3].uv.round());
                 let color = quad[0].color;

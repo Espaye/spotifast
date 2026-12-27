@@ -1,4 +1,4 @@
-name: Captures for four pull requests
+name: Windows demo with Soloist ready
 
 on:
   push:
@@ -9,59 +9,71 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_PROFILE_DEV_OPT_LEVEL: 1
-  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  captures:
-    name: captures (${{ matrix.name }})
-    runs-on: ubuntu-latest
+  windows:
+    name: windows (${{ matrix.name }})
+    runs-on: windows-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: main, ref: 2463f020, shoot: cards spinner lyrics picker }
-          - { name: cards, ref: 1dcc2672a080966eadfb14ef6381022ef087a2cc, shoot: cards }
-          - { name: lyrics, ref: 0045ca43eacebb29a431d6a3e123ab932ceb0047, shoot: lyrics }
-          - { name: spinner, ref: f8d3961bac332c7c293982b6106ccda00e0938c4, shoot: spinner }
-          - { name: picker, ref: f49c95a8168929540b94482d25f3510e3a188d15, shoot: picker }
+          - { name: before, ref: 2463f020 }
+          - { name: after, ref: ecf5cbecd00e4ea4bc24554d561c29ceb18fecfd }
+    env:
+      CMAKE_GENERATOR: Ninja
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ci/captures
-          path: capture
-          sparse-checkout: .github/capture
-      - uses: actions/checkout@v7
-        with:
-          ref: ci/try
           fetch-depth: 0
-          path: app
-      - run: git -C app checkout -q ${{ matrix.ref }}
-      - name: Build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
-            libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri fonts-noto-cjk \
-            libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 ffmpeg xdotool fonts-noto-color-emoji
+      - run: git checkout -q ${{ matrix.ref }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          workspaces: app
-          key: captures-dec27-${{ matrix.name }}
-      - run: python3 capture/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
-      - run: python3 -I capture/.github/capture/patch_dec27.py app
-      - name: Build
-        working-directory: app
-        run: cargo build --locked --features demo
+          arch: x64
+      - name: Identify the MSVC toolset for the native build cache
+        id: toolset
+        shell: pwsh
+        run: |
+          if (-not $env:VCToolsVersion) { throw "MSVC toolset version is missing" }
+          "version=$($env:VCToolsVersion.Trim())" >> $env:GITHUB_OUTPUT
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: try-v1-msvc-${{ steps.toolset.outputs.version }}
+          save-on-protected-branch: false
+      - name: Tests about the visualizers
+        if: ${{ matrix.name == 'after' }}
+        shell: pwsh
+        run: mbx test --locked --release --features demo --lib -- visualizers *>&1 | Tee-Object tests.log
+      # Capture only: the demo with Soloist ready and no sound from it yet.
+      - name: Soloist ready in the demo
+        shell: python
+        run: |
+          p = "src/demo.rs"
+          s = open(p, encoding="utf-8", newline="").read()
+          a = '            "soloist-audio" => {'
+          assert s.count(a) == 1
+          s = s.replace(a, '''            "soloist-ready" => {
+                          app.settings.soloist_enabled = true;
+                          app.soloist_audio = false;
+                          app.soloist_status = crate::soloist::Status::Ready {
+                              name: "Soloist".into(),
+                              version: "2.1".into(),
+                              expires: u64::MAX,
+                          };
+                      }
+          ''' + a)
+          open(p, "w", encoding="utf-8", newline="").write(s)
+      - run: mbx build --locked --release --features demo
       - uses: actions/upload-artifact@v7
         with:
           name: demo-${{ matrix.name }}
-          path: app/target/debug/spotifast
-      - name: Shoot
-        run: bash capture/.github/capture/shoot-dec27.sh app/target/debug/spotifast shots capture/.github/capture ${{ matrix.shoot }}
+          path: target/release/spotifast.exe
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: shots-${{ matrix.name }}
-          path: shots
+          name: tests-${{ matrix.name }}
+          path: tests.log
+          if-no-files-found: ignore

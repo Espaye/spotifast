@@ -585,6 +585,11 @@ successful write advances the cached playlist to Spotify's returned snapshot
 instead of downloading the playlist again. If Spotify cannot answer the scan,
 Spotifast preserves the requested edit and lets the write report its result.
 
+A device can stream another release of a song under the same track ID and
+then reports that release's title, album and cover. The player bar shows the
+ones from the playlist, album or queue the song was started from. Only when
+none of them holds the song does it show the device's version.
+
 A heart is green when its song is in Liked Songs or in any playlist the account
 can edit, and its checklist ticks each playlist that holds the song. To know
 this, Spotifast reads the song list of each editable playlist in the background

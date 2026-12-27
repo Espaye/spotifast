@@ -354,7 +354,7 @@ index 3bb1b14..15ae054 100644
  /// Request for loading playback
  #[derive(Debug, Clone)]
 diff --git a/connect/src/spirc.rs b/connect/src/spirc.rs
-index 7aadf83..ef805a1 100644
+index 7aadf83..92005df 100644
 --- a/connect/src/spirc.rs
 +++ b/connect/src/spirc.rs
 @@ -1,6 +1,8 @@
@@ -410,7 +410,7 @@ index 7aadf83..ef805a1 100644
  
              emit_set_queue_events,
  
-@@ -710,6 +716,19 @@ impl Spirc {
+@@ -710,6 +716,17 @@ impl Spirc {
              .send(SpircCommand::RemoveNextTrack { index, uri })?)
      }
  
@@ -422,15 +422,13 @@ index 7aadf83..ef805a1 100644
 +    ///
 +    /// Does nothing if we are not the active device.
 +    pub fn remove_next_tracks(&self, tracks: Vec<(usize, SpotifyUri)>) -> Result<(), Error> {
-+        Ok(self
-+            .commands
-+            .send(SpircCommand::RemoveNextTracks(tracks))?)
++        Ok(self.commands.send(SpircCommand::RemoveNextTracks(tracks))?)
 +    }
 +
      /// Disconnects the current device and pauses the playback according the value.
      ///
      /// Does nothing if we are not the active device.
-@@ -1067,7 +1086,10 @@ impl SpircTask {
+@@ -1067,7 +1084,10 @@ impl SpircTask {
                  return self.notify().await;
              }
              SpircCommand::Transfer(..) | SpircCommand::Activate => {
@@ -442,7 +440,7 @@ index 7aadf83..ef805a1 100644
              }
              SpircCommand::Restore(snapshot) => {
                  if self.connect_state.is_active()
-@@ -1118,8 +1140,21 @@ impl SpircTask {
+@@ -1118,8 +1138,21 @@ impl SpircTask {
              SpircCommand::RemoveNextTrack { index, uri } => {
                  self.handle_remove_next_track(index, uri)?
              }
@@ -464,7 +462,7 @@ index 7aadf83..ef805a1 100644
          self.notify().await
      }
  
-@@ -1898,9 +1933,20 @@ impl SpircTask {
+@@ -1898,9 +1931,20 @@ impl SpircTask {
          self.connect_state.reset_options();
  
          let autoplay = matches!(cmd.context_options, Some(LoadContextOptions::Autoplay));
@@ -486,7 +484,7 @@ index 7aadf83..ef805a1 100644
                      .await?
              }
              PlayContext::Tracks(tracks) => self.load_context_from_tracks(tracks)?,
-@@ -1991,6 +2037,7 @@ impl SpircTask {
+@@ -1991,6 +2035,7 @@ impl SpircTask {
          context_uri: String,
          page: Option<&ContextPage>,
          autoplay: bool,
@@ -494,14 +492,15 @@ index 7aadf83..ef805a1 100644
      ) -> Result<(), Error> {
          if !self.connect_state.is_active() {
              self.handle_activate();
-@@ -2015,19 +2062,34 @@ impl SpircTask {
+@@ -2015,19 +2060,35 @@ impl SpircTask {
          };
  
          let current_context_uri = self.connect_state.context_uri();
 -
 -        if current_context_uri == &context_uri && fallback == context_uri {
 +        // A DJ jump reloads the same context. A start keeps a new session's welcome.
-+        let new_set = fresh && current_context_uri == &context_uri
++        let new_set = fresh
++            && current_context_uri == &context_uri
 +            && self
 +                .connect_state
 +                .get_context(update_context)
@@ -537,7 +536,7 @@ index 7aadf83..ef805a1 100644
              self.handle_next_context(context);
          }
  
-@@ -2253,7 +2315,8 @@ impl SpircTask {
+@@ -2253,7 +2314,8 @@ impl SpircTask {
              _ => (),
          }
  
@@ -547,7 +546,7 @@ index 7aadf83..ef805a1 100644
              self.player.preload(track_id);
          }
      }
-@@ -2267,13 +2330,23 @@ impl SpircTask {
+@@ -2267,13 +2329,23 @@ impl SpircTask {
      }
  
      fn add_autoplay_resolving_when_required(&mut self) {
@@ -574,7 +573,7 @@ index 7aadf83..ef805a1 100644
              return;
          }
  
-@@ -2465,6 +2538,8 @@ impl SpircTask {
+@@ -2465,6 +2537,8 @@ impl SpircTask {
  
          let current_uri = self.connect_state.current_track(|t| &t.uri);
          let id = SpotifyUri::from_uri(current_uri)?;
@@ -583,7 +582,7 @@ index 7aadf83..ef805a1 100644
          self.player.load(id, start_playing, position_ms);
  
          self.connect_state
-@@ -2490,10 +2565,10 @@ impl SpircTask {
+@@ -2490,10 +2564,10 @@ impl SpircTask {
  
          self.connect_state.set_now(self.now_ms() as u64);
  
@@ -598,7 +597,7 @@ index 7aadf83..ef805a1 100644
      }
  
      fn set_volume(&mut self, volume: u16) {
-@@ -2585,7 +2660,7 @@ mod recovery_tests {
+@@ -2585,7 +2659,7 @@ mod recovery_tests {
              playing: false,
          };
          let mut state = ConnectState::new(Default::default(), &session);
@@ -607,7 +606,7 @@ index 7aadf83..ef805a1 100644
          assert!(
              snapshot
                  .restore_into("different", &mut state, &mut resolver)
-@@ -2606,7 +2681,7 @@ mod recovery_tests {
+@@ -2606,7 +2680,7 @@ mod recovery_tests {
              (144_075, false)
          );
          let mut state = ConnectState::new(Default::default(), &session);
@@ -616,7 +615,7 @@ index 7aadf83..ef805a1 100644
          assert!(
              later
                  .restore_into("different", &mut state, &mut resolver)
-@@ -2620,6 +2695,14 @@ mod recovery_tests {
+@@ -2620,6 +2694,14 @@ mod recovery_tests {
      }
  }
  
@@ -1696,7 +1695,7 @@ index 0000000..28aa14c
 +    }
 +}
 diff --git a/playback/src/player.rs b/playback/src/player.rs
-index d9eb582..d3b64e3 100644
+index d9eb582..a99b9f4 100644
 --- a/playback/src/player.rs
 +++ b/playback/src/player.rs
 @@ -1,5 +1,5 @@
@@ -2237,12 +2236,14 @@ index d9eb582..d3b64e3 100644
                      Some(loader)
                  } else {
                      None
-@@ -2482,7 +2693,7 @@ impl PlayerInternal {
+@@ -2481,8 +2692,8 @@ impl PlayerInternal {
+         self.preload = PlayerPreload::None;
  
          // If we don't have a loader yet, create one from scratch.
-         let loader =
+-        let loader =
 -            loader.unwrap_or_else(|| Box::pin(self.load_track(track_id.clone(), position_ms)));
-+            loader.unwrap_or_else(|| Box::pin(self.load_track(track_id.clone(), position_ms, None)));
++        let loader = loader
++            .unwrap_or_else(|| Box::pin(self.load_track(track_id.clone(), position_ms, None)));
  
          // Set ourselves to a loading state.
          self.state = PlayerState::Loading {
@@ -2282,7 +2283,7 @@ index d9eb582..d3b64e3 100644
                  loader: Box::pin(loader),
              }
          }
-@@ -2749,6 +2963,33 @@ impl PlayerInternal {
+@@ -2749,6 +2963,34 @@ impl PlayerInternal {
                  prev_tracks,
              }),
  
@@ -2291,8 +2292,9 @@ index d9eb582..d3b64e3 100644
 +                narration,
 +            } => {
 +                // A line already spoken is left out when its track plays again.
-+                let narration = narration
-+                    .and_then(|narration| narration::unspoken(&track_id, narration, &self.spoken_lines));
++                let narration = narration.and_then(|narration| {
++                    narration::unspoken(&track_id, narration, &self.spoken_lines)
++                });
 +                // A track played twice gets new lines; a preload of it has the old ones.
 +                let preloaded = self.preload.track_id() == Some(&track_id);
 +                if preloaded && self.narrations.get(&track_id) != narration.as_ref() {
@@ -2316,7 +2318,7 @@ index d9eb582..d3b64e3 100644
              PlayerCommand::EmitFilterExplicitContentChangedEvent(filter) => {
                  self.send_event(PlayerEvent::FilterExplicitContentChanged { filter });
  
-@@ -2794,6 +3035,7 @@ impl PlayerInternal {
+@@ -2794,6 +3036,7 @@ impl PlayerInternal {
          &mut self,
          spotify_uri: SpotifyUri,
          position_ms: u32,
@@ -2324,7 +2326,7 @@ index d9eb582..d3b64e3 100644
      ) -> impl FusedFuture<Output = Result<PlayerLoadedTrackData, LoadError>> + Send + 'static {
          // This method creates a future that returns the loaded stream and associated info.
          // Ideally all work should be done using asynchronous code. However, seek() on the
-@@ -2810,6 +3052,7 @@ impl PlayerInternal {
+@@ -2810,6 +3053,7 @@ impl PlayerInternal {
              .expect(PREFETCHES_POISON_MSG)
              .remove(&spotify_uri)
              .map(Prefetch::into_prefetched);
@@ -2332,7 +2334,7 @@ index d9eb582..d3b64e3 100644
  
          let (result_tx, result_rx) = oneshot::channel();
  
-@@ -2818,7 +3061,7 @@ impl PlayerInternal {
+@@ -2818,7 +3062,7 @@ impl PlayerInternal {
  
          let load_handle = thread::spawn(move || {
              let mut result_tx = result_tx;
@@ -2341,7 +2343,7 @@ index d9eb582..d3b64e3 100644
              if let Some(data) = handle.block_on(unless_abandoned(&mut result_tx, load)) {
                  let _ = result_tx.send(data);
              }
-@@ -2862,6 +3105,11 @@ impl Drop for PlayerInternal {
+@@ -2862,6 +3106,11 @@ impl Drop for PlayerInternal {
      fn drop(&mut self) {
          debug!("drop PlayerInternal[{}]", self.player_id);
  
@@ -2353,7 +2355,7 @@ index d9eb582..d3b64e3 100644
          let handles: Vec<thread::JoinHandle<()>> = {
              // waiting for the thread while holding the mutex would result in a deadlock
              let mut load_handles = self.load_handles.lock().expect(LOAD_HANDLES_POISON_MSG);
-@@ -2915,6 +3163,14 @@ impl fmt::Debug for PlayerCommand {
+@@ -2915,6 +3164,14 @@ impl fmt::Debug for PlayerCommand {
                  .debug_tuple("SetAutoNormaliseAsAlbum")
                  .field(&setting)
                  .finish(),
@@ -2368,7 +2370,7 @@ index d9eb582..d3b64e3 100644
              PlayerCommand::EmitFilterExplicitContentChangedEvent(filter) => f
                  .debug_tuple("EmitFilterExplicitContentChangedEvent")
                  .field(&filter)
-@@ -3149,14 +3405,17 @@ mod prefetch_tests {
+@@ -3149,14 +3406,17 @@ mod prefetch_tests {
              uri("spotify:track:0000000000000000000003"),
          ];
  
@@ -2394,7 +2396,7 @@ index d9eb582..d3b64e3 100644
  
          assert_eq!(wanted.len(), PREFETCH_MAX_TRACKS);
          assert_eq!(
-@@ -3168,16 +3427,75 @@ mod prefetch_tests {
+@@ -3168,16 +3428,75 @@ mod prefetch_tests {
      #[test]
      fn prefetch_asks_for_the_key_of_the_next_track_only() {
          let uri = |uri: &str| SpotifyUri::from_uri(uri).unwrap();

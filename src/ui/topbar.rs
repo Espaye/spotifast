@@ -117,14 +117,13 @@ fn topbar_fit(room: f32, controls: f32, labelled: f32, icons: f32) -> TopbarFit 
 
 /// The controls at the right end that make way, one at a time in this order,
 /// when a window held narrow by its monitor leaves less than `least_width`.
-/// Most are within reach elsewhere: Settings in the account menu, MilkDrop on
-/// its shortcut, the device in the player bar. Listening activity is not, so
-/// it is the last of the buttons to go. The offline sign goes after
-/// everything: without it the pages still say so.
+/// Each is within reach elsewhere: Settings in the account menu, MilkDrop and
+/// the mini player on their shortcuts, the device in the player bar. The
+/// offline sign goes last: without it the pages still say so.
 const YIELDING: [Yielding; 7] = [
     Yielding::Settings,
     Yielding::Visualizer,
-    Yielding::Friends,
+    Yielding::MiniPlayer,
     Yielding::Spinner,
     Yielding::Device,
     Yielding::Update,
@@ -135,7 +134,7 @@ const YIELDING: [Yielding; 7] = [
 enum Yielding {
     Settings,
     Visualizer,
-    Friends,
+    MiniPlayer,
     Spinner,
     Device,
     Update,
@@ -416,7 +415,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.ctx().data_mut(|data| data.insert_temp(lead_id(), lead));
             let button = ICON_BUTTON_SIZE + ITEM_SPACING;
             let widths = YIELDING.map(|control| match control {
-                Yielding::Settings | Yielding::Friends => button,
+                Yielding::Settings | Yielding::MiniPlayer => button,
                 Yielding::Visualizer if app.visualizers_available() => button,
                 Yielding::Spinner if busy => SPINNER_SIZE + ITEM_SPACING,
                 Yielding::Visualizer | Yielding::Spinner => 0.0,
@@ -685,22 +684,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::ToggleWinampMilkdrop);
                 }
-                if shows(Yielding::Friends)
+                if shows(Yielding::MiniPlayer)
                     && theme::icon_button(
                         ui,
-                        Icon::Users,
+                        Icon::Shrink,
                         ICON_BUTTON_ICON,
-                        if app.show_friends_panel {
-                            palette.accent
-                        } else {
-                            palette.secondary
-                        },
+                        palette.secondary,
                         palette.text,
-                        &gettext(locale, "Listening activity"),
+                        super::keys::platform_shortcut(
+                            &gettext(locale, "Mini player (Ctrl+M)"),
+                            &gettext(locale, "Mini player (Cmd+Shift+M)"),
+                        ),
                     )
                     .clicked()
                 {
-                    app.actions.push(Action::ToggleFriendsPanel);
+                    app.actions.push(Action::ToggleWinampWindow);
                 }
                 // A quiet spinner once the app has been at something in the
                 // background for a while, long enough that fast requests

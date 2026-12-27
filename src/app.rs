@@ -10,7 +10,8 @@ use egui::Color32;
 use crate::api::PlayRequest;
 use crate::api::models::{
     Album, Artist, ArtistRef, BlendMember, Device, PlayableItem, PlaybackState, Playlist,
-    PlaylistDuplicates, PlaylistItem, Queue, Show, Track, TrackCount, User, UserRef, pick_image,
+    PlaylistDuplicates, PlaylistItem, Queue, RECORDING_CODE, Show, Track, TrackCount, User,
+    UserRef, pick_image,
 };
 use crate::backend::{
     ApiRequest, ApiResponse, AuthStatus, Backend, Command, Event, LocalPlayback, LyricsRequest,
@@ -21,6 +22,7 @@ use crate::model::QueueTab;
 use crate::model::*;
 use crate::paths::AppDirs;
 use crate::player::{EngineConfig, LoadSpec, LocalState, Playback, PlayerCommand, RepeatMode};
+use crate::recordings::{self, Release, loose_title};
 use crate::settings::{CachedRootlist, SessionState, Settings, ThemeChoice};
 use crate::single_instance::ControlCommand;
 use crate::theme::{self, Palette};
@@ -1260,11 +1262,18 @@ pub struct App {
     /// whether a recording is saved is answered from its own few URIs
     /// rather than by scanning every saved URI, once per track of a page.
     recording_uris: HashMap<String, HashSet<String>>,
-    /// Cached playlist tracks bucketed by title and primary artist.
-    playlist_recording_candidates: HashMap<(String, String), HashMap<String, u32>>,
+    /// What each recording's releases say of themselves, by its key: a code
+    /// Spotify filed under another song must not join the two.
+    recordings: HashMap<String, Release>,
+    /// Songs of playlists and Liked Songs by their loose title, each with
+    /// what it says of itself.
+    known_releases: HashMap<String, HashMap<String, Release>>,
     /// The playing song as it was listed when it began, for a device that
     /// describes another release of it.
     listed_playing: Option<Track>,
+    /// Songs added to playlists a moment ago. A check that started before
+    /// the add did not see them.
+    recent_adds: Vec<RecentAdd>,
     /// Catalog searches for Popular rows, with backoff per recording.
     recording_searches: HashMap<String, Instant>,
     /// Known playlist-track availability for this account. Keep positive
@@ -1913,6 +1922,45 @@ fn tray_config() -> fastframe_tray::Config {
     }
 }
 
+/// How long a song added to a playlist counts as held by it, whatever a
+/// check that started earlier says.
+const RECENT_ADD: Duration = Duration::from_secs(120);
+
+/// A song this app added to a playlist.
+struct RecentAdd {
+    at: Instant,
+    playlist_id: String,
+    uri: String,
+}
+
+/// Files `track`, and the release Spotify substituted it for, under its
+/// recording. Returns the recording's key.
+fn file_recording(
+    recordings: &mut HashMap<String, Release>,
+    track_recordings: &mut HashMap<String, String>,
+    recording_uris: &mut HashMap<String, HashSet<String>>,
+    track: &Track,
+) -> Option<String> {
+    let key = recordings::recording_key(recordings, track)?;
+    let linked = track.linked_from.as_ref().map(|linked| &linked.uri);
+    for uri in std::iter::once(&track.uri).chain(linked) {
+        if !uri.is_empty() {
+            link_recording(track_recordings, recording_uris, uri.clone(), key.clone());
+        }
+    }
+    Some(key)
+}
+
+/// Files `track` by its loose title, for finding it under another wording.
+fn file_release(known_releases: &mut HashMap<String, HashMap<String, Release>>, track: &Track) {
+    if !track.name.is_empty() && track.duration_ms > 0 && track.uri.starts_with("spotify:track:") {
+        known_releases
+            .entry(loose_title(&track.name))
+            .or_default()
+            .insert(track.uri.clone(), Release::of(track));
+    }
+}
+
 /// Files `uri` under the recording `key` in `track_recordings` and in its
 /// reverse index, `recording_uris`, so the two always agree.
 fn link_recording(
@@ -2279,7 +2327,9 @@ impl App {
             stale_asks: HashSet::new(),
             track_recordings: HashMap::new(),
             recording_uris: HashMap::new(),
-            playlist_recording_candidates: HashMap::new(),
+            recordings: HashMap::new(),
+            known_releases: HashMap::new(),
+            recent_adds: Vec::new(),
             listed_playing: None,
             recording_searches: HashMap::new(),
             playlist_availability: HashMap::new(),
@@ -2900,42 +2950,46 @@ impl App {
     }
 
     fn remember_track_recording(&mut self, track: &Track) {
-        let Some(key) = track.recording_key() else {
-            return;
-        };
-        link_recording(
+        let Some(key) = file_recording(
+            &mut self.recordings,
             &mut self.track_recordings,
             &mut self.recording_uris,
-            track.uri.clone(),
-            key.clone(),
-        );
-        if let Some(linked) = &track.linked_from
-            && !linked.uri.is_empty()
-        {
-            link_recording(
-                &mut self.track_recordings,
-                &mut self.recording_uris,
-                linked.uri.clone(),
-                key.clone(),
-            );
-        }
+            track,
+        ) else {
+            return;
+        };
         if self.recording_saved(&key) {
             self.saved_recordings.insert(key);
         }
     }
 
+    /// Remembers a song of a playlist or Liked Songs, also by its title.
     fn remember_playlist_track(&mut self, track: &Track) {
         self.remember_track_recording(track);
-        if let Some(artist) = track.primary_artist_id()
-            && !track.name.is_empty()
-            && track.duration_ms > 0
-            && track.uri.starts_with("spotify:track:")
-        {
-            self.playlist_recording_candidates
-                .entry((track.name.to_ascii_lowercase(), artist.to_owned()))
-                .or_default()
-                .insert(track.uri.clone(), track.duration_ms);
-        }
+        file_release(&mut self.known_releases, track);
+    }
+
+    /// Whether Spotify has said which recording `uri` is a release of.
+    fn recording_code_known(&self, uri: &str) -> bool {
+        self.track_recordings
+            .get(uri)
+            .is_some_and(|key| key.starts_with(RECORDING_CODE))
+    }
+
+    /// Songs of playlists and Liked Songs that may be another release of
+    /// `track`, for which either one's recording code is missing.
+    fn unsure_releases(&self, track: &Track) -> impl Iterator<Item = &str> {
+        let coded = self.recording_code_known(&track.uri);
+        let release = Release::of(track);
+        let own = track.uri.clone();
+        self.known_releases
+            .get(&loose_title(&track.name))
+            .into_iter()
+            .flatten()
+            .filter(move |(uri, held)| {
+                **uri != own && !(coded && self.recording_code_known(uri)) && held.may_be(&release)
+            })
+            .map(|(uri, _)| uri.as_str())
     }
 
     /// Moves the open profile's followers count with its Follow button when
@@ -6088,7 +6142,9 @@ impl App {
         self.stale_asks.clear();
         self.track_recordings.clear();
         self.recording_uris.clear();
-        self.playlist_recording_candidates.clear();
+        self.recordings.clear();
+        self.known_releases.clear();
+        self.recent_adds.clear();
         self.listed_playing = None;
         self.played_playlist_release = None;
         self.recording_searches.clear();
@@ -6773,17 +6829,7 @@ impl App {
     /// Refresh only plausible copies when the catalogue or an older playlist
     /// cache omits the recording code.
     fn request_recording_candidates(&mut self, track: &Track) {
-        let mut candidates = HashSet::new();
-        for page in self.playlist_pages.values() {
-            for item in &page.items.items {
-                let Some(PlayableItem::Track(candidate)) = item.playable() else {
-                    continue;
-                };
-                if track.could_be_same_recording(candidate) {
-                    candidates.insert(candidate.uri.clone());
-                }
-            }
-        }
+        let candidates: Vec<String> = self.unsure_releases(track).map(str::to_owned).collect();
         if !candidates.is_empty() {
             self.request_track_recording(&track.uri);
             for uri in candidates {
@@ -11923,7 +11969,7 @@ impl App {
                 let PlayableItem::Track(track) = row else {
                     break;
                 };
-                let key = track.recording_key();
+                let key = recordings::known_key(&self.recordings, track);
                 let Some(uri) = wanted
                     .iter()
                     .filter(|(_, left)| **left > 0)
@@ -14683,7 +14729,7 @@ impl App {
                                     rows.loading = false;
                                     rows.loaded_once = true;
                                 }
-                                self.add_to_playlist_now(
+                                self.request_playlist_add(
                                     playlist.id.clone(),
                                     playlist.name.clone(),
                                     items,
@@ -14700,6 +14746,7 @@ impl App {
                                 }
                                 self.membership
                                     .add(&playlist.id, uris.iter().map(String::as_str));
+                                self.remember_recent_adds(&playlist.id, &uris);
                                 self.backend.api(ApiRequest::AddToPlaylist {
                                     playlist_id: playlist.id.clone(),
                                     playlist_name: playlist.name.clone(),
@@ -14850,43 +14897,26 @@ impl App {
                 items,
                 position,
                 result,
-            } => match result {
-                Ok(duplicate_uris) if duplicate_uris.is_empty() => {
-                    self.add_to_playlist_now(playlist_id, playlist_name, items, position)
-                }
-                Ok(duplicate_uris) => {
-                    self.playlist_busy = false;
-                    self.confirm_duplicates(Dialog::ConfirmPlaylistDuplicates {
-                        playlist_id,
-                        playlist_name,
-                        items,
-                        position,
-                        duplicate_uris: duplicate_uris.confirmed,
-                        similar_uris: duplicate_uris.similar,
-                        duplicate_check_complete: true,
-                    });
-                }
-                Err(error) => {
+            } => {
+                self.playlist_busy = false;
+                let complete = result.is_ok();
+                let mut duplicates = result.unwrap_or_else(|error| {
                     log::debug!("could not check playlist for duplicates: {error}");
-                    let duplicate_uris = self.cached_playlist_duplicates(&playlist_id, &items);
-                    if duplicate_uris.is_empty() {
-                        // Preserve the fallback when no duplicate is known.
-                        // The write reports its own error.
-                        self.add_to_playlist_now(playlist_id, playlist_name, items, position);
-                    } else {
-                        self.playlist_busy = false;
-                        self.confirm_duplicates(Dialog::ConfirmPlaylistDuplicates {
-                            playlist_id,
-                            playlist_name,
-                            items,
-                            position,
-                            duplicate_uris: duplicate_uris.confirmed,
-                            similar_uris: duplicate_uris.similar,
-                            duplicate_check_complete: false,
-                        });
-                    }
-                }
-            },
+                    let mut known = self.cached_playlist_duplicates(&playlist_id, &items);
+                    known.add_repeated(recordings::repeats_in(&items).uris);
+                    known.unchecked = true;
+                    known
+                });
+                self.add_recent_duplicates(&playlist_id, &items, &mut duplicates);
+                self.settle_playlist_add(
+                    playlist_id,
+                    playlist_name,
+                    items,
+                    position,
+                    duplicates,
+                    complete,
+                );
+            }
             ApiResponse::PlaylistItemsChanged {
                 id,
                 message,
@@ -14934,6 +14964,9 @@ impl App {
                     }
                     Err(error) => {
                         self.song_playlists.remove(&id);
+                        if added {
+                            self.recent_adds.retain(|add| add.playlist_id != id);
+                        }
                         self.toast_error(
                             // Translators: {error} is an error message.
                             gettext(self.locale, "Playlist change failed: {error}")
@@ -15759,7 +15792,7 @@ impl App {
                     Ok(track) => {
                         self.remember_track_recording(&track);
                         let requested_uri = format!("spotify:track:{id}");
-                        if let Some(key) = track.recording_key() {
+                        if let Some(key) = self.track_recordings.get(&track.uri).cloned() {
                             // Get Track can return the market's replacement and
                             // omit linked_from. Its request still names the
                             // original URI.
@@ -20688,36 +20721,39 @@ impl App {
         if !page.items.is_complete() {
             return None;
         }
+        // Finding one song says nothing of the others: each may still be a
+        // release only Spotify can tell.
+        let existing = self.cached_playlist_uris(id);
+        let confirmed: HashSet<&str> = duplicates.confirmed.iter().map(String::as_str).collect();
         let unresolved = items.iter().any(|item| {
-            let PlayableItem::Track(track) = item else {
-                return false;
-            };
-            page.items
-                .items
-                .iter()
-                .filter_map(PlaylistItem::playable)
-                .any(|row| {
-                    matches!(row, PlayableItem::Track(candidate)
-                    if track.could_be_same_recording(candidate)
-                        && (!self.track_recordings.contains_key(&track.uri)
-                            || !self.track_recordings.contains_key(&candidate.uri)))
-                })
+            matches!(item, PlayableItem::Track(track)
+                if !confirmed.contains(track.uri.as_str())
+                    && self.unsure_releases(track).any(|uri| existing.contains(uri)))
         });
-        (!unresolved || !duplicates.is_empty()).then_some(duplicates)
+        (!unresolved).then_some(duplicates)
+    }
+
+    /// The songs of a playlist's loaded rows, and those added to it here.
+    fn cached_playlist_uris(&self, id: &str) -> HashSet<&str> {
+        self.playlist_pages
+            .get(id)
+            .into_iter()
+            .flat_map(|page| {
+                page.items
+                    .items
+                    .iter()
+                    .filter_map(PlaylistItem::playable)
+                    .map(PlayableItem::uri)
+                    .chain(page.local_additions.iter().map(String::as_str))
+            })
+            .collect()
     }
 
     fn cached_playlist_duplicates(&self, id: &str, items: &[PlayableItem]) -> PlaylistDuplicates {
-        let Some(page) = self.playlist_pages.get(id) else {
+        let existing = self.cached_playlist_uris(id);
+        if existing.is_empty() {
             return PlaylistDuplicates::default();
-        };
-        let existing: HashSet<&str> = page
-            .items
-            .items
-            .iter()
-            .filter_map(PlaylistItem::playable)
-            .map(PlayableItem::uri)
-            .chain(page.local_additions.iter().map(String::as_str))
-            .collect();
+        }
         let confirmed: Vec<String> = items
             .iter()
             .map(PlayableItem::uri)
@@ -20741,7 +20777,58 @@ impl App {
             })
             .map(|item| item.uri().to_owned())
             .collect();
-        PlaylistDuplicates { confirmed, similar }
+        PlaylistDuplicates {
+            confirmed,
+            similar,
+            ..PlaylistDuplicates::default()
+        }
+    }
+
+    /// Remembers what was just added to a playlist, for the checks still on
+    /// their way.
+    fn remember_recent_adds(&mut self, playlist_id: &str, uris: &[String]) {
+        let at = Instant::now();
+        self.recent_adds.retain(|add| add.at.elapsed() < RECENT_ADD);
+        self.recent_adds.extend(uris.iter().map(|uri| RecentAdd {
+            at,
+            playlist_id: playlist_id.to_owned(),
+            uri: uri.clone(),
+        }));
+    }
+
+    /// Adds to a playlist check's answer the songs added here while it ran.
+    fn add_recent_duplicates(
+        &self,
+        playlist_id: &str,
+        items: &[PlayableItem],
+        duplicates: &mut PlaylistDuplicates,
+    ) {
+        let recent: HashSet<&str> = self
+            .recent_adds
+            .iter()
+            .filter(|add| add.playlist_id == playlist_id && add.at.elapsed() < RECENT_ADD)
+            .map(|add| add.uri.as_str())
+            .collect();
+        if recent.is_empty() {
+            return;
+        }
+        for item in items {
+            let uri = item.uri();
+            if duplicates.confirmed.iter().any(|found| found == uri) {
+                continue;
+            }
+            if recent.iter().any(|added| self.same_recording(uri, added)) {
+                duplicates.similar.retain(|found| found != uri);
+                duplicates.repeated.retain(|found| found != uri);
+                duplicates.confirmed.push(uri.to_owned());
+            } else if !duplicates.similar.iter().any(|found| found == uri)
+                && self
+                    .similar_playlist_tracks(item)
+                    .any(|added| recent.contains(added))
+            {
+                duplicates.similar.push(uri.to_owned());
+            }
+        }
     }
 
     /// Plays a playlist's `spotify:local:` songs from `folder`, or none.
@@ -21046,20 +21133,25 @@ impl App {
                 self.remember_track_recording(track);
             }
         }
-        match self.local_playlist_duplicates(&playlist_id, &items) {
-            Some(duplicate_uris) if duplicate_uris.is_empty() => {
-                self.add_to_playlist_now(playlist_id, playlist_name, items, position);
-            }
-            Some(duplicate_uris) => {
-                self.confirm_duplicates(Dialog::ConfirmPlaylistDuplicates {
+        let items: Vec<_> = items
+            .into_iter()
+            .map(|item| self.with_known_recording_code(item))
+            .collect();
+        let repeats = recordings::repeats_in(&items);
+        let known = self
+            .local_playlist_duplicates(&playlist_id, &items)
+            .filter(|found| repeats.unsure.is_empty() || found.confirmed.len() == items.len());
+        match known {
+            Some(mut duplicates) => {
+                duplicates.add_repeated(repeats.uris);
+                self.settle_playlist_add(
                     playlist_id,
                     playlist_name,
                     items,
                     position,
-                    duplicate_uris: duplicate_uris.confirmed,
-                    similar_uris: duplicate_uris.similar,
-                    duplicate_check_complete: true,
-                });
+                    duplicates,
+                    true,
+                );
             }
             None => {
                 self.playlist_busy = true;
@@ -21079,6 +21171,59 @@ impl App {
                     known_uris,
                 });
             }
+        }
+    }
+
+    /// Album tracks and some lists come without the recording code. Name the
+    /// one Spotify gave for the song elsewhere, so the check can use it.
+    fn with_known_recording_code(&self, mut item: PlayableItem) -> PlayableItem {
+        if let PlayableItem::Track(track) = &mut item
+            && track.recording_code().is_none()
+            && let Some(code) = self
+                .track_recordings
+                .get(&track.uri)
+                .and_then(|key| key.strip_prefix(RECORDING_CODE))
+                // Another song has taken this code.
+                .filter(|code| !code.contains('#'))
+        {
+            track.external_ids.isrc = Some(code.to_owned());
+        }
+        item
+    }
+
+    /// Adds checked songs to a playlist, asking first when the check found
+    /// some there or twice among themselves. `complete` tells a check that
+    /// saw the whole playlist from one that failed.
+    fn settle_playlist_add(
+        &mut self,
+        playlist_id: String,
+        playlist_name: String,
+        items: Vec<PlayableItem>,
+        position: Option<u32>,
+        duplicates: PlaylistDuplicates,
+        complete: bool,
+    ) {
+        if duplicates.is_empty() {
+            if duplicates.unchecked {
+                self.toast(
+                    // Translators: {playlist} is a playlist name.
+                    gettext(self.locale, "Couldn't check “{playlist}” for duplicates")
+                        .replace("{playlist}", &playlist_name),
+                );
+            }
+            // The write reports its own error.
+            self.add_to_playlist_now(playlist_id, playlist_name, items, position);
+        } else {
+            self.confirm_duplicates(Dialog::ConfirmPlaylistDuplicates {
+                playlist_id,
+                playlist_name,
+                items,
+                position,
+                duplicate_uris: duplicates.confirmed,
+                similar_uris: duplicates.similar,
+                repeated_uris: duplicates.repeated,
+                duplicate_check_complete: complete,
+            });
         }
     }
 
@@ -21181,6 +21326,8 @@ impl App {
         {
             self.song_playlists.insert(playlist_id.clone(), Some(true));
         }
+        let uris: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
+        self.remember_recent_adds(&playlist_id, &uris);
         let added = items.len().try_into().unwrap_or(u32::MAX);
         let added_by = self.user_id().map(|id| UserRef {
             id: Some(id.to_string()),
@@ -21238,7 +21385,7 @@ impl App {
         self.backend.api(ApiRequest::AddToPlaylist {
             playlist_id,
             playlist_name,
-            uris: items.iter().map(|item| item.uri().to_string()).collect(),
+            uris,
             position,
         });
     }
@@ -21302,7 +21449,8 @@ impl App {
             .cloned()
             .chain(self.now_playing_item())
             .collect();
-        uris.iter()
+        let found: Vec<Option<PlayableItem>> = uris
+            .iter()
             .map(|uri| {
                 queued
                     .iter()
@@ -21310,7 +21458,66 @@ impl App {
                     .cloned()
                     .or_else(|| self.known_song(uri))
             })
+            .collect();
+        let missing: HashSet<&str> = uris
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| found.is_none())
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        let listed = self.listed_songs(&missing);
+        uris.iter()
+            .zip(found)
+            .map(|(uri, found)| found.or_else(|| listed.get(uri.as_str()).cloned()))
             .collect()
+    }
+
+    /// The `wanted` songs that a loaded playlist, Liked Songs, an album or
+    /// the search results list, by URI.
+    fn listed_songs(&self, wanted: &HashSet<&str>) -> HashMap<String, PlayableItem> {
+        let mut found = HashMap::new();
+        if wanted.is_empty() {
+            return found;
+        }
+        let mut keep = |item: PlayableItem| {
+            found.entry(item.uri().to_owned()).or_insert(item);
+        };
+        for item in self
+            .playlist_pages
+            .values()
+            .flat_map(|page| &page.items.items)
+            .filter_map(PlaylistItem::playable)
+            .filter(|item| wanted.contains(item.uri()))
+        {
+            keep(item.clone());
+        }
+        let searched = self
+            .search
+            .results
+            .get()
+            .and_then(|results| results.tracks.as_ref());
+        for track in self
+            .library
+            .liked
+            .items
+            .iter()
+            .map(|item| &item.track)
+            .chain(searched.into_iter().flat_map(|tracks| &tracks.items))
+            .filter(|track| wanted.contains(track.uri.as_str()))
+        {
+            keep(PlayableItem::Track(track.clone()));
+        }
+        for (id, page) in &self.album_pages {
+            for track in &page.tracks.items {
+                if wanted.contains(track.uri.as_str()) {
+                    let context = format!("spotify:album:{id}");
+                    if let Some(track) = self.track_from_context(&context, &track.uri) {
+                        keep(PlayableItem::Track(track));
+                    }
+                }
+            }
+        }
+        found
     }
 
     /// A song this app has already shown, by its URI.
@@ -22364,7 +22571,8 @@ impl App {
                 self.dialog = self.duplicate_prompts.pop_front();
                 // Another pending confirmation may have added some of these
                 // songs since this question's duplicate answer was captured.
-                let cached_duplicates = self.cached_playlist_duplicates(&playlist_id, &items);
+                let mut cached_duplicates = self.cached_playlist_duplicates(&playlist_id, &items);
+                self.add_recent_duplicates(&playlist_id, &items, &mut cached_duplicates);
                 let duplicates: HashSet<&str> = duplicate_uris
                     .iter()
                     .chain(cached_duplicates.confirmed.iter())
@@ -22411,6 +22619,8 @@ impl App {
                 uris,
                 positions,
             } => {
+                self.recent_adds
+                    .retain(|add| add.playlist_id != playlist_id || !uris.contains(&add.uri));
                 if uris.contains(&self.song_playlists_uri) {
                     if positions.is_empty() {
                         self.song_playlists.insert(playlist_id.clone(), Some(false));
@@ -24049,22 +24259,17 @@ impl App {
         &'a self,
         item: &'a PlayableItem,
     ) -> impl Iterator<Item = &'a str> + 'a {
-        let bucket = match item {
-            PlayableItem::Track(track) => track.primary_artist_id().and_then(|artist| {
-                self.playlist_recording_candidates
-                    .get(&(track.name.to_ascii_lowercase(), artist.to_owned()))
-            }),
+        let track = match item {
+            PlayableItem::Track(track) => Some(track),
             PlayableItem::Episode(_) => None,
         };
-        bucket
+        let release = track.map(Release::of).unwrap_or_default();
+        track
+            .and_then(|track| self.known_releases.get(&loose_title(&track.name)))
             .into_iter()
             .flatten()
-            .filter_map(move |(uri, duration)| {
-                (uri.as_str() != item.uri()
-                    && item.duration_ms() > 0
-                    && item.duration_ms().abs_diff(*duration) <= 2_000)
-                    .then_some(uri.as_str())
-            })
+            .filter(move |(uri, held)| uri.as_str() != item.uri() && held.similar(&release))
+            .map(|(uri, _)| uri.as_str())
     }
 
     pub(crate) fn saved_playlist_item(&self, item: &PlayableItem) -> bool {
@@ -25088,13 +25293,12 @@ impl App {
             let uri = &item.track.uri;
             if !self.saved_writes.contains_key(uri) && self.liked_songs.intent(uri).is_none() {
                 self.saved.insert(uri.clone(), true);
-                if let Some(key) = item.track.recording_key() {
-                    link_recording(
-                        &mut self.track_recordings,
-                        &mut self.recording_uris,
-                        uri.clone(),
-                        key.clone(),
-                    );
+                if let Some(key) = file_recording(
+                    &mut self.recordings,
+                    &mut self.track_recordings,
+                    &mut self.recording_uris,
+                    &item.track,
+                ) {
                     self.saved_recordings.insert(key);
                 }
             }
@@ -54951,7 +55155,7 @@ mod tests {
                         position: *position,
                         result: Ok(PlaylistDuplicates {
                             confirmed: duplicates,
-                            similar: Vec::new(),
+                            ..Default::default()
                         }),
                     });
                 }
@@ -56170,6 +56374,193 @@ mod tests {
         );
     }
 
+    fn add_songs(app: &mut App, id: &str, tracks: &[Track]) {
+        app.apply(
+            Action::AddToPlaylist {
+                playlist_id: id.into(),
+                playlist_name: "Mix".into(),
+                items: tracks.iter().cloned().map(PlayableItem::Track).collect(),
+            },
+            &egui::Context::default(),
+        );
+    }
+
+    /// "Break Free" stood in a playlist, and adding it from a release that
+    /// calls it "Break Free (feat. Zedd)" went in without a question.
+    #[test]
+    fn another_wording_of_the_title_is_still_a_duplicate() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let held = listed("held", "Break Free", 214_840, Some("USUM71409719"));
+        open_whole_playlist(&mut app, "mix", &[held]);
+        let mut again = listed(
+            "again",
+            "Break Free (feat. Zedd)",
+            216_653,
+            Some("us-um7-14-09719"),
+        );
+        add_songs(&mut app, "mix", &[again.clone()]);
+        assert!(matches!(
+            &app.dialog,
+            Some(Dialog::ConfirmPlaylistDuplicates { duplicate_uris, .. })
+                if *duplicate_uris == ["spotify:track:again"]
+        ));
+
+        // Without its code only Spotify can tell, so it is asked.
+        app.dialog = None;
+        again.id = Some("bare".into());
+        again.uri = "spotify:track:bare".into();
+        again.external_ids.isrc = None;
+        add_songs(&mut app, "mix", &[again]);
+        assert!(app.dialog.is_none());
+        assert!(app.playlist_busy);
+        app.backend.shutdown();
+    }
+
+    /// Finding one of the selected songs in the playlist said nothing about
+    /// the others, yet ended the check.
+    #[test]
+    fn one_duplicate_found_does_not_end_the_check() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let first = listed("first", "First", 200_000, Some("A1"));
+        let bare = listed("bare", "Second", 200_000, None);
+        open_whole_playlist(&mut app, "mix", &[first.clone(), bare]);
+        app.backend.take_playlist_add_requests();
+        // The code Spotify gave for the song elsewhere goes along.
+        let other = listed("other", "Second", 203_000, None);
+        app.remember_track_recording(&listed("other", "Second", 203_000, Some("B2")));
+        add_songs(&mut app, "mix", &[first, other]);
+        assert!(app.dialog.is_none());
+        let requests = app.backend.take_playlist_add_requests();
+        let [ApiRequest::CheckPlaylistDuplicates { items, .. }] = requests.as_slice() else {
+            panic!("the playlist is checked");
+        };
+        assert!(matches!(&items[1], PlayableItem::Track(track)
+            if track.external_ids.isrc.as_deref() == Some("B2")));
+        app.backend.shutdown();
+    }
+
+    /// The second of two adds in a row was checked against a playlist that
+    /// did not hold the first yet.
+    #[test]
+    fn two_adds_in_a_row_notice_each_other() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let song = listed("song", "Song", 200_000, Some("A1"));
+        let release = listed("release", "Song", 200_500, Some("A1"));
+        for track in [&song, &release] {
+            app.remember_track_recording(track);
+        }
+        let check = |app: &mut App, track: &Track| {
+            app.handle_api(ApiResponse::PlaylistDuplicatesChecked {
+                position: None,
+                playlist_id: "mix".into(),
+                playlist_name: "Mix".into(),
+                items: vec![PlayableItem::Track(track.clone())],
+                result: Ok(Vec::new().into()),
+            });
+        };
+        check(&mut app, &song);
+        assert!(app.dialog.is_none());
+        check(&mut app, &release);
+        assert!(matches!(
+            &app.dialog,
+            Some(Dialog::ConfirmPlaylistDuplicates { duplicate_uris, .. })
+                if *duplicate_uris == ["spotify:track:release"]
+        ));
+
+        // Taken out again, it may be added again.
+        app.dialog = None;
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "mix".into(),
+                uris: vec![song.uri.clone()],
+                positions: Vec::new(),
+            },
+            &egui::Context::default(),
+        );
+        check(&mut app, &release);
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_failed_duplicate_check_says_so_when_it_adds() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.handle_api(ApiResponse::PlaylistDuplicatesChecked {
+            position: None,
+            playlist_id: "mix".into(),
+            playlist_name: "Mix".into(),
+            items: vec![PlayableItem::Track(listed("song", "Song", 200_000, None))],
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(app.dialog.is_none());
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| { toast.message == "Couldn't check “Mix” for duplicates" })
+        );
+        app.backend.shutdown();
+    }
+
+    /// Two releases of one song in a selection were both added, to a
+    /// playlist that held neither and to a new one.
+    #[test]
+    fn a_selection_with_two_releases_of_a_song_asks_first() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let songs = [
+            listed("one", "Break Free", 214_840, Some("USUM71409719")),
+            listed(
+                "two",
+                "Break Free (feat. Zedd)",
+                216_653,
+                Some("USUM71409719"),
+            ),
+            listed("three", "Cheap Thrills", 211_666, Some("USRC11600201")),
+        ];
+        open_whole_playlist(&mut app, "mix", &[]);
+        add_songs(&mut app, "mix", &songs);
+        let asks = |app: &App| {
+            matches!(
+                &app.dialog,
+                Some(Dialog::ConfirmPlaylistDuplicates {
+                    duplicate_uris,
+                    repeated_uris,
+                    ..
+                }) if duplicate_uris.is_empty() && *repeated_uris == ["spotify:track:two"]
+            )
+        };
+        assert!(asks(&app));
+
+        // The songs of a new playlist are known from the list they were
+        // picked in.
+        app.dialog = None;
+        open_whole_playlist(&mut app, "source", &songs);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.network_reachable = true;
+        app.apply(
+            Action::CreatePlaylist {
+                name: "New".into(),
+                public: false,
+                add_uris: songs.iter().map(|song| song.uri.clone()).collect(),
+            },
+            &egui::Context::default(),
+        );
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(Playlist {
+            id: "new".into(),
+            uri: "spotify:playlist:new".into(),
+            name: "New".into(),
+            ..Playlist::default()
+        })));
+        assert!(asks(&app));
+        app.backend.shutdown();
+    }
+
     /// Soloist named "Cupid" one release when it began and another a moment
     /// later, both under the playlist's own id: the cover changed from the
     /// playlist's pink one, also after Next, Previous and by itself.
@@ -56905,6 +57296,7 @@ mod tests {
                 position: None,
                 duplicate_uris: Vec::new(),
                 similar_uris: Vec::new(),
+                repeated_uris: Vec::new(),
                 duplicate_check_complete: true,
             });
         }

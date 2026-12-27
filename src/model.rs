@@ -1409,6 +1409,8 @@ pub enum Dialog {
         position: Option<u32>,
         duplicate_uris: Vec<String>,
         similar_uris: Vec<String>,
+        /// Songs that are another release of one before them in `items`.
+        repeated_uris: Vec<String>,
         /// Only a complete membership answer makes skipping safe.
         duplicate_check_complete: bool,
     },

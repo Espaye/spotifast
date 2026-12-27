@@ -4732,3 +4732,19 @@ msgstr "DJ: başka bir şey çal"
 #: src/ui/queue.rs
 msgid "Next up: Recommended tracks"
 msgstr "Daha sonra: Önerilen parçalar"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "Aynı şarkı birden fazla kez"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "Farklı yayınlardan birden fazla kez seçildi: {names}. Hepsi eklensin mi?"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "“{playlist}” listesinde yinelenen şarkılar kontrol edilemedi"

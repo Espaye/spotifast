@@ -4568,3 +4568,19 @@ msgstr "DJ：播放其他音樂"
 #: src/ui/queue.rs
 msgid "Next up: Recommended tracks"
 msgstr "後續曲目：推薦歌曲"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "同一首歌曲出現多次"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "從不同發行版本中重複選取：{names}。要全部加入嗎？"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "無法檢查「{playlist}」中的重複歌曲"

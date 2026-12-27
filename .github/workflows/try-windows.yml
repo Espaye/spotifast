@@ -1,38 +1,131 @@
-name: Tests about the visualizers on Windows
+name: next-build check (Linux compile, format and library tests)
 
+# Fork-only check of a next-build tree: compiles, checks formatting and runs
+# the library tests on Linux, with no exe for the owner. Same cache as the
+# Linux job of next-build.yml.
 on:
   push:
     branches: ["ci/try"]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: try
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  linux-check:
+    runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      CMAKE_GENERATOR: Ninja
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: vcpkg install glew:x64-windows-static
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Identify the MSVC toolset for the native build cache
-        id: toolset
-        shell: pwsh
+      - name: GUI build dependencies
         run: |
-          if (-not $env:VCToolsVersion) { throw "MSVC toolset version is missing" }
-          "version=$($env:VCToolsVersion.Trim())" >> $env:GITHUB_OUTPUT
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-v1-msvc-${{ steps.toolset.outputs.version }}
-          save-on-protected-branch: false
-      - name: Tests about the visualizers
-        shell: pwsh
-        run: mbx test --locked --release --features demo --lib -- visualizers
+          cache-generation: try-dj-linux-v11
+          save-on-protected-branch: true
+      - name: Apply the DJ patch to the pinned librespot checkout
+        run: |
+          set -euo pipefail
+          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
+          cargo fetch
+          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
+          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
+          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
+          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
+          # A restored cache may carry an older DJ patch: start from the clean pin.
+          git -C "$root" checkout -- .
+          git -C "$root" clean -fdq -e .cargo-ok
+          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
+            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+          else
+            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+            echo "The pinned librespot checkout already carries the DJ patch."
+          fi
+          git -C "$root" status --short
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p check
+          cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
+      - name: Check the app
+        run: |
+          mkdir -p check
+          set -o pipefail
+          cargo check --features demo --message-format short 2>&1 | tee check/app.log
+      - name: Check the tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo check --all-features --all-targets --message-format short 2>&1 | tee check/tests.log
+      - name: Test the app's library
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p check
+          set -o pipefail
+          cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: check-logs
+          path: |
+            check/
+            Cargo.lock
+
+  # The patch's own tests, and librespot's around them, beside the app's.
+  librespot-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Apply the DJ patch to the pinned librespot checkout
+        run: |
+          set -euo pipefail
+          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
+          cargo fetch
+          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
+          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
+          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
+          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
+          # A restored cache may carry an older DJ patch: start from the clean pin.
+          git -C "$root" checkout -- .
+          git -C "$root" clean -fdq -e .cargo-ok
+          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
+            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+          else
+            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+            echo "The pinned librespot checkout already carries the DJ patch."
+          fi
+          git -C "$root" status --short
+          echo "root=$root" >> "$GITHUB_ENV"
+      - name: Check the patch's formatting
+        continue-on-error: true
+        run: |
+          mkdir -p check
+          cd "$root" && cargo fmt --all -- --check > "$GITHUB_WORKSPACE/check/librespot-fmt.diff" 2>&1
+      - name: Test librespot's core, player and Connect code
+        run: |
+          mkdir -p check
+          set -o pipefail
+          cd "$root"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/librespot-target" cargo test --lib --no-fail-fast --no-default-features \
+            --features rustls-tls-native-roots -p librespot-core -p librespot-playback -p librespot-connect \
+            2>&1 | tee "$GITHUB_WORKSPACE/check/librespot-tests.log"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: librespot-logs
+          path: check/

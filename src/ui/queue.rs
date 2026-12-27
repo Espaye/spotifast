@@ -51,7 +51,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::same(theme::SIDE_PANEL_PADDING)),
+                .inner_margin(Margin::symmetric(12, 12)),
         );
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
@@ -114,13 +114,18 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         {
             app.actions.push(Action::LoadMoreRecents);
         }
-        // The scroll bar runs along the window's edge, where it stays clear
-        // of the rows and headings.
-        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
-        list.autoscroll(
+        crate::autoscroll::show(
             ui,
             "queue-panel-scroll",
-            egui::ScrollArea::vertical().auto_shrink([false, false]),
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                // Keep rows and headings clear of the scroll bar.
+                .content_margin(egui::Margin {
+                    left: 0,
+                    right: 12,
+                    top: 0,
+                    bottom: 0,
+                }),
             egui::Vec2b::new(false, true),
             |ui| match app.queue_tab {
                 QueueTab::Queue => contents(app, ui, true),

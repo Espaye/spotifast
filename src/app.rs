@@ -9989,7 +9989,16 @@ impl App {
                             known.is_active = true;
                             known.volume_percent = device.volume_percent;
                         }
+                        // A report from before a song asked for says how the
+                        // song before it plays: the press stands until the
+                        // device speaks of its own song, which may show as
+                        // not playing for a moment while it loads.
+                        let song_on_its_way = self.intent_track.as_ref().is_some_and(|intent| {
+                            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+                                && intent.at.elapsed() < PLAYBACK_HOLD
+                        });
                         if let Some((wanted, _)) = self.optimistic_playing
+                            && !song_on_its_way
                             && self
                                 .remote
                                 .as_ref()
@@ -12927,14 +12936,11 @@ impl App {
             }
             // A speaker still switching to an earlier pick reports no song
             // yet; that pick is then the stale answer to hold out against.
+            // Any device may report the song before this one more than once
+            // while it switches, so that song never takes the pick back.
             let replaced = self.intent_track.take().map(|intent| intent.uri);
             self.expect_track(uri, request.position_ms);
             if let Some(remote) = self.remote_fresh()
-                && remote
-                    .state
-                    .device
-                    .as_ref()
-                    .is_some_and(|device| device.is_restricted || device.id.is_none())
                 && let Some(previous) = remote
                     .state
                     .item
@@ -27564,6 +27570,77 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Reports about the song before a clicked one say nothing about how the
+    /// clicked one plays, and a device that loads it is not playing for a
+    /// moment. The row's button keeps its pause icon through both.
+    #[test]
+    fn a_clicked_song_keeps_showing_as_playing_while_the_device_loads_it() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("own".into());
+        app.soloist_device_id = Some("own".into());
+        let previous = "spotify:track:previous";
+        let selected = "spotify:track:selected";
+        for uri in [previous, selected] {
+            let PlayableItem::Track(track) = queued_song(uri) else {
+                unreachable!()
+            };
+            app.track_cache
+                .insert(util::uri_id(uri).unwrap().into(), track);
+        }
+        let state = |uri: &str, playing| PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some("own".into()),
+                ..Default::default()
+            }),
+            item: Some(queued_song(uri)),
+            is_playing: playing,
+            ..Default::default()
+        };
+        let report = |app: &mut App, uri: &str, playing| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state(uri, playing))),
+            });
+            app.refresh_frame_now();
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: state(previous, true),
+            received_at: Instant::now(),
+        });
+        app.apply(
+            Action::PlayFromRow {
+                context: pl1_row(),
+                uri: selected.into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+
+        for (uri, playing) in [
+            (previous, true),
+            (previous, true),
+            (previous, false),
+            (selected, false),
+            (selected, true),
+        ] {
+            report(&mut app, uri, playing);
+            let case = format!("after a report of {uri}, playing: {playing}");
+            let current = app.current_track_uri();
+            assert_eq!(current.as_deref(), Some(selected), "{case}");
+            assert!(app.row_is_played_copy(&pl1_row(), 0, selected), "{case}");
+            assert!(app.believed_playing(), "{case}");
+            assert!(app.now_playing().is_some_and(|now| now.playing), "{case}");
+        }
+
+        // Once the song has come, the device's own word counts again.
+        assert!(app.optimistic_playing.is_none());
+        report(&mut app, selected, false);
+        assert!(!app.believed_playing());
+        app.backend.shutdown();
+    }
+
     /// A second pick while the Sonos is still switching to the first, and
     /// reports no song, holds out against those empty reports too.
     #[test]
@@ -33129,14 +33206,15 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// The Listening activity button sits in the player bar beside Lyrics,
-    /// and gives way in a narrow window before it crowds Repeat.
+    /// The mini player and full screen buttons end the player bar, and give
+    /// way in that order in a narrow window before the bar crowds Repeat.
+    /// Listening activity sits in the top bar, however narrow the window.
     #[cfg(feature = "demo")]
     #[test]
-    fn the_listening_activity_button_never_crowds_the_transport() {
+    fn the_window_buttons_never_crowd_the_transport() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
-        let mut app = test_app("friends-button-room");
+        let mut app = test_app("window-buttons-room");
         app.attach(&ctx);
         crate::demo::populate(&mut app);
         let mut shown_at = None;
@@ -33169,7 +33247,7 @@ mod tests {
             let repeat = button("Repeat").expect("Repeat");
             let lyrics = button("Lyrics").expect("Lyrics");
             // The full screen button is the last on the right, keeps clear
-            // of Repeat, and outlasts Listening activity as it narrows.
+            // of Repeat, and outlasts the mini player's as it narrows.
             if let Some(full) = button("Full screen lyrics") {
                 button_at.get_or_insert(width);
                 assert!(full.x1 <= f64::from(width), "inside the bar at {width}");
@@ -33178,14 +33256,17 @@ mod tests {
             } else {
                 assert!(button_at.is_none(), "it stays once shown, gone at {width}");
             }
-            if let Some(friends) = button("Listening activity") {
+            if let Some(mini) = button("Mini player") {
                 shown_at.get_or_insert(width);
-                assert!(friends.y0 > 700.0, "in the player bar at {width}");
-                assert!(friends.x1 <= lyrics.x0, "before Lyrics at {width}");
-                assert!(friends.x0 - repeat.x1 >= 10.0, "clear of Repeat at {width}");
+                assert!(mini.y0 > 700.0, "in the player bar at {width}");
+                assert!(lyrics.x1 < mini.x0, "right of the rest at {width}");
+                let full = button("Full screen lyrics").expect("full screen outlasts it");
+                assert!(mini.x1 <= full.x0, "before full screen at {width}");
             } else {
                 assert!(shown_at.is_none(), "it stays once shown, gone at {width}");
             }
+            let friends = button("Listening activity").expect("Listening activity");
+            assert!(friends.y1 < 100.0, "in the top bar at {width}");
         }
         assert!(button_at.is_some_and(|width| width > 760.0 && width <= 840.0));
         assert!(shown_at.is_some_and(|width| Some(width) > button_at && width <= 920.0));

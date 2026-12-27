@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: lyrics, ref: 191699c822dd4e9d9d94736bd105f934ded26ee4, shoot: lyrics }
+          - { name: lyrics, ref: 8716948b9dda3ed39d62c97f8772a49eb8975fed, shoot: lyrics }
     steps:
       - uses: actions/checkout@v7
         with:

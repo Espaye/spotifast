@@ -446,11 +446,13 @@ fn repaint_while_filling(
 }
 
 /// The colours a sung line fills between: `quiet` until the song reaches a
-/// word, `bright` once it has.
+/// word, `bright` once it has. The words show in the solid colours these
+/// give over `behind`, where that is one solid colour (see [`over`]).
 #[derive(Clone, Copy)]
 struct Filling {
     quiet: Color32,
     bright: Color32,
+    behind: Color32,
 }
 
 /// How a sung line's words are laid out: `text` is the line's own, or the
@@ -506,10 +508,13 @@ fn sung_galley(
             0.0,
             egui::TextFormat {
                 font_id: words.font.clone(),
-                color: blend(
-                    colours.quiet,
-                    colours.bright,
-                    word_fill(at, next, position_ms),
+                color: over(
+                    blend(
+                        colours.quiet,
+                        colours.bright,
+                        word_fill(at, next, position_ms),
+                    ),
+                    colours.behind,
                 ),
                 ..Default::default()
             },
@@ -522,7 +527,7 @@ fn sung_galley(
             0.0,
             egui::TextFormat {
                 font_id: words.font,
-                color: colours.bright,
+                color: over(colours.bright, colours.behind),
                 ..Default::default()
             },
         );
@@ -697,7 +702,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // The line being sung is bold and in the accent colour; every other
     // line is quiet, regular text, the same before and after it has been
     // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
-    let quiet = over(palette.text.gamma_multiply(0.45), palette.panel);
+    let quiet = palette.text.gamma_multiply(0.45);
     let mut sung_in_view = false;
     let scroll = list.autoscroll(
         ui,
@@ -755,8 +760,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     Filling {
                         quiet,
                         bright: color,
+                        behind: palette.panel,
                     },
                 );
+                let color = over(color, palette.panel);
                 let response = if text.is_empty() && lyrics.synced {
                     music_note(ui, LINE_SIZE, color, sense)
                 } else if let Some(galley) = sung {
@@ -1973,6 +1980,7 @@ fn fullscreen_contents(
                         Filling {
                             quiet,
                             bright: color,
+                            behind: Color32::TRANSPARENT,
                         },
                     )
                     .unwrap_or_else(|| {
@@ -2560,6 +2568,7 @@ mod tests {
                 super::Filling {
                     quiet: egui::Color32::BLACK,
                     bright: egui::Color32::WHITE,
+                    behind: egui::Color32::TRANSPARENT,
                 },
             )
             .expect("a line timed word by word");

@@ -4178,15 +4178,16 @@ impl App {
 
     fn dj_loading(&self, now: NowPlaying) -> NowPlaying {
         let mut shown = self.dj_speaking(now);
+        shown.title = crate::dj::TITLE.to_string();
         shown.subtitle = gettext(self.locale, "Loading…").into_owned();
         shown
     }
 
-    /// One of the DJ's spoken lines, shown as the DJ speaking under the
-    /// DJ's own cover. The line is named after the song it introduces, so
-    /// nothing of that song may show: no title, artist, cover or heart,
-    /// and no song to save, drag or look up lyrics for, as with an episode.
-    /// The player bar shows no times or seek bar for it.
+    /// One of the DJ's spoken lines, shown as "Up next" by "DJ X" under the
+    /// DJ's own cover, as Spotify's apps show it. The line is named after the
+    /// song it introduces, so nothing of that song may show: no title, artist,
+    /// cover or heart, and no song to save, drag or look up lyrics for, as
+    /// with an episode. The player bar shows no times or seek bar for it.
     fn dj_speaking(&self, now: NowPlaying) -> NowPlaying {
         let cover = |target: u32| -> Option<String> {
             let id = crate::made_for_you::UNSUPPORTED_DJ_URI.strip_prefix("spotify:playlist:")?;
@@ -4206,14 +4207,14 @@ impl App {
         };
         NowPlaying {
             id: None,
-            title: crate::dj::TITLE.to_string(),
-            artists: Vec::new(),
-            subtitle: gettext(
+            title: gettext(
                 self.locale,
-                // Translators: Under "DJ" in the player bar while Spotify's DJ talks between songs.
-                "DJ is speaking",
+                // Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
+                "Up next",
             )
             .into_owned(),
+            artists: Vec::new(),
+            subtitle: crate::dj::VOICE.to_string(),
             album_name: String::new(),
             album_id: None,
             show_id: None,
@@ -62258,8 +62259,10 @@ mod tests {
             app.refresh_frame_now();
             app.now_playing().expect("something shows")
         };
-        let the_dj =
-            |now: &NowPlaying| now.title == crate::dj::TITLE && crate::dj::is_dj_line(&now.uri);
+        let the_dj = |now: &NowPlaying| {
+            [crate::dj::TITLE, "Up next"].contains(&now.title.as_str())
+                && crate::dj::is_dj_line(&now.uri)
+        };
 
         // #given other music playing, and the song DJ was left on
         let other = "spotify:playlist:1234567890123456789012";
@@ -62274,6 +62277,7 @@ mod tests {
         // #then the DJ shows at once, playing
         let now = app.now_playing().expect("the DJ shows");
         assert!(the_dj(&now));
+        assert_eq!(now.title, crate::dj::TITLE, "it loads and says nothing yet");
         assert!(now.playing);
         // #and a state still naming the music before does not undo it
         assert!(the_dj(&plays(
@@ -65761,7 +65765,9 @@ mod tests {
 
         // #then Next up shows neither the DJ nor an empty queue
         assert!(
-            !drawn.iter().any(|text| text == crate::dj::TITLE),
+            !drawn.iter().any(
+                |text| [crate::dj::TITLE, crate::dj::VOICE, "Up next"].contains(&text.as_str())
+            ),
             "{drawn:?}"
         );
         assert!(!drawn.contains(&empty), "{drawn:?}");
@@ -66042,7 +66048,8 @@ mod tests {
         let mut app = dj_app(&[]);
         let now = next(&mut app);
         assert_eq!(now.uri, "spotify:media:pick");
-        assert_eq!(now.title, crate::dj::TITLE);
+        assert_eq!(now.title, "Up next");
+        assert_eq!(now.subtitle, "DJ X");
         assert!(now.artists.is_empty());
         assert_eq!(now.id, None);
 
@@ -66130,8 +66137,8 @@ mod tests {
         });
         let now = app.now_playing().expect("the DJ is on show");
         assert_eq!(now.uri, line);
-        assert_eq!(now.title, "DJ");
-        assert_eq!(now.subtitle, "DJ is speaking");
+        assert_eq!(now.title, "Up next");
+        assert_eq!(now.subtitle, "DJ X");
         assert!(now.artists.is_empty());
         assert_eq!(now.id, None);
         assert_eq!(now.art_url, None);
@@ -66425,8 +66432,8 @@ mod tests {
             ..Default::default()
         }]);
         let now = app.now_playing().expect("the DJ is on show");
-        assert_eq!(now.title, "DJ");
-        assert_eq!(now.subtitle, "DJ is speaking");
+        assert_eq!(now.title, "Up next");
+        assert_eq!(now.subtitle, "DJ X");
         assert_eq!(
             now.art_url.as_deref(),
             Some("https://i.scdn.co/image/dj-large")
@@ -66496,8 +66503,8 @@ mod tests {
         };
         let now = app.now_playing().expect("the DJ is on show");
         assert_eq!(now.uri, "spotify:media:4uLU6hMCjMI75M1A2tKUQC");
-        assert_eq!(now.title, "DJ");
-        assert_eq!(now.subtitle, "DJ is speaking");
+        assert_eq!(now.title, "Up next");
+        assert_eq!(now.subtitle, "DJ X");
         assert_eq!(now.id, None);
         assert_eq!(
             now.art_url.as_deref(),
@@ -66595,7 +66602,8 @@ mod tests {
         app.remote_previous = Some(push("sonos", line));
         let now = app.now_playing().expect("the DJ is on show");
         assert_eq!(now.uri, line);
-        assert_eq!(now.title, "DJ");
+        assert_eq!(now.title, "Up next");
+        assert_eq!(now.subtitle, "DJ X");
         assert_eq!(now.device_name.as_deref(), Some("Kitchen"));
         assert_eq!(
             now.art_url.as_deref(),
@@ -66609,7 +66617,7 @@ mod tests {
 
         // The song after the line, pushed before the Web API names it,
         // shows from its start once its details are known, and until then
-        // the DJ still speaks: nothing else shows in between, such as the
+        // the DJ shows as loading: nothing else shows in between, such as the
         // song played before.
         app.resume_track = Some("spotify:track:before".into());
         app.remote_previous = Some(push("sonos", "spotify:track:a"));

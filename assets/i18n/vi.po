@@ -4649,8 +4649,8 @@ msgid "A similar version is already in this playlist"
 msgstr "Đã có phiên bản tương tự trong danh sách phát này"
 
 #: src/app.rs
-msgid "DJ is speaking"
-msgstr "DJ đang nói"
+msgid "Up next"
+msgstr "Tiếp theo"
 
 #: src/app/dj.rs
 msgid "DJ didn't start. Try again."

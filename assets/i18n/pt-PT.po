@@ -4728,8 +4728,8 @@ msgid "A similar version is already in this playlist"
 msgstr "Já existe uma versão semelhante nesta playlist"
 
 #: src/app.rs
-msgid "DJ is speaking"
-msgstr "O DJ está a falar"
+msgid "Up next"
+msgstr "A seguir"
 
 #: src/app/dj.rs
 msgid "DJ didn't start. Try again."

@@ -8,6 +8,11 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::recordings::Release;
+
+/// What a recording key starts with when it holds a recording code.
+pub(crate) const RECORDING_CODE: &str = "isrc:";
+
 fn skip_nulls<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -386,38 +391,31 @@ impl Track {
 
     /// A separately released track that could be what the listener already saved.
     pub(crate) fn similar_release(&self, other: &Self) -> bool {
-        self.uri != other.uri
-            && !self.name.is_empty()
-            && self.name.eq_ignore_ascii_case(&other.name)
-            && self.duration_ms > 0
-            && other.duration_ms > 0
-            && self.duration_ms.abs_diff(other.duration_ms) <= 2_000
-            && self
-                .primary_artist_id()
-                .is_some_and(|id| other.primary_artist_id() == Some(id))
+        self.uri != other.uri && Release::of(self).similar(&Release::of(other))
     }
 
-    pub(crate) fn primary_artist_id(&self) -> Option<&str> {
-        self.artists
-            .first()?
-            .id
-            .as_deref()
-            .filter(|id| !id.is_empty())
+    /// The recording code (ISRC) in one spelling: Spotify writes the same
+    /// code with and without dashes, and in either case.
+    pub(crate) fn recording_code(&self) -> Option<String> {
+        let code: String = self
+            .external_ids
+            .isrc
+            .as_ref()?
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        (!code.is_empty()).then(|| format!("{RECORDING_CODE}{code}"))
     }
 
     /// Stable identity shared by market-specific releases of one recording.
     pub fn recording_key(&self) -> Option<String> {
-        self.external_ids
-            .isrc
-            .as_ref()
-            .filter(|isrc| !isrc.is_empty())
-            .map(|isrc| format!("isrc:{isrc}"))
-            .or_else(|| {
-                self.linked_from
-                    .as_ref()
-                    .filter(|track| !track.uri.is_empty())
-                    .map(|track| format!("linked:{}", track.uri))
-            })
+        self.recording_code().or_else(|| {
+            self.linked_from
+                .as_ref()
+                .filter(|track| !track.uri.is_empty())
+                .map(|track| format!("linked:{}", track.uri))
+        })
     }
 
     /// Whether this track is the one `uri` asked for: its own URI, or the
@@ -706,11 +704,27 @@ impl Playlist {
 pub struct PlaylistDuplicates {
     pub confirmed: Vec<String>,
     pub similar: Vec<String>,
+    /// Songs the playlist does not hold that are another release of one
+    /// before them among the songs to add.
+    pub repeated: Vec<String>,
+    /// Spotify did not say whether some song is another release of one the
+    /// playlist holds.
+    pub unchecked: bool,
 }
 
 impl PlaylistDuplicates {
     pub(crate) fn is_empty(&self) -> bool {
-        self.confirmed.is_empty() && self.similar.is_empty()
+        self.confirmed.is_empty() && self.similar.is_empty() && self.repeated.is_empty()
+    }
+
+    /// Takes in the songs that repeat one another, but for those the
+    /// playlist holds already.
+    pub(crate) fn add_repeated(&mut self, repeated: Vec<String>) {
+        for uri in repeated {
+            if !self.confirmed.contains(&uri) && !self.repeated.contains(&uri) {
+                self.repeated.push(uri);
+            }
+        }
     }
 }
 
@@ -718,7 +732,7 @@ impl From<Vec<String>> for PlaylistDuplicates {
     fn from(confirmed: Vec<String>) -> Self {
         Self {
             confirmed,
-            similar: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -732,20 +746,17 @@ pub enum PlayableItem {
 }
 
 impl PlayableItem {
-    /// Keys that can identify the item in a playlist duplicate check.
-    pub(crate) fn recording_match_keys(&self) -> impl Iterator<Item = String> {
-        let (recording, original) = match self {
-            Self::Track(track) => (
-                track.recording_key(),
-                track
-                    .linked_from
-                    .as_ref()
-                    .filter(|link| !link.uri.is_empty())
-                    .map(|link| link.uri.clone()),
-            ),
-            Self::Episode(_) => (None, None),
+    /// The item's own URI, and the one Spotify substituted it for.
+    pub(crate) fn spotify_uris(&self) -> impl Iterator<Item = String> {
+        let original = match self {
+            Self::Track(track) => track
+                .linked_from
+                .as_ref()
+                .filter(|link| !link.uri.is_empty())
+                .map(|link| link.uri.clone()),
+            Self::Episode(_) => None,
         };
-        [Some(self.uri().to_owned()), recording, original]
+        [Some(self.uri().to_owned()), original]
             .into_iter()
             .flatten()
     }
@@ -1386,6 +1397,12 @@ mod tests {
             Some("spotify:track:original")
         );
         assert_eq!(track.recording_key().as_deref(), Some("isrc:GBUM71029604"));
+        let json = r#"{"external_ids":{"isrc":"gb-um7-10-29604"}}"#;
+        let spelled: Track = serde_json::from_str(json).unwrap();
+        assert_eq!(spelled.recording_key(), track.recording_key());
+        let json = r#"{"external_ids":{"isrc":" - "}}"#;
+        let blank: Track = serde_json::from_str(json).unwrap();
+        assert_eq!(blank.recording_key(), None);
     }
 
     #[test]

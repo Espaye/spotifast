@@ -4782,3 +4782,39 @@ msgstr "DJ : écouter autre chose"
 #: src/ui/queue.rs
 msgid "Next up: Recommended tracks"
 msgstr "Ensuite : titres recommandés"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "Le même titre plusieurs fois"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "Sélectionnés plusieurs fois, dans des versions publiées différentes : {names}. Tout ajouter ?"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "Impossible de rechercher les doublons dans « {playlist} »"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Afficher les doublons"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Afficher tous les titres"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Doublons affichés"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Aucun doublon dans cette playlist"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Chaque titre n’y figure qu’une fois."

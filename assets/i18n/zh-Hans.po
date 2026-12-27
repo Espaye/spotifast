@@ -4562,3 +4562,39 @@ msgstr "DJ：换点别的音乐"
 #: src/ui/queue.rs
 msgid "Next up: Recommended tracks"
 msgstr "后续曲目：推荐歌曲"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "同一首歌曲出现多次"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "从不同发行版本中重复选择：{names}。全部添加？"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "无法检查“{playlist}”中的重复歌曲"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "显示重复歌曲"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "显示所有歌曲"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "正在显示重复歌曲"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "此歌单中没有重复歌曲"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "每首歌曲只出现一次。"

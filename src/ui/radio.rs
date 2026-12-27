@@ -199,6 +199,7 @@ fn radio_actions<'a>(
         reload: Some((Page::Radio(seed.to_string()), !loaded)),
         name,
         save_radio: Some(seed.to_string()),
+        duplicates: None,
         plays_shown_rows: false,
     }
 }

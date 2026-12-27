@@ -1145,6 +1145,8 @@ pub(crate) struct PlaylistChecks {
     pub liked: bool,
     /// Whether the song was in Liked Songs when the menu opened.
     liked_before: bool,
+    /// Liked Songs holds a similarly named recording, though not this one.
+    liked_similar: bool,
     /// The playlists known to hold the song when the menu opened.
     holding: std::collections::BTreeSet<String>,
     /// A similarly named recording appears here. A checklist edit only
@@ -1201,6 +1203,7 @@ impl PlaylistChecks {
             uri: item.uri().to_string(),
             liked,
             liked_before: liked,
+            liked_similar: !liked && app.liked_similar(item),
             chosen: holding.clone(),
             holding,
             similar,
@@ -1245,6 +1248,22 @@ impl PlaylistChecks {
             Mark::Unknown
         } else {
             Mark::Unchecked
+        }
+    }
+
+    pub(crate) fn liked_mark(&self) -> Mark {
+        if self.liked {
+            Mark::Checked
+        } else if self.liked_similar {
+            Mark::Similar
+        } else {
+            Mark::Unchecked
+        }
+    }
+
+    fn toggle_liked(&mut self) {
+        if !self.liked_similar {
+            self.liked = !self.liked;
         }
     }
 
@@ -1545,14 +1564,16 @@ pub(crate) fn playlist_picker(
     let mut rows: Vec<Option<&(String, String)>> = matches.into_iter().map(Some).collect();
     let liked_shown = liked_matches(&needle);
     if liked_shown {
-        let liked_before = checks.as_deref().is_some_and(|checks| checks.liked_before);
+        let liked_before = checks
+            .as_deref()
+            .is_some_and(|checks| checks.liked_before || checks.liked_similar);
         rows.insert(if liked_before { 0 } else { held_count }, None);
     }
     highlighted = highlighted.filter(|index| *index < rows.len());
     ui.data_mut(|data| data.insert_temp(highlight_id, (frame, highlighted, query.clone())));
     if enter && let Some(row) = highlighted.and_then(|index| rows.get(index).copied()) {
         match (row, checks.as_deref_mut()) {
-            (None, Some(checks)) => checks.liked = !checks.liked,
+            (None, Some(checks)) => checks.toggle_liked(),
             (Some((id, _)), Some(checks)) => checks.toggle(id),
             (Some((id, name)), None) => {
                 app.actions.push(Action::AddToPlaylist {
@@ -1667,14 +1688,10 @@ fn liked_picker_row(
             name,
             true,
             highlighted,
-            Some(if checks.liked {
-                Mark::Checked
-            } else {
-                Mark::Unchecked
-            }),
+            Some(checks.liked_mark()),
         );
         if clicked {
-            checks.liked = !checks.liked;
+            checks.toggle_liked();
         }
         row
     })

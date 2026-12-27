@@ -4314,13 +4314,12 @@ pub fn card(
                 pos2(image_rect.right() - 26.0, image_rect.bottom() - 26.0),
                 Vec2::splat(44.0),
             );
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(button_rect)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            play = theme::circle_button(
-                &mut child,
+            // Under its own id: the cards after this one keep theirs, and so
+            // the drag that goes on while the pointer passes over this card.
+            play = theme::circle_button_in_cell(
+                ui,
+                response.id.with("play"),
+                button_rect,
                 if playing {
                     Icon::PauseFilled
                 } else {

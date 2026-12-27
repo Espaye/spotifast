@@ -15805,6 +15805,10 @@ impl App {
                 }
                 if action == RemoteAction::Next {
                     self.next_answers_due = self.next_answers_due.saturating_sub(1);
+                    if self.next_answers_due == 0 {
+                        // A queue row waits for this answer too.
+                        self.clear_play_pending();
+                    }
                     if self.queue_skip_unanswered == 1 {
                         // A skip's Nexts are all sent: its song is the one
                         // meant, in a poll sent from now on. One sent before
@@ -18079,6 +18083,11 @@ impl App {
                     // resuming it again.
                     self.cancel_queued_play();
                     return;
+                } else if playing == Some(true) && self.any_play_pending() {
+                    // The engine has a play it has not reported yet. It takes
+                    // commands in order, so this pauses that play; resuming
+                    // would start the song remembered from last time.
+                    self.backend.player(PlayerCommand::Toggle);
                 } else {
                     // Nothing is playing locally: resume on this computer.
                     if !self.resume_snapshot() && !self.resume_last() {
@@ -27623,12 +27632,18 @@ mod tests {
     #[test]
     fn a_finger_swipe_on_an_album_scrolls_one_axis_without_picking_it_up() {
         use egui::{Event, TouchPhase};
-        for vertical in [false, true] {
+        // Up or down, a finger may also cross onto the card before.
+        for (vertical, crossing) in [(false, false), (true, false), (true, true)] {
             let mut app = headless_app();
             let ctx = egui::Context::default();
             theme::install(&ctx);
             let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
-            let from = egui::pos2(page.center().x, start.center().y);
+            let second = crate::ui::widgets::CARD_WIDTH + crate::ui::widgets::CARD_GAP / 2.0;
+            let from = if crossing {
+                egui::pos2(start.left() + second + 14.0, start.center().y)
+            } else {
+                egui::pos2(page.center().x, start.center().y)
+            };
             let touch = |phase, pos| Event::Touch {
                 device_id: egui::TouchDeviceId(1),
                 id: egui::TouchId(1),
@@ -27645,7 +27660,9 @@ mod tests {
             shelf_frame(&mut app, &ctx, 1, down);
             let mut at = from;
             for step in 1..=8 {
-                at -= if vertical {
+                at -= if crossing {
+                    egui::vec2(6.0, 12.0)
+                } else if vertical {
                     egui::vec2(2.0, 10.0)
                 } else {
                     egui::vec2(15.0, 2.0)
@@ -27662,7 +27679,7 @@ mod tests {
             let (row, _, offset) = shelf_frame(&mut app, &ctx, 10, up);
             if vertical {
                 assert_eq!(row.left(), start.left());
-                assert!(offset > 40.0);
+                assert!(offset > if crossing { 60.0 } else { 40.0 });
             } else {
                 assert!(start.left() - row.left() > 70.0);
                 assert_eq!(offset, 0.0);
@@ -33497,6 +33514,46 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Another device reaches a queue row with Next, whose answer ends the
+    /// wait as Play's does.
+    #[test]
+    fn a_queue_row_another_device_took_does_not_spin() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("sonos".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(queued_song("spotify:track:a")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b", "spotify:track:c"]);
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: "spotify:track:b".into(),
+                index: 0,
+            },
+            &ctx,
+        );
+        assert!(app.play_pending("spotify:track:b"));
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Ok(()),
+        });
+        assert!(!app.any_play_pending(), "the device took the song");
+        app.backend.shutdown();
+    }
+
     /// A requested song is still loading: its preview spins once that takes
     /// a while, unless the request is held for a connecting engine (#1324).
     #[test]
@@ -33713,6 +33770,44 @@ mod tests {
             app.backend.take_player_commands().is_empty(),
             "the engine reconnecting must not start either song"
         );
+        app.backend.shutdown();
+    }
+
+    /// Pause right after a song pick, before the engine has reported any
+    /// song, pauses that pick. It does not resume the last run's song.
+    #[test]
+    fn a_pause_reaches_the_first_song_picked_on_this_computer() {
+        let mut app = headless_app();
+        app.track_cache.insert(
+            "picked".into(),
+            Track {
+                id: Some("picked".into()),
+                uri: "spotify:track:picked".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.local.connected = true;
+        app.resume_track = Some("spotify:track:old".into());
+        assert_eq!(app.target(), Target::Local);
+        app.start_play(
+            PlayRequest::tracks(vec!["spotify:track:picked".into()]),
+            false,
+        );
+        assert!(!app.play_held() && !app.local.is_active());
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+        app.backend.take_player_commands();
+
+        app.toggle_play();
+
+        let commands = app.backend.take_player_commands();
+        assert!(
+            matches!(commands.as_slice(), [PlayerCommand::Toggle]),
+            "{commands:?}"
+        );
+        let now = app.now_playing().expect("the picked song stays shown");
+        assert_eq!(now.uri, "spotify:track:picked");
+        assert!(!now.playing);
         app.backend.shutdown();
     }
 

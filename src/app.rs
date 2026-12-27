@@ -3476,6 +3476,15 @@ impl App {
         }
     }
 
+    /// When the song shown for a play was asked for. The play shows it as
+    /// playing from that same moment, so that a later press on Play or Pause
+    /// can be told from it.
+    fn asked_at(&self) -> Instant {
+        self.intent_track
+            .as_ref()
+            .map_or_else(Instant::now, |asked| asked.at)
+    }
+
     /// Whether the song the user asked for is still shown over what a
     /// playback surface reports. It is for a few seconds, while a play
     /// waits for the engine or a queue skip is on its way to another
@@ -3604,10 +3613,13 @@ impl App {
             {
                 release.reported_uri = reported.map(str::to_owned);
             }
-            self.intent_track = None;
             // Another song came instead: the device says how that one plays,
-            // not the press that asked for this one.
-            if !arrived && matches!(self.optimistic_playing, Some((true, _))) {
+            // not the press that asked for this one. A later press stands.
+            if let Some(asked) = self.intent_track.take()
+                && !arrived
+                && let Some((true, pressed)) = self.optimistic_playing
+                && pressed <= asked.at
+            {
                 self.optimistic_playing = None;
             }
         } else if recheck {
@@ -11040,7 +11052,7 @@ impl App {
         self.expect_track_on(&target, uri.clone(), 0);
         self.mark_queue_start(target.clone());
         self.set_play_pending(vec![uri.clone()]);
-        self.optimistic_playing = Some((true, Instant::now()));
+        self.optimistic_playing = Some((true, self.asked_at()));
         // Wait for the new player to receive the queue before it can skip.
         if self.transfer_moving() || to_this_computer {
             let (before, mut passed) = self
@@ -17574,7 +17586,7 @@ impl App {
                 if shuffle_after {
                     self.backend.player(PlayerCommand::Shuffle(true));
                 }
-                self.optimistic_playing = Some((true, Instant::now()));
+                self.optimistic_playing = Some((true, self.asked_at()));
             }
             // Wait for this computer's connecting player. With no remote
             // device the play goes to it, and a device the Web API reports
@@ -17628,7 +17640,7 @@ impl App {
                     return;
                 }
                 self.play_remote(device_id, request, shuffle);
-                self.optimistic_playing = Some((true, Instant::now()));
+                self.optimistic_playing = Some((true, self.asked_at()));
             }
         }
     }
@@ -36657,6 +36669,24 @@ mod tests {
         report(&mut app, "spotify:track:another", false);
         assert!(!app.believed_playing());
         assert!(app.now_playing().is_some_and(|now| !now.playing));
+
+        // But a Play pressed since the click is newer, and stands.
+        app.apply(
+            Action::PlayFromRow {
+                context: pl1_row(),
+                uri: previous.into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+        app.toggle_play();
+        assert!(!app.believed_playing());
+        app.toggle_play();
+        assert!(app.believed_playing());
+        report(&mut app, selected, false);
+        report(&mut app, selected, false);
+        assert_eq!(app.current_track_uri().as_deref(), Some(selected));
+        assert!(app.believed_playing());
         app.backend.shutdown();
     }
 

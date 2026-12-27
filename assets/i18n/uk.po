@@ -4790,3 +4790,23 @@ msgstr "Вибрано кілька разів із різних релізів:
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "Не вдалося перевірити плейлист «{playlist}» на дублікати"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Показати дублікати"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Показати всі пісні"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Показано дублікати"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "У цьому плейлисті немає дублікатів"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Кожна пісня є в ньому один раз."

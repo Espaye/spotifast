@@ -4764,3 +4764,23 @@ msgstr "Seleccionadas más de una vez, de distintos lanzamientos: {names}. ¿Añ
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "No se pudo comprobar si hay duplicados en «{playlist}»"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Mostrar duplicados"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Mostrar todas las canciones"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Mostrando duplicados"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "No hay duplicados en esta playlist"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Cada canción aparece una sola vez."

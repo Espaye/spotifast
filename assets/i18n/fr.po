@@ -4798,3 +4798,23 @@ msgstr "Sélectionnés plusieurs fois, dans des versions publiées différentes 
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "Impossible de rechercher les doublons dans « {playlist} »"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Afficher les doublons"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Afficher tous les titres"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Doublons affichés"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Aucun doublon dans cette playlist"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Chaque titre n’y figure qu’une fois."

@@ -4757,3 +4757,23 @@ msgstr "Meer dan eens geselecteerd, van verschillende releases: {names}. Allemaa
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "Kan “{playlist}” niet op duplicaten controleren"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Duplicaten tonen"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Alle nummers tonen"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Duplicaten worden getoond"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Geen duplicaten in deze playlist"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Elk nummer staat er één keer in."

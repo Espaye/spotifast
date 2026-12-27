@@ -348,6 +348,9 @@ pub struct Actions<'a> {
     /// A radio page offers to save its songs as a playlist, by the seed's
     /// URI, in place of the Spotify item's own menu.
     pub save_radio: Option<String>,
+    /// A playlist the account can edit offers to show only its duplicates;
+    /// whether it does so now.
+    pub duplicates: Option<bool>,
     /// Play the songs on screen even with Shuffle on: some of the context's
     /// songs are hidden (#779).
     pub plays_shown_rows: bool,
@@ -546,8 +549,25 @@ pub fn actions_row(
                         columns,
                     );
                 }
-                if let Some((page, loading)) = &actions.reload {
+                if actions.duplicates.is_some() || actions.reload.is_some() {
                     widgets::menu_separator(ui, &palette);
+                }
+                if let Some(shown) = actions.duplicates
+                    && let Some(id) = uri.strip_prefix("spotify:playlist:")
+                {
+                    let label = if shown {
+                        gettext(locale, "Show all songs")
+                    } else {
+                        gettext(locale, "Show duplicates")
+                    };
+                    if widgets::menu_item(ui, &palette, Some(Icon::Copy), &label) {
+                        app.actions.push(Action::ShowDuplicates {
+                            playlist_id: id.to_string(),
+                            shown: !shown,
+                        });
+                    }
+                }
+                if let Some((page, loading)) = &actions.reload {
                     refresh_menu_item(app, ui, page, *loading);
                 }
             });
@@ -623,6 +643,8 @@ pub struct TablePagination<'a> {
     /// Local server positions of playable items. Null playlist entries still
     /// occupy a slot even though they cannot be played or selected.
     pub positions: Option<&'a [usize]>,
+    /// The items are only some of the loaded rows, in an order of their own.
+    pub partial: bool,
 }
 
 #[derive(Clone)]
@@ -1874,16 +1896,14 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     };
     let padding = Vec2::ZERO;
 
-    let finite = table
-        .pagination
-        .filter(|page| page.total > 0 && sort.is_none() && needle.is_empty());
+    let partial = table.pagination.is_some_and(|page| page.partial);
+    let positional = sort.is_none() && needle.is_empty() && !partial;
+    let finite = table.pagination.filter(|page| page.total > 0 && positional);
     let rows = finite.map_or(entry.visible.len(), |page| page.total as usize);
     // What is displayed is what plays: a sorted view plays in its own
     // order, as a plain list of tracks, and its rows cannot edit server
     // positions that no longer match the screen.
     let context = view_context(&table.context, entry.view_uris.as_ref());
-    // Positional playlist edits require the displayed rows to match server order.
-    let positional = sort.is_none() && needle.is_empty();
     // An editable playlist takes drops in any view: a song from elsewhere,
     // the queue included, lands at the slot under the pointer, or at the
     // end where the view is sorted or filtered.
@@ -1948,7 +1968,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     // Arriving play counts reorder a plays sort, so they count too, and a
     // new interface language reorders a text sort.
     let view = format!(
-        "{sort:?}|{needle}|{}|{}|{}|{}|{:?}",
+        "{sort:?}|{needle}|{partial}|{}|{}|{}|{}|{:?}",
         entry.visible.len(),
         table.row_offset,
         table.items_revision,
@@ -2356,7 +2376,18 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         ui.add_space(8.0);
         widgets::error_row(ui, app, error, Some(table.page.clone()));
     }
-    if rows == 0 && needle.is_empty() && !table.loading && table.error.is_none() {
+    if partial && table.can_load_more && !table.loading && table.error.is_none() {
+        // A copy can be anywhere in the list.
+        app.actions.push(Action::LoadMore(table.page));
+    } else if rows == 0 && partial && needle.is_empty() && !table.loading && table.error.is_none() {
+        widgets::empty_state(
+            ui,
+            &palette,
+            Icon::Music,
+            &gettext(locale, "No duplicates in this playlist"),
+            &gettext(locale, "Every song is in it once."),
+        );
+    } else if rows == 0 && needle.is_empty() && !table.loading && table.error.is_none() {
         widgets::empty_state(
             ui,
             &palette,
@@ -3146,6 +3177,68 @@ fn hidden_rows(
     rows
 }
 
+/// A playlist's rows whose song it holds more than once, copies together, and
+/// where each one is in the playlist. Kept until the rows change or Spotify
+/// names more of the songs' recordings.
+fn duplicate_rows(
+    ui: &egui::Ui,
+    app: &App,
+    id: &str,
+    items: &Arc<Vec<TableItem>>,
+    positions: &[usize],
+    items_revision: u64,
+) -> (Arc<Vec<TableItem>>, Arc<Vec<usize>>, u64) {
+    #[derive(Clone)]
+    struct Found {
+        source: usize,
+        items_revision: u64,
+        known: usize,
+        items: Arc<Vec<TableItem>>,
+        positions: Arc<Vec<usize>>,
+    }
+    let key = egui::Id::unique("duplicate-rows").with(id);
+    let source = Arc::as_ptr(items) as usize;
+    let known = app.recordings_known();
+    // Never a revision the playlist's own rows use.
+    let revision = (u64::MAX / 2)
+        .wrapping_add(items_revision.wrapping_mul(1 << 20))
+        .wrapping_add(known as u64);
+    let held = ui.data(|data| data.get_temp::<Found>(key)).filter(|found| {
+        found.source == source && found.items_revision == items_revision && found.known == known
+    });
+    if let Some(found) = held {
+        return (found.items, found.positions, revision);
+    }
+    let rows: Vec<&PlayableItem> = items.iter().map(|(item, _, _)| item).collect();
+    let copies = app.duplicates_among(&rows);
+    let found = Found {
+        source,
+        items_revision,
+        known,
+        items: Arc::new(copies.iter().map(|&row| items[row].clone()).collect()),
+        positions: Arc::new(copies.iter().map(|&row| positions[row]).collect()),
+    };
+    ui.data_mut(|data| data.insert_temp(key, found.clone()));
+    (found.items, found.positions, revision)
+}
+
+/// Says that only a playlist's duplicates show, with the way back.
+fn duplicates_bar(app: &mut App, ui: &mut egui::Ui, id: &str) {
+    let palette = app.palette;
+    let locale = app.locale;
+    ui.horizontal(|ui| {
+        theme::subtle(ui, &palette, &gettext(locale, "Showing duplicates"));
+        ui.add_space(8.0);
+        if theme::pill_button(ui, &palette, &gettext(locale, "Show all songs"), false).clicked() {
+            app.actions.push(Action::ShowDuplicates {
+                playlist_id: id.to_string(),
+                shown: false,
+            });
+        }
+    });
+    ui.add_space(10.0);
+}
+
 pub(crate) fn playlist_cached_table_items(
     app: &mut App,
     id: &str,
@@ -3351,7 +3444,13 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 items
             };
             let items_revision = page.items.revision.wrapping_add(app.hidden_songs_revision);
-            if items.is_empty() && !app.network_reachable {
+            let total_rows = items.len() as u32;
+            let (items, positions, items_revision) = if page.duplicates_only {
+                duplicate_rows(ui, app, id, &items, &positions, items_revision)
+            } else {
+                (items, positions, items_revision)
+            };
+            if total_rows == 0 && !app.network_reachable {
                 widgets::empty_state(
                     ui,
                     &app.palette,
@@ -3368,7 +3467,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 .items
                 .total
                 .unwrap_or_else(|| playlist.track_total())
-                .max(items.len() as u32);
+                .max(total_rows);
             // Spotify's collaborative flag covers secret collaborations; a
             // playlist made together today is recognised by who added songs.
             let owner_id = playlist.owner.id.as_deref();
@@ -3408,6 +3507,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 .table_sorts
                 .get(&Page::Playlist(id.to_string()))
                 .copied();
+            let plays_shown_rows = hides || page.duplicates_only;
             let table_view = prepare_table_view(
                 ui,
                 app,
@@ -3416,7 +3516,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 ViewOptions {
                     needle: &needle,
                     sort,
-                    plays_shown_rows: hides,
+                    plays_shown_rows,
                 },
                 items_revision,
             );
@@ -3428,13 +3528,19 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             };
             let mut actions =
                 playlist_actions(app.locale, playlist, owned, saved, view_play, reload_action);
-            actions.plays_shown_rows = hides;
+            actions.plays_shown_rows = plays_shown_rows;
+            actions.duplicates = app
+                .can_edit_playlist(playlist)
+                .then_some(page.duplicates_only);
             if !app.network_reachable {
                 disabled_actions_row(app, ui, actions, Some(&mut page.filter));
             } else {
                 actions_row(app, ui, actions, Some(&mut page.filter));
             }
-            if page.items.base_offset > 0 && !page.filter.trim().is_empty() {
+            if page.duplicates_only {
+                duplicates_bar(app, ui, id);
+            }
+            if page.items.base_offset > 0 && page.shows_some_rows() {
                 app.actions
                     .push(Action::LoadMore(Page::Playlist(id.to_string())));
             }
@@ -3452,6 +3558,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         total: page.items.total.unwrap_or(count),
                         loaded_count: page.items.items.len(),
                         positions: Some(&positions),
+                        partial: page.duplicates_only,
                     }),
                     context: RowContext::Context {
                         uri: playlist.uri.clone(),
@@ -3475,7 +3582,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     can_load_more: page.items.can_load_more(),
                     filter: &page.filter,
                     items_revision,
-                    plays_shown_rows: hides,
+                    plays_shown_rows,
                 },
             );
         }
@@ -3728,6 +3835,7 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
                             .unwrap_or(items.len() as u32),
                         loaded_count: items.len(),
                         positions: None,
+                        partial: false,
                     }),
                     context: RowContext::Context {
                         uri: album.uri.clone(),
@@ -3960,6 +4068,7 @@ fn playlist_actions<'a>(
         reload,
         name: &playlist.name,
         save_radio: None,
+        duplicates: None,
         plays_shown_rows: false,
     }
 }
@@ -3983,6 +4092,7 @@ fn album_actions<'a>(
         reload: None,
         name: &album.name,
         save_radio: None,
+        duplicates: None,
         plays_shown_rows: false,
     }
 }
@@ -4209,6 +4319,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         reload: None,
         name: &liked_title,
         save_radio: None,
+        duplicates: None,
         plays_shown_rows: false,
     };
     if !app.network_reachable {
@@ -4251,6 +4362,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
                 total: slots,
                 loaded_count: from_top,
                 positions: Some(&positions),
+                partial: false,
             }),
             context,
             editable_playlist_name: None,
@@ -4967,6 +5079,104 @@ mod tests {
         )), "a jump must request the distant rows, not the next sequential page");
     }
 
+    /// A playlist's copies stand together, keep their places in the playlist,
+    /// and make way for all of its songs again.
+    #[test]
+    fn show_duplicates_leaves_only_the_copies() {
+        fn texts(shape: &egui::Shape, found: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => found.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, found)),
+                _ => {}
+            }
+        }
+        let mut app = test_app();
+        app.backend.set_offline(true);
+        let song = |id: &str, name: &str| crate::api::models::PlaylistItem {
+            item: Some(PlayableItem::Track(Track {
+                id: Some(id.into()),
+                uri: format!("spotify:track:{id}"),
+                name: name.into(),
+                duration_ms: 200_000,
+                artists: vec![ArtistRef {
+                    id: Some("singer".into()),
+                    name: "Singer".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let show = |app: &mut App, items: Vec<crate::api::models::PlaylistItem>| {
+            let total = items.len() as u32;
+            app.playlist_pages.insert(
+                "mix".into(),
+                PlaylistPage {
+                    playlist: Loadable::Loaded(Playlist {
+                        id: "mix".into(),
+                        name: "Mix".into(),
+                        uri: "spotify:playlist:mix".into(),
+                        tracks: Some(crate::api::models::TrackCount { total }),
+                        ..Default::default()
+                    }),
+                    items: PagedList {
+                        items,
+                        total: Some(total),
+                        next_offset: None,
+                        loaded_once: true,
+                        ..Default::default()
+                    },
+                    duplicates_only: true,
+                    ..Default::default()
+                },
+            );
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            theme::apply(&ctx, &app.palette);
+            let mut found = Vec::new();
+            for _ in 0..2 {
+                let mut frame = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(900.0, 1400.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .animated(false)
+                            .show(ui, |ui| playlist(app, ui, "mix"));
+                    },
+                );
+                frame.textures_delta.clear();
+                found.clear();
+                for clipped in &frame.shapes {
+                    texts(&clipped.shape, &mut found);
+                }
+            }
+            found.join("|")
+        };
+        let text = show(
+            &mut app,
+            vec![
+                song("a", "Alone here"),
+                song("b", "Twice there"),
+                song("c", "Another one"),
+                song("d", "Twice there"),
+            ],
+        );
+        assert!(text.contains("|2|Twice there|"), "{text}");
+        assert!(text.contains("|4|Twice there|"), "{text}");
+        assert!(!text.contains("Alone here"), "{text}");
+        assert!(text.contains("Showing duplicates"), "{text}");
+
+        let mut app = test_app();
+        app.backend.set_offline(true);
+        let text = show(&mut app, vec![song("a", "Alone here")]);
+        assert!(text.contains("No duplicates in this playlist"), "{text}");
+    }
+
     /// A playlist or album page draws its songs in a table, where a song
     /// that cannot play fades in every cell, as it does in the song lists.
     #[test]
@@ -5476,6 +5686,7 @@ mod tests {
                                 total: 1000,
                                 loaded_count: 0,
                                 positions: None,
+                                partial: false,
                             }),
                             context: RowContext::Context {
                                 uri: "spotify:playlist:retry".into(),
@@ -5717,6 +5928,7 @@ mod tests {
                                     total: album.len() as u32,
                                     loaded_count: loaded,
                                     positions: None,
+                                    partial: false,
                                 }),
                                 context: RowContext::Context {
                                     uri: "spotify:album:long".into(),
@@ -5810,6 +6022,7 @@ mod tests {
                                     total: items.len() as u32,
                                     loaded_count: items.len(),
                                     positions: None,
+                                    partial: false,
                                 }),
                                 context: RowContext::Context {
                                     uri: "spotify:album:edge".into(),
@@ -5928,6 +6141,7 @@ mod tests {
                                 total: items.len() as u32,
                                 loaded_count: items.len(),
                                 positions: None,
+                                partial: false,
                             }),
                             context: RowContext::Context {
                                 uri: "spotify:album:discs".into(),
@@ -8047,6 +8261,7 @@ mod tests {
                             reload: Some((Page::Radio("spotify:track:seed".into()), false)),
                             name: "Seed Radio",
                             save_radio: Some("spotify:track:seed".into()),
+                            duplicates: None,
                             plays_shown_rows: false,
                         },
                         None,
@@ -8132,6 +8347,7 @@ mod tests {
                                     reload: Some((Page::Playlist("test".into()), loading)),
                                     name: "Test",
                                     save_radio: None,
+                                    duplicates: None,
                                     plays_shown_rows: false,
                                 },
                                 Some(&mut filter),
@@ -8261,6 +8477,7 @@ mod tests {
                         reload: None,
                         name: "Test",
                         save_radio: None,
+                        duplicates: None,
                         plays_shown_rows: false,
                     },
                     None,
@@ -8325,6 +8542,7 @@ mod tests {
                             reload: None,
                             name: "Test",
                             save_radio: None,
+                            duplicates: None,
                             plays_shown_rows: false,
                         },
                         None,
@@ -8384,6 +8602,7 @@ mod tests {
                     reload: None,
                     name: "Test",
                     save_radio: None,
+                    duplicates: None,
                     plays_shown_rows: false,
                 },
                 None,
@@ -8432,6 +8651,7 @@ mod tests {
                     reload: None,
                     name: "Test",
                     save_radio: None,
+                    duplicates: None,
                     plays_shown_rows: false,
                 },
                 None,
@@ -8484,6 +8704,7 @@ mod tests {
                     reload: None,
                     name: "Test",
                     save_radio: None,
+                    duplicates: None,
                     plays_shown_rows: false,
                 },
                 None,
@@ -8532,6 +8753,7 @@ mod tests {
                     reload: None,
                     name: "Test",
                     save_radio: None,
+                    duplicates: None,
                     plays_shown_rows: false,
                 },
                 None,
@@ -8585,6 +8807,7 @@ mod tests {
                     reload: None,
                     name: "Test",
                     save_radio: None,
+                    duplicates: None,
                     plays_shown_rows: false,
                 },
                 Some(&mut filter),
@@ -8633,6 +8856,7 @@ mod tests {
                     reload: None,
                     name: "Test",
                     save_radio: None,
+                    duplicates: None,
                     plays_shown_rows: false,
                 },
                 Some(&mut filter),

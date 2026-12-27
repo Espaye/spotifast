@@ -511,6 +511,7 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
         reload: None,
         name: &liked_title,
         save_radio: None,
+        duplicates: None,
         plays_shown_rows: true,
     };
     if !app.network_reachable {

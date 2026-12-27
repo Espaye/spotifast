@@ -4526,3 +4526,23 @@ msgstr ""
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr ""
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr ""
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr ""
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr ""
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr ""
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr ""

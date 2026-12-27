@@ -4719,3 +4719,23 @@ msgstr "Valda mer än en gång, från olika utgåvor: {names}. Lägg till alla?"
 #, rust-format
 msgid "Couldn't check “{playlist}” for duplicates"
 msgstr "Det gick inte att söka efter dubbletter i ”{playlist}”"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Visa dubbletter"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Visa alla låtar"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Visar dubbletter"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Inga dubbletter i den här spellistan"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Varje låt finns med en gång."

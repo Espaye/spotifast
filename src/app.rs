@@ -805,6 +805,8 @@ pub struct App {
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
+    /// The system can't capture this Soloist's sound (`Update::CaptureLost`).
+    soloist_capture_lost: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
     pub soloist_onboarding: crate::settings::SoloistOnboarding,
@@ -1723,6 +1725,7 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
+            soloist_capture_lost: false,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
             soloist_onboarding,
@@ -2556,8 +2559,17 @@ impl App {
     }
 
     /// Windows process capture can observe audio without processing its output.
+    /// It reports its route only at Soloist's first audible sound, so on
+    /// Windows the visualizers are offered once Soloist is ready: the music
+    /// may be on a speaker elsewhere until then, and MilkDrop's button must
+    /// not wait for Soloist to have played on this computer. A Windows that
+    /// can't capture it has nothing to show.
     pub fn visualizers_available(&self) -> bool {
-        !self.settings.soloist_enabled || self.soloist_audio
+        !self.settings.soloist_enabled
+            || self.soloist_audio
+            || (cfg!(all(target_os = "windows", feature = "soloist-native-audio"))
+                && !self.soloist_capture_lost
+                && matches!(self.soloist_status, crate::soloist::Status::Ready { .. }))
     }
 
     pub fn visualizer_sounding(&self, now: Option<&NowPlaying>) -> bool {
@@ -2770,15 +2782,6 @@ impl App {
         });
     }
 
-    /// When the song shown for a play was asked for. The play shows it as
-    /// playing from that same moment, so that a later press on Play or Pause
-    /// can be told from it.
-    fn asked_at(&self) -> Instant {
-        self.intent_track
-            .as_ref()
-            .map_or_else(Instant::now, |asked| asked.at)
-    }
-
     /// Whether the song the user asked for is still shown over what a
     /// playback surface reports. It is for a few seconds, while a play
     /// waits for the engine, and for as long as this computer's engine is
@@ -2837,15 +2840,7 @@ impl App {
             }
         }
         if settled {
-            // Another song came instead: the device says how that one plays,
-            // not the press that asked for this one. A later press stands.
-            if let Some(asked) = self.intent_track.take()
-                && reported != Some(asked.uri.as_str())
-                && let Some((true, pressed)) = self.optimistic_playing
-                && pressed <= asked.at
-            {
-                self.optimistic_playing = None;
-            }
+            self.intent_track = None;
         } else if recheck {
             self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
         }
@@ -4058,6 +4053,7 @@ impl App {
                         self.save_session();
                     }
                     self.soloist_audio = false;
+                    self.soloist_capture_lost = false;
                     self.clear_soloist_target();
                     self.backend.send(Command::SoloistDevice(None));
                 }
@@ -4075,6 +4071,7 @@ impl App {
                 }
             }
             Update::Audio(available) => self.soloist_audio = available && self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }),
+            Update::CaptureLost => self.soloist_capture_lost = true,
             Update::OutputVolume => self.session_dirty = true,
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
@@ -8770,7 +8767,7 @@ impl App {
         self.expect_track(uri.clone(), 0);
         self.mark_queue_start(self.target());
         self.set_play_pending(vec![uri]);
-        self.optimistic_playing = Some((true, self.asked_at()));
+        self.optimistic_playing = Some((true, Instant::now()));
         match self.target() {
             Target::Local => {
                 // Every Next loads and starts the next song, so a skip per
@@ -10006,16 +10003,7 @@ impl App {
                             known.is_active = true;
                             known.volume_percent = device.volume_percent;
                         }
-                        // A report from before a song asked for says how the
-                        // song before it plays: the press stands until the
-                        // device speaks of its own song, which may show as
-                        // not playing for a moment while it loads.
-                        let song_on_its_way = self.intent_track.as_ref().is_some_and(|intent| {
-                            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
-                                && intent.at.elapsed() < PLAYBACK_HOLD
-                        });
                         if let Some((wanted, _)) = self.optimistic_playing
-                            && !song_on_its_way
                             && self
                                 .remote
                                 .as_ref()
@@ -12953,11 +12941,14 @@ impl App {
             }
             // A speaker still switching to an earlier pick reports no song
             // yet; that pick is then the stale answer to hold out against.
-            // Any device may report the song before this one more than once
-            // while it switches, so that song never takes the pick back.
             let replaced = self.intent_track.take().map(|intent| intent.uri);
             self.expect_track(uri, request.position_ms);
             if let Some(remote) = self.remote_fresh()
+                && remote
+                    .state
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.is_restricted || device.id.is_none())
                 && let Some(previous) = remote
                     .state
                     .item
@@ -13006,7 +12997,7 @@ impl App {
                 if shuffle_after {
                     self.backend.player(PlayerCommand::Shuffle(true));
                 }
-                self.optimistic_playing = Some((true, self.asked_at()));
+                self.optimistic_playing = Some((true, Instant::now()));
             }
             // Wait for this computer's connecting player. With no remote
             // device the play goes to it, and a device the Web API reports
@@ -13076,7 +13067,7 @@ impl App {
                         repeat: String::new(),
                     });
                 }
-                self.optimistic_playing = Some((true, self.asked_at()));
+                self.optimistic_playing = Some((true, Instant::now()));
             }
         }
     }
@@ -27587,111 +27578,6 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Reports about the song before a clicked one say nothing about how the
-    /// clicked one plays, and a device that loads it is not playing for a
-    /// moment. The row's button keeps its pause icon through both.
-    #[test]
-    fn a_clicked_song_keeps_showing_as_playing_while_the_device_loads_it() {
-        let mut app = headless_app();
-        app.backend.set_offline(true);
-        app.selected_device = Some("own".into());
-        app.soloist_device_id = Some("own".into());
-        let previous = "spotify:track:previous";
-        let selected = "spotify:track:selected";
-        for uri in [previous, selected] {
-            let PlayableItem::Track(track) = queued_song(uri) else {
-                unreachable!()
-            };
-            app.track_cache
-                .insert(util::uri_id(uri).unwrap().into(), track);
-        }
-        let state = |uri: &str, playing| PlaybackState {
-            device: Some(crate::api::models::Device {
-                id: Some("own".into()),
-                ..Default::default()
-            }),
-            item: Some(queued_song(uri)),
-            is_playing: playing,
-            ..Default::default()
-        };
-        let report = |app: &mut App, uri: &str, playing| {
-            app.remote_poll_seq += 1;
-            app.handle_api(ApiResponse::PlaybackState {
-                seq: app.remote_poll_seq,
-                result: Ok(Some(state(uri, playing))),
-            });
-            app.refresh_frame_now();
-        };
-        app.remote = Some(RemoteSnapshot {
-            state: state(previous, true),
-            received_at: Instant::now(),
-        });
-        app.apply(
-            Action::PlayFromRow {
-                context: pl1_row(),
-                uri: selected.into(),
-                index: 0,
-            },
-            &egui::Context::default(),
-        );
-
-        for (uri, playing) in [
-            (previous, true),
-            (previous, true),
-            (previous, false),
-            (selected, false),
-            (selected, true),
-        ] {
-            report(&mut app, uri, playing);
-            let case = format!("after a report of {uri}, playing: {playing}");
-            let current = app.current_track_uri();
-            assert_eq!(current.as_deref(), Some(selected), "{case}");
-            assert!(app.row_is_played_copy(&pl1_row(), 0, selected), "{case}");
-            assert!(app.believed_playing(), "{case}");
-            assert!(app.now_playing().is_some_and(|now| now.playing), "{case}");
-        }
-
-        // Once the song has come, the device's own word counts again.
-        assert!(app.optimistic_playing.is_none());
-        report(&mut app, selected, false);
-        assert!(!app.believed_playing());
-
-        // So it does for a song that comes instead of the clicked one.
-        app.apply(
-            Action::PlayFromRow {
-                context: pl1_row(),
-                uri: previous.into(),
-                index: 0,
-            },
-            &egui::Context::default(),
-        );
-        report(&mut app, selected, true);
-        assert!(app.believed_playing());
-        report(&mut app, "spotify:track:another", false);
-        report(&mut app, "spotify:track:another", false);
-        assert!(!app.believed_playing());
-        assert!(app.now_playing().is_some_and(|now| !now.playing));
-
-        // But a Play pressed since the click is newer, and stands.
-        app.apply(
-            Action::PlayFromRow {
-                context: pl1_row(),
-                uri: previous.into(),
-                index: 0,
-            },
-            &egui::Context::default(),
-        );
-        app.toggle_play();
-        assert!(!app.believed_playing());
-        app.toggle_play();
-        assert!(app.believed_playing());
-        report(&mut app, selected, false);
-        report(&mut app, selected, false);
-        assert_eq!(app.current_track_uri().as_deref(), Some(selected));
-        assert!(app.believed_playing());
-        app.backend.shutdown();
-    }
-
     /// A second pick while the Sonos is still switching to the first, and
     /// reports no song, holds out against those empty reports too.
     #[test]
@@ -31640,6 +31526,48 @@ mod tests {
         assert!(
             app.audio_processing_available(),
             "built-in player remains available"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn windows_offers_visualizers_once_soloist_is_ready_before_its_first_sound() {
+        use crate::soloist::{Status, Update};
+        let mut app = test_app("soloist-visualizers-before-sound");
+        app.backend.set_offline(true);
+        app.settings.soloist_enabled = true;
+        assert!(
+            !app.visualizers_available(),
+            "a starting Soloist has no sound"
+        );
+        // Ready while the music plays on another speaker: the capture has
+        // heard nothing from Soloist yet.
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        assert!(!app.soloist_audio);
+        assert_eq!(
+            app.visualizers_available(),
+            cfg!(all(target_os = "windows", feature = "soloist-native-audio"))
+        );
+        assert!(!app.audio_processing_available());
+        app.on_soloist(Update::Status(Status::Starting));
+        assert!(
+            !app.visualizers_available(),
+            "a restarting Soloist hides them"
+        );
+        // Windows 10 can't capture Soloist, so there will be no picture.
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.on_soloist(Update::CaptureLost);
+        assert!(
+            !app.visualizers_available(),
+            "no capture, so nothing to show"
         );
         app.backend.shutdown();
     }

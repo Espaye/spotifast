@@ -4655,3 +4655,39 @@ msgstr "DJ: 다른 음악 재생"
 #: src/ui/queue.rs
 msgid "Next up: Recommended tracks"
 msgstr "다음 재생: 추천 곡"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "같은 곡이 여러 번 있음"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "서로 다른 발매본에서 중복 선택됨: {names}. 모두 추가할까요?"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "“{playlist}”의 중복을 확인할 수 없습니다"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "중복 보기"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "모든 곡 보기"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "중복 표시 중"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "이 플레이리스트에 중복이 없습니다"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "모든 곡이 한 번씩만 있습니다."

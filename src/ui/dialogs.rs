@@ -125,6 +125,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     position,
                     duplicate_uris,
                     similar_uris,
+                    repeated_uris,
                     duplicate_check_complete,
                 } => {
                     let multiple = items.len() > 1;
@@ -132,6 +133,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         ui,
                         if !similar_uris.is_empty() {
                             gettext(locale, "A similar version is already in this playlist")
+                        } else if duplicate_uris.is_empty() && !repeated_uris.is_empty() {
+                            gettext(locale, "The same song more than once")
                         } else if multiple {
                             gettext(locale, "Songs already in this playlist")
                         } else {
@@ -141,15 +144,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         palette.text,
                     );
                     ui.add_space(8.0);
-                    let body = if similar_uris.is_empty() {
-                        duplicate_message(locale, &playlist_name, &items, &duplicate_uris)
-                    } else {
+                    let held = if !similar_uris.is_empty() {
                         let names = items.iter()
                             .filter(|item| similar_uris.iter().chain(&duplicate_uris).any(|uri| uri == item.uri()))
                             .map(crate::api::models::PlayableItem::name)
                             .collect::<Vec<_>>().join(", ");
-                        format!("{playlist_name}\n{names}")
+                        Some(format!("{playlist_name}\n{names}"))
+                    } else if duplicate_uris.is_empty() && !repeated_uris.is_empty() {
+                        None
+                    } else {
+                        Some(duplicate_message(locale, &playlist_name, &items, &duplicate_uris))
                     };
+                    let repeated = (!repeated_uris.is_empty())
+                        .then(|| repeated_message(locale, &items, &repeated_uris));
+                    let body = [held, repeated]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(body)
@@ -179,7 +191,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 playlist_name: playlist_name.clone(),
                                 items: items.clone(),
                                 position,
-                                duplicate_uris: duplicate_uris.clone(),
+                                duplicate_uris: duplicate_uris
+                                    .iter()
+                                    .chain(&repeated_uris)
+                                    .cloned()
+                                    .collect(),
                             });
                         }
                         if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
@@ -274,6 +290,38 @@ fn buttons(ui: &mut egui::Ui, add_buttons: impl FnOnce(&mut egui::Ui)) {
         Layout::right_to_left(Align::Center),
         add_buttons,
     );
+}
+
+/// Names the songs chosen more than once, as different releases.
+fn repeated_message(
+    locale: Locale,
+    items: &[crate::api::models::PlayableItem],
+    repeated_uris: &[String],
+) -> String {
+    const NAMED: usize = 5;
+    let mut names: Vec<&str> = Vec::new();
+    let mut more = false;
+    for item in items {
+        let name = item.name();
+        if !repeated_uris.iter().any(|uri| uri == item.uri()) || names.contains(&name) {
+            continue;
+        }
+        if names.len() == NAMED {
+            more = true;
+            break;
+        }
+        names.push(name);
+    }
+    let mut names = names.join(", ");
+    if more {
+        names.push_str(", …");
+    }
+    // Translators: {names} lists song names.
+    gettext(
+        locale,
+        "Selected more than once, from different releases: {names}. Add all of them?",
+    )
+    .replace("{names}", &names)
 }
 
 fn duplicate_message(

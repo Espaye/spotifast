@@ -81,10 +81,6 @@ const PLAYLISTS_RETRY: Duration = Duration::from_secs(60);
 /// How long background work goes on before the top bar's spinner shows it,
 /// so fast answers never flash it.
 const BACKGROUND_QUIET: Duration = Duration::from_secs(1);
-/// How long a play goes unanswered before its play button turns into a
-/// spinner. Most devices answer within a few hundred milliseconds, and a
-/// Sonos within a second, so an ordinary press never flashes one.
-const PLAY_QUIET: Duration = Duration::from_secs(1);
 /// How often coming back to the window reads the playlist tree again.
 const ROOTLIST_REFRESH: Duration = Duration::from_secs(5);
 /// How far into a song Previous restarts it rather than stepping back,
@@ -505,11 +501,6 @@ fn advance_sleep_timer(
             }
         },
     }
-}
-
-/// Whether a play waiting since `since` has outlasted a quick answer.
-fn lasts(since: Option<Instant>) -> bool {
-    since.is_some_and(|since| since.elapsed() >= PLAY_QUIET)
 }
 
 fn sleep_track_wait(end: Instant, now: Instant, loading: bool) -> Duration {
@@ -1075,11 +1066,6 @@ pub struct App {
     /// Context and track URIs whose pending play buttons show a spinner.
     pending_play_keys: Vec<String>,
     pending_play_at: Option<Instant>,
-    /// When the wait `pending_play_keys` names began, which a play held for
-    /// a player to connect keeps when it is sent at last.
-    play_wait_since: Option<Instant>,
-    /// When this computer's player began to load the song it now loads.
-    local_loading_at: Option<Instant>,
     /// A play request made while the local engine was still connecting; it
     /// starts the moment the engine reports ready.
     queued_play: Option<PlayRequest>,
@@ -1899,8 +1885,6 @@ impl App {
             volume_before_mute: None,
             pending_play_keys: Vec::new(),
             pending_play_at: None,
-            play_wait_since: None,
-            local_loading_at: None,
             queued_play: None,
             play_sent: None,
             remote_plays_pending: 0,
@@ -3309,48 +3293,6 @@ impl App {
         self.pending_fresh() && !self.pending_play_keys.is_empty()
     }
 
-    /// Whether the play button for `key` (a context or track URI) spins: its
-    /// play has gone unanswered for longer than a quick answer takes.
-    pub(crate) fn play_wait_shown(&self, key: &str) -> bool {
-        self.play_pending(key) && lasts(self.play_wait_since)
-    }
-
-    /// Whether the player bar's play button spins over `now`: a press or the
-    /// song on show has waited for longer than a quick answer takes.
-    pub(crate) fn transport_wait_shown(&self, now: Option<&NowPlaying>) -> bool {
-        self.transport_waits(now).into_iter().any(lasts)
-    }
-
-    /// When each wait the player bar's play button shows began: the press
-    /// not answered yet, and the song on show that does not play yet.
-    fn transport_waits(&self, now: Option<&NowPlaying>) -> [Option<Instant>; 2] {
-        [
-            self.pending_play_at.filter(|_| self.any_play_pending()),
-            now.and_then(|now| self.loading_since(now)),
-        ]
-    }
-
-    /// Since when the song `now` shows has been on its way. `None` once it
-    /// plays, or once another device has taken it: its clock runs from then,
-    /// though that device reports the song a moment later.
-    fn loading_since(&self, now: &NowPlaying) -> Option<Instant> {
-        if !now.loading {
-            return None;
-        }
-        let Some(intent) = self
-            .intent_track
-            .as_ref()
-            .filter(|intent| intent.uri == now.uri)
-        else {
-            return self.local_loading_at;
-        };
-        let taken = matches!(intent.confirmation, TrackConfirmation::Remote { .. })
-            && self
-                .remote_started_at
-                .is_some_and(|started| started >= intent.at);
-        (!taken).then_some(intent.at)
-    }
-
     /// Whether a play waits for this computer's player or Soloist to connect.
     pub(crate) fn play_held(&self) -> bool {
         self.queued_play.is_some()
@@ -3382,23 +3324,11 @@ impl App {
     fn set_play_pending(&mut self, keys: Vec<String>) {
         self.pending_play_keys = keys;
         self.pending_play_at = Some(Instant::now());
-        self.play_wait_since = self.pending_play_at;
     }
 
     fn clear_play_pending(&mut self) {
         self.pending_play_keys.clear();
         self.pending_play_at = None;
-        self.play_wait_since = None;
-    }
-
-    /// Sends a play held until now. Its button has been waiting since it was
-    /// pressed, so a spinner it already shows stays.
-    fn start_held_play(&mut self, request: PlayRequest, shuffle_first: bool) {
-        let since = self.play_wait_since;
-        self.start_play(request, shuffle_first);
-        if self.play_wait_since.is_some() && since.is_some() {
-            self.play_wait_since = since;
-        }
     }
 
     /// A pause cancels a play still waiting for the engine, along with the
@@ -4975,14 +4905,6 @@ impl App {
         if self.local.is_active() && !state.is_active() {
             self.poll_remote_soon();
         }
-        if !state.loading {
-            self.local_loading_at = None;
-        } else if !self.local.loading
-            || track_changed
-            || state.loading_uri != self.local.loading_uri
-        {
-            self.local_loading_at = Some(Instant::now());
-        }
         self.local = state;
         if self.local.playback == Playback::Playing
             && !self.local.loading
@@ -5678,17 +5600,6 @@ impl App {
             .map(|since| since.elapsed())
             .filter(|elapsed| *elapsed < BACKGROUND_QUIET)
             .map(|elapsed| BACKGROUND_QUIET - elapsed)
-            .min()
-        {
-            ctx.request_repaint_after(remaining);
-        }
-        // So does a play button's, once a play outlasts its own.
-        if let Some(remaining) = self
-            .transport_waits(self.now_playing().as_ref())
-            .into_iter()
-            .chain([self.play_wait_since])
-            .flatten()
-            .filter_map(|since| PLAY_QUIET.checked_sub(since.elapsed()))
             .min()
         {
             ctx.request_repaint_after(remaining);
@@ -11801,11 +11712,7 @@ impl App {
                         self.queued_remote_volume = None;
                     }
                 }
-                // A queue row is reached with Next, and waits for that answer.
-                if matches!(
-                    action,
-                    RemoteAction::Play | RemoteAction::Pause | RemoteAction::Next
-                ) {
+                if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
                     self.clear_play_pending();
                 }
                 if action == RemoteAction::Repeat
@@ -12891,7 +12798,7 @@ impl App {
             return;
         }
         if let Some((request, shuffle_first)) = self.liked_play_wait.take() {
-            self.start_held_play(request, shuffle_first);
+            self.start_play(request, shuffle_first);
         }
     }
 
@@ -12918,7 +12825,7 @@ impl App {
                 self.subscriber_only_notice();
                 return;
             }
-            self.start_held_play(request, false);
+            self.start_play(request, false);
         }
     }
 
@@ -13591,11 +13498,6 @@ impl App {
                     // resuming it again.
                     self.cancel_queued_play();
                     return;
-                } else if playing == Some(true) && self.any_play_pending() {
-                    // The engine has a play it has not reported yet. It takes
-                    // commands in order, so this pauses that play; resuming
-                    // would start the song remembered from last time.
-                    self.backend.player(PlayerCommand::Toggle);
                 } else {
                     // Nothing is playing locally: resume on this computer.
                     if !self.resume_snapshot() && !self.resume_last() {
@@ -21160,7 +21062,7 @@ mod tests {
         assert_eq!(page_offset, 0.0, "the enclosing page must stay put");
     }
 
-    /// One frame of a 1600 point shelf on a 600 point page, as the app draws
+    /// One frame of a shelf of real cards on a 600 point page, as the app draws
     /// it: the shelf's content, the page's rect, and how far the page has
     /// scrolled.
     fn shelf_frame(
@@ -21185,14 +21087,35 @@ mod tests {
             app.scrolling.apply(ui.ctx());
             let page = egui::ScrollArea::vertical().show(ui, |ui| {
                 page_rect = ui.available_rect_before_wrap();
-                crate::ui::widgets::shelf(
+                use crate::ui::widgets;
+                let palette = app.palette;
+                widgets::shelf(
                     ui,
-                    &app.palette,
+                    &palette,
                     app.locale,
                     "paged-test-shelf",
                     "Shelf",
                     |ui| {
-                        content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
+                        for index in 0..9 {
+                            let card = widgets::card(
+                                ui,
+                                app,
+                                None,
+                                "A title",
+                                "Artist",
+                                widgets::CardCover::square(false),
+                            );
+                            if index == 1 {
+                                widgets::set_album_drag(
+                                    ui.ctx(),
+                                    &card.response,
+                                    "spotify:album:one",
+                                    "A title",
+                                    None,
+                                );
+                            }
+                            content = content.union(card.response.rect);
+                        }
                     },
                 );
                 ui.allocate_space(egui::vec2(100.0, 1200.0));
@@ -21400,18 +21323,242 @@ mod tests {
             let at = from - egui::vec2(20.0 * step as f32, 0.0);
             steps.push(vec![egui::Event::PointerMoved(at)]);
         }
-        steps.push(vec![primary(to, false)]);
-        let mut shelf = start;
-        let mut page_offset = 0.0;
-        for (frame, events) in (1..).zip(steps) {
-            (shelf, _, page_offset) = shelf_frame(&mut app, &ctx, frame, events);
+        let mut frame = 0;
+        for events in steps {
+            frame += 1;
+            shelf_frame(&mut app, &ctx, frame, events);
         }
-        assert!(
-            start.left() - shelf.left() > 100.0,
-            "dragging the cards must scroll the shelf: moved {}",
-            start.left() - shelf.left()
+        frame += 1;
+        let (left, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+        assert!(start.left() - left.left() > 100.0);
+        assert_eq!(offset, 0.0);
+
+        // Reverse direction without releasing the primary mouse button.
+        for step in 1..=8 {
+            let at = to + egui::vec2(20.0 * step as f32, 0.0);
+            frame += 1;
+            shelf_frame(&mut app, &ctx, frame, vec![egui::Event::PointerMoved(at)]);
+        }
+        let end = to + egui::vec2(160.0, 0.0);
+        let (right, _, offset) = shelf_frame(&mut app, &ctx, frame + 1, vec![primary(end, false)]);
+        assert!(right.left() - left.left() > 100.0);
+        assert_eq!(offset, 0.0, "the page must stay put");
+    }
+
+    /// A row of cards takes the drag from the press on, however little the
+    /// pointer has moved, glides on when it is let go, and gives way past its
+    /// first card before it springs back.
+    #[test]
+    fn a_dragged_shelf_follows_at_once_glides_on_and_bounces() {
+        let step = egui::vec2(20.0, 0.0);
+        for way in [-1.0, 1.0] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+            let mut at = egui::pos2(page.center().x, start.center().y);
+            let mut frame = 0;
+            let mut show = |events| {
+                frame += 1;
+                shelf_frame(&mut app, &ctx, frame, events).0.left() - start.left()
+            };
+            show(vec![egui::Event::PointerMoved(at)]);
+            show(vec![primary(at, true)]);
+            if way < 0.0 {
+                at.x -= 4.0;
+                show(vec![egui::Event::PointerMoved(at)]);
+                // egui places the cards before it takes the frame's drag.
+                let moved = show(vec![]);
+                assert!((moved + 4.0).abs() < 1.0, "it moves at once: {moved}");
+            }
+            for _ in 0..8 {
+                at += way * step;
+                show(vec![egui::Event::PointerMoved(at)]);
+            }
+            let held = show(vec![primary(at, false)]);
+            let mut rest = held;
+            for _ in 0..180 {
+                rest = show(vec![]);
+            }
+            if way < 0.0 {
+                assert!((held + 164.0).abs() < 2.0, "it follows the pointer: {held}");
+                assert!(held - rest > 50.0, "it glides on: {held} to {rest}");
+            } else {
+                assert!((10.0..150.0).contains(&held), "it gives way: {held}");
+                assert!(rest.abs() < 1.0, "it springs back: {rest}");
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    /// The row takes the drag of a pressed card, and the card its click.
+    #[test]
+    fn a_card_in_a_shelf_is_still_clicked() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        let at = egui::pos2(page.center().x, start.center().y);
+        shelf_frame(&mut app, &ctx, 1, vec![egui::Event::PointerMoved(at)]);
+        shelf_frame(&mut app, &ctx, 2, vec![primary(at, true)]);
+        shelf_frame(&mut app, &ctx, 3, vec![primary(at, false)]);
+        let clicked = ctx
+            .interaction_snapshot(|snapshot| snapshot.clicked)
+            .and_then(|id| ctx.read_response(id))
+            .expect("a click");
+        assert!(clicked.sense.senses_click() && clicked.rect.contains(at));
+    }
+
+    #[test]
+    fn a_finger_swipe_on_an_album_scrolls_one_axis_without_picking_it_up() {
+        use egui::{Event, TouchPhase};
+        // Up or down, a finger may also cross onto the card before.
+        for (vertical, crossing) in [(false, false), (true, false), (true, true)] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+            let second = crate::ui::widgets::CARD_WIDTH + crate::ui::widgets::CARD_GAP / 2.0;
+            let from = if crossing {
+                egui::pos2(start.left() + second + 14.0, start.center().y)
+            } else {
+                egui::pos2(page.center().x, start.center().y)
+            };
+            let touch = |phase, pos| Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: None,
+            };
+            // egui-winit pairs a first finger with an emulated primary press.
+            let down = vec![
+                touch(TouchPhase::Start, from),
+                Event::PointerMoved(from),
+                primary(from, true),
+            ];
+            shelf_frame(&mut app, &ctx, 1, down);
+            let mut at = from;
+            for step in 1..=8 {
+                at -= if crossing {
+                    egui::vec2(6.0, 12.0)
+                } else if vertical {
+                    egui::vec2(2.0, 10.0)
+                } else {
+                    egui::vec2(15.0, 2.0)
+                };
+                let events = vec![touch(TouchPhase::Move, at), Event::PointerMoved(at)];
+                shelf_frame(&mut app, &ctx, step + 1, events);
+                assert!(egui::DragAndDrop::payload::<crate::model::DragAlbum>(&ctx).is_none());
+            }
+            let up = vec![
+                touch(TouchPhase::End, at),
+                primary(at, false),
+                Event::PointerGone,
+            ];
+            let (row, _, offset) = shelf_frame(&mut app, &ctx, 10, up);
+            if vertical {
+                assert_eq!(row.left(), start.left());
+                assert!(offset > if crossing { 60.0 } else { 40.0 });
+            } else {
+                assert!(start.left() - row.left() > 70.0);
+                assert_eq!(offset, 0.0);
+            }
+            assert!(ctx.dragged_id().is_none());
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn ctrl_wheel_does_not_move_a_card_row() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        let at = egui::pos2(page.center().x, start.center().y);
+        let wheel = |modifiers| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -3.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ]
+        };
+        let zoom = ctx.zoom_factor();
+        shelf_frame(
+            &mut app,
+            &ctx,
+            1,
+            wheel(egui::Modifiers::CTRL | egui::Modifiers::COMMAND),
         );
-        assert_eq!(page_offset, 0.0, "the page must stay put");
+        let mut shelf = start;
+        for frame in 2..32 {
+            let (row, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+            assert_eq!(offset, 0.0);
+            shelf = row;
+        }
+        assert_eq!(shelf.left(), start.left());
+        assert_eq!(ctx.zoom_factor(), zoom);
+        shelf_frame(&mut app, &ctx, 32, wheel(egui::Modifiers::NONE));
+        let (row, _, offset) = shelf_frame(&mut app, &ctx, 33, vec![]);
+        assert!(offset > 0.0, "plain wheel scrolls the page");
+        assert!((row.left() - shelf.left()).abs() < 1.0);
+    }
+
+    /// An album comes out of its row once the pointer has left the row for a
+    /// moment. A row let go just outside takes no album along, and any other
+    /// card, with nowhere to go, keeps dragging the row.
+    #[test]
+    fn an_album_dragged_out_of_a_shelf_can_still_be_dropped() {
+        let album = |ctx: &egui::Context| {
+            egui::DragAndDrop::payload::<crate::model::DragAlbum>(ctx)
+                .map(|album| album.uri.clone())
+        };
+        for (x, stays, uri) in [
+            (300.0, true, Some("spotify:album:one".to_string())),
+            (300.0, false, None),
+            (100.0, true, None),
+        ] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (start, _, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+            let at = egui::pos2(x, start.center().y);
+            let outside = egui::pos2(x, start.bottom() + 60.0);
+            shelf_frame(&mut app, &ctx, 1, vec![egui::Event::PointerMoved(at)]);
+            shelf_frame(&mut app, &ctx, 2, vec![primary(at, true)]);
+            shelf_frame(&mut app, &ctx, 3, vec![egui::Event::PointerMoved(outside)]);
+            assert_eq!(album(&ctx), None, "not the moment it leaves");
+            if !stays {
+                shelf_frame(&mut app, &ctx, 4, vec![primary(outside, false)]);
+            }
+            let mut row = start;
+            let mut offset = 0.0;
+            for frame in 5..25 {
+                (row, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+            }
+            assert_eq!(album(&ctx), uri);
+            assert_eq!(row.left(), start.left());
+            assert_eq!(offset, 0.0);
+            // The album has the pointer now, or the row still has.
+            let aside = outside - egui::vec2(40.0, 0.0);
+            let aside_event = vec![egui::Event::PointerMoved(aside)];
+            shelf_frame(&mut app, &ctx, 25, aside_event);
+            let (row, _, _) = shelf_frame(&mut app, &ctx, 26, vec![]);
+            let moved = start.left() - row.left();
+            if stays && uri.is_none() {
+                assert!((moved - 40.0).abs() < 1.0, "the row follows: {moved}");
+            } else {
+                assert_eq!(moved, 0.0);
+            }
+            shelf_frame(&mut app, &ctx, 27, vec![primary(aside, false)]);
+            assert_eq!(album(&ctx), None);
+            app.backend.shutdown();
+        }
     }
 
     /// A song playing from one playlist is an ordinary row in another that
@@ -26120,36 +26267,15 @@ mod tests {
         ));
     }
 
-    /// Makes every play `app` waits for as old as a play button's quiet
-    /// spell.
-    fn outlast_play_quiet(app: &mut App) {
-        let before = Instant::now().checked_sub(PLAY_QUIET).unwrap();
-        for at in [
-            &mut app.pending_play_at,
-            &mut app.play_wait_since,
-            &mut app.local_loading_at,
-        ] {
-            *at = at.map(|_| before);
-        }
-        if let Some(intent) = &mut app.intent_track {
-            intent.at = before;
-        }
-    }
-
-    /// Play and a song pick show as playing at once, and spin once Spotify
-    /// has not reacted for a while. The same pick held for a connecting
-    /// engine keeps the pause control, which cancels it (#1324).
+    /// Play and a song pick spin until Spotify reacts, though both show as
+    /// playing at once. The same pick held for a connecting engine keeps the
+    /// pause control, which cancels it (#1324).
     #[test]
     fn only_a_held_play_takes_the_spinner_away() {
-        let spins = |app: &mut App| {
-            let shown = |app: &App| {
-                let now = app.now_playing().expect("a song is showing");
-                assert!(now.playing, "a play shows as playing at once");
-                crate::ui::player_bar::transport_shows_spinner(app, Some(&now))
-            };
-            assert!(!shown(app), "a quick answer never shows a spinner");
-            outlast_play_quiet(app);
-            shown(app)
+        let spins = |app: &App| {
+            let now = app.now_playing().expect("a song is showing");
+            assert!(now.playing, "a play shows as playing at once");
+            crate::ui::player_bar::transport_shows_spinner(app, Some(&now))
         };
         let song = |id: &str| Track {
             id: Some(id.into()),
@@ -26174,13 +26300,13 @@ mod tests {
             received_at: Instant::now(),
         });
         app.toggle_play();
-        assert!(spins(&mut app), "Play on another device spins");
+        assert!(spins(&app), "Play on another device spins");
         app.start_play(
             PlayRequest::tracks(vec!["spotify:track:picked".into()]),
             false,
         );
         assert!(!app.play_held());
-        assert!(spins(&mut app), "a song picked on another device spins");
+        assert!(spins(&app), "a song picked on another device spins");
         app.backend.shutdown();
 
         let local = |connected| {
@@ -26206,159 +26332,16 @@ mod tests {
         };
         let mut app = local(true);
         assert!(!app.play_held());
-        assert!(spins(&mut app), "a song picked on this computer spins");
+        assert!(spins(&app), "a song picked on this computer spins");
         app.backend.shutdown();
         let mut app = local(false);
         assert!(app.play_held(), "the engine is still connecting");
-        assert!(!spins(&mut app), "a held pick can be paused");
+        assert!(!spins(&app), "a held pick can be paused");
         app.backend.shutdown();
     }
 
-    /// Every play button waits out a quick answer before it spins: the
-    /// player bar's, a page's and a song row's. The answer ends the wait.
-    #[test]
-    fn play_buttons_spin_only_once_an_answer_takes_long() {
-        const PLAYLIST: &str = "spotify:playlist:mine";
-        const SONG: &str = "spotify:track:picked";
-        let mut app = headless_app();
-        app.start_play(
-            PlayRequest {
-                offset_uri: Some(SONG.into()),
-                ..PlayRequest::context(PLAYLIST)
-            },
-            false,
-        );
-        for key in [PLAYLIST, SONG] {
-            assert!(app.play_pending(key));
-            assert!(!app.play_wait_shown(key), "{key} spins at once");
-        }
-        assert!(app.any_play_pending());
-        assert!(!app.transport_wait_shown(None));
-
-        outlast_play_quiet(&mut app);
-        for key in [PLAYLIST, SONG] {
-            assert!(app.play_wait_shown(key), "{key} never spins");
-        }
-        assert!(!app.play_wait_shown("spotify:playlist:other"));
-        assert!(app.transport_wait_shown(None));
-
-        app.clear_play_pending();
-        assert!(!app.play_wait_shown(PLAYLIST));
-        assert!(!app.transport_wait_shown(None));
-        app.backend.shutdown();
-    }
-
-    /// A play held for a player to connect is one wait from its press on:
-    /// sending it does not take away a spinner its page already shows. A
-    /// play pressed afterwards waits on its own.
-    #[test]
-    fn a_held_play_sent_at_last_keeps_its_spinner() {
-        let mut app = headless_app();
-        let request = || PlayRequest::context("spotify:playlist:mine");
-        app.start_play(request(), false);
-        outlast_play_quiet(&mut app);
-        app.start_held_play(request(), false);
-        assert!(app.play_wait_shown("spotify:playlist:mine"));
-        app.start_play(request(), false);
-        assert!(!app.play_wait_shown("spotify:playlist:mine"));
-        app.backend.shutdown();
-    }
-
-    /// Another device that took a song plays it, and its clock runs, though
-    /// its report of the song comes a moment later: that is no wait to show.
-    #[test]
-    fn a_song_another_device_took_does_not_spin() {
-        let mut app = headless_app();
-        app.track_cache.insert(
-            "next".into(),
-            Track {
-                id: Some("next".into()),
-                uri: "spotify:track:next".into(),
-                name: "Next".into(),
-                duration_ms: 200_000,
-                ..Default::default()
-            },
-        );
-        app.remote = Some(RemoteSnapshot {
-            state: PlaybackState {
-                device: Some(Device {
-                    id: Some("sonos".into()),
-                    is_active: true,
-                    ..Default::default()
-                }),
-                is_playing: true,
-                item: Some(PlayableItem::Track(Track {
-                    id: Some("before".into()),
-                    uri: "spotify:track:before".into(),
-                    ..Default::default()
-                })),
-                ..Default::default()
-            },
-            received_at: Instant::now(),
-        });
-        app.intent_track = Some(TrackIntent {
-            uri: "spotify:track:next".into(),
-            position_ms: 0,
-            at: Instant::now().checked_sub(PLAY_QUIET).unwrap(),
-            confirmation: TrackConfirmation::Local,
-            previous_remote: None,
-        });
-        let now = app.now_playing().expect("the song asked for is showing");
-        assert_eq!(now.uri, "spotify:track:next");
-        assert!(now.loading, "the device still reports the song before it");
-        app.intent_track.as_mut().unwrap().confirmation = TrackConfirmation::Remote {
-            after_poll: 0,
-            mismatches: 0,
-        };
-        app.remote_started_at = None;
-        assert!(app.transport_wait_shown(Some(&now)), "nothing took it yet");
-        app.remote_started_at = Some(Instant::now());
-        assert!(!app.transport_wait_shown(Some(&now)));
-        app.backend.shutdown();
-    }
-
-    /// Another device reaches a queue row with Next, whose answer ends the
-    /// wait as Play's does.
-    #[test]
-    fn a_queue_row_another_device_took_does_not_spin() {
-        let ctx = egui::Context::default();
-        let mut app = headless_app();
-        app.local_ready = false;
-        app.backend.set_offline(true);
-        app.selected_device = Some("sonos".into());
-        app.remote = Some(RemoteSnapshot {
-            state: PlaybackState {
-                device: Some(Device {
-                    id: Some("sonos".into()),
-                    is_active: true,
-                    ..Default::default()
-                }),
-                is_playing: true,
-                item: Some(queued_song("spotify:track:a")),
-                ..Default::default()
-            },
-            received_at: Instant::now(),
-        });
-        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b", "spotify:track:c"]);
-        app.apply(
-            Action::PlayFromRow {
-                context: RowContext::Queue,
-                uri: "spotify:track:b".into(),
-                index: 0,
-            },
-            &ctx,
-        );
-        assert!(app.play_pending("spotify:track:b"));
-        app.handle_api(ApiResponse::Remote {
-            action: RemoteAction::Next,
-            result: Ok(()),
-        });
-        assert!(!app.any_play_pending(), "the device took the song");
-        app.backend.shutdown();
-    }
-
-    /// A requested song is still loading: its preview spins once that takes
-    /// a while, unless the request is held for a connecting engine (#1324).
+    /// A requested song is still loading: its preview spins, unless the
+    /// request is held for a connecting engine (#1324).
     #[test]
     fn a_requested_track_preview_keeps_the_pause_control_only_while_held() {
         let mut app = headless_app();
@@ -26401,13 +26384,8 @@ mod tests {
         assert!(now.loading, "the requested song is still loading");
         assert!(now.playing, "another song is already playing");
         assert!(
-            !crate::ui::player_bar::transport_shows_spinner(&app, Some(&now)),
-            "a song picked in ordinary use starts before a spinner shows"
-        );
-        outlast_play_quiet(&mut app);
-        assert!(
             crate::ui::player_bar::transport_shows_spinner(&app, Some(&now)),
-            "a song that is slow to start spins"
+            "a song picked in ordinary use spins until it starts"
         );
         app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:requested".into()]));
         let now = app.now_playing().expect("the requested song is showing");
@@ -26565,44 +26543,6 @@ mod tests {
             app.backend.take_player_commands().is_empty(),
             "the engine reconnecting must not start either song"
         );
-        app.backend.shutdown();
-    }
-
-    /// Pause right after a song pick, before the engine has reported any
-    /// song, pauses that pick. It does not resume the last run's song.
-    #[test]
-    fn a_pause_reaches_the_first_song_picked_on_this_computer() {
-        let mut app = headless_app();
-        app.track_cache.insert(
-            "picked".into(),
-            Track {
-                id: Some("picked".into()),
-                uri: "spotify:track:picked".into(),
-                duration_ms: 200_000,
-                ..Default::default()
-            },
-        );
-        app.local.connected = true;
-        app.resume_track = Some("spotify:track:old".into());
-        assert_eq!(app.target(), Target::Local);
-        app.start_play(
-            PlayRequest::tracks(vec!["spotify:track:picked".into()]),
-            false,
-        );
-        assert!(!app.play_held() && !app.local.is_active());
-        assert!(app.now_playing().is_some_and(|now| now.playing));
-        app.backend.take_player_commands();
-
-        app.toggle_play();
-
-        let commands = app.backend.take_player_commands();
-        assert!(
-            matches!(commands.as_slice(), [PlayerCommand::Toggle]),
-            "{commands:?}"
-        );
-        let now = app.now_playing().expect("the picked song stays shown");
-        assert_eq!(now.uri, "spotify:track:picked");
-        assert!(!now.playing);
         app.backend.shutdown();
     }
 
@@ -46977,9 +46917,9 @@ mod tests {
     }
 
     /// Every skip and end-of-track advance loads the next track while the
-    /// previous one still shows as playing. A load that takes long must turn
-    /// the transport's spinner on without disturbing that playing face, and
-    /// the track that starts must turn it off again.
+    /// previous one still shows as playing. The engine's loading report must
+    /// turn the transport's spinner on without disturbing that playing face,
+    /// and the track that starts must turn it off again.
     #[test]
     fn a_load_reported_mid_song_shows_the_button_spinner() {
         let mut app = headless_app();
@@ -47005,15 +46945,6 @@ mod tests {
         let now = app.now_playing().unwrap();
         assert!(now.playing, "the transport keeps its playing face");
         assert!(now.loading, "the disc follows the engine's load");
-        let spins = |app: &App| {
-            crate::ui::player_bar::transport_shows_spinner(app, app.now_playing().as_ref())
-        };
-        assert!(!spins(&app), "an ordinary load never shows a spinner");
-        outlast_play_quiet(&mut app);
-        // The engine reports the same load again, which is no new wait.
-        let again = app.local.clone();
-        app.handle_local(again);
-        assert!(spins(&app), "a slow one does");
 
         let mut started = app.local.clone();
         started.loading = false;
@@ -47027,7 +46958,6 @@ mod tests {
         app.handle_local(started);
         app.refresh_frame_now();
         assert!(!app.now_playing().unwrap().loading);
-        assert!(!spins(&app));
         app.backend.shutdown();
     }
 

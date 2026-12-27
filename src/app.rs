@@ -4368,7 +4368,7 @@ impl App {
     /// not answered yet, and the song on show that does not play yet.
     fn transport_waits(&self, now: Option<&NowPlaying>) -> [Option<Instant>; 2] {
         [
-            self.pending_play_at.filter(|_| self.any_play_pending()),
+            self.play_wait_since.filter(|_| self.any_play_pending()),
             now.and_then(|now| self.loading_since(now)),
         ]
     }
@@ -15810,8 +15810,9 @@ impl App {
                 }
                 if action == RemoteAction::Next {
                     self.next_answers_due = self.next_answers_due.saturating_sub(1);
-                    if self.next_answers_due == 0 {
-                        // A queue row waits for this answer too.
+                    if self.next_answers_due == 0 && self.remote_plays_pending == 0 {
+                        // A queue row waits for this answer too. A play
+                        // asked since waits for its own.
                         self.clear_play_pending();
                     }
                     if self.queue_skip_unanswered == 1 {
@@ -33462,8 +33463,10 @@ mod tests {
         outlast_play_quiet(&mut app);
         app.start_held_play(request(), false);
         assert!(app.play_wait_shown("spotify:playlist:mine"));
+        assert!(app.transport_wait_shown(None));
         app.start_play(request(), false);
         assert!(!app.play_wait_shown("spotify:playlist:mine"));
+        assert!(!app.transport_wait_shown(None));
         app.backend.shutdown();
     }
 
@@ -33561,6 +33564,17 @@ mod tests {
             result: Ok(()),
         });
         assert!(!app.any_play_pending(), "the device took the song");
+
+        // An earlier skip's answer says nothing of a play asked since.
+        app.set_play_pending(vec!["spotify:album:new".into()]);
+        app.remember_remote_play(Some("sonos"), None);
+        for (action, waits) in [(RemoteAction::Next, true), (RemoteAction::Play, false)] {
+            app.handle_api(ApiResponse::Remote {
+                action,
+                result: Ok(()),
+            });
+            assert_eq!(app.any_play_pending(), waits, "{action:?}");
+        }
         app.backend.shutdown();
     }
 

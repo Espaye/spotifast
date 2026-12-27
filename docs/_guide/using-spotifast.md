@@ -256,6 +256,37 @@ default order, where the rows on screen match the order saved on Spotify.
 Right-clicking the playing song in the player bar offers the same removal
 while it plays from a playlist you can edit.
 
+## Sample connections
+
+Open Queue and click the **Sample connections** card beneath **Now playing**.
+Once the song's samples are known, the card counts them. You can also
+right-click a Spotify song and choose **Sample connections**.
+
+The view lists the recordings the song samples under **Samples used**, the
+ones that sample it under **Sampled by**, and the people behind it under
+**Contributors**. Click a recording to explore its own samples, and use the
+back arrow to return. A recording MusicBrainz links to a Spotify track has a
+play button; for any other, the search button looks for it on Spotify, where
+you can pick an available version.
+
+Click a contributor to open their Spotify artist page in Spotifast: the one
+MusicBrainz links, or else the Spotify artist with exactly that name. Without
+either, their MusicBrainz profile opens in your browser. Hover a picture for
+its source and credit. A missing picture keeps its placeholder.
+
+MusicBrainz is community maintained and coverage varies. No samples listed
+does not mean a song has none. Spotifast picks the recording itself: the
+song's own ISRC first, otherwise the copy with the same title and artist that
+is closest in length, preferring a plain copy over a noted version such as a
+Dolby Atmos mix. When that copy has no sample links, the next closest is
+tried. The view covers recording samples, not interpolations, and has no
+sample timestamps or play counts.
+
+So that the view opens filled in, Spotifast looks up the playing song once it
+has played for two seconds. Songs you skip sooner are not looked up, and
+nothing is looked up ahead of time on a metered connection. What is sent, and
+to whom, is on the [privacy page](/privacy/).
+
 ## Viewing cover artwork
 
 Click the cover at the top of a playlist, album, artist, or podcast page to
@@ -1024,7 +1055,9 @@ Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Sync lyrics** to resume it, or choose a line to jump to that part of the song.
 Scrolling to the end of synced lyrics removes the empty room once the lines
 below the sung line fill the view. Near the end, just enough room remains for
-the sung line to reach its follow position about a fifth of the way down.
+the sung line to reach its follow position: about a fifth of the way down in
+the side panel, and a third of the way down in full screen (where the initial
+top spacing stays the same).
 Untimed lyrics stop with only a small margin below the last line.
 Where Spotify's synced lyrics mark a stretch without singing, a music note
 stands in for it and lights up while the band plays on.

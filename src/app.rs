@@ -18083,11 +18083,16 @@ impl App {
                     // resuming it again.
                     self.cancel_queued_play();
                     return;
-                } else if playing == Some(true) && self.any_play_pending() {
-                    // The engine has a play it has not reported yet. It takes
-                    // commands in order, so this pauses that play; resuming
-                    // would start the song remembered from last time.
+                } else if self.queued_play.is_none() && self.any_play_pending() {
+                    // The engine has a play it has not reported yet, maybe of
+                    // a list whose first song is unknown here. It takes
+                    // commands in order, so this pauses that play or lets it
+                    // go on; resuming would start the song remembered from
+                    // last time.
+                    let playing = self.believed_playing();
                     self.backend.player(PlayerCommand::Toggle);
+                    self.optimistic_playing = Some((!playing, Instant::now()));
+                    return;
                 } else {
                     // Nothing is playing locally: resume on this computer.
                     if !self.resume_snapshot() && !self.resume_last() {
@@ -33777,38 +33782,45 @@ mod tests {
     /// song, pauses that pick. It does not resume the last run's song.
     #[test]
     fn a_pause_reaches_the_first_song_picked_on_this_computer() {
-        let mut app = headless_app();
-        app.track_cache.insert(
-            "picked".into(),
-            Track {
-                id: Some("picked".into()),
-                uri: "spotify:track:picked".into(),
-                duration_ms: 200_000,
-                ..Default::default()
-            },
-        );
-        app.local.connected = true;
-        app.resume_track = Some("spotify:track:old".into());
-        assert_eq!(app.target(), Target::Local);
-        app.start_play(
-            PlayRequest::tracks(vec!["spotify:track:picked".into()]),
-            false,
-        );
-        assert!(!app.play_held() && !app.local.is_active());
-        assert!(app.now_playing().is_some_and(|now| now.playing));
-        app.backend.take_player_commands();
+        let song = PlayRequest::tracks(vec!["spotify:track:picked".into()]);
+        let album = PlayRequest::context("spotify:album:picked");
+        for request in [song, album] {
+            let mut app = headless_app();
+            app.track_cache.insert(
+                "picked".into(),
+                Track {
+                    id: Some("picked".into()),
+                    uri: "spotify:track:picked".into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                },
+            );
+            app.local.connected = true;
+            app.resume_track = Some("spotify:track:old".into());
+            assert_eq!(app.target(), Target::Local);
+            let names_song = request.context_uri.is_none();
+            app.start_play(request, false);
+            assert!(!app.play_held() && !app.local.is_active());
+            assert!(app.believed_playing());
+            app.backend.take_player_commands();
 
-        app.toggle_play();
-
-        let commands = app.backend.take_player_commands();
-        assert!(
-            matches!(commands.as_slice(), [PlayerCommand::Toggle]),
-            "{commands:?}"
-        );
-        let now = app.now_playing().expect("the picked song stays shown");
-        assert_eq!(now.uri, "spotify:track:picked");
-        assert!(!now.playing);
-        app.backend.shutdown();
+            // Pause, and Play again, both before the engine's first report.
+            for playing in [false, true] {
+                app.toggle_play();
+                let commands = app.backend.take_player_commands();
+                assert!(
+                    matches!(commands.as_slice(), [PlayerCommand::Toggle]),
+                    "{commands:?}"
+                );
+                assert_eq!(app.believed_playing(), playing);
+                if names_song {
+                    let now = app.now_playing().expect("the picked song stays shown");
+                    assert_eq!(now.uri, "spotify:track:picked");
+                    assert_eq!(now.playing, playing);
+                }
+            }
+            app.backend.shutdown();
+        }
     }
 
     /// A Pause right after a local Play, before the engine reports Playing,

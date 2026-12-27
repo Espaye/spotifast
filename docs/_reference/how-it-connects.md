@@ -566,7 +566,9 @@ selecting the actual release in the playlist.
 Only a playlist that has not been fully loaded needs a background scan.
 Playlist hearts also recognize known matches. Artist Popular can search the
 catalogue once for a recording code to check playlist IDs without opening
-their pages. If the destination playlist contains a plausible duplicate with
+their pages. The playing song and a song whose heart is opened do the same,
+at most once every five minutes per code and only when no playlist is known
+to hold the song. If the destination playlist contains a plausible duplicate with
 missing recording details, the background check reads those details before
 deciding. Playlist rows retain their own release and artwork.
 While local playback is signed in as the same account,

@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: same-song-steps-${{ github.sha }}
+  group: same-song-lint-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sha: ["1 45832f6c068c3a8e86119be43eb1835a7569c504", "2 b6233904ef396ef8171158b2955a863893d1177a", "3 a9c365a703a4885787506a7b310cf300bb620bc7", "4 46feef0f6b86698eb89fca3a79a84d5f4c4c87bb"]
-        part: [lint, tests]
+        sha: ["base 01a0003402958f5f1d6253dfb14bf9c95096c9aa", "tip 46feef0f6b86698eb89fca3a79a84d5f4c4c87bb"]
+        part: ["lib", "tests"]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -64,18 +64,13 @@ jobs:
           fi
           git -C "$root" status --short
       - name: Lint
-        if: ${{ matrix.part == 'lint' }}
         continue-on-error: true
         run: |
-          sudo fallocate -l 12G /mnt/lintswap && sudo chmod 600 /mnt/lintswap && sudo mkswap /mnt/lintswap && sudo swapon /mnt/lintswap || true
-          free -g; df -h /dev/shm
           cargo fmt --all -- --check > check/fmt.diff 2>&1 || true
-          CARGO_BUILD_JOBS=1 cargo clippy --all-targets --all-features --message-format short 2>&1 | tee check/clippy.log
-          cargo check --features demo --message-format short 2>&1 | tee check/app.log
-      - name: Tests
-        if: ${{ matrix.part == 'tests' }}
-        continue-on-error: true
-        run: cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
+          (while true; do date -u +%T; free -m | sed -n 2,3p; ps -eo rss,etimes,args --sort=-rss | head -4 | cut -c1-160; sleep 20; done > check/mem.txt) &
+          f=--lib; [ "${{ matrix.part }}" = tests ] && f="--lib --profile test"
+          CARGO_BUILD_JOBS=1 timeout 720 cargo clippy $f --all-features --message-format short 2>&1 | tee check/clippy.log
+          echo "exit ${PIPESTATUS[0]}" >> check/clippy.log
       - name: Name the logs
         if: ${{ !cancelled() }}
         run: m="${{ matrix.sha }}"; echo "log=${{ matrix.part }}-${m%% *}" >> "$GITHUB_ENV"

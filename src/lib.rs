@@ -50,7 +50,6 @@ mod playlist_membership;
 pub mod power;
 pub mod prerelease;
 pub mod resample;
-pub mod sample_connections;
 pub mod session_reads;
 pub mod settings;
 pub mod single_instance;

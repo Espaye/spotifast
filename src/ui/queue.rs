@@ -637,12 +637,6 @@ fn rows(
             payload.from = Some((NOW_PLAYING_ROW.to_string(), 0));
             egui::DragAndDrop::set_payload(ui.ctx(), payload);
         }
-        if let PlayableItem::Track(track) = current {
-            ui.add_space(8.0);
-            widgets::edge_faded(ui, theme::ROW_HEIGHT, |ui| {
-                super::sample_connections::entry(app, ui, track);
-            });
-        }
         ui.add_space(SECTION_GAP);
     }
     // Where Next in queue starts while it has no rows: halfway down the gap

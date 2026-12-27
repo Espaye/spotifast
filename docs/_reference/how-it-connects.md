@@ -1385,6 +1385,15 @@ device publishes a queue that accepts the edit. Signing out stops the child
 and deletes its saved key and pairing data. Soloist's own streaming traffic
 is not routed by Spotifast's proxy settings.
 
+A list of tracks started through the Web API has a temporary `spotify:webapi:`
+address. After a move to Sonos, that address can become `-` or an empty
+string. Soloist rejects all three as playlist links. When moving the list to
+Soloist, Spotifast takes the available tracks from the active device's
+Connect queue on the same account. It starts at the current position, keeps
+a paused song paused and adds the songs queued by hand in order. Named
+playlists, DJ sessions and a song playing from the manual queue still use
+Spotify's normal transfer.
+
 On Linux with PipeWire as the audio server, the managed child is given a
 private input through `--pipewire-device`, and through `PULSE_SINK` for a
 Soloist that plays through pipewire-pulse instead. A PipeWire with no sink or

@@ -627,10 +627,12 @@ pub struct Carried {
 const CONTEXT_PROVIDER: &str = "context";
 
 impl Carried {
-    // Soloist tries to open a transferred Web API list as a playlist.
-    // Its synthetic URI names no playlist. Send the actual rows instead.
-    fn web_api_list(state: &PlayerState, now_ms: i64) -> Option<Self> {
-        if !state.context_uri.starts_with("spotify:webapi:") {
+    // Soloist tries to open a transferred list as a playlist. After a move
+    // to Sonos the temporary Web API URI can come back as "-" or empty.
+    // Send the rows the device now plays in all three cases.
+    fn for_soloist(state: &PlayerState, now_ms: i64) -> Option<Self> {
+        let uri = state.context_uri.as_str();
+        if !matches!(uri, "-" | "") && !uri.starts_with("spotify:webapi:") {
             return None;
         }
         let paused = state.is_paused || !state.is_playing;
@@ -2875,7 +2877,7 @@ impl Engine {
             return None;
         }
         let (state, _) = self.queue_state(&source, None)?;
-        Carried::web_api_list(&state, self.spotify_now_ms())
+        Carried::for_soloist(&state, self.spotify_now_ms())
     }
 
     fn spotify_now_ms(&self) -> i64 {
@@ -4559,12 +4561,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn soloist_receives_web_api_rows_instead_of_a_temporary_playlist_link() {
-        let mut state = carried_state(
-            "spotify:webapi:temporary",
-            provided("spotify:track:now", "", "context"),
-        );
+    fn check_list_to_soloist(uri: &str) {
+        let mut state = carried_state(uri, provided("spotify:track:now", "", "context"));
         state.is_playing = true;
         state.timestamp = 10_000;
         state.position_as_of_timestamp = 2_000;
@@ -4573,24 +4571,42 @@ mod tests {
             provided("spotify:track:q", "q0", "queue"),
             provided("spotify:track:next", "", "context"),
         ];
-        let list = super::Carried::web_api_list(&state, 11_000).unwrap();
+        let list = super::Carried::for_soloist(&state, 11_000).unwrap();
         assert_eq!(list.play.context_uri, None);
         assert_eq!(list.play.offset_position, Some(1));
         assert_eq!(list.play.position_ms, 3_000);
         assert_eq!(list.queued, ["spotify:track:q"]);
         let body = crate::sonos::carried_play(&list);
-        let context = &body["command"]["context"];
-        assert_eq!(context["uri"], "");
-        assert_eq!(
-            context["pages"][0]["tracks"][2]["uri"],
-            "spotify:track:next"
-        );
+        let command = &body["command"];
+        assert_eq!(command["context"]["uri"], "");
+        let tracks = &command["context"]["pages"][0]["tracks"];
+        assert_eq!(tracks[0]["uri"], "spotify:track:before");
+        assert_eq!(tracks[1]["uri"], "spotify:track:now");
+        assert_eq!(tracks[2]["uri"], "spotify:track:next");
+        assert_eq!(command["options"]["skip_to"]["track_index"], 1);
+        assert_eq!(command["options"]["seek_to"], 3_000);
         state.is_paused = true;
-        let paused = super::Carried::web_api_list(&state, 11_000).unwrap();
+        let paused = super::Carried::for_soloist(&state, 11_000).unwrap();
         assert!(paused.paused);
         assert_eq!(paused.play.position_ms, 2_000);
-        state.context_uri = "spotify:playlist:real".into();
-        assert!(super::Carried::web_api_list(&state, 11_000).is_none());
+        let body = crate::sonos::carried_play(&paused);
+        assert_eq!(body["command"]["options"]["initially_paused"], true);
+    }
+
+    #[test]
+    fn soloist_receives_web_api_rows_instead_of_a_temporary_playlist_link() {
+        check_list_to_soloist("spotify:webapi:temporary");
+        let state = carried_state(
+            "spotify:playlist:real",
+            provided("spotify:track:now", "", "context"),
+        );
+        assert!(super::Carried::for_soloist(&state, 11_000).is_none());
+    }
+
+    #[test]
+    fn a_list_moved_back_from_sonos_to_soloist_keeps_its_place_and_queue() {
+        check_list_to_soloist("-");
+        check_list_to_soloist("");
     }
 
     /// An album moved at its tenth song is named with that song, so the

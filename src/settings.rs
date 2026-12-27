@@ -1920,6 +1920,10 @@ pub struct SessionState {
     /// Queue rows displayed on the next start. Playback restores manual rows
     /// from `last_added_queue`; it does not enqueue this list.
     pub last_queue_rows: Vec<crate::api::models::PlayableItem>,
+    /// The songs DJ's sets opened with on this computer. Spotify opens a
+    /// running DJ session with its first set each time, also after a restart.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dj_openings: Vec<String>,
     /// Sidebar folders rolled up, by their rootlist ids.
     pub collapsed_folders: Vec<String>,
     /// Last good playlist tree, scoped to the account that supplied it.
@@ -2034,6 +2038,19 @@ mod session_tests {
             let saved: SessionState = serde_json::from_str(&session.encode().unwrap()).unwrap();
             assert_eq!(saved.soloist_volume, Some(volume));
         }
+    }
+
+    #[test]
+    fn dj_openings_are_kept_and_absent_from_old_sessions() {
+        let old: SessionState = serde_json::from_str("{}").unwrap();
+        assert!(old.dj_openings.is_empty());
+        assert!(!old.encode().unwrap().contains("dj_openings"));
+        let session = SessionState {
+            dj_openings: vec!["spotify:track:a".into()],
+            ..old
+        };
+        let saved: SessionState = serde_json::from_str(&session.encode().unwrap()).unwrap();
+        assert_eq!(saved.dj_openings, ["spotify:track:a"]);
     }
 
     #[test]

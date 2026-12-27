@@ -1392,6 +1392,9 @@ pub struct App {
     /// The song DJ last played, for a later start that would open with it,
     /// and so introduce it, again (see `dj.rs`).
     dj_song: Option<String>,
+    /// The songs DJ's sets opened with on the built-in player, which adds
+    /// to them, so that DJ started again there begins with a new set.
+    dj_openings: librespot_connect::DjOpenings,
     /// The DJ's next song whose details were last asked for, to ready its
     /// cover and lyrics; each is asked for once.
     dj_next_asked: Option<String>,
@@ -1958,13 +1961,17 @@ impl App {
             Ok(proxy) => proxy,
             Err(error) => crate::settings::ProxyConfig::Invalid(error),
         };
-        let engine_config = engine_config(
-            &dirs,
-            &settings,
-            applied_proxy.clone(),
-            std::sync::Arc::clone(&tap),
-            std::sync::Arc::clone(&eq),
-        );
+        let dj_openings = librespot_connect::DjOpenings::default();
+        let engine_config = EngineConfig {
+            dj_openings: std::sync::Arc::clone(&dj_openings),
+            ..engine_config(
+                &dirs,
+                &settings,
+                applied_proxy.clone(),
+                std::sync::Arc::clone(&tap),
+                std::sync::Arc::clone(&eq),
+            )
+        };
         let backend = Backend::spawn(
             dirs.clone(),
             engine_config,
@@ -1981,6 +1988,9 @@ impl App {
             applied_proxy
         };
         let session = SessionState::load(&dirs.session_file());
+        if let Ok(mut openings) = dj_openings.lock() {
+            openings.clone_from(&session.dj_openings);
+        }
         backend
             .soloist_output_volume
             .set(session.soloist_output_volume.unwrap_or(100));
@@ -2335,6 +2345,7 @@ impl App {
             dj_jump: None,
             dj_clicked: None,
             dj_song: None,
+            dj_openings,
             dj_next_asked: None,
             dj_start: None,
             dj_line_resume: None,
@@ -23311,13 +23322,16 @@ impl App {
             }
             Action::RestartEngine => {
                 self.save_settings();
-                let config = engine_config(
-                    &self.dirs,
-                    &self.settings,
-                    self.applied_proxy.clone(),
-                    std::sync::Arc::clone(&self.winamp.tap),
-                    std::sync::Arc::clone(&self.winamp.eq),
-                );
+                let config = EngineConfig {
+                    dj_openings: std::sync::Arc::clone(&self.dj_openings),
+                    ..engine_config(
+                        &self.dirs,
+                        &self.settings,
+                        self.applied_proxy.clone(),
+                        std::sync::Arc::clone(&self.winamp.tap),
+                        std::sync::Arc::clone(&self.winamp.eq),
+                    )
+                };
                 self.backend.send(Command::RestartEngine(config));
                 if self.local_ready {
                     self.toast(gettext(self.locale, "Restarting local playback"));
@@ -25019,6 +25033,11 @@ impl App {
                 last_context: self.resume_context.clone(),
                 last_track: self.resume_track.clone(),
                 last_position_ms: self.resume_position_ms,
+                dj_openings: self
+                    .dj_openings
+                    .lock()
+                    .map(|openings| openings.clone())
+                    .unwrap_or_default(),
                 collapsed_folders: self.collapsed_folders.clone(),
                 rootlist: self.rootlist_cache.clone(),
                 last_added_queue: if self.resume_queue.is_empty() {
@@ -25525,6 +25544,7 @@ pub fn engine_config(
         audio_cache_limit: Some(settings.audio_cache_mb.max(64) * 1024 * 1024),
         proxy,
         local_files: settings.local_files_folder(),
+        dj_openings: Default::default(),
     }
 }
 
@@ -37945,6 +37965,40 @@ mod tests {
             },
         );
         assert!(queue_uris(&app).1.is_empty());
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Spotify opens a DJ session with the same set for hours, so the engine
+    /// has to know across a restart which one played.
+    #[test]
+    fn the_songs_dj_opened_with_reach_the_engine_after_a_restart() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-dj-openings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = || AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        std::fs::create_dir_all(&dirs().state).unwrap();
+        SessionState {
+            dj_openings: vec!["spotify:track:opening".into()],
+            ..SessionState::default()
+        }
+        .save(&dirs().session_file());
+        let mut app = App::new(
+            &Waker::default(),
+            dirs(),
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        assert_eq!(*app.dj_openings.lock().unwrap(), ["spotify:track:opening"]);
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(&root);
     }

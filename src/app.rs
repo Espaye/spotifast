@@ -1262,6 +1262,9 @@ pub struct App {
     recording_uris: HashMap<String, HashSet<String>>,
     /// Cached playlist tracks bucketed by title and primary artist.
     playlist_recording_candidates: HashMap<(String, String), HashMap<String, u32>>,
+    /// The playing song as it was listed when it began, for a device that
+    /// describes another release of it.
+    listed_playing: Option<Track>,
     /// Catalog searches for Popular rows, with backoff per recording.
     recording_searches: HashMap<String, Instant>,
     /// Known playlist-track availability for this account. Keep positive
@@ -2277,6 +2280,7 @@ impl App {
             track_recordings: HashMap::new(),
             recording_uris: HashMap::new(),
             playlist_recording_candidates: HashMap::new(),
+            listed_playing: None,
             recording_searches: HashMap::new(),
             playlist_availability: HashMap::new(),
             saved_recordings: HashSet::new(),
@@ -6075,6 +6079,7 @@ impl App {
         self.track_recordings.clear();
         self.recording_uris.clear();
         self.playlist_recording_candidates.clear();
+        self.listed_playing = None;
         self.played_playlist_release = None;
         self.recording_searches.clear();
         self.playlist_availability.clear();
@@ -6598,6 +6603,7 @@ impl App {
         let Some(id) = util::uri_id(uri) else {
             return;
         };
+        let found = self.track_from_context(context_uri, uri);
         // A local URI's id is its duration, so the entry under it may be
         // another song of the same length: keep it only while it is this
         // very song, and let the row found below replace it otherwise.
@@ -6606,24 +6612,29 @@ impl App {
             .get(id)
             .is_some_and(|cached| cached.answers_to(uri))
         {
-            // Another list may have cached it without its album. Give it this
-            // one only when the album lists the song: a queued or resumed
-            // song can play under an album it is not on.
-            if lacks_album(&self.track_cache[id])
-                && let Some(aid) = context_uri.strip_prefix("spotify:album:")
-                && self
-                    .album_pages
-                    .get(aid)
-                    .is_some_and(|page| page.tracks.items.iter().any(|track| track.uri == uri))
-                && let Some(album) = self.context_album(context_uri)
+            // Another list may have cached it without its album, and a device
+            // with the album of the release it streams. Give it this one only
+            // when the list holds the song: a queued or resumed song can play
+            // under an album it is not on.
+            if let Some(found) = found
                 && let Some(track) = self.track_cache.get_mut(id)
+                && (shows_release(&found) || (lacks_album(track) && !lacks_album(&found)))
             {
-                track.album = Some(album);
+                track.album = found.album;
             }
             self.track_used.insert(id.to_owned(), Instant::now());
             return;
         }
-        let found = if let Some(pid) = context_uri.strip_prefix("spotify:playlist:") {
+        if let Some(track) = found {
+            self.remember_track_recording(&track);
+            self.track_cache.insert(id.to_owned(), track);
+            self.track_used.insert(id.to_owned(), Instant::now());
+        }
+    }
+
+    /// The song as a loaded playlist, album or Liked Songs lists it.
+    fn track_from_context(&self, context_uri: &str, uri: &str) -> Option<Track> {
+        if let Some(pid) = context_uri.strip_prefix("spotify:playlist:") {
             self.playlist_pages.get(pid).and_then(|page| {
                 page.items
                     .items
@@ -6657,12 +6668,69 @@ impl App {
                 .map(|item| item.track.clone())
         } else {
             None
-        };
-        if let Some(track) = found {
-            self.remember_track_recording(&track);
-            self.track_cache.insert(id.to_owned(), track);
-            self.track_used.insert(id.to_owned(), Instant::now());
         }
+    }
+
+    /// The song as the listener sees it listed: in the playing list, in the
+    /// queue, or as it showed when it began to play. A device can stream
+    /// another release of it under the same id, and then reports that one's
+    /// title, album and cover.
+    fn listed_release(&self, context: Option<&str>, uri: &str) -> Option<Track> {
+        let queued = || {
+            self.queue
+                .get()
+                .into_iter()
+                .flat_map(|queue| queue.queue.iter().chain(&queue.currently_playing))
+                .filter_map(|item| match item {
+                    PlayableItem::Track(track) if track.uri == uri => Some(track),
+                    _ => None,
+                })
+                .find(|track| shows_release(track))
+                .cloned()
+        };
+        let cached = || {
+            util::uri_id(uri)
+                .and_then(|id| self.track_cache.get(id))
+                .filter(|track| track.uri == uri && shows_release(track))
+                .cloned()
+        };
+        context
+            .and_then(|context| self.track_from_context(context, uri))
+            .filter(shows_release)
+            .or_else(|| {
+                self.listed_playing
+                    .as_ref()
+                    .filter(|track| track.uri == uri)
+                    .cloned()
+            })
+            .or_else(queued)
+            .or_else(cached)
+    }
+
+    /// Gives the song a device reports the title, album and cover of the
+    /// release listed here under the same id, when some list or the queue
+    /// has it. What the device says is played stays: length and position.
+    fn show_listed_release(&mut self, context: Option<&str>, item: &mut Option<PlayableItem>) {
+        let Some(PlayableItem::Track(track)) = item else {
+            return;
+        };
+        // A Soloist introduction can share the song's ID.
+        if crate::dj::is_dj_line(&track.uri) || track.uri.starts_with(LOCAL_URI_PREFIX) {
+            return;
+        }
+        let playing = self.playing_context_uri();
+        let Some(listed) = self.listed_release(context.or(playing.as_deref()), &track.uri) else {
+            return;
+        };
+        show_as(track, &listed);
+        // A device's version may have been kept before the list was here.
+        if let Some(cached) = util::uri_id(&track.uri)
+            .and_then(|id| self.track_cache.get_mut(id))
+            .filter(|cached| cached.uri == listed.uri)
+        {
+            show_as(cached, &listed);
+        }
+        self.listed_playing = Some(listed);
     }
 
     /// The album an album context plays, without its track list: the loaded
@@ -11027,9 +11095,13 @@ impl App {
             if let PlayableItem::Track(track) = &chosen
                 && let Some(id) = util::uri_id(&uri)
             {
-                self.track_cache
+                let cached = self
+                    .track_cache
                     .entry(id.to_owned())
                     .or_insert_with(|| track.clone());
+                if cached.uri == track.uri && shows_release(track) {
+                    show_as(cached, track);
+                }
             }
             playing_before = queue
                 .currently_playing
@@ -11819,6 +11891,7 @@ impl App {
         if !matches!(self.target(), Target::Remote(_)) {
             return;
         }
+        let context = self.playing_context_uri();
         let mut renamed = Vec::new();
         {
             let mut wanted: HashMap<&str, usize> = HashMap::new();
@@ -11862,6 +11935,11 @@ impl App {
                     std::mem::replace(&mut track.uri, uri.into()),
                 ));
                 track.id = util::uri_id(uri).map(str::to_owned);
+                // The row is the release the listener queued: its cover and
+                // album too, not those of the one Spotify named.
+                if let Some(listed) = self.listed_release(context.as_deref(), uri) {
+                    show_as(track, &listed);
+                }
             }
         }
         // Queue test build diagnostics
@@ -12508,7 +12586,11 @@ impl App {
             {
                 self.track_cache.remove(id);
             }
-            self.track_cache.entry(id.to_owned()).or_insert(track);
+            let shown = shows_release(&track).then(|| track.clone());
+            let cached = self.track_cache.entry(id.to_owned()).or_insert(track);
+            if let Some(shown) = shown.filter(|shown| shown.uri == cached.uri) {
+                show_as(cached, &shown);
+            }
         }
         self.consume_manual_queue_head(&uri);
         let next_from = current
@@ -13540,6 +13622,13 @@ impl App {
                             device.volume_percent = Some(pushed.percent);
                         }
                         self.reconcile_remote_volume(seq, state.as_ref());
+                        if let Some(state) = &mut state {
+                            let context = state
+                                .context
+                                .as_ref()
+                                .map(|context| crate::link::canonical_context_uri(&context.uri));
+                            self.show_listed_release(context.as_deref(), &mut state.item);
+                        }
                         let previous_uri = self.remote.as_ref().and_then(|remote| {
                             remote
                                 .state
@@ -13823,6 +13912,7 @@ impl App {
                     self.queue_read_failures = 0;
                 }
                 if let Ok(fetched) = &mut result {
+                    self.show_listed_release(None, &mut fetched.currently_playing);
                     if fetched.manual_count.is_none() {
                         if !self.align_queue_with_player(fetched) {
                             self.name_queued_releases(fetched);
@@ -25150,6 +25240,25 @@ impl App {
         }
         true
     }
+}
+
+/// Whether a song's details name its release and show its cover.
+fn shows_release(track: &Track) -> bool {
+    !track.name.is_empty()
+        && track
+            .album
+            .as_ref()
+            .is_some_and(|album| !album.id.is_empty() && !album.images.is_empty())
+}
+
+/// Gives `track` the title, artists, album and cover of `listed`.
+fn show_as(track: &mut Track, listed: &Track) {
+    track.name.clone_from(&listed.name);
+    // Some queues name the artists without the links to their pages.
+    if listed.artists.iter().any(|artist| artist.id.is_some()) || track.artists.is_empty() {
+        track.artists.clone_from(&listed.artists);
+    }
+    track.album.clone_from(&listed.album);
 }
 
 /// Whether a cached song still needs its album: none at all, or the
@@ -55975,6 +56084,137 @@ mod tests {
         });
         assert!(app.saved_anywhere(&popular.uri));
         assert_eq!(app.playlist_holds("mix", &popular.uri), Some(true));
+    }
+
+    /// One release of a song, as a playlist lists it.
+    fn listed(id: &str, name: &str, duration_ms: u32, isrc: Option<&str>) -> Track {
+        Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: name.into(),
+            duration_ms,
+            artists: vec![ArtistRef {
+                id: Some("singer".into()),
+                name: "Singer".into(),
+                ..Default::default()
+            }],
+            album: Some(Album {
+                id: format!("album-{id}"),
+                name: format!("Album {id}"),
+                images: vec![crate::api::models::Image {
+                    url: format!("cover-{id}"),
+                    width: Some(640),
+                    height: Some(640),
+                }],
+                ..Default::default()
+            }),
+            external_ids: crate::api::models::ExternalIds {
+                isrc: isrc.map(str::to_owned),
+            },
+            ..Default::default()
+        }
+    }
+
+    /// Opens the whole playlist `id` holding `tracks`.
+    fn open_whole_playlist(app: &mut App, id: &str, tracks: &[Track]) {
+        for track in tracks {
+            app.remember_playlist_track(track);
+        }
+        app.playlist_pages.insert(
+            id.into(),
+            PlaylistPage {
+                items: PagedList {
+                    items: tracks
+                        .iter()
+                        .map(|track| PlaylistItem {
+                            item: Some(PlayableItem::Track(track.clone())),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    total: Some(tracks.len() as u32),
+                    next_offset: None,
+                    loaded_once: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Soloist named "Cupid" one release when it began and another a moment
+    /// later, both under the playlist's own id: the cover changed from the
+    /// playlist's pink one, also after Next, Previous and by itself.
+    #[test]
+    fn the_player_bar_keeps_the_playlists_release_of_a_song() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let songs = [
+            listed("before", "Before", 200_000, None),
+            listed("cupid", "Cupid - Twin Ver.", 174_253, None),
+        ];
+        open_whole_playlist(&mut app, "pl1", &songs);
+        let streamed = |song: &Track| {
+            let mut other = song.clone();
+            other.name = "Cupid - Twin Version".into();
+            other.duration_ms = 173_462;
+            let album = other.album.as_mut().unwrap();
+            album.id = "other".into();
+            album.images[0].url = "other".into();
+            other
+        };
+        let report = |app: &mut App, song: &Track, progress_ms: u32| {
+            let mut state = sonos_playing(&song.uri);
+            state.item = Some(PlayableItem::Track(song.clone()));
+            state.progress_ms = Some(progress_ms);
+            state.context = Some(crate::api::models::Context {
+                uri: "spotify:playlist:pl1".into(),
+                ..Default::default()
+            });
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+        };
+        let shows_the_playlists = |app: &App| {
+            let shown = app.now_playing().unwrap();
+            assert_eq!(shown.uri, "spotify:track:cupid");
+            assert_eq!(shown.title, "Cupid - Twin Ver.");
+            assert_eq!(shown.album_id.as_deref(), Some("album-cupid"));
+            assert_eq!(shown.art_url.as_deref(), Some("cover-cupid"));
+            assert_eq!(shown.duration_ms, 173_462, "what the speaker plays");
+        };
+        report(&mut app, &songs[0], 1_000);
+        report(&mut app, &streamed(&songs[1]), 200);
+        shows_the_playlists(&app);
+        report(&mut app, &streamed(&songs[1]), 5_000);
+        shows_the_playlists(&app);
+
+        // The playlist's page is gone, the song plays on.
+        app.playlist_pages.clear();
+        report(&mut app, &streamed(&songs[1]), 9_000);
+        shows_the_playlists(&app);
+        app.backend.shutdown();
+    }
+
+    /// A song no list here holds keeps what the device says of it.
+    #[test]
+    fn a_song_from_no_known_list_keeps_the_devices_cover() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let song = listed("radio", "Radio", 200_000, None);
+        let mut state = sonos_playing(&song.uri);
+        state.item = Some(PlayableItem::Track(song));
+        app.remote_poll_seq += 1;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(state)),
+        });
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.art_url.as_deref(), Some("cover-radio"));
+        app.backend.shutdown();
     }
 
     #[test]

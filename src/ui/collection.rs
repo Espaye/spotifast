@@ -5083,6 +5083,13 @@ mod tests {
     /// and make way for all of its songs again.
     #[test]
     fn show_duplicates_leaves_only_the_copies() {
+        fn texts(shape: &egui::Shape, found: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => found.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, found)),
+                _ => {}
+            }
+        }
         let mut app = test_app();
         app.backend.set_offline(true);
         let song = |id: &str, name: &str| crate::api::models::PlaylistItem {
@@ -5114,6 +5121,7 @@ mod tests {
                     items: PagedList {
                         items,
                         total: Some(total),
+                        next_offset: None,
                         loaded_once: true,
                         ..Default::default()
                     },
@@ -5124,7 +5132,7 @@ mod tests {
             let ctx = egui::Context::default();
             theme::install(&ctx);
             theme::apply(&ctx, &app.palette);
-            let mut text = String::new();
+            let mut found = Vec::new();
             for _ in 0..2 {
                 let mut frame = ctx.run_ui(
                     egui::RawInput {
@@ -5134,20 +5142,19 @@ mod tests {
                         )),
                         ..Default::default()
                     },
-                    |ui| playlist(app, ui, "mix"),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .animated(false)
+                            .show(ui, |ui| playlist(app, ui, "mix"));
+                    },
                 );
                 frame.textures_delta.clear();
-                text = frame
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("|");
+                found.clear();
+                for clipped in &frame.shapes {
+                    texts(&clipped.shape, &mut found);
+                }
             }
-            text
+            found.join("|")
         };
         let text = show(
             &mut app,

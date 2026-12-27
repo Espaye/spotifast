@@ -60,25 +60,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// A Home shelf, as every shelf is ([`widgets::shelf`]). True when a linked
-/// title was clicked.
-fn home_shelf(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    locale: crate::i18n::Locale,
-    linked: bool,
-    id: &str,
-    title: &str,
-    cards: impl FnOnce(&mut egui::Ui),
-) -> bool {
-    if linked {
-        widgets::linked_shelf(ui, palette, locale, id, title, cards)
-    } else {
-        widgets::shelf(ui, palette, locale, id, title, cards);
-        false
-    }
-}
-
 struct Tile {
     image: Option<String>,
     name: String,
@@ -359,11 +340,10 @@ fn made_for_you(app: &mut App, ui: &mut egui::Ui) {
     if playlists.is_empty() && !loading && failure.is_none() {
         return;
     }
-    home_shelf(
+    widgets::shelf(
         ui,
         &palette,
         app.locale,
-        false,
         "made-for-you",
         &gettext(app.locale, "Made for you"),
         |ui| {
@@ -390,11 +370,10 @@ fn top_mixes(app: &mut App, ui: &mut egui::Ui) {
     else {
         return;
     };
-    home_shelf(
+    widgets::shelf(
         ui,
         &palette,
         app.locale,
-        false,
         "top-mixes",
         &gettext(app.locale, "Your top mixes"),
         |ui| playlist_cards(app, ui, "home-top_mixes-menu", &playlists),
@@ -413,11 +392,10 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
     if albums.is_empty() && !loading && failure.is_none() {
         return;
     }
-    let open = home_shelf(
+    let open = widgets::linked_shelf(
         ui,
         &palette,
         app.locale,
-        true,
         "new-releases",
         &gettext(app.locale, "New releases"),
         |ui| {
@@ -497,13 +475,7 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                 // Translators: {owner} is the name of the playlist's owner.
                 gettext(app.locale, "By {owner}").replace("{owner}", playlist.owner_name())
             });
-        let playing_context = app.playing_context_uri();
-        // A device playing DJ may report its session rather than the playlist.
-        let context_here = playing_context.as_deref() == Some(playlist.uri.as_str())
-            || (playlist.uri == crate::made_for_you::UNSUPPORTED_DJ_URI
-                && playing_context
-                    .as_deref()
-                    .is_some_and(crate::dj::is_dj_context));
+        let context_here = app.playing_context_uri().as_deref() == Some(playlist.uri.as_str());
         let playing_here = context_here && app.believed_playing();
         let card_art = app.art_px(widgets::CARD_ART);
         let card = widgets::card(
@@ -525,7 +497,6 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                 });
             }
         }
-        // DJ has no page: opening it starts DJ, or pauses and resumes it.
         if card.clicked {
             app.actions
                 .push(Action::Open(Page::Playlist(playlist.id.clone())));
@@ -550,11 +521,10 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
     let history = match app.home.recently_played.clone() {
         Loadable::Loaded(history) => history,
         Loadable::Loading | Loadable::NotLoaded => {
-            home_shelf(
+            widgets::shelf(
                 ui,
                 &palette,
                 app.locale,
-                false,
                 "recent",
                 &gettext(app.locale, "Recently played"),
                 |ui| widgets::skeleton_cards(ui, &palette, app.locale, 7, false),
@@ -562,11 +532,10 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
             return;
         }
         Loadable::Failed(message) => {
-            home_shelf(
+            widgets::shelf(
                 ui,
                 &palette,
                 app.locale,
-                false,
                 "recent",
                 &gettext(app.locale, "Recently played"),
                 |ui| {
@@ -591,11 +560,10 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
     if tracks.is_empty() {
         return;
     }
-    home_shelf(
+    widgets::shelf(
         ui,
         &palette,
         app.locale,
-        false,
         "recent",
         &gettext(app.locale, "Recently played"),
         |ui| {
@@ -729,11 +697,10 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui) {
     if episodes.is_empty() {
         return;
     }
-    home_shelf(
+    widgets::shelf(
         ui,
         &palette,
         app.locale,
-        false,
         "podcasts",
         &gettext(app.locale, "Your podcasts"),
         |ui| {
@@ -803,11 +770,10 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
     let artists = match app.home.top_artists.clone() {
         Loadable::Loaded(artists) => artists,
         Loadable::Loading | Loadable::NotLoaded => {
-            home_shelf(
+            widgets::shelf(
                 ui,
                 &palette,
                 app.locale,
-                false,
                 "top-artists",
                 &gettext(app.locale, "Your top artists"),
                 |ui| widgets::skeleton_cards(ui, &palette, app.locale, 7, true),
@@ -815,11 +781,10 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
             return;
         }
         Loadable::Failed(message) => {
-            home_shelf(
+            widgets::shelf(
                 ui,
                 &palette,
                 app.locale,
-                false,
                 "top-artists",
                 &gettext(app.locale, "Your top artists"),
                 |ui| {
@@ -832,11 +797,10 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
     if artists.is_empty() {
         return;
     }
-    home_shelf(
+    widgets::shelf(
         ui,
         &palette,
         app.locale,
-        false,
         "top-artists",
         &gettext(app.locale, "Your top artists"),
         |ui| {
@@ -943,8 +907,6 @@ fn track_list(
                 added_by_id: None,
                 show_added_by: false,
                 show_plays: false,
-                show_released: false,
-                show_duration: true,
                 compact: false,
                 thin: app.settings.tracklist_compact,
                 shift: 0.0,
@@ -952,7 +914,6 @@ fn track_list(
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
-                show_saved_heart: false,
             },
         );
     }
@@ -1026,8 +987,6 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 added_by_id: None,
                 show_added_by: false,
                 show_plays: false,
-                show_released: false,
-                show_duration: true,
                 compact: false,
                 thin: app.settings.tracklist_compact,
                 shift: 0.0,
@@ -1035,7 +994,6 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
-                show_saved_heart: false,
             },
         );
     }

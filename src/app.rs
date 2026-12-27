@@ -36679,10 +36679,11 @@ mod tests {
             },
             &egui::Context::default(),
         );
-        app.toggle_play();
-        assert!(!app.believed_playing());
-        app.toggle_play();
-        assert!(app.believed_playing());
+        for playing in [false, true] {
+            app.refresh_frame_now();
+            app.toggle_play();
+            assert_eq!(app.believed_playing(), playing);
+        }
         report(&mut app, previous, false);
         report(&mut app, previous, false);
         assert_eq!(app.current_track_uri().as_deref(), Some(previous));

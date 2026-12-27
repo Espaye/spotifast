@@ -4409,7 +4409,9 @@ impl App {
         else {
             return self.local_loading_at;
         };
+        // While a play is unanswered, the device may have taken an earlier one.
         let taken = matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+            && self.remote_plays_pending == 0
             && self
                 .remote_started_at
                 .is_some_and(|started| started >= intent.at);
@@ -4455,6 +4457,14 @@ impl App {
         self.pending_play_keys.clear();
         self.pending_play_at = None;
         self.play_wait_since = None;
+    }
+
+    /// Whether a play still waits for its own answer, for a player to connect
+    /// or for its songs, whatever an earlier request is answered.
+    fn newer_play_waits(&self) -> bool {
+        self.remote_plays_pending > 0
+            || self.queued_play.is_some()
+            || self.liked_play_wait.is_some()
     }
 
     /// Sends a play held until now. Its button has been waiting since it was
@@ -15824,12 +15834,14 @@ impl App {
                         self.queued_remote_volume = None;
                     }
                 }
-                if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
+                if action == RemoteAction::Pause
+                    || (action == RemoteAction::Play && !self.newer_play_waits())
+                {
                     self.clear_play_pending();
                 }
                 if action == RemoteAction::Next {
                     self.next_answers_due = self.next_answers_due.saturating_sub(1);
-                    if self.next_answers_due == 0 && self.remote_plays_pending == 0 {
+                    if self.next_answers_due == 0 && !self.newer_play_waits() {
                         // A queue row waits for this answer too. A play
                         // asked since waits for its own.
                         self.clear_play_pending();
@@ -33542,6 +33554,9 @@ mod tests {
         app.remote_started_at = None;
         assert!(app.transport_wait_shown(Some(&now)), "nothing took it yet");
         app.remote_started_at = Some(Instant::now());
+        app.remote_plays_pending = 1;
+        assert!(app.transport_wait_shown(Some(&now)), "it took another");
+        app.remote_plays_pending = 0;
         assert!(!app.transport_wait_shown(Some(&now)));
         app.backend.shutdown();
     }
@@ -33584,16 +33599,30 @@ mod tests {
         });
         assert!(!app.any_play_pending(), "the device took the song");
 
-        // An earlier skip's answer says nothing of a play asked since.
+        // An earlier answer says nothing of a play asked since.
         app.set_play_pending(vec!["spotify:album:new".into()]);
         app.remember_remote_play(Some("sonos"), None);
-        for (action, waits) in [(RemoteAction::Next, true), (RemoteAction::Play, false)] {
+        app.remember_remote_play(Some("sonos"), None);
+        for (action, waits) in [
+            (RemoteAction::Next, true),
+            (RemoteAction::Play, true),
+            (RemoteAction::Play, false),
+        ] {
             app.handle_api(ApiResponse::Remote {
                 action,
                 result: Ok(()),
             });
             assert_eq!(app.any_play_pending(), waits, "{action:?}");
         }
+
+        // Nor of one held until its songs are there.
+        app.set_play_pending(vec!["spotify:album:held".into()]);
+        app.liked_play_wait = Some((PlayRequest::context("spotify:album:held".into()), false));
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Ok(()),
+        });
+        assert!(app.any_play_pending());
         app.backend.shutdown();
     }
 

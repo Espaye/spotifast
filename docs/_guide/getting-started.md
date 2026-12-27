@@ -123,7 +123,9 @@ If the playlist already contains any selected songs, Spotifast asks whether
   selected songs the playlist does not already contain. If the duplicate check
   fails, known duplicates still require confirmation, but **Skip duplicates**
   is disabled until the playlist can be checked completely. If no duplicates
-  are known and the check fails, Spotifast adds all selected songs.
+  are known and the check fails, Spotifast adds all selected songs and says
+  that it could not check the playlist. It also asks when the selection itself
+  holds one song from two different releases.
 - **The heart files a song in your playlists.** Every heart, in the player
   bar and on song rows, opens a list of your playlists with their covers. A
   heart is green when its song is in Liked Songs or in any of your playlists.

@@ -460,9 +460,7 @@ fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<Playback
     Ok(PlaybackState {
         device: Some(device),
         item: item(&state["item"]),
-        // A song that still fills its buffer is on: Soloist passes through
-        // `buffering` at the start of each one.
-        is_playing: active && matches!(state["status"].as_str(), Some("playing" | "buffering")),
+        is_playing: active && state["status"] == "playing",
         progress_ms: Some(heard.min(u32::MAX as u64) as u32),
         // A plain list of songs has no context. Soloist names it with a
         // placeholder Spotify makes up, where the Web API reports none.
@@ -495,21 +493,6 @@ mod tests {
         assert_eq!(position(0), Some(2300));
         assert_eq!(position(70), Some(2230));
         assert_eq!(position(9000), Some(0));
-    }
-
-    /// A song still filling its buffer counts as playing, so the play
-    /// buttons do not flip while it starts.
-    #[test]
-    fn a_buffering_song_counts_as_playing() {
-        let plays = |status: &str, active: bool| {
-            let state = json!({"is_active":active,"status":status});
-            playback(&state, Device::default(), 0).unwrap().is_playing
-        };
-        assert!(plays("playing", true));
-        assert!(plays("buffering", true));
-        assert!(!plays("paused", true));
-        assert!(!plays("idle", true));
-        assert!(!plays("buffering", false));
     }
 
     #[test]

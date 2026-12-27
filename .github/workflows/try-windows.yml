@@ -1,114 +1,67 @@
-name: PR check (Linux compile, format and library tests)
+name: Captures for four pull requests
 
-# Fork-only check of a PR branch on upstream main (no DJ patch): compiles,
-# checks formatting and runs the library tests on Linux, with no exe.
 on:
   push:
     branches: ["ci/try"]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: pr-check-${{ github.sha }}
-  cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  linux-check:
+  captures:
+    name: captures (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: main, ref: 2463f020, shoot: cards spinner lyrics picker }
+          - { name: cards, ref: 1dcc2672a080966eadfb14ef6381022ef087a2cc, shoot: cards }
+          - { name: lyrics, ref: 0045ca43eacebb29a431d6a3e123ab932ceb0047, shoot: lyrics }
+          - { name: spinner, ref: f8d3961bac332c7c293982b6106ccda00e0938c4, shoot: spinner }
+          - { name: picker, ref: f49c95a8168929540b94482d25f3510e3a188d15, shoot: picker }
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - name: GUI build dependencies
+        with:
+          ref: ci/captures
+          path: capture
+          sparse-checkout: .github/capture
+      - uses: actions/checkout@v7
+        with:
+          ref: ci/try
+          fetch-depth: 0
+          path: app
+      - run: git -C app checkout -q ${{ matrix.ref }}
+      - name: Build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
-      - uses: jdx/mr-boxington-action@v1
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri fonts-noto-cjk \
+            libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 ffmpeg xdotool fonts-noto-color-emoji
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          cache-generation: try-pr-linux-v1
-          save-on-protected-branch: true
-      - name: Check formatting
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
-      - name: Check the app
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cargo check --features demo --message-format short 2>&1 | tee check/app.log
-      - name: Check the tests
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          cargo check --all-features --all-targets --message-format short 2>&1 | tee check/tests.log
-      - name: Test the app's library
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
+          workspaces: app
+          key: captures-dec27-${{ matrix.name }}
+      - run: python3 capture/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
+      - run: python3 -I capture/.github/capture/patch_dec27.py app
+      - name: Build
+        working-directory: app
+        run: cargo build --locked --features demo
+      - uses: actions/upload-artifact@v7
+        with:
+          name: demo-${{ matrix.name }}
+          path: app/target/debug/spotifast
+      - name: Shoot
+        run: bash capture/.github/capture/shoot-dec27.sh app/target/debug/spotifast shots capture/.github/capture ${{ matrix.shoot }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: check-logs
-          path: |
-            check/
-            Cargo.lock
-  linux-lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: GUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-generation: try-pr-lint-v1
-          save-on-protected-branch: true
-      - name: Policy checks
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p lint
-          python3 .github/scripts/check-dependency-sources.py 2>&1 | tee lint/policy.log
-          python3 .github/scripts/check-review-evidence.py 2>&1 | tee -a lint/policy.log
-      - name: Clippy (default features)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p lint
-          set -o pipefail
-          mbx clippy --locked --all-targets --message-format short -- -D warnings 2>&1 | tee lint/clippy.log
-      - name: Clippy (all features)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          mbx clippy --locked --all-targets --all-features --message-format short -- -D warnings 2>&1 | tee lint/clippy-all.log
-      - name: Rustdoc
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: |
-          set -o pipefail
-          mbx doc --locked --all-features --no-deps 2>&1 | tee lint/doc.log
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: lint-logs
-          path: lint/
+          name: shots-${{ matrix.name }}
+          path: shots

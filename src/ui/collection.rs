@@ -5166,10 +5166,13 @@ mod tests {
                 song("d", "Twice there"),
             ],
         );
-        assert_eq!(text.matches("Twice there").count(), 2, "{text}");
+        assert!(text.contains("|2|Twice there|"), "{text}");
+        assert!(text.contains("|4|Twice there|"), "{text}");
         assert!(!text.contains("Alone here"), "{text}");
         assert!(text.contains("Showing duplicates"), "{text}");
 
+        let mut app = test_app();
+        app.backend.set_offline(true);
         let text = show(&mut app, vec![song("a", "Alone here")]);
         assert!(text.contains("No duplicates in this playlist"), "{text}");
     }

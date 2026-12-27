@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sha: ["1 fcdf89ea6fa83fd9728091e6c926ef093b9ee958", "2 947d04e95ca91ad6c46c45a3f6441f6f00fce474", "3 7310331ed1f421cf62e3efb2a63dcc35c8ddf249", "4 85aaac7e144061063b64590940016ae947e33403"]
-        part: [lint]
+        sha: ["1 45832f6c068c3a8e86119be43eb1835a7569c504", "2 b6233904ef396ef8171158b2955a863893d1177a", "3 a9c365a703a4885787506a7b310cf300bb620bc7", "4 46feef0f6b86698eb89fca3a79a84d5f4c4c87bb"]
+        part: [lint, tests]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -40,7 +40,7 @@ jobs:
           sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: try-pr-lint-v1
+          cache-generation: try-dj-linux-v11
           save-on-protected-branch: false
       - name: Apply the DJ patch to the pinned librespot checkout
         run: |
@@ -67,9 +67,11 @@ jobs:
         if: ${{ matrix.part == 'lint' }}
         continue-on-error: true
         run: |
+          sudo fallocate -l 12G /mnt/lintswap && sudo chmod 600 /mnt/lintswap && sudo mkswap /mnt/lintswap && sudo swapon /mnt/lintswap || true
+          free -g; df -h /dev/shm
           cargo fmt --all -- --check > check/fmt.diff 2>&1 || true
-          CARGO_BUILD_JOBS=1 mbx clippy --all-targets --all-features --message-format short 2>&1 | tee check/clippy.log
-          mbx check --features demo --message-format short 2>&1 | tee check/app.log
+          CARGO_BUILD_JOBS=1 cargo clippy --all-targets --all-features --message-format short 2>&1 | tee check/clippy.log
+          cargo check --features demo --message-format short 2>&1 | tee check/app.log
       - name: Tests
         if: ${{ matrix.part == 'tests' }}
         continue-on-error: true

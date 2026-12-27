@@ -6839,14 +6839,24 @@ impl App {
     }
 
     /// The playlist index also handles playlists the user has not opened,
-    /// but it only has URIs. Look up Popular tracks by recording code so
-    /// those URIs can be checked without fetching whole playlist catalogues.
-    fn request_popular_recording_releases(&mut self, track: &Track) {
-        if !self.is_connected() || self.offline || self.saved_anywhere(&track.uri) {
+    /// but it only has URIs. Look up Popular tracks, the playing song and one
+    /// whose heart was opened by recording code, so those URIs can be checked
+    /// without fetching whole playlist catalogues.
+    fn request_recording_releases(&mut self, uri: &str) {
+        if !self.is_connected()
+            || self.offline
+            || !uri.starts_with("spotify:track:")
+            || self.saved_anywhere(uri)
+        {
             return;
         }
-        if let Some(key) = track.recording_key()
-            && key.starts_with("isrc:")
+        let Some(key) = self.track_recordings.get(uri) else {
+            self.request_track_recording(uri);
+            return;
+        };
+        // Another song under the same code has the numbered key.
+        let key = key.split('#').next().unwrap_or(key).to_owned();
+        if key.starts_with(RECORDING_CODE)
             && self
                 .recording_searches
                 .get(&key)
@@ -6854,8 +6864,6 @@ impl App {
         {
             self.recording_searches.insert(key.clone(), Instant::now());
             self.backend.api(ApiRequest::RecordingReleases { key });
-        } else if track.recording_key().is_none() {
-            self.request_track_recording(&track.uri);
         }
     }
 
@@ -7003,6 +7011,9 @@ impl App {
                     .is_some_and(|row| row.context.starts_with("spotify:playlist:")))
         {
             self.request_track_recording(&now.uri);
+        }
+        if !self.metered() {
+            self.request_recording_releases(&now.uri);
         }
         self.request_contains(vec![now.uri.clone()]);
         if let Some(url) = now.art_small.or(now.art_url) {
@@ -15054,7 +15065,7 @@ impl App {
                     Ok(page) => {
                         for item in &page.items {
                             let uri = item.track.uri.clone();
-                            self.remember_track_recording(&item.track);
+                            self.remember_playlist_track(&item.track);
                             if !self.saved_writes.contains_key(&uri)
                                 && self.liked_songs.intent(&uri).is_none()
                             {
@@ -15542,7 +15553,7 @@ impl App {
                     for track in tracks {
                         self.remember_track_recording(track);
                         self.request_recording_candidates(track);
-                        self.request_popular_recording_releases(track);
+                        self.request_recording_releases(&track.uri);
                     }
                     let uris = tracks.iter().map(|track| track.uri.clone()).collect();
                     self.request_contains(uris);
@@ -15806,15 +15817,19 @@ impl App {
                                 );
                             }
                             self.request_recording_candidates(&track);
-                            if self.artist_pages.values().any(|page| {
-                                page.top_tracks.get().is_some_and(|tracks| {
-                                    tracks.iter().any(|popular| popular.uri == requested_uri)
+                            if self.song_playlists_uri == requested_uri
+                                || self.last_now_playing_uri.as_ref() == Some(&requested_uri)
+                                || self.artist_pages.values().any(|page| {
+                                    page.top_tracks.get().is_some_and(|tracks| {
+                                        tracks.iter().any(|popular| popular.uri == requested_uri)
+                                    })
                                 })
-                            }) {
-                                self.request_popular_recording_releases(&track);
+                            {
+                                self.request_recording_releases(&requested_uri);
                             }
                         }
                         if self.liked_songs.update_track(&track) {
+                            self.remember_playlist_track(&track);
                             self.sync_liked_songs();
                         }
                         self.resolve_pasted_song(
@@ -24275,13 +24290,20 @@ impl App {
     pub(crate) fn saved_playlist_item(&self, item: &PlayableItem) -> bool {
         self.saved_anywhere(item.uri())
             || self.similar_playlist_tracks(item).any(|uri| {
-                self.membership.holds_anywhere(uri)
+                self.is_saved(uri) == Some(true)
+                    || self.membership.holds_anywhere(uri)
                     || self.playlist_pages.keys().any(|id| {
                         self.library_entry(id)
                             .is_some_and(|playlist| self.can_edit_playlist(playlist))
                             && self.playlist_holds_exact(id, uri) == Some(true)
                     })
             })
+    }
+
+    /// Whether Liked Songs holds a song a listener would take for `item`.
+    pub(crate) fn liked_similar(&self, item: &PlayableItem) -> bool {
+        self.similar_playlist_tracks(item)
+            .any(|uri| self.is_saved(uri) == Some(true))
     }
 
     pub(crate) fn playlist_holds_similar(&self, id: &str, item: &PlayableItem) -> bool {
@@ -24342,6 +24364,7 @@ impl App {
             self.song_playlists.clear();
             self.song_playlists_uri.clone_from(&uri);
         }
+        self.request_recording_releases(&uri);
         let playing = self.playing_context_uri();
         let mut unread: Vec<String> = self
             .editable_playlists()
@@ -25291,6 +25314,7 @@ impl App {
         self.sync_liked_songs();
         for item in &self.library.liked.items {
             let uri = &item.track.uri;
+            file_release(&mut self.known_releases, &item.track);
             if !self.saved_writes.contains_key(uri) && self.liked_songs.intent(uri).is_none() {
                 self.saved.insert(uri.clone(), true);
                 if let Some(key) = file_recording(
@@ -25444,6 +25468,9 @@ impl App {
                 })
             });
         let missing = track.is_none();
+        if let Some(track) = &track {
+            self.remember_playlist_track(track);
+        }
         let track = track.unwrap_or_else(|| Track {
             uri: uri.to_string(),
             id: Some(id.to_string()),
@@ -56558,6 +56585,40 @@ mod tests {
             ..Playlist::default()
         })));
         assert!(asks(&app));
+        app.backend.shutdown();
+    }
+
+    /// A liked song showed a white heart on another release of it.
+    #[test]
+    fn a_liked_song_fills_the_heart_of_a_similar_release() {
+        let mut app = headless_app();
+        let liked = listed("liked", "Song", 200_000, Some("A1"));
+        app.remember_playlist_track(&liked);
+        app.saved.insert(liked.uri.clone(), true);
+        let release = PlayableItem::Track(listed("release", "Song", 201_000, Some("B2")));
+        assert!(app.liked_similar(&release));
+        assert!(app.saved_playlist_item(&release));
+        let longer = PlayableItem::Track(listed("longer", "Song", 240_000, Some("C3")));
+        assert!(!app.liked_similar(&longer));
+        assert!(!app.saved_playlist_item(&longer));
+    }
+
+    /// Opening a song's heart looks its releases up, so a playlist never
+    /// opened here can tell it holds one of them.
+    #[test]
+    fn opening_a_heart_looks_up_the_songs_releases_once() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.offline = false;
+        let song = listed("song", "Song", 200_000, Some("A1"));
+        app.remember_track_recording(&song);
+        app.find_in_playlists(song.uri.clone());
+        let asked = app.recording_searches["isrc:A1"];
+        app.find_in_playlists(song.uri.clone());
+        assert_eq!(app.recording_searches["isrc:A1"], asked);
         app.backend.shutdown();
     }
 

@@ -20,6 +20,7 @@ mod prerelease;
 mod profile;
 pub mod queue;
 pub mod radio;
+mod sample_connections;
 pub mod search;
 pub mod settings;
 pub mod show;

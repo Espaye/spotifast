@@ -13753,6 +13753,10 @@ impl App {
                             // normal poll reconcile the preview and keep Repeat One.
                             log::info!("Connect Previous: the same song started again");
                             self.pending_remote_previous = None;
+                            // The URI stayed the same, but this restart replaces
+                            // both the running clock and any earlier seek.
+                            self.shown_clock = None;
+                            self.pending_remote_position = None;
                         }
                         if let Some(pending) = &self.pending_remote_previous
                             && pending.at.elapsed() < PLAYBACK_HOLD

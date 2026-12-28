@@ -66986,6 +66986,73 @@ mod tests {
         }
     }
 
+    /// Soloist can restart the same DJ song on every press. The old clock
+    /// must keep running through a stale poll, then follow each restart.
+    #[test]
+    fn repeated_previous_on_soloist_restarts_the_shown_clock() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.soloist_device_id = Some("soloist".into());
+        app.selected_device = app.soloist_device_id.clone();
+        let state = PlaybackState {
+            device: Some(Device {
+                id: app.soloist_device_id.clone(),
+                ..Default::default()
+            }),
+            context: Some(crate::api::models::Context {
+                uri: DJ_PLAYLIST.into(),
+                ..Default::default()
+            }),
+            item: Some(PlayableItem::Track(Track {
+                uri: "spotify:track:first".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            })),
+            progress_ms: Some(40),
+            is_playing: true,
+            ..Default::default()
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: state.clone(),
+            received_at: Instant::now(),
+        });
+        app.refresh_frame_now();
+
+        for press in 0..3 {
+            if press == 1 {
+                // A seek from before Previous must not mask the restart.
+                app.apply(Action::Seek(600), &ctx);
+                app.refresh_frame_now();
+            }
+            app.shown_clock.as_mut().unwrap().at -= Duration::from_millis(500);
+            app.apply(Action::Previous, &ctx);
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Previous,
+                result: Ok(()),
+            });
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state.clone())),
+            });
+            app.refresh_frame_now();
+            assert!(app.now_playing().unwrap().position_ms >= 350);
+
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state.clone())),
+            });
+            app.refresh_frame_now();
+            let shown = app.now_playing().unwrap();
+            let position = shown.position_ms;
+            assert!((40..250).contains(&position), "{position}");
+            assert!(!shown.loading);
+        }
+        app.backend.shutdown();
+    }
+
     /// Next while the DJ plays shows what comes on the moment it is
     /// pressed, as in any playlist: from the device's own list, the line
     /// that introduces the DJ's next song, showing nothing of that song,

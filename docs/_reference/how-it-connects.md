@@ -766,7 +766,11 @@ When a device accepts a song, the playback clock advances while the first
 position report is on its way. During playback, small differences between
 the two clocks close gradually, at up to 25% above or below normal speed.
 A seek or a difference of more than two seconds moves the clock straight
-to the new position. This needs no extra requests.
+to the new position. When Soloist restarts the same song on Previous,
+the first playback report confirming the restart resets the clock to the
+reported position, even after several quick presses. Only a poll sent
+after Soloist accepts the command can confirm it. This needs no extra
+requests.
 
 ### Restricted devices and Sonos
 

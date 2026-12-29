@@ -16109,11 +16109,19 @@ impl App {
                     return;
                 }
                 match result {
-                    Ok(()) => {
+                    Ok(shortfall) => {
                         self.waking_device = None;
                         if let Some(away) = self.transfer_away.as_mut().filter(|_| moving) {
                             away.answered = true;
                             away.at = Instant::now();
+                        }
+                        if let Some(shortfall) = shortfall {
+                            let missing = self.locale.song_count(shortfall.missing as u32);
+                            self.toast_error(
+                                gettext(self.locale, "Couldn't add {name} to queue: {error}")
+                                    .replace("{name}", &missing)
+                                    .replace("{error}", &shortfall.error.to_string()),
+                            );
                         }
                         self.selected_device = Some(device_id);
                         self.show_devices = false;
@@ -36265,7 +36273,7 @@ mod tests {
         // #when the move is answered while this computer still plays
         app.handle_api(ApiResponse::Transferred {
             device_id: "sonos".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
 
         // #then the song goes to the Sonos, and stays shown
@@ -36421,7 +36429,7 @@ mod tests {
         // #when Spotify answers while this computer still plays
         app.handle_api(ApiResponse::Transferred {
             device_id: "sonos".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
         app.tick(&ctx);
 
@@ -41517,7 +41525,7 @@ mod tests {
         assert!(app.queue_fetch_is_stale(&partial), "the move is on its way");
         app.handle_api(ApiResponse::Transferred {
             device_id: "speaker".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
         assert!(
             !app.queue_fetch_is_stale(&partial),
@@ -44679,7 +44687,7 @@ mod tests {
                 );
                 app.handle_api(ApiResponse::Transferred {
                     device_id: "own".into(),
-                    result: Ok(()),
+                    result: Ok(None),
                 });
                 app.apply(
                     Action::PlayUris {
@@ -44742,13 +44750,41 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_queue_move_warns_without_undoing_the_switch() {
+        let (_ctx, mut app) = listening_on_soloist("partial-queue-move");
+        let answer = || ApiResponse::Transferred {
+            device_id: "own".into(),
+            result: Ok(crate::sonos::QueueShortfall::after(
+                3,
+                (1, Err(crate::api::ApiError::Network("offline".into()))),
+            )),
+        };
+        app.transfer_remote("own".into(), true);
+        app.toasts.clear();
+        app.handle_api(answer());
+        assert_eq!(app.selected_device.as_deref(), Some("own"));
+        assert!(!app.show_devices);
+        assert_eq!(app.toasts.len(), 1);
+        assert!(app.toasts.iter().any(|t| t.message.contains("2 songs")));
+        assert_eq!(app.backend.take_transfer_requests().len(), 1);
+
+        app.transfer_remote("own".into(), true);
+        app.transfer_remote("phone".into(), true);
+        app.toasts.clear();
+        app.handle_api(answer());
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        assert!(app.toasts.is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn a_late_transfer_answer_keeps_the_device_chosen_since() {
         let (_ctx, mut app) = listening_on_soloist("late-transfer-answer");
         app.local_device_id = Some("built-in".into());
         let answer = |app: &mut App| {
             app.handle_api(ApiResponse::Transferred {
                 device_id: "own".into(),
-                result: Ok(()),
+                result: Ok(None),
             });
         };
         app.transfer_remote("own".into(), true);
@@ -52633,7 +52669,7 @@ mod tests {
 
         app.handle_api(ApiResponse::Transferred {
             device_id: "phone".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_ACTIVE, false));
     }
@@ -52651,7 +52687,7 @@ mod tests {
         ApiResponse::Transferred {
             device_id: device.into(),
             result: match status {
-                None => Ok(()),
+                None => Ok(None),
                 Some(status) => Err(crate::api::ApiError::Status {
                     status,
                     message: "Device not found".into(),
@@ -52863,7 +52899,7 @@ mod tests {
 
         app.handle_api(ApiResponse::Transferred {
             device_id: "phone".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
         assert_eq!(app.selected_device.as_deref(), Some("sonos"));
 
@@ -52893,7 +52929,7 @@ mod tests {
                 result: if refused {
                     Err(crate::api::ApiError::RateLimited)
                 } else {
-                    Ok(())
+                    Ok(None)
                 },
             });
             if refused {
@@ -52926,7 +52962,7 @@ mod tests {
         assert!(app.selected_device.is_none());
         app.handle_api(ApiResponse::Transferred {
             device_id: "sonos".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
 
         assert!(app.selected_device.is_none());
@@ -52941,7 +52977,7 @@ mod tests {
         app.transfer_remote("sonos".into(), false);
         app.handle_api(ApiResponse::Transferred {
             device_id: "sonos".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
         let receiver = crate::zeroconf::Receiver {
             name: "Room".into(),
@@ -63477,7 +63513,7 @@ mod tests {
         assert!(moved_to_soloist(&mut app));
         app.handle_api(ApiResponse::Transferred {
             device_id: "own".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
 
         // #when the built-in player still has DJ a while later
@@ -63495,7 +63531,7 @@ mod tests {
         assert_eq!(app.dj_handoff.as_ref().unwrap().moved.unwrap().1, 2);
         app.handle_api(ApiResponse::Transferred {
             device_id: "own".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
 
         // #when Soloist has not taken that move either

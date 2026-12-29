@@ -215,6 +215,7 @@ Spotify once, then select it again in Spotifast. A song you pick stays
 highlighted while Spotify still reports the previous song during startup.
 When you move a list of songs back from Sonos to Soloist, Spotifast uses
 the songs and playback position the speaker reports over Spotify Connect.
+If some queued songs fail to move, Spotifast tells you how many were left behind.
 
 ## Acknowledgements
 

@@ -820,7 +820,7 @@ pub enum ApiResponse {
     },
     Transferred {
         device_id: String,
-        result: ApiResult<()>,
+        result: ApiResult<Option<crate::sonos::QueueShortfall>>,
     },
     /// A command for a Sonos still waiting to reach it, dropped because the
     /// listener chose a device since.
@@ -6314,12 +6314,13 @@ impl Worker {
                         };
                         let account = api.account();
                         let soloist_id = soloist.device_id();
-                        if let ApiRequest::Transfer { device_id, .. } = &request
+                        if let ApiRequest::Transfer { device_id, play } = &request
                             && soloist_id.as_ref() == Some(device_id)
                             && let Some(engine) = engine.as_deref()
                             && same_account(&engine.session().username(), account.as_ref())
                             && let Some(list) = engine.list_for_soloist(device_id)
                         {
+                            let list = list.with_play(*play);
                             let result = connect.carry(engine.session(), device_id, &list).await;
                             let response = ApiResponse::Transferred {
                                 device_id: device_id.clone(),
@@ -7834,7 +7835,7 @@ async fn handle(
             }
         }
         ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
-            result: routed!(transfer(&device_id, play)),
+            result: routed!(transfer(&device_id, play)).map(|()| None),
             device_id,
         },
         ApiRequest::AddToQueue {
@@ -8102,16 +8103,16 @@ fn refused_as_restricted(response: &ApiResponse) -> bool {
     if matches!(response, ApiResponse::QueueBatchAdded { added, .. } if *added > 0) {
         return false;
     }
-    let (ApiResponse::Remote { result, .. }
-    | ApiResponse::Transferred { result, .. }
-    | ApiResponse::QueueAdded { result, .. }
-    | ApiResponse::QueueBatchAdded { result, .. }) = response
-    else {
-        return false;
+    let error = match response {
+        ApiResponse::Remote { result, .. }
+        | ApiResponse::QueueAdded { result, .. }
+        | ApiResponse::QueueBatchAdded { result, .. } => result.as_ref().err(),
+        ApiResponse::Transferred { result, .. } => result.as_ref().err(),
+        _ => None,
     };
     matches!(
-        result,
-        Err(ApiError::Status { status: 403, message })
+        error,
+        Some(ApiError::Status { status: 403, message })
             if message.to_ascii_lowercase().contains("restricted device")
     )
 }
@@ -8295,7 +8296,7 @@ async fn over_connect(
                 };
                 if let Some(carried) = &carried {
                     match connect.carry(session, device_id, carried).await {
-                        Ok(()) => return Ok(()),
+                        Ok(shortfall) => return Ok(shortfall),
                         Err(error) => {
                             log::info!("the play that moves playback was refused: {error}")
                         }
@@ -8312,7 +8313,7 @@ async fn over_connect(
                 if moved.is_ok() && dj_paused == Some(true) {
                     connect.pause_moved(session, device_id).await;
                 }
-                moved
+                moved.map(|()| None)
             };
             let result = if known_sonos {
                 tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, move_playback)

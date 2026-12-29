@@ -86,14 +86,6 @@ msgstr "Главная"
 msgid "Search"
 msgstr "Поиск"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Скрыть боковую панель (Ctrl+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Скрыть боковую панель (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Показать списком"
@@ -4909,3 +4901,11 @@ msgid_plural "Sampled by {count} songs"
 msgstr[0] "Семплируется в {count} песне"
 msgstr[1] "Семплируется в {count} песнях"
 msgstr[2] "Семплируется в {count} песнях"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Свернуть медиатеку"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Развернуть медиатеку"

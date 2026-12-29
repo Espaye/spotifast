@@ -85,14 +85,6 @@ msgstr "Start"
 msgid "Search"
 msgstr "Suche"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Seitenleiste ausblenden (Strg+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Seitenleiste ausblenden (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Als Liste anzeigen"
@@ -4915,3 +4907,11 @@ msgid "Sampled by {count} song"
 msgid_plural "Sampled by {count} songs"
 msgstr[0] "Gesampelt von {count} Song"
 msgstr[1] "Gesampelt von {count} Songs"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Bibliothek einklappen"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Bibliothek ausklappen"

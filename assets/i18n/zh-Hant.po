@@ -85,14 +85,6 @@ msgstr "首頁"
 msgid "Search"
 msgstr "搜尋"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "隱藏側邊欄 (Ctrl+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "隱藏側邊欄 (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "顯示為列表"
@@ -4708,3 +4700,11 @@ msgstr[0] "使用了 {count} 個取樣"
 msgid "Sampled by {count} song"
 msgid_plural "Sampled by {count} songs"
 msgstr[0] "被 {count} 首歌曲取樣"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "收合音樂庫"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "展開音樂庫"

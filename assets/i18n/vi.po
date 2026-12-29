@@ -85,14 +85,6 @@ msgstr "Trang chủ"
 msgid "Search"
 msgstr "Tìm kiếm"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Ẩn thanh bên (Ctrl+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Ẩn thanh bên (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Hiển thị dạng danh sách"
@@ -4811,3 +4803,11 @@ msgstr[0] "Sử dụng {count} đoạn mẫu"
 msgid "Sampled by {count} song"
 msgid_plural "Sampled by {count} songs"
 msgstr[0] "Được lấy mẫu bởi {count} bài hát"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Thu gọn Thư viện"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Mở rộng Thư viện"

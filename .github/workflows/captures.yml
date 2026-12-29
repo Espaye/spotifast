@@ -3,76 +3,15 @@ on:
   push:
     branches: [ci/captures]
 jobs:
-  shots:
-    name: shots (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: dj-after
-            ref: ebd0a31672d2d44a617e14f849d87549413465a0
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: tools
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.ref }}
-          path: app
-      - name: Build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
-            libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri fonts-noto-cjk \
-            libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 ffmpeg xdotool fonts-noto-color-emoji
-      - name: Toolchain
-        working-directory: app
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
-          key: captures-${{ matrix.name }}
-      - name: Bright covers
-        run: python3 tools/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
-      - name: DJ states
-        run: python3 tools/.github/capture/patch_dj.py app
-      - name: Build
-        working-directory: app
-        run: cargo build --locked --features demo
-      - name: Shoot DJ
-        run: bash tools/.github/capture/shoot-dj.sh app/target/debug/spotifast shots
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: shots-${{ matrix.name }}
-          path: shots
   check-catalogs:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    container: archlinux:latest
     steps:
+      - run: pacman -Syu --noconfirm rust gettext git diffutils
       - uses: actions/checkout@v4
         with:
-          ref: ebd0a31672d2d44a617e14f849d87549413465a0
+          ref: 979b85307b11132e92bc9ba13f6f10c1a1009540
       - run: |
-          export PATH="$(brew --prefix gettext)/bin:$PATH"
+          git config --global --add safe.directory '*'
+          xgettext --version | head -1
           bash .github/scripts/update-translations.sh --check
-  docs:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        branch: [remote-dj]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.branch }}
-          fetch-depth: 0
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '4.0'
-          bundler-cache: true
-          working-directory: docs
-      - working-directory: docs
-        env:
-          JEKYLL_ENV: production
-        run: bundle exec jekyll-vitepress build --destination "$RUNNER_TEMP/spotifast-site"

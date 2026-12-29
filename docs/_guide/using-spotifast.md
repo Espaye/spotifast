@@ -259,6 +259,35 @@ default order, where the rows on screen match the order saved on Spotify.
 Right-clicking the playing song in the player bar offers the same removal
 while it plays from a playlist you can edit.
 
+## Sample connections
+
+Right-click a Spotify song and choose **Sample connections**.
+
+The view lists the recordings the song samples under **Samples used**, the
+ones that sample it under **Sampled by**, and the people behind it under
+**Contributors**. Click a recording to explore its own samples, and use the
+back arrow to return. A recording MusicBrainz links to a Spotify track has a
+play button; for any other, the search button looks for it on Spotify, where
+you can pick an available version.
+
+Click a contributor to open their Spotify artist page in Spotifast: the one
+MusicBrainz links, or else the Spotify artist with exactly that name. Without
+either, their MusicBrainz profile opens in your browser. Hover a picture for
+its source and credit. A missing picture keeps its placeholder.
+
+MusicBrainz is community maintained and coverage varies. No samples listed
+does not mean a song has none. MusicBrainz keeps a separate entry for each
+release's copy of a song, and sample links may be on any of them, so
+Spotifast lists the samples of every copy with the same title and artist.
+Covers, remixes and live versions are left out. The view covers recording
+samples, not interpolations, and has no sample timestamps or play counts.
+
+A song is looked up only when you open the view, never because it plays.
+MusicBrainz answers about one request a second, so a lookup takes a few
+seconds, or longer when it is busy; what is known so far shows meanwhile. If
+MusicBrainz is too busy to answer, the view says so and offers **Try again**.
+What is sent, and to whom, is on the [privacy page](/privacy/).
+
 ## Viewing cover artwork
 
 Click the cover at the top of a playlist, album, artist, or podcast page to
@@ -293,6 +322,20 @@ A podcast's **…** menu has the same **Refresh**. It asks Spotify for the
 podcast again instead of reusing the episodes loaded earlier, so new
 episodes appear without restarting Spotifast. The episodes already shown
 stay until the new list arrives.
+
+## Collapsing the Library
+
+The button at the right of the Library heading collapses the sidebar to a
+narrow strip of covers. Point at a cover, or hold a drag over it, to see its name. The strip lists what
+the open Library would, with the same section, By You, sort and pins, and its
+covers open, play, take dropped songs and albums, and drag to reorder as the
+rows do. A ring marks what is playing. Click a folder to open or close it; a
+line beside a cover marks a playlist inside one.
+
+Library search, the grid and compact rows wait for the full sidebar. Open it
+with the button at the top of the strip, or drag the strip's edge wider.
+Dragging the sidebar narrow collapses it too. `Ctrl+B` hides the sidebar
+altogether, strip and all, and brings it back as it was.
 
 ## Playing from the sidebar
 
@@ -812,8 +855,8 @@ radio has no page, so its name is plain text.
 
 ## Recent
 
-The queue panel's second tab combines Spotify's history with tracks played
-through Spotifast, which Spotify does not record.
+The **Recent** tab of the panel on the right combines Spotify's history with
+tracks played through Spotifast, which Spotify does not record.
 
 Since 0.8.0, choosing any Recent row starts that song on its own,
 and the player bar shows the selection immediately while playback starts.
@@ -1016,6 +1059,13 @@ use your own Client ID, authorize it again in Settings as well.
 ## Lyrics
 
 Choose the microphone button in the player bar, or press **L**, to open lyrics.
+The tabs at the top of the panel on the right are **Lyrics**,
+[**Info**](#song-info), **Queue** and [**Recent**](#recent). Choose one to see
+it, and use the close button to close the panel. The panel keeps its width as
+you change tabs, within each tab's limits: Lyrics and Info can be dragged a
+little wider than Queue and Recent, and keep that extra width through a visit
+to either unless you narrow the panel there. When the tabs do not fit on one
+row, in a narrow panel or a longer language, they continue on a second one.
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
@@ -1047,6 +1097,12 @@ and a song without words, such as an instrumental, shows just its cover in
 the middle of the screen. The song's title, above the lyrics or under the
 large cover, opens its album, and each artist their page, as in the player
 bar. A local file Spotify has no page for shows them as plain text.
+When the song changes, the
+new cover, its backdrop, the title and the words fade in, the cover and the
+title from the right, or from the left after Previous. The cover keeps its
+place until the next song's lyrics are known. When the system asks for less
+motion, all of it changes at once, as a backdrop with see-through parts always
+does.
 
 The player bar slides away after three seconds without input and comes back
 over the lyrics when you move the mouse, scroll, click or press a key. Media
@@ -1075,3 +1131,21 @@ the next launch stuck in full screen: the window returns to its previous size.
 | Dark theme | Light theme |
 | --- | --- |
 | ![Full-screen lyrics with the dark player bar](/assets/images/lyrics-fullscreen-dark.png) | ![Full-screen lyrics with the light player bar](/assets/images/lyrics-fullscreen-light.png) |
+
+## Song info
+
+Choose the **i** button in the player bar to open **Info**, about the song that
+is playing. It shows:
+
+- the cover, which opens the album or show, with the title, the artists and the
+  Like button;
+- a few lines of the lyrics, following the song when they are timed. Choose
+  them to see all the lyrics;
+- **About the artist**, for the first artist of the song: their picture, name,
+  monthly listeners, a **Follow** button and their biography, with **See more**
+  for a long one;
+- **Next in queue**, the song that plays next, with **Open queue**.
+
+Anything Spotify does not give is left out. Monthly listeners and the biography
+need the same connection as [play counts](#play-counts). A podcast episode
+shows its cover, title, show and what is next.

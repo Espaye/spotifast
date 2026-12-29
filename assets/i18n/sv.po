@@ -85,14 +85,6 @@ msgstr "Hem"
 msgid "Search"
 msgstr "Sök"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Dölj sidofältet (Ctrl+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Dölj sidofältet (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Visa som lista"
@@ -4739,3 +4731,145 @@ msgstr "Inga dubbletter i den här spellistan"
 #: src/ui/collection.rs
 msgid "Every song is in it once."
 msgstr "Varje låt finns med en gång."
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "Samplekopplingar"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "Visa inspelningen på MusicBrainz"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr ""
+"Metadata från MusicBrainz-gemenskapen. Täckningen varierar mellan "
+"inspelningar."
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "Söker information om samplingar…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "Ingen matchande inspelning hittades på MusicBrainz."
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr ""
+"Det gick inte att läsa in information om samplingar. MusicBrainz kan vara "
+"överbelastat. Försök igen senare."
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "Inga samplingar har lagts till för den här låten än."
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "Använda samplingar"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "Samplad av"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "Utforska samplingar"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "Hitta på Spotify"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "Ingen information om medverkande hittades."
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "Medverkande"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "Huvudartist"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "Produktion"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "Ljudteknik"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "Mixning"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "Komposition"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "Låttext"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "Låtskrivande"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "Instrument"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "Sång"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "Använder {count} sampling"
+msgstr[1] "Använder {count} samplingar"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "Samplad av {count} låt"
+msgstr[1] "Samplad av {count} låtar"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Fäll ihop biblioteket"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Fäll ut biblioteket"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Dölj sidofältet (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Dölj sidofältet (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Spela något för att se information om det."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Om artisten"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Öppna kön"

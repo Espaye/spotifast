@@ -18,8 +18,8 @@ use crate::backend::{
     PLAYLIST_PAGE_SIZE, PlaylistCacheRows, RecentsFor, RemoteAction, Waker,
 };
 use crate::i18n::{Locale, gettext, ngettext};
-use crate::model::QueueTab;
 use crate::model::*;
+use crate::model::{QueueTab, SongTab};
 use crate::paths::AppDirs;
 use crate::player::{EngineConfig, LoadSpec, LocalState, Playback, PlayerCommand, RepeatMode};
 use crate::recordings::{self, Release, loose_title};
@@ -1312,6 +1312,9 @@ pub struct App {
     /// Duplicate confirmations waiting for the open one to be answered, as
     /// the heart's Done can raise one for each playlist it adds to.
     duplicate_prompts: std::collections::VecDeque<Dialog>,
+    sample_request: u64,
+    /// Sample connections answers kept so a view opens filled in.
+    sample_cache: crate::sample_connections::Cache,
     cover_request: u64,
     cover_uploads: HashMap<String, u64>,
     /// Successful uploads stay visible while Spotify propagates the new image.
@@ -1321,9 +1324,17 @@ pub struct App {
     failed_covers: HashMap<String, (crate::playlist_cover::Cover, String)>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
+    /// The tab of the panel `show_lyrics_panel` opens.
+    pub song_tab: SongTab,
+    /// Artists the Info tab has asked about, by id, once each.
+    pub(crate) info_artists: HashMap<String, Loadable<Artist>>,
+    /// Biographies read with artists' monthly listeners, by artist URI.
+    pub artist_biographies: HashMap<String, String>,
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
     pub show_friends_panel: bool,
+    /// The width the sidebar had before it collapsed to its strip.
+    pub(crate) sidebar_full_width: Option<f32>,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
     friends_in_flight: bool,
@@ -1360,6 +1371,9 @@ pub struct App {
     /// itself for, so it moves once per change; `None` until it has positioned
     /// itself at all for this track.
     pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
+    /// When Previous last changed the song, until something else does: the
+    /// next one then comes into full screen lyrics from the other side.
+    pub went_back: Option<Instant>,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -2349,13 +2363,19 @@ impl App {
             accent_failed: HashMap::new(),
             dialog: None,
             duplicate_prompts: Default::default(),
+            sample_request: 0,
+            sample_cache: Default::default(),
             cover_request: 0,
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
             failed_covers: HashMap::new(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
+            song_tab: SongTab::default(),
+            info_artists: HashMap::new(),
+            artist_biographies: HashMap::new(),
             show_friends_panel: false,
+            sidebar_full_width: None,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
             friends_fetched_at: None,
@@ -2375,6 +2395,7 @@ impl App {
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
             lyrics_line_shown: None,
+            went_back: None,
             show_devices: false,
             toasts: Vec::new(),
             actions: Vec::new(),
@@ -5067,6 +5088,54 @@ impl App {
                     }
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
+                Event::SampleConnections {
+                    request,
+                    query,
+                    result,
+                    done,
+                } => {
+                    if done
+                        && let Ok(found) = &result
+                        && found.is_whole()
+                    {
+                        self.sample_cache.keep_found(query, found.clone());
+                    }
+                    if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
+                        view.receive(request, result);
+                    }
+                }
+                Event::SamplePicture {
+                    request,
+                    target,
+                    picture,
+                } => {
+                    if let Some(picture) = &picture {
+                        self.sample_cache
+                            .keep_picture(target.clone(), picture.clone());
+                    }
+                    if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
+                        view.receive_picture(request, target, picture);
+                    }
+                }
+                Event::SampleArtist { request, id, uri } => {
+                    if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
+                        // A contributor MusicBrainz links no page for is
+                        // found on Spotify by name instead.
+                        if uri.is_none()
+                            && let Some(name) = view.opening_artist(request, &id)
+                        {
+                            self.backend.api(ApiRequest::SampleArtist {
+                                request,
+                                id,
+                                name,
+                                open: true,
+                            });
+                        } else {
+                            let actions = view.receive_spotify(request, &id, uri);
+                            self.actions.extend(actions);
+                        }
+                    }
+                }
                 Event::Lyrics { uri, result } => {
                     let result =
                         result.map(|found| found.map(crate::lyrics::Lyrics::without_closing_notes));
@@ -6009,6 +6078,32 @@ impl App {
         }
     }
 
+    fn open_sample_connections(
+        &mut self,
+        query: crate::sample_connections::Query,
+        history: Vec<crate::sample_connections::Query>,
+    ) {
+        self.sample_request = self.sample_request.wrapping_add(1);
+        // A song seen before opens filled in with no request at all.
+        let known = self.sample_cache.found(&query).cloned();
+        if known.is_none() {
+            self.backend.send(Command::SampleConnections {
+                request: self.sample_request,
+                query: query.clone(),
+            });
+        }
+        self.dialog = Some(Dialog::SampleConnections(Box::new(
+            crate::sample_connections::View {
+                request: self.sample_request,
+                query,
+                history,
+                result: known.map_or(Loadable::Loading, Loadable::Loaded),
+                pictures: self.sample_cache.pictures(),
+                opening: None,
+            },
+        )));
+    }
+
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
         self.cancel_dj_work();
@@ -6048,6 +6143,11 @@ impl App {
         self.liked_fill = false;
         self.liked_artist_counts.clear();
         self.liked_artist_counts_rev = u64::MAX;
+        if matches!(self.dialog, Some(Dialog::SampleConnections(_))) {
+            self.dialog = None;
+        }
+        self.backend.send(Command::CancelSampleConnections);
+        self.sample_cache.clear();
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.queued_remote_volume = None;
@@ -6128,6 +6228,8 @@ impl App {
         self.artist_prereleases.clear();
         self.artist_metadata_reads.clear();
         self.play_counts.clear();
+        self.artist_biographies.clear();
+        self.info_artists.clear();
         self.album_unplayable.clear();
         self.play_count_reads.clear();
         self.play_count_generation = self.play_count_generation.wrapping_add(1);
@@ -7658,13 +7760,9 @@ impl App {
             {
                 self.refresh_devices();
             }
-            let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
             let reading =
                 !self.metered() && (self.show_lyrics_panel || self.lyrics_fullscreen.is_some());
-            if (self.show_queue_panel
-                || matches!(self.page(), Page::Queue)
-                || playlist_open
-                || reading)
+            if (self.queue_on_show() || reading)
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -7976,6 +8074,7 @@ impl App {
         self.milkdrop_backdrop = milkdrop;
         self.lyrics_fullscreen = Some(false);
         self.show_lyrics_panel = true;
+        self.song_tab = SongTab::Lyrics;
     }
 
     /// A first use has nothing to draw but the idle preset, which hardly
@@ -10884,11 +10983,12 @@ impl App {
         self.backend.api(ApiRequest::Devices);
     }
 
-    /// Whether something on show reads the queue: its page or panel, or the
-    /// classic playlist window.
+    /// Whether anything on screen shows the queue: its page or panel, the
+    /// Info tab's next song, or the Winamp playlist.
     fn queue_on_show(&self) -> bool {
         matches!(self.page(), Page::Queue)
             || self.show_queue_panel
+            || (self.show_lyrics_panel && self.song_tab == SongTab::Info)
             || (self.settings.winamp_window && self.settings.playlist_open)
     }
 
@@ -13112,6 +13212,12 @@ impl App {
                     has_counts: songs,
                 },
             );
+            if let Some(biography) = &data.biography {
+                self.artist_biographies
+                    .insert(uri.clone(), biography.clone());
+            } else {
+                self.artist_biographies.remove(&uri);
+            }
             if let Some(upcoming) = &data.upcoming {
                 self.artist_prereleases
                     .insert(uri.clone(), upcoming.clone());
@@ -13848,7 +13954,10 @@ impl App {
                         self.check_transfer_pause(seq, uri.as_deref());
                         if fresh
                             && !self.takeover_held()
-                            && self.transfer_away.as_ref().is_some_and(|away| away.answered)
+                            && self
+                                .transfer_away
+                                .as_ref()
+                                .is_some_and(|away| away.answered)
                         {
                             self.transfer_away = None;
                         }
@@ -15403,6 +15512,30 @@ impl App {
                     self.search.playlists_pending = split;
                 }
             }
+            ApiResponse::SampleArtist {
+                request,
+                id,
+                open,
+                result,
+            } => {
+                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
+                    // Without a match, or offline, their MusicBrainz page opens.
+                    let artist = result.ok().flatten();
+                    let actions = view.receive_spotify_artist(request, &id, open, artist);
+                    self.actions.extend(actions);
+                    let target = crate::sample_connections::images::Target::Artist(id.clone());
+                    if let Some(Some(picture)) = view.pictures.get(&target) {
+                        self.sample_cache.keep_picture(target, picture.clone());
+                    } else if !open && view.unpictured_artist(request, &id).is_some() {
+                        // Without a Spotify photo, MusicBrainz may link one.
+                        self.backend.send(Command::SamplePicture {
+                            request,
+                            target,
+                            track: None,
+                        });
+                    }
+                }
+            }
             ApiResponse::PlaySearch {
                 query,
                 serial,
@@ -15522,6 +15655,7 @@ impl App {
                 }
             }
             ApiResponse::Artist { id, result } => {
+                self.receive_info_artist(&id, &result);
                 if let Ok(artist) = &result {
                     if let Some(image) = pick_image(&artist.images, 64) {
                         self.tint_for(Some(image));
@@ -15535,10 +15669,15 @@ impl App {
                     }
                 }
                 if let Some(page) = self.artist_pages.get_mut(&id) {
-                    page.artist = match result {
-                        Ok(artist) => Loadable::Loaded(artist),
-                        Err(error) => Loadable::Failed(friendly_api_error(self.locale, &error)),
-                    };
+                    match result {
+                        Ok(artist) => page.artist = Loadable::Loaded(artist),
+                        // Info and the page can both have a request out: a late
+                        // failure keeps the artist already shown.
+                        Err(error) if page.artist.get().is_none() => {
+                            page.artist = Loadable::Failed(friendly_api_error(self.locale, &error));
+                        }
+                        Err(_) => {}
+                    }
                 }
             }
             ApiResponse::ArtistTopTracks {
@@ -21802,6 +21941,12 @@ impl App {
 
     // ---- actions -----------------------------------------------------------------
 
+    fn remember_sidebar_width(&mut self) {
+        if !crate::ui::sidebar_is_strip(self.settings.sidebar_width) {
+            self.sidebar_full_width = Some(self.settings.sidebar_width);
+        }
+    }
+
     fn apply_actions(&mut self, ctx: &egui::Context) {
         for cover in self.uploaded_covers.values() {
             ctx.include_bytes(cover.cover.uri.clone(), cover.cover.jpeg.clone());
@@ -21831,12 +21976,182 @@ impl App {
             self.lyrics_fullscreen_restoring = Some(was_fullscreen);
             self.lyrics_fullscreen_seen = false;
             self.lyrics_line_shown = None;
+            self.lyrics_backdrop.end_fade();
             if std::mem::take(&mut self.skin_return) {
                 self.milkdrop_backdrop = self.settings.lyrics_milkdrop;
                 self.keep_skin = true;
                 self.actions.push(Action::ToggleWinampWindow);
             }
         }
+    }
+
+    /// Closes the song panel when it is open on `tab`, and otherwise shows
+    /// `tab` in it, in the place of the queue and friends panels.
+    fn toggle_song_panel(&mut self, tab: SongTab, ctx: &egui::Context) {
+        let leaving_lyrics = self.lyrics_fullscreen.is_some() && tab == SongTab::Lyrics;
+        self.leave_lyrics_fullscreen(ctx);
+        if leaving_lyrics || (self.show_lyrics_panel && self.song_tab == tab) {
+            self.show_lyrics_panel = false;
+            return;
+        }
+        self.show_lyrics_panel = true;
+        self.show_queue_panel = false;
+        self.show_friends_panel = false;
+        self.show_song_tab(tab);
+    }
+
+    fn set_queue_tab(&mut self, tab: QueueTab) {
+        self.queue_tab = tab;
+        self.session_dirty = true;
+        if tab == QueueTab::Recents && self.recents.items.is_empty() && !self.recents.loading {
+            self.load_recents(false);
+        }
+    }
+
+    /// Shows `tab`, chosen in a side panel's tab row. A tab of the other panel
+    /// takes this one's place, at the width chosen for this one, within the
+    /// other's limits. The chosen width is carried, never the drawn one, which
+    /// a narrow window may be holding back.
+    fn show_panel_tab(&mut self, tab: PanelTab) {
+        let song = match tab {
+            PanelTab::Lyrics => Some(SongTab::Lyrics),
+            PanelTab::Info => Some(SongTab::Info),
+            PanelTab::Queue | PanelTab::Recents => None,
+        };
+        if let Some(song) = song {
+            if !self.show_lyrics_panel {
+                if self.show_queue_panel {
+                    self.carry_panel_width(true);
+                }
+                self.show_lyrics_panel = true;
+                self.show_queue_panel = false;
+                self.show_friends_panel = false;
+                self.session_dirty = true;
+            }
+            self.show_song_tab(song);
+            return;
+        }
+        self.set_queue_tab(if tab == PanelTab::Recents {
+            QueueTab::Recents
+        } else {
+            QueueTab::Queue
+        });
+        if !self.show_queue_panel {
+            if self.show_lyrics_panel {
+                self.carry_panel_width(false);
+            }
+            self.show_queue_panel = true;
+            self.show_lyrics_panel = false;
+            self.show_friends_panel = false;
+            self.refresh_queue(true);
+        }
+    }
+
+    /// Gives one side panel the width chosen for the other. A song panel wider
+    /// than the queue panel can go keeps its width while the queue panel is at
+    /// its widest, so a visit to the queue does not narrow it.
+    fn carry_panel_width(&mut self, to_song_panel: bool) {
+        let widest_queue = *crate::ui::QUEUE_PANEL_WIDTHS.end();
+        if to_song_panel
+            && self.settings.queue_width >= widest_queue
+            && self.settings.lyrics_width > widest_queue
+        {
+            return;
+        }
+        let (from, range, to) = if to_song_panel {
+            (
+                self.settings.queue_width,
+                crate::ui::SONG_PANEL_WIDTHS,
+                &mut self.settings.lyrics_width,
+            )
+        } else {
+            (
+                self.settings.lyrics_width,
+                crate::ui::QUEUE_PANEL_WIDTHS,
+                &mut self.settings.queue_width,
+            )
+        };
+        let width = from.clamp(*range.start(), *range.end());
+        if *to != width {
+            *to = width;
+            self.settings_dirty = true;
+        }
+    }
+
+    fn show_song_tab(&mut self, tab: SongTab) {
+        self.song_tab = tab;
+        // Lyrics pick the song back up; Info previews the same words.
+        self.lyrics_following = true;
+        self.lyrics_line_shown = None;
+        self.request_lyrics();
+        if tab == SongTab::Info {
+            // Coming back to it asks once more for an artist that failed.
+            self.info_artists
+                .retain(|_, artist| !matches!(artist, Loadable::Failed(_)));
+            // And for a follow state that could not be read the first time.
+            if self.is_connected() && self.network_reachable {
+                let uris = self
+                    .info_artists
+                    .keys()
+                    .map(|id| format!("spotify:artist:{id}"))
+                    .collect();
+                self.request_contains(uris);
+            }
+            self.refresh_queue(true);
+        }
+    }
+
+    /// Reads what the Info tab shows of the artist `id`. The answer is kept
+    /// apart from `artist_pages`: an entry there would keep the artist page
+    /// from loading the rest of itself.
+    fn request_artist_info(&mut self, id: &str) {
+        if !self.is_connected() || !self.network_reachable {
+            return;
+        }
+        let uri = format!("spotify:artist:{id}");
+        // Monthly listeners and the biography, as the artist page reads them.
+        self.request_play_counts(&uri);
+        let page = self.artist_pages.get(id).map(|page| &page.artist);
+        if self.info_artists.contains_key(id) || page.is_some_and(Loadable::is_loading) {
+            return;
+        }
+        let known = page
+            .and_then(Loadable::get)
+            .or_else(|| self.known_artist(id))
+            .filter(|artist| !artist.images.is_empty())
+            .cloned();
+        self.request_contains(vec![uri]);
+        let entry = match known {
+            Some(artist) => Loadable::Loaded(artist),
+            None => {
+                self.backend.api(ApiRequest::Artist { id: id.to_string() });
+                Loadable::Loading
+            }
+        };
+        self.info_artists.insert(id.to_string(), entry);
+    }
+
+    /// Fills the Info tab's question with whichever answer about the artist
+    /// comes first.
+    fn receive_info_artist(&mut self, id: &str, result: &Result<Artist, crate::api::ApiError>) {
+        let Some(entry) = self.info_artists.get_mut(id) else {
+            return;
+        };
+        if entry.is_loading() {
+            *entry = match result {
+                Ok(artist) => Loadable::Loaded(artist.clone()),
+                Err(error) => Loadable::Failed(error.to_string()),
+            };
+        }
+    }
+
+    /// The fullest artist held for `id`, with whatever pictures it has.
+    pub fn info_artist(&self, id: &str) -> Option<&Artist> {
+        self.artist_pages
+            .get(id)
+            .and_then(|page| page.artist.get())
+            .or_else(|| self.info_artists.get(id).and_then(Loadable::get))
+            .or_else(|| self.known_artist(id))
     }
 
     /// Apply one queued UI action after drawing, updating optimistic local state
@@ -21989,6 +22304,8 @@ impl App {
         }
         let changes_song = self.changes_song_by_hand(&action);
         if changes_song {
+            // Previous that only starts the song again goes nowhere.
+            self.went_back = matches!(&action, Action::Previous).then(Instant::now);
             self.leave_repeat_one();
         }
         // A control used while a song waits for its radio acts on that
@@ -22948,6 +23265,67 @@ impl App {
                     });
                 }
             }
+            Action::SampleConnections(query) => {
+                // Only the open view can ask for another recording: the song
+                // menu sits behind it. Trying again is no step.
+                let history = match self.dialog.take() {
+                    Some(Dialog::SampleConnections(view)) => {
+                        let mut history = view.history;
+                        if !view.query.is(&query) {
+                            history.push(view.query);
+                        }
+                        history
+                    }
+                    _ => Vec::new(),
+                };
+                self.open_sample_connections(query, history);
+            }
+            Action::SampleBack => {
+                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog
+                    && let Some(query) = view.history.pop()
+                {
+                    let history = std::mem::take(&mut view.history);
+                    self.open_sample_connections(query, history);
+                }
+            }
+            Action::SamplePicture { request, target } => {
+                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog
+                    && view.request_picture(request, &target)
+                {
+                    match &target {
+                        // A portrait asks Spotify first: it answers at once,
+                        // where MusicBrainz takes a second for each artist.
+                        crate::sample_connections::images::Target::Artist(id) => {
+                            if let Some(name) = view.unpictured_artist(request, id) {
+                                self.backend.api(ApiRequest::SampleArtist {
+                                    request,
+                                    id: id.clone(),
+                                    name,
+                                    open: false,
+                                });
+                            }
+                        }
+                        crate::sample_connections::images::Target::Recording(id) => {
+                            self.backend.send(Command::SamplePicture {
+                                request,
+                                track: view.spotify_track(id),
+                                target,
+                            });
+                        }
+                    }
+                }
+            }
+            Action::SampleArtist(id) => {
+                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog
+                    && view.opening.is_none()
+                {
+                    view.opening = Some(id.clone());
+                    self.backend.send(Command::SampleArtist {
+                        request: view.request,
+                        id,
+                    });
+                }
+            }
             Action::ShowDialog(mut dialog) => {
                 if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog {
                     if let Some(request) = self.cover_uploads.get(id) {
@@ -22961,6 +23339,9 @@ impl App {
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
+                if matches!(self.dialog, Some(Dialog::SampleConnections(_))) {
+                    self.backend.send(Command::CancelSampleConnections);
+                }
                 if matches!(self.dialog, Some(Dialog::PersonalAppIntro)) {
                     self.intro_answered(jiff::Timestamp::now());
                 }
@@ -23168,16 +23549,8 @@ impl App {
             Action::RetryWindow(page) => self.retry_window(page),
             Action::LoadMoreRecents => self.load_more_recents(),
             Action::ReloadRecents => self.reload_recents(),
-            Action::SetQueueTab(tab) => {
-                self.queue_tab = tab;
-                self.session_dirty = true;
-                if tab == QueueTab::Recents
-                    && self.recents.items.is_empty()
-                    && !self.recents.loading
-                {
-                    self.load_recents(false);
-                }
-            }
+            Action::SetQueueTab(tab) => self.set_queue_tab(tab),
+            Action::ShowPanelTab(tab) => self.show_panel_tab(tab),
             Action::LoadMoreArtistAlbums(id) => {
                 let Some(page) = self.artist_pages.get_mut(&id) else {
                     return;
@@ -23251,6 +23624,22 @@ impl App {
                 self.settings.sidebar_visible = !self.settings.sidebar_visible;
                 self.settings_dirty = true;
             }
+            Action::SetSidebarStrip(strip) => {
+                if !strip {
+                    self.settings.sidebar_width = self
+                        .sidebar_full_width
+                        .unwrap_or_else(|| Settings::default().sidebar_width);
+                } else {
+                    self.remember_sidebar_width();
+                    self.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+                }
+                self.settings_dirty = true;
+            }
+            Action::SetSidebarWidth(width) => {
+                self.settings.sidebar_width = width;
+                self.settings_dirty = true;
+            }
+            Action::RememberSidebarWidth => self.remember_sidebar_width(),
             Action::ToggleQueuePanel => {
                 self.show_queue_panel = !self.show_queue_panel;
                 if self.show_queue_panel {
@@ -23259,21 +23648,10 @@ impl App {
                     self.open_queue_panel();
                 }
             }
-            Action::ToggleLyricsPanel => {
-                // Full screen lyrics are lit as lyrics, also while the queue
-                // column holds the side panel, so the button closes them and
-                // leaves that queue where it was.
-                let leaving = self.lyrics_fullscreen.is_some();
-                self.leave_lyrics_fullscreen(ctx);
-                self.show_lyrics_panel = !leaving && !self.show_lyrics_panel;
-                if self.show_lyrics_panel {
-                    self.show_queue_panel = false;
-                    self.show_friends_panel = false;
-                    self.lyrics_following = true;
-                    self.lyrics_line_shown = None;
-                    self.request_lyrics();
-                }
-            }
+            Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics, ctx),
+            Action::ToggleInfoPanel => self.toggle_song_panel(SongTab::Info, ctx),
+            Action::SetSongTab(tab) => self.show_song_tab(tab),
+            Action::RequestArtistInfo(id) => self.request_artist_info(&id),
             Action::ToggleFriendsPanel => {
                 self.show_friends_panel = !self.show_friends_panel;
                 if self.show_friends_panel {
@@ -23307,6 +23685,8 @@ impl App {
                     if !self.show_queue_panel {
                         self.show_lyrics_panel = true;
                     }
+                    // The panel that comes back afterwards shows lyrics too.
+                    self.song_tab = SongTab::Lyrics;
                     self.show_friends_panel = false;
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
@@ -46950,6 +47330,215 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Lyrics and Info are two tabs of one panel: each button opens it on its
+    /// tab, switches to it, and closes it only from its own tab.
+    #[test]
+    fn the_lyrics_and_info_buttons_share_one_panel() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("song-panel-tabs");
+        let shown = |app: &App| app.show_lyrics_panel.then_some(app.song_tab);
+        app.show_queue_panel = true;
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Info));
+        assert!(!app.show_queue_panel);
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Lyrics));
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Info));
+        // Close on Info is the Info toggle, on Lyrics the Lyrics one.
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert_eq!(shown(&app), None);
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Lyrics));
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        assert_eq!(shown(&app), None);
+
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        app.apply(Action::ToggleFriendsPanel, &ctx);
+        assert_eq!(shown(&app), None);
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert!(!app.show_friends_panel);
+        assert!(app.queue_on_show(), "Info shows the next song");
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        assert_eq!(shown(&app), None);
+        app.apply(Action::ToggleQueuePanel, &ctx);
+
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        app.lyrics_following = false;
+        app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
+        assert!(app.lyrics_following, "back on Lyrics it follows the song");
+        assert!(!app.queue_on_show());
+
+        app.apply(Action::SetSongTab(SongTab::Info), &ctx);
+        app.apply(Action::SetLyricsFullscreen(true), &ctx);
+        assert_eq!(app.song_tab, SongTab::Lyrics);
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert!(app.lyrics_fullscreen.is_none());
+        assert_eq!(shown(&app), Some(SongTab::Info));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_info_tab_asks_once_and_leaves_the_artist_page_to_load() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.network_reachable = true;
+        let ask = |app: &mut App| app.apply(Action::RequestArtistInfo("a".into()), &ctx);
+        let answer = |result| ApiResponse::Artist {
+            id: "a".into(),
+            result,
+        };
+        ask(&mut app);
+        assert!(app.info_artists["a"].is_loading());
+        assert_eq!(
+            app.play_count_reads.get("spotify:artist:a"),
+            Some(&PlayCountRead::Asked)
+        );
+        app.handle_api(answer(Err(crate::api::ApiError::Status {
+            status: 500,
+            message: "Server error".into(),
+        })));
+        // Drawing the tab again does not ask again; opening it again does.
+        ask(&mut app);
+        assert!(matches!(app.info_artists["a"], Loadable::Failed(_)));
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        ask(&mut app);
+        assert!(app.info_artists["a"].is_loading());
+        // So does coming back to it by its tab.
+        app.handle_api(answer(Err(crate::api::ApiError::Status {
+            status: 500,
+            message: "Server error".into(),
+        })));
+        app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
+        app.apply(Action::SetSongTab(SongTab::Info), &ctx);
+        ask(&mut app);
+        assert!(app.info_artists["a"].is_loading());
+        app.handle_api(answer(Ok(Artist {
+            id: "a".into(),
+            name: "Artist".into(),
+            ..Default::default()
+        })));
+        assert_eq!(app.info_artist("a").unwrap().name, "Artist");
+        assert!(app.info_artist("b").is_none(), "another artist's answer");
+
+        assert!(
+            app.artist_pages.is_empty(),
+            "a half-filled page would stop the artist page loading"
+        );
+        app.ensure_loaded(Page::Artist("a".into()));
+        let page = &app.artist_pages["a"];
+        assert!(page.artist.is_loading());
+        assert!(page.albums.values().any(|albums| albums.loading));
+        assert!(page.related.is_loading());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_late_artist_failure_keeps_the_loaded_artist_page() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.network_reachable = true;
+        let loaded = || ApiResponse::Artist {
+            id: "a".into(),
+            result: Ok(Artist {
+                id: "a".into(),
+                name: "Artist".into(),
+                ..Default::default()
+            }),
+        };
+        let failed = || ApiResponse::Artist {
+            id: "a".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error".into(),
+            }),
+        };
+        // Info asks, then the artist page asks while that request is out.
+        app.apply(Action::RequestArtistInfo("a".into()), &ctx);
+        app.ensure_loaded(Page::Artist("a".into()));
+        app.handle_api(loaded());
+        app.handle_api(failed());
+        assert!(matches!(app.artist_pages["a"].artist, Loadable::Loaded(_)));
+
+        app.artist_pages.get_mut("a").unwrap().artist = Loadable::Loading;
+        app.handle_api(failed());
+        assert!(matches!(app.artist_pages["a"].artist, Loadable::Failed(_)));
+        app.handle_api(loaded());
+        assert!(matches!(app.artist_pages["a"].artist, Loadable::Loaded(_)));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn opening_info_again_reads_a_failed_follow_state_again() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.network_reachable = true;
+        let uri = "spotify:artist:a";
+        let ask = |app: &mut App| app.apply(Action::RequestArtistInfo("a".into()), &ctx);
+        ask(&mut app);
+        assert!(app.saved_pending.contains(uri));
+        app.handle_api(ApiResponse::Contains {
+            uris: vec![uri.into()],
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error".into(),
+            }),
+        });
+        app.handle_api(ApiResponse::Artist {
+            id: "a".into(),
+            result: Ok(Artist {
+                id: "a".into(),
+                name: "Artist".into(),
+                ..Default::default()
+            }),
+        });
+        // A drawn frame asks for the artist again, not for the follow state.
+        ask(&mut app);
+        assert!(!app.saved_pending.contains(uri));
+        app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
+        app.apply(Action::SetSongTab(SongTab::Info), &ctx);
+        assert!(app.saved_pending.contains(uri));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_biography_is_kept_with_the_monthly_listeners() {
+        let mut app = headless_app();
+        let uri = "spotify:artist:a";
+        let data = |biography: Option<&str>| crate::session_reads::PageMetadata {
+            biography: biography.map(str::to_string),
+            ..Default::default()
+        };
+        // A biography with no counts at all is still an answered overview,
+        // read again no sooner than one with none.
+        app.receive_play_counts(uri.into(), 0, Ok(data(Some("Words"))));
+        assert_eq!(app.artist_biographies[uri], "Words");
+        assert_eq!(app.play_count_reads.get(uri), Some(&PlayCountRead::Empty));
+        assert!(!app.has_play_counts(uri));
+        app.receive_play_counts(uri.into(), 0, Err("offline".into()));
+        assert_eq!(app.artist_biographies[uri], "Words");
+        app.receive_play_counts(uri.into(), 0, Ok(data(None)));
+        assert!(!app.artist_biographies.contains_key(uri));
+
+        app.receive_play_counts(uri.into(), 0, Ok(data(Some("Words"))));
+        app.info_artists.insert("a".into(), Loadable::Loading);
+        app.reset_data();
+        assert!(app.artist_biographies.is_empty());
+        assert!(app.info_artists.is_empty());
+        app.receive_play_counts(uri.into(), 0, Ok(data(Some("Old account"))));
+        assert!(app.artist_biographies.is_empty());
+        app.backend.shutdown();
+    }
+
     /// The mini player and full screen buttons end the player bar, and give
     /// way in that order in a narrow window before the bar crowds Repeat.
     /// Listening activity sits in the top bar, however narrow the window.
@@ -46990,6 +47579,9 @@ mod tests {
             };
             let repeat = button("Repeat").expect("Repeat");
             let lyrics = button("Lyrics").expect("Lyrics");
+            let info = button("Info").expect("Info");
+            assert!(lyrics.x1 <= info.x0, "Info beside Lyrics at {width}");
+            assert!(lyrics.x0 - repeat.x1 >= 8.0, "clear of Repeat at {width}");
             // The full screen button is the last on the right, keeps clear
             // of Repeat, and outlasts the mini player's as it narrows.
             if let Some(full) = button("Full screen lyrics") {
@@ -68814,5 +69406,97 @@ mod tests {
         assert!(app.change_liked_song(&popular.uri, true));
         app.sync_liked_songs();
         assert_eq!(app.liked_song_count_for_artist("a9"), 1);
+    }
+
+    /// A song seen before opens filled in, pictures included, with no
+    /// request at all. A failed retry never takes the shown answer away, and
+    /// an answer with copies left unread is asked for again.
+    #[test]
+    fn sample_connections_seen_before_open_filled_in() {
+        use crate::sample_connections::{Found, Query, images};
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        let query = Query::from_track(&Track {
+            id: Some("rock".into()),
+            uri: "spotify:track:rock".into(),
+            name: "The Rockafeller Skank".into(),
+            duration_ms: 413_880,
+            ..Default::default()
+        })
+        .unwrap();
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups(), vec![query.clone()]);
+        let request = app.sample_request;
+        let connections = crate::sample_connections::parse_connections(
+            &serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap(),
+        )
+        .unwrap();
+        let portrait = images::Target::Artist(connections.contributors[0].id.clone());
+        let photo = images::Picture {
+            url: "https://i.scdn.co/image/ab676161portrait".into(),
+            source: "https://open.spotify.com/artist/x".into(),
+            credit: "Spotify".into(),
+        };
+        let unanswered = images::Target::Artist("unanswered".into());
+        let mut unread = connections.clone();
+        unread.incomplete = true;
+        for (found, asks_again) in [(unread, true), (connections, false)] {
+            app.handle_backend_events(vec![Event::SampleConnections {
+                request,
+                query: query.clone(),
+                result: Ok(Found::Connections(Box::new(found))),
+                done: true,
+            }]);
+            assert_eq!(app.sample_cache.found(&query).is_none(), asks_again);
+        }
+        app.handle_backend_events(vec![
+            Event::SamplePicture {
+                request,
+                target: portrait.clone(),
+                picture: Some(photo.clone()),
+            },
+            Event::SamplePicture {
+                request,
+                target: unanswered.clone(),
+                picture: None,
+            },
+        ]);
+        app.apply(Action::CloseDialog, &ctx);
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert!(
+            app.backend.take_sample_lookups().is_empty(),
+            "the answer was here already"
+        );
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("the view is open");
+        };
+        assert!(matches!(
+            view.result,
+            Loadable::Loaded(Found::Connections(_))
+        ));
+        assert_eq!(view.pictures.get(&portrait), Some(&Some(photo)));
+        assert!(
+            !view.pictures.contains_key(&unanswered),
+            "a failed lookup is asked again by the view"
+        );
+        let request = view.request;
+        app.handle_backend_events(vec![Event::SampleConnections {
+            request,
+            query: query.clone(),
+            result: Err("MusicBrainz is busy. Please try again later.".into()),
+            done: true,
+        }]);
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("the view stays open");
+        };
+        assert!(matches!(
+            view.result,
+            Loadable::Loaded(Found::Connections(_))
+        ));
+
+        // Signing out forgets what was looked up.
+        app.reset_data();
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups(), vec![query]);
     }
 }

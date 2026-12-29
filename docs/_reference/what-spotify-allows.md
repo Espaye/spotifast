@@ -170,8 +170,9 @@ clients. Spotifast uses its session for:
   request tied to one market, which replaces a relinked song's ID. The
   `linked_from` field that names the album's own song is deprecated, and
   Spotify's February 2026 changes removed it for apps in Development Mode.
-- **Monthly listeners** on an artist page, from the same artist query. The
-  Web API has no such number.
+- **Monthly listeners** on an artist page and in the Info tab, and the
+  artist's **biography** in the Info tab, from the same artist query. The
+  Web API has neither. A biography the answer leaves out is left out.
 - **Listening activity**: what the people the account follows are playing,
   from the private feed behind Spotify's own panel. The Web API has no such
   request. Spotify may change this response without notice; when the feed
@@ -261,6 +262,21 @@ visualisers and an event for rejected audio keys. When Spotify refuses an
 audio key, nothing in Spotifast can fix it; see
 [Spotify refused the audio key](/troubleshooting/#audio-key). The patches are listed in
 `Cargo.toml` and dropped as librespot merges them.
+
+## External recording metadata
+
+**Sample connections and contributors** come from the public
+[MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API), not Spotify's
+SongDNA service. Years, covers and Spotify links for the related recordings
+come from the same data through
+[ListenBrainz](https://listenbrainz.readthedocs.io), which answers for many
+recordings at once. Coverage depends on the recording. Playback remains on
+librespot: a related recording plays when MusicBrainz links it to a Spotify
+track, and otherwise opens an ordinary Spotify search. Portraits come from an
+exact-name Web API artist search, Spotify's public link previews, or Wikimedia
+Commons. The lookup supplies no sample timestamps, Spotify play counts, or
+Spotify collaborator counts. Interpolations are not inferred from sample or
+work relationships.
 
 ## Not available
 

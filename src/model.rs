@@ -217,6 +217,43 @@ impl Page {
     }
 }
 
+/// Which side of the song panel is on show. Not saved: it opens on Lyrics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SongTab {
+    #[default]
+    Lyrics,
+    /// What is known about the playing song and its artist.
+    Info,
+}
+
+/// A tab of the row both right panels show: two belong to the song panel,
+/// two to the queue panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelTab {
+    Lyrics,
+    Info,
+    Queue,
+    Recents,
+}
+
+impl From<SongTab> for PanelTab {
+    fn from(tab: SongTab) -> Self {
+        match tab {
+            SongTab::Lyrics => Self::Lyrics,
+            SongTab::Info => Self::Info,
+        }
+    }
+}
+
+impl From<QueueTab> for PanelTab {
+    fn from(tab: QueueTab) -> Self {
+        match tab {
+            QueueTab::Queue => Self::Queue,
+            QueueTab::Recents => Self::Recents,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum QueueTab {
     #[default]
@@ -1383,6 +1420,7 @@ pub struct DragEntry {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    SampleConnections(Box<crate::sample_connections::View>),
     /// A page's header cover, enlarged. Clicking anywhere or Esc closes it.
     CoverArt {
         /// The largest artwork Spotify has.
@@ -1484,6 +1522,17 @@ pub enum LyricsPosition {
 /// Actions emitted while drawing and applied afterward to avoid borrow conflicts.
 #[derive(Clone, Debug)]
 pub enum Action {
+    /// Opens a song's or recording's sample connections. From inside the
+    /// view, a different recording keeps the one left behind for Back.
+    SampleConnections(crate::sample_connections::Query),
+    /// Returns the sample view to the recording explored before this one.
+    SampleBack,
+    SamplePicture {
+        request: u64,
+        target: crate::sample_connections::images::Target,
+    },
+    /// Opens a contributor's Spotify page, by their MusicBrainz ID.
+    SampleArtist(String),
     Open(Page),
     /// Opens the radio of a song shown in a list, after caching the row's
     /// song so the page has its name and cover (#644).
@@ -1777,8 +1826,22 @@ pub enum Action {
     /// audio. Unlike [`Action::ToggleDevicesPopup`] it never closes it.
     PlayOnAnotherDevice,
     ToggleSidebar,
+    /// Collapse the sidebar to its strip of covers, or open it again.
+    SetSidebarStrip(bool),
+    /// The sidebar's edge was dragged to a new width.
+    SetSidebarWidth(f32),
+    /// Keep the open sidebar's width for when the strip opens again.
+    RememberSidebarWidth,
     ToggleQueuePanel,
     ToggleLyricsPanel,
+    /// Opens the song panel on Info, switches to it, or closes it.
+    ToggleInfoPanel,
+    SetSongTab(SongTab),
+    /// A side panel's tab was chosen: show it, in the other panel if it
+    /// lives there.
+    ShowPanelTab(PanelTab),
+    /// The Info tab is on show for this artist id: read what it lacks.
+    RequestArtistInfo(String),
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),

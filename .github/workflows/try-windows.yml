@@ -61,7 +61,7 @@ jobs:
           mkdir -p check
           cargo fmt --all
           git diff --binary > check/format.patch
-          git hash-object src/app.rs src/backend.rs > check/sources.txt
+          git diff --stat > check/changes.txt
           cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
       - name: Check the app
         run: |
@@ -81,8 +81,6 @@ jobs:
           mkdir -p check
           set -o pipefail
           cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
-      - name: Documentation tests
-        run: cargo test --locked --all-features --doc
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

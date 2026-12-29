@@ -51,6 +51,7 @@ pub mod power;
 pub mod prerelease;
 mod recordings;
 pub mod resample;
+pub mod sample_connections;
 pub mod session_reads;
 pub mod settings;
 pub mod single_instance;

@@ -1,5 +1,6 @@
 //! The playback queue, as a page or as a side panel.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use egui::{Align, Color32, Frame, Layout, Margin, Rect, UiBuilder};
@@ -9,7 +10,7 @@ use crate::app::App;
 use crate::i18n::{Locale, gettext};
 use crate::model::{
     Action, DragTrack, Loadable, NOW_PLAYING_ROW, QUEUE_TAIL_ROW, QUEUED_ROW, QueueRefusal,
-    QueueTab, RowContext, UPCOMING_ROW,
+    PanelTab, QueueTab, RowContext, UPCOMING_ROW,
 };
 use crate::theme::{self, Icon};
 
@@ -42,7 +43,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let fit = super::yielding_panel(
         ui,
         "queue-panel",
-        theme::SIDE_PANEL_MIN_WIDTH..=560.0,
+        super::QUEUE_PANEL_WIDTHS,
         app.settings.queue_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
@@ -64,42 +65,24 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             ui.available_width(),
         );
         ui.add_space(window_controls.queue_top);
-        // Measure buttons first and give the remaining width to the chips.
-        // Without `shrink_left`, wrapped chips can overlap the close button.
         let tab = app.queue_tab;
         let offer_save = tab == QueueTab::Queue && !app.queue_playlist_uris().is_empty();
-        let mut picked = None;
         let mut close = false;
         let mut save = false;
-        egui::Sides::new().shrink_left().show(
-            ui,
-            |ui| {
-                ui.add_space(4.0);
-                picked = widgets::chips(
-                    ui,
-                    &palette,
-                    &[
-                        (QueueTab::Queue, &gettext(app.locale, "Queue")),
-                        (QueueTab::Recents, &gettext(app.locale, "Recent")),
-                    ],
-                    tab,
-                );
-            },
-            |ui| {
-                close = theme::icon_button(
-                    ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Close"),
-                )
-                .clicked();
-                save = save_button(ui, &palette, offer_save, app.locale);
-            },
-        );
+        let picked = panel_tabs(ui, &palette, app.locale, tab.into(), |ui| {
+            close = theme::icon_button(
+                ui,
+                Icon::X,
+                18.0,
+                palette.secondary,
+                palette.text,
+                &gettext(app.locale, "Close"),
+            )
+            .clicked();
+            save = save_button(ui, &palette, offer_save, app.locale);
+        });
         if let Some(tab) = picked {
-            app.actions.push(Action::SetQueueTab(tab));
+            app.actions.push(Action::ShowPanelTab(tab));
         }
         if close {
             app.actions.push(Action::ToggleQueuePanel);
@@ -140,6 +123,71 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         app.settings.queue_width = width;
         app.actions.push(Action::SettingsChanged);
     }
+}
+
+/// The space between two tabs, and before the first one.
+const TAB_GAP: f32 = 4.0;
+
+/// The tabs of both right panels, in their order.
+fn tab_labels(locale: Locale) -> [(PanelTab, Cow<'static, str>); 4] {
+    [
+        (PanelTab::Lyrics, gettext(locale, "Lyrics")),
+        (PanelTab::Info, gettext(locale, "Info")),
+        (PanelTab::Queue, gettext(locale, "Queue")),
+        (PanelTab::Recents, gettext(locale, "Recent")),
+    ]
+}
+
+/// The top row of both right panels: the four tabs, with `current` selected,
+/// and at the right the `buttons` of the tab on show, added right to left.
+/// Tabs that do not fit beside the buttons wrap onto another row. Returns the
+/// tab chosen, `current` included: choosing it again asks for it afresh.
+pub(super) fn panel_tabs(
+    ui: &mut egui::Ui,
+    palette: &crate::theme::Palette,
+    locale: Locale,
+    current: PanelTab,
+    buttons: impl FnOnce(&mut egui::Ui),
+) -> Option<PanelTab> {
+    let height = theme::icon_button_side(ui.ctx(), 18.0);
+    let row = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+    // The buttons are measured first, so the tabs take what is left.
+    let mut end = ui.new_child(
+        UiBuilder::new()
+            .max_rect(row)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    buttons(&mut end);
+    let buttons = end.min_rect();
+    let mut tabs = ui.new_child(
+        UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                row.min + egui::vec2(TAB_GAP, 0.0),
+                egui::pos2(buttons.left() - TAB_GAP, row.bottom()),
+            ))
+            .layout(Layout::left_to_right(Align::Center).with_main_wrap(true)),
+    );
+    tabs.spacing_mut().item_spacing = egui::vec2(TAB_GAP, 6.0);
+    tabs.set_row_height(height);
+    // A tab chosen by keyboard keeps the focus in the panel it moved to.
+    let focus = egui::Id::unique("panel-tab-focus");
+    let mut picked = None;
+    for (tab, label) in tab_labels(locale) {
+        let chip = theme::soft_button(&mut tabs, palette, None, &label, tab == current);
+        if tab == current && tabs.data(|data| data.get_temp::<PanelTab>(focus)) == Some(tab) {
+            chip.request_focus();
+            tabs.data_mut(|data| data.remove::<PanelTab>(focus));
+        }
+        if chip.clicked() {
+            picked = Some(tab);
+            if chip.has_focus() {
+                tabs.data_mut(|data| data.insert_temp(focus, tab));
+            }
+        }
+    }
+    let used = buttons.union(tabs.min_rect());
+    ui.advance_cursor_after_rect(Rect::from_min_max(row.min, used.max));
+    picked
 }
 
 /// Fullscreen queue column width bounds, shared with the lyrics layout
@@ -1017,7 +1065,7 @@ fn warm_queue_covers(
 
 /// Where a row of the open queue comes from.
 #[derive(Clone, Copy)]
-enum QueueRow {
+pub(super) enum QueueRow {
     /// The row of the device's queue at this index.
     Queue(usize),
     /// The song of the queue's tail at this index.
@@ -1027,7 +1075,7 @@ enum QueueRow {
 /// One row of the queue, numbered by its place in the whole queue,
 /// whichever section it sits in. `shift` parts rows around the slot a
 /// dragged row would land in, in the "Next in queue" section only.
-fn queue_row(
+pub(super) fn queue_row(
     app: &mut App,
     ui: &mut egui::Ui,
     row: QueueRow,

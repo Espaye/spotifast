@@ -85,14 +85,6 @@ msgstr "Início"
 msgid "Search"
 msgstr "Pesquisar"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Ocultar barra lateral (Ctrl+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Ocultar barra lateral (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Mostrar como lista"
@@ -4783,3 +4775,144 @@ msgstr "Nenhum duplicado nesta playlist"
 #: src/ui/collection.rs
 msgid "Every song is in it once."
 msgstr "Cada música aparece apenas uma vez."
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "Ligações de samples"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "Ver gravação no MusicBrainz"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr ""
+"Metadados da comunidade MusicBrainz. A cobertura varia consoante a gravação."
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "A procurar informações sobre samples…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "Não foi encontrada nenhuma gravação correspondente no MusicBrainz."
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr ""
+"Não foi possível carregar as informações sobre samples. O MusicBrainz pode "
+"estar ocupado. Tenta novamente mais tarde."
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "Ainda não há samples indicados para esta música."
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "Samples utilizados"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "Usada como sample por"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "Explorar samples"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "Encontrar no Spotify"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "Não foram encontradas informações sobre colaboradores."
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "Colaboradores"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "Artista principal"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "Produção"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "Engenharia de som"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "Mistura"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "Composição"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "Letra"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "Autoria"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "Instrumentos"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "Voz"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "Utiliza {count} sample"
+msgstr[1] "Utiliza {count} samples"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "Samplada por {count} música"
+msgstr[1] "Samplada por {count} músicas"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Recolher biblioteca"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Expandir biblioteca"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Ocultar barra lateral (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Ocultar barra lateral (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Reproduz algo para veres os detalhes."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Sobre o artista"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Abrir fila"

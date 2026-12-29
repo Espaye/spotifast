@@ -55,13 +55,32 @@ Spotifast connects only to the services below.
   service, which answers with the account's feed of new releases; when it
   cannot, the Web API is asked for the followed artists and their latest
   albums. The shelf is saved in the same Home cache.
-- **LRCLIB.** When the lyrics panel is open and neither Spotify nor, for a
+- **LRCLIB.** When the lyrics or Info panel is open and neither Spotify nor, for a
   local file, the file itself has lyrics for the song, Spotifast sends its
   artist, title, album and length to [lrclib.net](https://lrclib.net).
   Nothing identifying you is included. Short overloads are retried within a
   20-second lookup budget, respecting `Retry-After`; search can recover when
   the exact lookup is temporarily unavailable. A failed lookup can use older
   cached lyrics, but never caches an outage as a missing transcription.
+- **MusicBrainz and ListenBrainz.** When you open **Sample connections** for a
+  song, Spotifast sends its ISRC, or its title and first artist, to
+  [musicbrainz.org](https://musicbrainz.org). Songs you play are not sent. The
+  MusicBrainz IDs of the recordings and contributors shown are
+  sent to MusicBrainz and to [listenbrainz.org](https://listenbrainz.org), run
+  by the same foundation, for their years, covers and links. The
+  [MetaBrainz privacy policy](https://metabrainz.org/privacy) applies.
+- **Picture sources for Sample connections.** Covers come from
+  [Cover Art Archive](https://coverartarchive.org), which serves the files from
+  the Internet Archive, or from Spotify. A contributor's name is searched for
+  on Spotify, under your account, for their photo. Without one there, it comes
+  from Spotify's public link previews, or from the artist's
+  [Wikidata](https://www.wikidata.org) entry and
+  [Wikimedia Commons](https://commons.wikimedia.org).
+
+  Apart from that Spotify search, none of these requests carry Spotify
+  credentials. They follow your proxy settings. Answers stay in memory for an
+  hour and pictures use the normal artwork cache; signing out clears what is
+  held in memory.
 - **GitHub.** Once a day, Spotifast asks GitHub for the latest release. You
   can turn automatic checks off in Settings. Downloading an update, and the
   first opening of MilkDrop, also fetch files from GitHub. No Spotify data is

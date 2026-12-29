@@ -2881,7 +2881,13 @@ impl App {
         {
             return playing;
         }
-        self.now_playing().is_some_and(|now| now.playing)
+        // Not through `now_playing`: a DJ start's hold there asks whether DJ
+        // plays, which asks this, without end. The hold leaves `playing` as
+        // it is.
+        match &self.frame_now {
+            Some(now) => now.playing,
+            None => self.unheld_now_playing().is_some_and(|now| now.playing),
+        }
     }
 
     pub fn playing_context_shuffle(&self) -> bool {

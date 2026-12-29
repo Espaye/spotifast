@@ -843,13 +843,29 @@ pub enum QueueEditOperation {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueueEditTarget {
+    BuiltIn,
+    Sonos,
+    Remote,
+}
+
 impl QueueEdit {
-    pub(crate) fn command(&self, state: &PlayerState, built_in: bool) -> Option<serde_json::Value> {
-        self.tracks(state, built_in)
-            .map(|next| queue_command(state, next.iter().map(track_json).collect()))
+    pub(crate) fn command(&self, state: &PlayerState, target: QueueEditTarget) -> Option<serde_json::Value> {
+        let next = self.tracks(state, target)?;
+        if target == QueueEditTarget::Sonos
+            && let QueueEditOperation::Move { from, to, into_manual: true } = self.operation
+            && from >= self.manual
+            && let Some(row) = next.get(to)
+            && row.uid.is_empty()
+        {
+            log::info!("Sonos queue move: manual row {to} sent without a source UID, {} rows in, {} out",
+                state.next_tracks.len(), next.len());
+        }
+        Some(queue_command(state, next.iter().map(track_json).collect()))
     }
 
-    fn tracks(&self, state: &PlayerState, built_in: bool) -> Option<Vec<ProvidedTrack>> {
+    fn tracks(&self, state: &PlayerState, target: QueueEditTarget) -> Option<Vec<ProvidedTrack>> {
         let restrictions = &state.restrictions;
         let blocked = match &self.operation {
             QueueEditOperation::Move { .. } => {
@@ -927,7 +943,18 @@ impl QueueEdit {
         let mut insert = if let Some(from) = from {
             let index = *visible[..self.before.len()].get(from)?;
             at -= usize::from(index < at);
-            vec![next.remove(index)]
+            let row = next.remove(index);
+            // The Move can put the old Autoplay row at the front as well
+            // as creating a new manual entry when the two share its UID.
+            // Send the same fresh row as a manual insert, in this one edit.
+            if target == QueueEditTarget::Sonos && into_manual && row.provider == AUTOPLAY_PROVIDER {
+                vec![ProvidedTrack {
+                    uri: row.uri,
+                    ..Default::default()
+                }]
+            } else {
+                vec![row]
+            }
         } else {
             added
                 .iter()
@@ -939,7 +966,7 @@ impl QueueEdit {
         };
         // On the built-in player a song from outside the collection holds
         // the preceding context position until a real context row plays.
-        let context_index = built_in.then(|| {
+        let context_index = (target == QueueEditTarget::BuiltIn).then(|| {
             next[..at]
                 .iter()
                 .rev()
@@ -972,7 +999,7 @@ impl QueueEdit {
     /// Confirm the complete rewrite, including duplicate identities and the tail.
     #[cfg(test)]
     pub(crate) fn confirmed_state(&self, before: &PlayerState, current: &PlayerState) -> bool {
-        self.confirmation(before, current, false) == QueueConfirmation::Exact
+        self.confirmation(before, current, QueueEditTarget::Remote) == QueueConfirmation::Exact
     }
 
     /// How `current` confirms the rewrite of `before`: every row, duplicate
@@ -983,12 +1010,12 @@ impl QueueEdit {
         &self,
         before: &PlayerState,
         current: &PlayerState,
-        built_in: bool,
+        target: QueueEditTarget,
     ) -> QueueConfirmation {
         if current.queue_revision.is_empty() {
             return QueueConfirmation::No;
         }
-        let Some(wanted) = self.tracks(before, built_in) else {
+        let Some(wanted) = self.tracks(before, target) else {
             return QueueConfirmation::No;
         };
         let renames = self.state_renames(&wanted, before, current);
@@ -1067,7 +1094,7 @@ impl QueueEdit {
         before: &PlayerState,
         current: &PlayerState,
     ) -> Vec<(String, String)> {
-        let Some(wanted) = self.tracks(before, false) else {
+        let Some(wanted) = self.tracks(before, QueueEditTarget::Remote) else {
             return Vec::new();
         };
         let renames = self.state_renames(&wanted, before, current);
@@ -1085,8 +1112,8 @@ impl QueueEdit {
 
     /// Why `current` does not confirm the rewrite of `before`, for the log:
     /// revisions and row counts, no song names.
-    pub(crate) fn mismatch(&self, before: &PlayerState, current: &PlayerState) -> String {
-        let Some(wanted) = self.tracks(before, false) else {
+    pub(crate) fn mismatch(&self, before: &PlayerState, current: &PlayerState, target: QueueEditTarget) -> String {
+        let Some(wanted) = self.tracks(before, target) else {
             return "the edit no longer fits the queue it was made on".into();
         };
         let renames = self.state_renames(&wanted, before, current);
@@ -1169,7 +1196,7 @@ impl QueueEdit {
 
     /// What the edit does and the first rows it sends, for the log:
     /// positions, counts and song ids, no names.
-    pub(crate) fn describe(&self, state: &PlayerState, built_in: bool) -> String {
+    pub(crate) fn describe(&self, state: &PlayerState, target: QueueEditTarget) -> String {
         let section = |into_manual: bool| {
             if into_manual {
                 "Next in queue"
@@ -1195,7 +1222,7 @@ impl QueueEdit {
             QueueEditOperation::Remove { indexes } => format!("remove rows {indexes:?}"),
         };
         let sends = self
-            .tracks(state, built_in)
+            .tracks(state, target)
             .map_or_else(|| "nothing".into(), |rows| first_rows(&rows));
         format!(
             "{what} ({} on show, {} queued by hand); sends [{sends}]",
@@ -4827,6 +4854,61 @@ mod tests {
     }
 
     #[test]
+    fn a_sonos_autoplay_move_sends_one_fresh_manual_row_and_keeps_other_copies() {
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "1", "autoplay"),
+                provided("b", "2", "autoplay"),
+                provided("a", "3", "autoplay"),
+                provided("c", "4", "autoplay"),
+                provided("d", "5", "autoplay"),
+                provided("a", "original", "autoplay"),
+                provided("tail", "t", "autoplay"),
+            ],
+        );
+        state.queue_revision = "r0".into();
+        state.next_tracks[5].metadata.insert("context_index".into(), "99".into());
+        let edit = QueueEdit {
+            playing: "now".into(),
+            before: ["a", "b", "a", "c", "d", "a"].map(String::from).to_vec(),
+            manual: 0,
+            operation: QueueEditOperation::Move { from: 5, to: 0, into_manual: true },
+        };
+        let sonos = QueueEditTarget::Sonos;
+        let body = edit.command(&state, sonos).unwrap();
+        let command = &body["command"];
+        assert_eq!(command["queue_revision"], "r0");
+        let rows = command["next_tracks"].as_array().unwrap();
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0]["uri"], "a");
+        assert_eq!(rows[0]["provider"], "queue");
+        assert_eq!(rows[0]["uid"], "");
+        assert_eq!(rows[0]["metadata"], serde_json::json!({"is_queued": "true"}));
+        for (index, original) in [0, 1, 2, 3, 4, 6].into_iter().enumerate() {
+            assert_eq!(rows[index + 1], track_json(&state.next_tracks[original]));
+        }
+        let mut listed = state.clone();
+        listed.queue_revision = "r1".into();
+        let source = listed.next_tracks.remove(5);
+        listed.next_tracks.insert(0, provided("a", "q0", "queue"));
+        assert_eq!(edit.confirmation(&state, &listed, sonos), QueueConfirmation::Exact);
+        // Same song id, different occurrences. Even a retained original
+        // beyond the visible rows means the move did not land as requested.
+        listed.next_tracks.push(source.clone());
+        assert_eq!(edit.confirmation(&state, &listed, sonos), QueueConfirmation::No);
+        listed.next_tracks.pop();
+        listed.next_tracks.insert(1, source);
+        assert_eq!(edit.confirmation(&state, &listed, sonos), QueueConfirmation::No);
+        assert!(edit.command(&listed, sonos).is_none());
+        for target in [QueueEditTarget::BuiltIn, QueueEditTarget::Remote] {
+            assert_eq!(edit.tracks(&state, target).unwrap()[0].uid, "original");
+        }
+        state.next_tracks[5].provider = "context".into();
+        assert_eq!(edit.tracks(&state, sonos).unwrap()[0].uid, "original");
+    }
+
+    #[test]
     fn queue_edit_moves_the_chosen_copy_and_keeps_hidden_and_unshown_tracks() {
         let state = player_state(
             provided("now", "n", "context"),
@@ -4848,7 +4930,7 @@ mod tests {
                 into_manual: true,
             },
         };
-        let body = edit.command(&state, false).unwrap();
+        let body = edit.command(&state, QueueEditTarget::Remote).unwrap();
         let next = body["command"]["next_tracks"].as_array().unwrap();
         assert_eq!(
             next.iter()
@@ -4859,10 +4941,10 @@ mod tests {
         assert_eq!(next[0]["metadata"]["is_queued"], "true");
         assert_eq!(next[0]["provider"], "queue");
         edit.playing = "advanced".into();
-        assert!(edit.command(&state, false).is_none());
+        assert!(edit.command(&state, QueueEditTarget::Remote).is_none());
         edit.playing = "now".into();
         edit.before[1] = "changed".into();
-        assert!(edit.command(&state, false).is_none());
+        assert!(edit.command(&state, QueueEditTarget::Remote).is_none());
     }
 
     #[test]
@@ -4888,7 +4970,7 @@ mod tests {
                 into_manual: false,
             },
         };
-        let body = edit.command(&state, false).unwrap();
+        let body = edit.command(&state, QueueEditTarget::Remote).unwrap();
         assert_eq!(body["command"]["queue_revision"], "revision-from-receiver");
         let rows = body["command"]["next_tracks"].as_array().unwrap();
         assert_eq!(rows[2]["uid"], "manual");
@@ -5012,7 +5094,7 @@ mod tests {
         );
         confirmed.next_tracks[2].uri = "unrelated".into();
         assert_eq!(
-            edit.confirmation(&state, &confirmed, false),
+            edit.confirmation(&state, &confirmed, QueueEditTarget::Remote),
             super::QueueConfirmation::ShownRows
         );
         confirmed.next_tracks[0].uri = "unrelated".into();
@@ -5057,7 +5139,7 @@ mod tests {
             .collect();
         // #then that confirms the insert
         assert_eq!(
-            edit.confirmation(&state, &listed, false),
+            edit.confirmation(&state, &listed, QueueEditTarget::Remote),
             super::QueueConfirmation::FirstRows
         );
         let view = super::RemoteQueueView::from_state("device".into(), &listed);
@@ -5080,7 +5162,7 @@ mod tests {
         unchanged.next_tracks.truncate(1);
         for refused in [&context_after, &skipped, &unchanged] {
             assert_eq!(
-                edit.confirmation(&state, refused, false),
+                edit.confirmation(&state, refused, QueueEditTarget::Remote),
                 super::QueueConfirmation::No
             );
         }
@@ -5088,7 +5170,7 @@ mod tests {
         let mut same_revision = listed.clone();
         same_revision.queue_revision = "r0".into();
         assert_eq!(
-            edit.confirmation(&state, &same_revision, false),
+            edit.confirmation(&state, &same_revision, QueueEditTarget::Remote),
             super::QueueConfirmation::No
         );
     }
@@ -5138,7 +5220,7 @@ mod tests {
         ];
         // #then that confirms the insert, naming the song renamed
         assert_eq!(
-            edit.confirmation(&state, &listed, false),
+            edit.confirmation(&state, &listed, QueueEditTarget::Remote),
             super::QueueConfirmation::FirstRows
         );
         let view = super::RemoteQueueView::from_state("device".into(), &listed);
@@ -5155,7 +5237,7 @@ mod tests {
             provided("b", "first", "context"),
         ]);
         assert_eq!(
-            edit.confirmation(&state, &whole, false),
+            edit.confirmation(&state, &whole, QueueEditTarget::Remote),
             super::QueueConfirmation::Exact
         );
         let view = super::RemoteQueueView::from_state("device".into(), &whole);
@@ -5167,7 +5249,7 @@ mod tests {
         listed_before.next_tracks[2].uri = "b".into();
         for refused in [&out_of_place, &listed_before] {
             assert_eq!(
-                edit.confirmation(&state, refused, false),
+                edit.confirmation(&state, refused, QueueEditTarget::Remote),
                 super::QueueConfirmation::No
             );
         }
@@ -5231,7 +5313,7 @@ mod tests {
                 added: vec!["outside".into()],
             },
         };
-        let tracks = edit.tracks(&state, true).unwrap();
+        let tracks = edit.tracks(&state, QueueEditTarget::BuiltIn).unwrap();
         assert_eq!(tracks[1].metadata["context_index"], "7");
         assert_eq!(tracks[2].metadata["context_index"], "8");
         assert!(tracks[1].metadata.contains_key(super::INSERTED_CONTEXT_ROW));
@@ -5344,13 +5426,13 @@ mod tests {
             provided("e", "aebf1a", "context"),
         ];
         assert_eq!(
-            edit.confirmation(&state, &cleared, false),
+            edit.confirmation(&state, &cleared, QueueEditTarget::Remote),
             super::QueueConfirmation::ShownRows
         );
         let mut kept = cleared.clone();
         kept.next_tracks.insert(0, provided("b", "q102", "queue"));
         assert_eq!(
-            edit.confirmation(&state, &kept, false),
+            edit.confirmation(&state, &kept, QueueEditTarget::Remote),
             super::QueueConfirmation::No,
             "a removed row is still there"
         );
@@ -5359,14 +5441,14 @@ mod tests {
             row.uid.clear();
         }
         assert_eq!(
-            edit.confirmation(&unnamed, &cleared, false),
+            edit.confirmation(&unnamed, &cleared, QueueEditTarget::Remote),
             super::QueueConfirmation::No,
             "rows without a UID cannot be told gone"
         );
         let mut same_revision = cleared;
         same_revision.queue_revision = "r0".into();
         assert_eq!(
-            edit.confirmation(&state, &same_revision, false),
+            edit.confirmation(&state, &same_revision, QueueEditTarget::Remote),
             super::QueueConfirmation::No
         );
     }
@@ -5400,38 +5482,38 @@ mod tests {
         grown.queue_revision = "r1".into();
         grown.next_tracks.swap(0, 1);
         assert_eq!(
-            edit.confirmation(&state, &grown, false),
+            edit.confirmation(&state, &grown, QueueEditTarget::Remote),
             super::QueueConfirmation::Exact
         );
         grown.next_tracks.push(provided("d", "d", "context"));
         grown.next_tracks.push(provided("e", "e", "context"));
         assert_eq!(
-            edit.confirmation(&state, &grown, false),
+            edit.confirmation(&state, &grown, QueueEditTarget::Remote),
             super::QueueConfirmation::ShownRows,
             "more songs loaded after the rows on show"
         );
         let mut shrunk = grown.clone();
         shrunk.next_tracks.truncate(2);
         assert_eq!(
-            edit.confirmation(&state, &shrunk, false),
+            edit.confirmation(&state, &shrunk, QueueEditTarget::Remote),
             super::QueueConfirmation::ShownRows,
             "the songs after the rows on show dropped"
         );
         grown.next_tracks.swap(0, 1);
         assert_eq!(
-            edit.confirmation(&state, &grown, false),
+            edit.confirmation(&state, &grown, QueueEditTarget::Remote),
             super::QueueConfirmation::No,
             "the rows on show must hold the new order"
         );
         let mut same_revision = shrunk;
         same_revision.queue_revision = "r0".into();
         assert_eq!(
-            edit.confirmation(&state, &same_revision, false),
+            edit.confirmation(&state, &same_revision, QueueEditTarget::Remote),
             super::QueueConfirmation::No,
             "an unchanged revision still needs every row"
         );
         assert!(
-            edit.mismatch(&state, &same_revision)
+            edit.mismatch(&state, &same_revision, QueueEditTarget::Remote)
                 .contains("\"r0\" then \"r0\"")
         );
     }
@@ -5508,7 +5590,7 @@ mod tests {
             manual: 1,
             operation: super::QueueEditOperation::Remove { indexes: vec![2] },
         };
-        let body = edit.command(&state, false).unwrap();
+        let body = edit.command(&state, QueueEditTarget::Remote).unwrap();
         let next = body["command"]["next_tracks"].as_array().unwrap();
         assert_eq!(
             next.iter()
@@ -5521,7 +5603,7 @@ mod tests {
             .mut_or_insert_default()
             .disallow_removing_from_next_tracks_reasons
             .push("restricted".into());
-        assert!(edit.command(&state, false).is_none());
+        assert!(edit.command(&state, QueueEditTarget::Remote).is_none());
     }
 
     #[test]
@@ -5989,7 +6071,7 @@ mod tests {
             },
         };
         // #when b is dragged to the end of Next in queue
-        let body = edit.command(&state, false).unwrap();
+        let body = edit.command(&state, QueueEditTarget::Remote).unwrap();
         let next = body["command"]["next_tracks"].as_array().unwrap();
         // #then it joins that section, ahead of the delimiter
         assert_eq!(

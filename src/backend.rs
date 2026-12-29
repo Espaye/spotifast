@@ -8548,7 +8548,14 @@ async fn over_connect(
             manual,
         } => {
             let _turn = connect.queue_skip_turn().await;
-            let result = edit_connect_queue(engine, device, edit, expected, *manual).await;
+            let target = if device == engine.device_id() {
+                crate::player::QueueEditTarget::BuiltIn
+            } else if connect.speaker(device).is_some() {
+                crate::player::QueueEditTarget::Sonos
+            } else {
+                crate::player::QueueEditTarget::Remote
+            };
+            let result = edit_connect_queue(engine, device, edit, expected, *manual, target).await;
             ApiResponse::QueueEdited {
                 request: *request,
                 result,
@@ -8564,13 +8571,14 @@ async fn edit_connect_queue(
     edit: &crate::player::QueueEdit,
     expected: &[String],
     manual: usize,
+    target: crate::player::QueueEditTarget,
 ) -> ApiResult<crate::player::RemoteQueueView> {
     edit_published_queue(
         device,
         edit,
         expected,
         manual,
-        device == engine.device_id(),
+        target,
         |newer_than| engine.queue_state(device, newer_than),
         |body| async move { crate::sonos::command(engine.session(), device, &body).await },
     )
@@ -8586,7 +8594,7 @@ async fn edit_published_queue<R, S, F>(
     edit: &crate::player::QueueEdit,
     expected: &[String],
     manual: usize,
-    built_in: bool,
+    target: crate::player::QueueEditTarget,
     mut read: R,
     mut send: S,
 ) -> ApiResult<crate::player::RemoteQueueView>
@@ -8601,7 +8609,7 @@ where
             message: "The device's queue is unavailable".into(),
         });
     };
-    let Some(body) = edit.command(&state, built_in) else {
+    let Some(body) = edit.command(&state, target) else {
         return Err(ApiError::Status {
             status: 409,
             message: "The device's queue changed or does not allow this edit".into(),
@@ -8609,7 +8617,7 @@ where
     };
     log::info!(
         "Queue edit on {device}: {}; from {}, published {} ms before",
-        edit.describe(&state, built_in),
+        edit.describe(&state, target),
         crate::player::queue_brief(&state),
         published_at.elapsed().as_millis()
     );
@@ -8620,7 +8628,7 @@ where
     let confirm = |before: &librespot_protocol::player::PlayerState,
                    current: &librespot_protocol::player::PlayerState,
                    view: &crate::player::RemoteQueueView| {
-        let confirmation = edit.confirmation(before, current, built_in);
+        let confirmation = edit.confirmation(before, current, target);
         let shown = match confirmation {
             crate::player::QueueConfirmation::No => false,
             crate::player::QueueConfirmation::FirstRows => {
@@ -8644,7 +8652,7 @@ where
                     last: &Option<crate::player::QueueSnapshot>| {
         last.as_ref().map_or_else(
             || "nothing published".to_string(),
-            |(current, _)| edit.mismatch(before, current),
+            |(current, _)| edit.mismatch(before, current, target),
         )
     };
     let mut last = None;
@@ -8682,7 +8690,7 @@ where
         view.published_at = Some(published_at);
         return Ok(view);
     }
-    let Some(body) = edit.command(&fresh, built_in) else {
+    let Some(body) = edit.command(&fresh, target) else {
         log::warn!(
             "Queue edit on {device} not sent again: its queue no longer holds the order the edit was made on: {}",
             crate::player::queue_brief(&fresh)
@@ -8780,8 +8788,8 @@ where
                         );
                     } else {
                         log::info!(
-                            "Queue edit on {device} confirmed {after} ms after asking, revision {:?}",
-                            current.queue_revision
+                            "Queue edit on {device} confirmed {after} ms after asking: {}",
+                            crate::player::queue_brief(&current)
                         );
                     }
                     view.published_at = Some(published_at);
@@ -13415,7 +13423,7 @@ mod tests {
             &first,
             &["a".into(), "b".into(), "c".into()],
             2,
-            false,
+            crate::player::QueueEditTarget::Remote,
             &mut read,
             &mut send,
         )
@@ -13433,7 +13441,7 @@ mod tests {
             &second,
             &["a".into(), "d".into(), "c".into()],
             2,
-            false,
+            crate::player::QueueEditTarget::Remote,
             &mut read,
             &mut send,
         )
@@ -13457,7 +13465,7 @@ mod tests {
             &third,
             &["c".into(), "a".into(), "d".into()],
             3,
-            false,
+            crate::player::QueueEditTarget::Remote,
             &mut read,
             &mut send,
         )
@@ -13476,7 +13484,7 @@ mod tests {
         late.next_tracks.insert(0, c);
         *pending.borrow_mut() = VecDeque::from([late]);
         let result =
-            edit_published_queue("device", &third, &[], 0, false, &mut read, &mut send).await;
+            edit_published_queue("device", &third, &[], 0, crate::player::QueueEditTarget::Remote, &mut read, &mut send).await;
         assert!(matches!(result, Err(ApiError::Status { status: 409, .. })));
         assert_eq!(
             bodies.borrow().len(),
@@ -13523,7 +13531,7 @@ mod tests {
             &edit,
             &[],
             0,
-            false,
+            crate::player::QueueEditTarget::Remote,
             |newer_than| {
                 if let Some(after) = newer_than {
                     assert_eq!(after, published_at);
@@ -13549,7 +13557,7 @@ mod tests {
             &edit,
             &[],
             0,
-            false,
+            crate::player::QueueEditTarget::Remote,
             |_| {
                 Some((
                     if sent.get() == 0 {
@@ -13626,7 +13634,7 @@ mod tests {
             &edit,
             &["b".into(), "a".into()],
             2,
-            false,
+            crate::player::QueueEditTarget::Remote,
             &mut read,
             &mut send,
         )

@@ -11,10 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: dj-before
-            ref: 2463f0208de7d80ff35203d95e1f795bebedb42a
           - name: dj-after
-            ref: e540ec4cd69982b6497a0ecfcd40e378861894a3
+            ref: ebd0a31672d2d44a617e14f849d87549413465a0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e540ec4cd69982b6497a0ecfcd40e378861894a3
+          ref: ebd0a31672d2d44a617e14f849d87549413465a0
       - run: |
           export PATH="$(brew --prefix gettext)/bin:$PATH"
           bash .github/scripts/update-translations.sh --check

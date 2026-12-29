@@ -11,6 +11,16 @@ if "fn play_dj(" in text:
     start = text.index("        remote.state.item = Some(PlayableItem::Track(Track {\n            uri: \"spotify:media:demo\"")
     end = text.index("        remote.state.progress_ms = Some(2_000);", start)
     text = text[:start] + "        remote.state.item = None;\n" + text[end:]
+    # Spotify's own cover and description instead of the sample photo.
+    cover = "    card.images = image(390);\n"
+    assert text.count(cover) == 1
+    text = text.replace(cover, '''    card.images = vec![Image {
+        url: "https://lexicon-assets.spotifycdn.com/DJ-Beta-CoverArt-300.jpg".into(),
+        width: Some(300),
+        height: Some(300),
+    }];
+    card.description = Some("All kinds of music, picked by your own AI DJ.".into());
+''')
 else:
     arm = '            "soloist-audio" => {\n'
     assert text.count(arm) == 1

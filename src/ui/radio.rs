@@ -78,7 +78,7 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
             kind: gettext(locale, "Radio"),
             title: &name,
             description,
-            byline: byline.into_iter().map(Into::into).collect(),
+            byline,
             byline_tooltip: None,
             avatar: None,
             round: false,
@@ -199,7 +199,6 @@ fn radio_actions<'a>(
         reload: Some((Page::Radio(seed.to_string()), !loaded)),
         name,
         save_radio: Some(seed.to_string()),
-        duplicates: None,
         plays_shown_rows: false,
     }
 }

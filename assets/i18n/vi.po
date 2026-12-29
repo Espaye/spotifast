@@ -325,6 +325,10 @@ msgstr "Lời bài hát"
 msgid "Listening activity"
 msgstr "Hoạt động nghe"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ: phát nhạc khác"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "Định dạng"
@@ -348,10 +352,6 @@ msgstr "Tốc độ bit"
 #: src/ui/player_bar.rs:1263
 msgid "Quality tier"
 msgstr "Mức chất lượng"
-
-#: src/ui/player_bar.rs:1269
-msgid "DJ: play something else"
-msgstr "DJ: phát nhạc khác"
 
 #: src/ui/player_bar.rs:1270
 msgid "Decoded as"
@@ -2744,7 +2744,7 @@ msgid "DJ didn't switch. Try again."
 msgstr "DJ chưa chuyển nhạc. Hãy thử lại."
 
 #. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
-#: src/app/dj.rs:410
+#: src/app/dj.rs:426
 msgid "Up next"
 msgstr "Tiếp theo"
 

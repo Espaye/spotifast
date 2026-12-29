@@ -2856,10 +2856,7 @@ impl App {
             // The song a spoken line leads into comes after that line.
             let past_line = crate::dj::is_dj_line(&intent.uri)
                 && reported.is_some_and(|uri| crate::dj::line_for(uri) == intent.uri);
-            if reported == Some(intent.uri.as_str())
-                || past_line
-                || (!stale && *mismatches > 0)
-            {
+            if reported == Some(intent.uri.as_str()) || past_line || (!stale && *mismatches > 0) {
                 settled = true;
             } else {
                 *after_poll = poll;
@@ -9067,11 +9064,17 @@ impl App {
         let mut seen = std::collections::HashSet::new();
         let mut uris = Vec::new();
         let queued = self.queue.get();
-        let rows = self.now_playing().map(|now| now.uri).into_iter().chain(
-            queued
-                .iter()
-                .flat_map(|queue| queue.queue.iter().take(shown).map(|item| item.uri().to_string())),
-        );
+        let rows = self
+            .now_playing()
+            .map(|now| now.uri)
+            .into_iter()
+            .chain(queued.iter().flat_map(|queue| {
+                queue
+                    .queue
+                    .iter()
+                    .take(shown)
+                    .map(|item| item.uri().to_string())
+            }));
         for uri in rows {
             if seen.insert(uri.clone()) {
                 uris.push(uri);
@@ -12429,9 +12432,7 @@ impl App {
     fn remote_failed(&mut self, action: RemoteAction, error: &crate::api::ApiError) {
         // Without DJ's context, a click on DJ tries again instead of
         // pausing what the device plays still.
-        if action == RemoteAction::Play
-            && self.remote_plays_pending == 0
-            && self.dj_start.is_some()
+        if action == RemoteAction::Play && self.remote_plays_pending == 0 && self.dj_start.is_some()
         {
             self.cancel_dj_work();
             self.assumed_context = None;

@@ -485,7 +485,10 @@ impl DjView {
             .filter(|track| {
                 !track.uri.is_empty()
                     && track.uri != "spotify:delimiter"
-                    && track.metadata.get("hidden").is_none_or(|hidden| hidden != "true")
+                    && track
+                        .metadata
+                        .get("hidden")
+                        .is_none_or(|hidden| hidden != "true")
             })
             .map(|track| track.uri.clone())
             .collect();

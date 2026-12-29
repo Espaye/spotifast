@@ -332,6 +332,10 @@ msgstr ""
 msgid "Listening activity"
 msgstr ""
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr ""
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr ""
@@ -354,10 +358,6 @@ msgstr ""
 
 #: src/ui/player_bar.rs:1263
 msgid "Quality tier"
-msgstr ""
-
-#: src/ui/player_bar.rs:1269
-msgid "DJ: play something else"
 msgstr ""
 
 #: src/ui/player_bar.rs:1270
@@ -2631,7 +2631,7 @@ msgid "DJ didn't switch. Try again."
 msgstr ""
 
 #. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
-#: src/app/dj.rs:410
+#: src/app/dj.rs:426
 msgid "Up next"
 msgstr ""
 

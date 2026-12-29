@@ -325,6 +325,10 @@ msgstr "歌詞"
 msgid "Listening activity"
 msgstr "リスニングアクティビティ"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ：別の音楽を再生"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "フォーマット"
@@ -348,10 +352,6 @@ msgstr "ビットレート"
 #: src/ui/player_bar.rs:1263
 msgid "Quality tier"
 msgstr "音質ランク"
-
-#: src/ui/player_bar.rs:1269
-msgid "DJ: play something else"
-msgstr "DJ：別の音楽を再生"
 
 #: src/ui/player_bar.rs:1270
 msgid "Decoded as"
@@ -2764,7 +2764,7 @@ msgid "DJ didn't switch. Try again."
 msgstr "DJ が曲を切り替えられませんでした。もう一度お試しください。"
 
 #. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
-#: src/app/dj.rs:410
+#: src/app/dj.rs:426
 msgid "Up next"
 msgstr "次に再生"
 

@@ -308,7 +308,7 @@ impl App {
         self.on_now_playing_changed();
     }
 
-    fn remote_item_missing(&self) -> bool {
+    pub(super) fn remote_item_missing(&self) -> bool {
         self.remote
             .as_ref()
             .is_some_and(|remote| remote.state.item.is_none())

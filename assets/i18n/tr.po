@@ -329,6 +329,10 @@ msgstr "Şarkı Sözleri"
 msgid "Listening activity"
 msgstr "Dinleme etkinliği"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ: başka bir şey çal"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "Biçim"
@@ -352,10 +356,6 @@ msgstr "Bit hızı"
 #: src/ui/player_bar.rs:1263
 msgid "Quality tier"
 msgstr "Kalite seviyesi"
-
-#: src/ui/player_bar.rs:1269
-msgid "DJ: play something else"
-msgstr "DJ: başka bir şey çal"
 
 #: src/ui/player_bar.rs:1270
 msgid "Decoded as"
@@ -2777,7 +2777,7 @@ msgid "DJ didn't switch. Try again."
 msgstr "DJ müziği değiştirmedi. Tekrar dene."
 
 #. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
-#: src/app/dj.rs:410
+#: src/app/dj.rs:426
 msgid "Up next"
 msgstr "Sıradaki"
 

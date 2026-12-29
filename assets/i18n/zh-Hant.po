@@ -325,6 +325,10 @@ msgstr "歌詞"
 msgid "Listening activity"
 msgstr "收聽動態"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ：播放其他音樂"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "格式"
@@ -348,10 +352,6 @@ msgstr "位元率"
 #: src/ui/player_bar.rs:1263
 msgid "Quality tier"
 msgstr "音質等級"
-
-#: src/ui/player_bar.rs:1269
-msgid "DJ: play something else"
-msgstr "DJ：播放其他音樂"
 
 #: src/ui/player_bar.rs:1270
 msgid "Decoded as"
@@ -2663,7 +2663,7 @@ msgid "DJ didn't switch. Try again."
 msgstr "DJ 未能切換音樂，請再試一次。"
 
 #. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
-#: src/app/dj.rs:410
+#: src/app/dj.rs:426
 msgid "Up next"
 msgstr "接下來"
 

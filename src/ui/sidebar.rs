@@ -314,6 +314,7 @@ fn finish_entry_interaction(
         && entry.folder.is_none()
         && !cover_took_click
         // The DJ's row starts and pauses it by a click already.
+        && !crate::dj::is_dj_page(&entry.page)
         && let Some(uri) = entry_play_uri(app, entry)
     {
         app.actions.push(Action::PlayContext {

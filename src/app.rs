@@ -1797,6 +1797,7 @@ impl App {
                         .as_deref()
                         .is_some_and(crate::dj::is_dj_context)
                     {
+                        rows.truncate(Self::end_of_queued_rows(&rows, &session.last_added_queue));
                     }
                     rows.retain(|row| !crate::dj::is_dj_line(row.uri()));
                     if RepeatMode::from_api(&session.repeat) == RepeatMode::Off {
@@ -2554,7 +2555,7 @@ impl App {
 
     pub fn soloist_stream(&self, uri: &str) -> Option<&crate::soloist::quality::Stream> {
         // Soloist names no item for some streams: none is the DJ speaking.
-        if !self.targets_own_soloist() {
+        if !self.targets_own_soloist() || crate::dj::is_dj_line(uri) {
             return None;
         }
         self.soloist_streams
@@ -4104,6 +4105,7 @@ impl App {
 
     fn clear_soloist_target(&mut self) {
         self.soloist_handback = false;
+        self.leave_dj_with_soloist();
         let Some(id) = self.soloist_device_id.take() else {
             return;
         };
@@ -4326,6 +4328,7 @@ impl App {
             let built_in_has_it =
                 built_in_playing || (self.local.is_active() && self.remote_elsewhere().is_none());
             let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
+            self.refuse_held_dj();
             let dj_resumes = resume
                 && self
                     .resume_context
@@ -4337,7 +4340,7 @@ impl App {
                 self.soloist_select = false;
                 self.selected_device = Some(id);
                 self.replay_queued_play();
-            } else if false && dj_resumes && self.soloist_refuses_dj() {
+            } else if dj_resumes && self.soloist_refuses_dj() {
                 // An older build came back: DJ's song goes on alone.
                 self.soloist_select = false;
                 self.selected_device = Some(id);
@@ -5125,7 +5128,7 @@ impl App {
         if crate::dj::is_dj_context(&context) {
             return Some(PlayingFrom {
                 name: crate::dj::TITLE.to_owned(),
-                page: Some(Page::Home),
+                page: None,
             });
         }
         if context.ends_with(":collection") {
@@ -5488,7 +5491,7 @@ impl App {
         }
         // A DJ line is no song to resume: the song before it stays the
         // resume point.
-        if true {
+        if !crate::dj::is_dj_line(&now.uri) {
             self.resume_context = self.playing_context_uri();
             self.resume_track = Some(now.uri.clone());
             self.resume_position_ms = 0;
@@ -12868,7 +12871,7 @@ impl App {
         if self.soloist_waiting() && !self.soloist_recovering() {
             return;
         }
-        if false && !self.dj_plays_on_target() {
+        if dj::plays_dj(&request) && !self.dj_plays_on_target() {
             self.say_dj_cannot_play();
             return;
         }
@@ -13052,7 +13055,7 @@ impl App {
         }
         // A play held, or sent again after its device left, may meet a
         // player that DJ cannot play on.
-        if false && !self.dj_plays_on_target() {
+        if dj::plays_dj(&request) && !self.dj_plays_on_target() {
             self.refuse_dj_start();
             return;
         }
@@ -14578,6 +14581,9 @@ impl App {
     /// Adds a row to Next up immediately, before the context's upcoming rows.
     fn add_to_queue(&mut self, uri: String, label: String) {
         // The DJ has no list of songs to queue.
+        if crate::dj::is_dj_context(&uri) {
+            return;
+        }
         if util::uri_kind(&uri) == Some("album") {
             self.queue_album(uri, label);
             return;
@@ -16025,7 +16031,7 @@ impl App {
         }
         // Before the sleep timer, Repeat and what else follows a new play:
         // a refused DJ leaves all as it was.
-        if false && self.starts_dj(&action) && !self.dj_plays_on_target() {
+        if self.starts_dj(&action) && !self.dj_plays_on_target() {
             self.say_dj_cannot_play();
             return;
         }
@@ -18544,6 +18550,10 @@ impl App {
             return;
         };
         // The DJ speaking between songs is no song played.
+        if crate::dj::is_dj_line(&now.uri) {
+            self.listening = None;
+            return;
+        }
         let listening = match &mut self.listening {
             Some(held) if held.uri == now.uri => held,
             _ => {

@@ -374,7 +374,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
     let current: Option<PlayableItem> = match &now {
         // While the DJ speaks no song plays: the song it introduces shows
         // once it starts.
-        Some(now) if false && crate::dj::is_dj_line(&now.uri) => None,
+        Some(now) if crate::dj::is_dj_line(&now.uri) => None,
         Some(now) => app
             .queue
             .get()
@@ -386,7 +386,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
             .get()
             .and_then(|queue| queue.currently_playing.clone()),
     }
-;
+    .filter(|item| !crate::dj::is_dj_line(item.uri()));
     // Where the songs come from, above the song itself. A radio has no
     // page, so its name is plain text.
     if let Some(from) = app.playing_from().filter(|_| current.is_some()) {
@@ -461,7 +461,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
         }
         // The DJ lines up its own songs out of sight, so nothing says that
         // none are queued.
-        if true {
+        if !app.hides_dj_rows() {
             widgets::empty_state(
                 ui,
                 &palette,

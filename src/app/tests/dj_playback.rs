@@ -263,6 +263,12 @@ fn a_dj_start_waits_for_soloist_and_is_judged_by_its_version() {
         assert!(app.dj_held(), "{version}: held");
         assert!(!was_refused(&app), "{version}: not judged yet");
         assert!(app.backend.take_remote_play_requests().is_empty());
+        // However long Soloist takes, the start shown does not run out.
+        app.dj_start.as_mut().expect("a DJ start").asked = Instant::now()
+            .checked_sub(Duration::from_secs(16))
+            .expect("an instant 16 s ago");
+        app.refresh_frame_now();
+        assert!(app.dj_start.is_some(), "{version}: still held");
 
         app.on_soloist(Update::Status(ready(version)));
         app.bind_soloist_device();

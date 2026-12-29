@@ -11665,7 +11665,10 @@ mod tests {
                     .1
             };
             let tabs = ["Lyrics", "Info", "Queue", "Recent"].map(at);
-            assert!((tabs[2].center().y - tabs[3].center().y).abs() < 10.0, "{tabs:?}");
+            assert!(
+                (tabs[2].center().y - tabs[3].center().y).abs() < 10.0,
+                "{tabs:?}"
+            );
             for (index, tab) in tabs.iter().enumerate() {
                 for other in &tabs[index + 1..] {
                     assert!(!tab.intersects(*other), "{placed:?}");
@@ -12519,7 +12522,9 @@ mod tests {
             output.textures_delta.clear();
             output.shapes.iter().find_map(|shape| match &shape.shape {
                 // The player bar at the bottom names the song too.
-                egui::Shape::Text(text) if one_line(&text.galley.job.text) == wanted && text.pos.y < 780.0 => {
+                egui::Shape::Text(text)
+                    if one_line(&text.galley.job.text) == wanted && text.pos.y < 780.0 =>
+                {
                     Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
                 }
                 _ => None,

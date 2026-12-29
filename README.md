@@ -203,6 +203,8 @@ remains the fallback.
 The device picker checks local Spotify Connect receivers as it finds them.
 A speaker appears as soon as it replies with its name and device ID, while
 the search for other speakers continues.
+When you switch outputs quickly, Spotifast checks which device took playback.
+If the switch is still settling, Pause follows the music.
 
 ## Sonos playback
 

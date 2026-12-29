@@ -383,6 +383,15 @@ struct TransferAway {
     device_id: String,
     answered: bool,
     at: Instant,
+    /// Pause addressed to the active player while the move was in doubt.
+    pause: Option<TransferPause>,
+}
+
+struct TransferPause {
+    source: Option<String>,
+    uri: String,
+    after_poll: u64,
+    at: Instant,
 }
 
 /// A Next up row picked while playback moves, sent once the new device
@@ -1089,13 +1098,9 @@ pub struct App {
     /// settled. Its answer may describe playback from before that choice,
     /// so it never confirms a takeover.
     takeover_after_poll: Option<u64>,
-    /// The device the listener last chose to play on. A transfer answer for
-    /// any other device is stale; a device list that briefly leaves the
-    /// chosen one out does not make its answer stale.
-    transfer_choice: Option<String>,
-    /// Whether that choice still waits for its transfer's answer, so its
-    /// selection is only what the listener asked for.
-    transfer_unanswered: bool,
+    /// Two requests for the same device can have another switch between them.
+    /// Only the latest request may settle a move or release its waiting song.
+    transfer_seq: u64,
     pub queue: Loadable<Queue>,
     queue_fetched_at: Option<Instant>,
     /// Latest queue request sequence. Older responses are discarded.
@@ -2211,8 +2216,7 @@ impl App {
             deferred_takeover: None,
             takeover_origin: None,
             takeover_after_poll: None,
-            transfer_choice: None,
-            transfer_unanswered: false,
+            transfer_seq: 0,
             queue: match &session.last_track {
                 Some(current) if !session.last_queue_rows.is_empty() => {
                     // The queue as it was at close, shown until something
@@ -5333,7 +5337,7 @@ impl App {
             .is_some_and(|away| away.device_id == id)
         {
             self.transfer_away = None;
-            self.transfer_unanswered = false;
+            self.transfer_seq += 1;
         }
         if self
             .remote_queue
@@ -6014,8 +6018,7 @@ impl App {
         self.remote_plays_pending = 0;
         // A switch still on its way was the signed-out account's.
         self.transfer_away = None;
-        self.transfer_choice = None;
-        self.transfer_unanswered = false;
+        self.transfer_seq += 1;
         self.selected_device = None;
         self.soloist_handback = false;
         self.dj_song = None;
@@ -13842,6 +13845,13 @@ impl App {
                         // describe playback from before it: it confirms no
                         // switch, the next poll does.
                         let fresh = self.takeover_after_poll.is_none_or(|before| seq > before);
+                        self.check_transfer_pause(seq, uri.as_deref());
+                        if fresh
+                            && !self.takeover_held()
+                            && self.transfer_away.as_ref().is_some_and(|away| away.answered)
+                        {
+                            self.transfer_away = None;
+                        }
                         // A takeover counts from the device last reported
                         // playing: another app moving playback often has the
                         // new device report paused first, which says nothing
@@ -15981,6 +15991,15 @@ impl App {
                 {
                     self.clear_play_pending();
                 }
+                if action == RemoteAction::Pause
+                    && let Some(away) = &mut self.transfer_away
+                {
+                    if result.is_err() {
+                        away.pause = None;
+                    } else if let Some(pause) = &mut away.pause {
+                        pause.after_poll = self.remote_poll_seq;
+                    }
+                }
                 if action == RemoteAction::Next {
                     self.next_answers_due = self.next_answers_due.saturating_sub(1);
                     if self.next_answers_due == 0 && !self.newer_play_waits() {
@@ -16093,13 +16112,10 @@ impl App {
                 self.poll_remote_soon();
             }
             // A device chosen since then superseded this transfer.
-            ApiResponse::Transferred { device_id, .. }
-                if self
-                    .transfer_choice
-                    .as_deref()
-                    .is_some_and(|choice| choice != device_id.as_str()) => {}
-            ApiResponse::Transferred { device_id, result } => {
-                self.transfer_unanswered = false;
+            ApiResponse::Transferred { seq, .. } if seq != self.transfer_seq => {}
+            ApiResponse::Transferred {
+                device_id, result, ..
+            } => {
                 let moving = self
                     .transfer_away
                     .as_ref()
@@ -16114,6 +16130,10 @@ impl App {
                         if let Some(away) = self.transfer_away.as_mut().filter(|_| moving) {
                             away.answered = true;
                             away.at = Instant::now();
+                            self.takeover_after_poll = Some(self.remote_poll_seq);
+                            if let Some(pause) = &mut away.pause {
+                                pause.after_poll = pause.after_poll.max(self.remote_poll_seq);
+                            }
                         }
                         if let Some(shortfall) = shortfall {
                             let missing = self.locale.song_count(shortfall.missing as u32);
@@ -18227,7 +18247,104 @@ impl App {
         true
     }
 
+    /// An accepted move may still be playing on the source. When the two
+    /// disagree, leave Pause unaddressed so Connect uses the active device
+    /// at dispatch, even if it changed while the command was waiting.
+    fn pause_target(&mut self, selected: Option<String>) -> Option<String> {
+        let Some(away) = &self.transfer_away else {
+            return selected;
+        };
+        if self.local.is_active() || self.remote_start_shown() || self.any_play_pending() {
+            return selected;
+        }
+        let Some(remote) = self.remote_elsewhere().filter(|r| r.state.is_playing) else {
+            return selected;
+        };
+        let source = remote.state.device.as_ref().and_then(|d| d.id.clone());
+        if away.answered
+            && remote.received_at > away.at
+            && source.as_ref() == Some(&away.device_id)
+            && self
+                .remote_previous
+                .as_ref()
+                .is_some_and(|push| push.device == away.device_id)
+        {
+            return selected;
+        }
+        let pause = remote.state.item.as_ref().map(|item| TransferPause {
+            source,
+            uri: item.uri().to_owned(),
+            after_poll: AWAITING_COMMAND,
+            at: Instant::now(),
+        });
+        if let Some(away) = &mut self.transfer_away {
+            away.pause = pause;
+        }
+        None
+    }
+
+    /// A delayed transfer can start the very song just paused on the source.
+    /// Follow it once, only to the requested destination and for that song.
+    fn check_transfer_pause(&mut self, seq: u64, uri: Option<&str>) {
+        let Some(away) = &self.transfer_away else {
+            return;
+        };
+        let Some(pause) = &away.pause else {
+            return;
+        };
+        if !away.answered
+            || seq <= pause.after_poll
+            || uri != Some(pause.uri.as_str())
+            || self.any_play_pending()
+            || self.local.is_active()
+        {
+            return;
+        }
+        let Some(remote) = self.remote_elsewhere() else {
+            return;
+        };
+        let Some(device) = &remote.state.device else {
+            return;
+        };
+        let arrived = device.id.as_ref() == Some(&away.device_id)
+            || (device.id.is_none()
+                && device.is_restricted
+                && self.is_discovered_sonos(&away.device_id)
+                && self.remote_previous.as_ref().is_some_and(|push| {
+                    push.device == away.device_id && push.track == pause.uri
+                }));
+        if !remote.state.is_playing {
+            // A paused report can now confirm where our own Pause landed.
+            if arrived {
+                self.select_transfer_output(Some(away.device_id.clone()));
+            } else if device.id == pause.source && (device.id.is_some() || device.is_restricted) {
+                self.select_transfer_output(device.id.clone());
+            }
+        } else if arrived && device.id != pause.source && pause.at.elapsed() < PLAYBACK_HOLD {
+            let id = away.device_id.clone();
+            if let Some(away) = &mut self.transfer_away {
+                away.pause = None;
+            }
+            self.select_transfer_output(Some(id.clone()));
+            self.set_play_pending(vec!["::toggle".into()]);
+            self.remote(RemoteAction::Pause, Some(id));
+            self.optimistic_playing = Some((false, Instant::now()));
+        }
+    }
+
+    fn select_transfer_output(&mut self, device: Option<String>) {
+        if self.selected_device != device {
+            self.selected_device = device;
+            self.deferred_takeover = None;
+            self.bind_playback_queue();
+            self.recheck_visible_queue();
+        }
+    }
+
     fn toggle_play(&mut self) {
+        if let Some(away) = &mut self.transfer_away {
+            away.pause = None;
+        }
         // A press now replaces a play waiting for the device list.
         self.drop_held_requests();
         self.soloist_handback = false;
@@ -18332,11 +18449,16 @@ impl App {
                     // A pause cancels a play still waiting for the engine,
                     // so the engine connecting afterwards must not start it.
                     self.cancel_queued_play();
+                    let device_id = if starting {
+                        device_id
+                    } else {
+                        self.pause_target(device_id)
+                    };
                     self.set_play_pending(vec!["::toggle".into()]);
                     log::info!(
                         "Pause sent: DJ {}, Soloist {}, pending start {starting}",
                         self.dj_playing(),
-                        self.targets_own_soloist()
+                        device_id.is_some() && device_id == self.soloist_device_id
                     );
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
@@ -19310,7 +19432,6 @@ impl App {
         self.note_playback_choice(Some(&device_id));
         self.drop_held_requests();
         self.soloist_handback = false;
-        self.transfer_choice = Some(device_id.clone());
         if self
             .pending_remote_volume
             .as_ref()
@@ -19332,7 +19453,7 @@ impl App {
                 self.local_queue = None;
             }
             self.selected_device = None;
-            self.transfer_unanswered = false;
+            self.transfer_seq += 1;
             self.show_devices = false;
             if !self.local.is_active() {
                 self.queue_seq += 1;
@@ -19427,6 +19548,9 @@ impl App {
     /// The listener chose where playback goes. A switch seen before that,
     /// or reported by a poll sent before it, must not undo the choice.
     fn note_playback_choice(&mut self, device: Option<&str>) {
+        if let Some(away) = &mut self.transfer_away {
+            away.pause = None;
+        }
         self.deferred_takeover = None;
         self.takeover_after_poll = Some(self.remote_poll_seq);
         if let Some(device) = device {
@@ -19498,7 +19622,7 @@ impl App {
         self.switch_retry = None;
         // The answer to a try still on its way is not news.
         self.transfer_away = None;
-        self.transfer_unanswered = false;
+        self.transfer_seq += 1;
         self.deferred_takeover = None;
         self.takeover_origin = Some(device.to_owned());
         self.selected_device = Some(device.to_owned());
@@ -19514,7 +19638,6 @@ impl App {
         self.waking_device = None;
         if moving {
             self.transfer_away = None;
-            self.transfer_unanswered = false;
             self.selected_device = self.remote_elsewhere().and_then(|remote| {
                 remote
                     .state
@@ -19602,13 +19725,13 @@ impl App {
         self.queue_seq += 1;
         self.queue_moved_at = Some(Instant::now());
         self.drop_queue_skip();
-        self.transfer_choice = Some(device_id.clone());
-        self.transfer_unanswered = true;
+        self.transfer_seq += 1;
         self.selected_device = Some(device_id.clone());
         self.transfer_away = Some(TransferAway {
             device_id: device_id.clone(),
             answered: false,
             at: Instant::now(),
+            pause: None,
         });
         if self.queue_target.is_some() {
             // The queue stays editable on its new device at once.
@@ -19622,7 +19745,11 @@ impl App {
         {
             self.waking_device = None;
         }
-        self.backend.api(ApiRequest::Transfer { device_id, play });
+        self.backend.api(ApiRequest::Transfer {
+            seq: self.transfer_seq,
+            device_id,
+            play,
+        });
     }
 
     /// Adds a row to Next up immediately, before the context's upcoming rows.
@@ -22921,11 +23048,8 @@ impl App {
                     // A speaker still waking up is no longer where to play:
                     // its late answer is stale, and controls follow what
                     // plays until the receiver appears.
-                    self.transfer_choice = receiver
-                        .device_id
-                        .clone()
-                        .or_else(|| Some(receiver.name.clone()));
-                    if std::mem::take(&mut self.transfer_unanswered) {
+                    self.transfer_seq += 1;
+                    if self.transfer_away.take().is_some_and(|away| !away.answered) {
                         self.selected_device = None;
                     }
                     self.backend.send(Command::CancelRemoteTransfer);
@@ -24814,6 +24938,7 @@ impl App {
         }
         if self.is_connected() && !self.offline {
             deadlines.extend(self.remote_recheck_at);
+            deadlines.extend(self.transfer_check_at());
         }
         // A timer still due after the pass that should have run it could
         // not start (no route to Spotify yet, say): try again shortly
@@ -25121,7 +25246,28 @@ impl App {
         }
     }
 
+    /// The fast polls stop at the very moment they can first confirm a
+    /// switch. Ask once after the hold even if no more pushes arrive. A
+    /// poll already sent after the hold covers this check too.
+    fn transfer_check_at(&self) -> Option<Instant> {
+        let away = self.transfer_away.as_ref()?;
+        if !away.answered
+            || self.remote_poll_pending
+            || self.takeover_after_poll != Some(self.remote_poll_seq)
+        {
+            return None;
+        }
+        let due = away.at + TRANSFER_HOLD;
+        (due > Instant::now() || !self.takeover_held()).then_some(due)
+    }
+
     fn poll_remote_if_due(&mut self) {
+        if self
+            .transfer_check_at()
+            .is_some_and(|at| at <= Instant::now())
+        {
+            self.poll_remote_soon();
+        }
         let (interval, song_end) = self.remote_poll_interval();
         let elapsed = self.remote_polled_at.elapsed();
         if self.remote_poll_pending || (!self.remote_poll_wanted && elapsed < interval) {
@@ -36272,6 +36418,7 @@ mod tests {
 
         // #when the move is answered while this computer still plays
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "sonos".into(),
             result: Ok(None),
         });
@@ -36314,6 +36461,7 @@ mod tests {
         app.backend.take_player_commands();
 
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "sonos".into(),
             result: Err(crate::api::ApiError::Network("offline".into())),
         });
@@ -36428,6 +36576,7 @@ mod tests {
 
         // #when Spotify answers while this computer still plays
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "sonos".into(),
             result: Ok(None),
         });
@@ -36471,6 +36620,7 @@ mod tests {
         assert!(skips_here(&app).is_empty());
 
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "sonos".into(),
             result: Err(crate::api::ApiError::Network("offline".into())),
         });
@@ -36880,15 +37030,39 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[test]
+    fn only_the_last_return_to_soloist_can_settle_the_switch() {
+        let (_ctx, mut app) = listening_on_soloist("repeated-return");
+        app.transfer_remote("own".into(), true);
+        let first = app.transfer_seq;
+        app.transfer_remote("move".into(), true);
+        app.transfer_remote("own".into(), true);
+        app.toasts.clear();
+        app.handle_api(switch_answer(first, "own", None));
+        app.handle_api(switch_answer(first, "own", Some(500)));
+        assert!(app.transfer_unanswered());
+        assert!(app.toasts.is_empty());
+        let latest = app.transfer_seq;
+        let sent = app.backend.take_transfer_requests();
+        assert!(matches!(
+            sent.last(),
+            Some(ApiRequest::Transfer { seq, .. }) if *seq == latest
+        ));
+        app.handle_api(switch_answer(latest, "own", None));
+        assert!(!app.transfer_unanswered());
+        assert!(app.targets_own_soloist());
+        app.backend.shutdown();
+    }
+
     // The Move is playing, even though Spotify accepted the last switch
     // back to this computer. The Web API omits the speaker's device id.
-    fn move_still_playing() -> App {
-        let (_ctx, mut app) = listening_on_soloist("move-still-playing");
+    fn move_still_playing(name: &str) -> App {
+        let (_ctx, mut app) = listening_on_soloist(name);
         app.local_ready = true;
         app.transfer_remote("own".into(), true);
         app.transfer_remote("move".into(), true);
         app.transfer_remote("own".into(), true);
-        app.handle_api(switch_answer("own", None));
+        app.handle_api(switch_answer(app.transfer_seq, "own", None));
         app.poll_remote_if_due();
         app.handle_api(ApiResponse::PlaybackState {
             seq: app.remote_poll_seq,
@@ -36900,7 +37074,7 @@ mod tests {
 
     #[test]
     fn a_quiet_speaker_is_checked_as_soon_as_the_transfer_hold_ends() {
-        let mut app = move_still_playing();
+        let mut app = move_still_playing("move-without-push");
         app.poll_remote(true);
         let during = app.remote_poll_seq;
         let expired = Instant::now() - TRANSFER_HOLD;
@@ -36925,7 +37099,7 @@ mod tests {
 
     #[test]
     fn one_pause_reaches_the_move_while_the_return_to_soloist_settles() {
-        let mut app = move_still_playing();
+        let mut app = move_still_playing("pause-move");
         app.refresh_frame_now();
         app.toggle_play();
         let sent = app.backend.take_remote_step_requests();
@@ -36940,7 +37114,133 @@ mod tests {
             ),
             "{sent:?}"
         );
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Pause,
+            result: Ok(()),
+        });
+        app.poll_remote_if_due();
+        let mut paused = sonos_playing("spotify:track:now");
+        paused.is_playing = false;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(paused)),
+        });
+        app.refresh_frame_now();
+        assert_eq!(app.target(), Target::Remote(None));
+        assert!(!app.now_playing().unwrap().playing);
+        assert!(app.backend.take_remote_step_requests().is_empty());
+        assert!(app.backend.take_remote_play_requests().is_empty());
         app.backend.shutdown();
+    }
+
+    #[test]
+    fn pause_follows_a_late_arrival_once_unless_play_was_pressed_since() {
+        for resume in [false, true] {
+            let mut app = move_still_playing("late-soloist");
+            app.refresh_frame_now();
+            app.toggle_play();
+            app.backend.take_remote_step_requests();
+            app.poll_remote(true);
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Pause,
+                result: Ok(()),
+            });
+            let arrival = |app: &mut App| {
+                app.handle_api(ApiResponse::PlaybackState {
+                    seq: app.remote_poll_seq,
+                    result: Ok(Some(playing_on("own", "spotify:track:now"))),
+                });
+            };
+            arrival(&mut app);
+            assert!(app.backend.take_remote_step_requests().is_empty());
+            if resume {
+                app.refresh_frame_now();
+                app.toggle_play();
+                app.handle_api(ApiResponse::Remote {
+                    action: RemoteAction::Play,
+                    result: Ok(()),
+                });
+            }
+            app.poll_remote_if_due();
+            arrival(&mut app);
+            let sent = app.backend.take_remote_step_requests();
+            if resume {
+                assert!(sent.is_empty());
+            } else {
+                assert!(matches!(
+                    sent.as_slice(),
+                    [ApiRequest::Remote {
+                        action: RemoteAction::Pause,
+                        device_id: Some(id),
+                        ..
+                    }] if id == "own"
+                ));
+                app.handle_api(ApiResponse::Remote {
+                    action: RemoteAction::Pause,
+                    result: Ok(()),
+                });
+                app.poll_remote_if_due();
+                arrival(&mut app);
+                assert!(app.backend.take_remote_step_requests().is_empty());
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn pause_during_a_move_from_soloist_follows_only_that_song_to_the_speaker() {
+        for same_song in [true, false] {
+            let mut app = idle_sonos_app();
+            app.auth = AuthStatus::Connected {
+                username: "alice".into(),
+            };
+            app.soloist_device_id = Some("own".into());
+            app.remote = Some(RemoteSnapshot {
+                state: playing_on("own", "spotify:track:now"),
+                received_at: Instant::now(),
+            });
+            app.transfer_remote("sonos".into(), true);
+            app.refresh_frame_now();
+            app.toggle_play();
+            assert!(matches!(
+                app.backend.take_remote_step_requests().as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Pause,
+                    device_id: None,
+                    ..
+                }]
+            ));
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Pause,
+                result: Ok(()),
+            });
+            app.handle_api(switch_answer(app.transfer_seq, "sonos", None));
+            let song = if same_song {
+                "spotify:track:now"
+            } else {
+                "spotify:track:other"
+            };
+            app.note_remote_push("sonos".into(), song.into(), Vec::new());
+            app.poll_remote_if_due();
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(sonos_playing(song))),
+            });
+            let sent = app.backend.take_remote_step_requests();
+            if same_song {
+                assert!(matches!(
+                    sent.as_slice(),
+                    [ApiRequest::Remote {
+                        action: RemoteAction::Pause,
+                        device_id: Some(id),
+                        ..
+                    }] if id == "sonos"
+                ));
+            } else {
+                assert!(sent.is_empty());
+            }
+            app.backend.shutdown();
+        }
     }
 
     /// Another app moving playback on right after our own transfer: the
@@ -41587,6 +41887,7 @@ mod tests {
         partial.queue.remove(1);
         assert!(app.queue_fetch_is_stale(&partial), "the move is on its way");
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "speaker".into(),
             result: Ok(None),
         });
@@ -44745,10 +45046,11 @@ mod tests {
             let transfers = app.backend.take_transfer_requests();
             if hands_over {
                 assert!(
-                    matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"),
+                    matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, play: true, .. }] if device_id == "own"),
                     "{transfers:?}"
                 );
                 app.handle_api(ApiResponse::Transferred {
+                    seq: app.transfer_seq,
                     device_id: "own".into(),
                     result: Ok(None),
                 });
@@ -44815,7 +45117,8 @@ mod tests {
     #[test]
     fn a_partial_queue_move_warns_without_undoing_the_switch() {
         let (_ctx, mut app) = listening_on_soloist("partial-queue-move");
-        let answer = || ApiResponse::Transferred {
+        let answer = |seq| ApiResponse::Transferred {
+            seq,
             device_id: "own".into(),
             result: Ok(crate::sonos::QueueShortfall::after(
                 3,
@@ -44824,7 +45127,7 @@ mod tests {
         };
         app.transfer_remote("own".into(), true);
         app.toasts.clear();
-        app.handle_api(answer());
+        app.handle_api(answer(app.transfer_seq));
         assert_eq!(app.selected_device.as_deref(), Some("own"));
         assert!(!app.show_devices);
         assert_eq!(app.toasts.len(), 1);
@@ -44834,7 +45137,7 @@ mod tests {
         app.transfer_remote("own".into(), true);
         app.transfer_remote("phone".into(), true);
         app.toasts.clear();
-        app.handle_api(answer());
+        app.handle_api(answer(app.transfer_seq));
         assert_eq!(app.selected_device.as_deref(), Some("phone"));
         assert!(app.toasts.is_empty());
         app.backend.shutdown();
@@ -44846,6 +45149,7 @@ mod tests {
         app.local_device_id = Some("built-in".into());
         let answer = |app: &mut App| {
             app.handle_api(ApiResponse::Transferred {
+                seq: app.transfer_seq,
                 device_id: "own".into(),
                 result: Ok(None),
             });
@@ -44940,6 +45244,7 @@ mod tests {
             };
             app.transfer_remote("own".into(), true);
             app.handle_api(ApiResponse::Transferred {
+                seq: app.transfer_seq,
                 device_id: "own".into(),
                 result: Err(crate::api::ApiError::Status {
                     status: 502,
@@ -46156,6 +46461,7 @@ mod tests {
             }
             app.backend.take_remote_play_requests();
             app.handle_api(ApiResponse::Transferred {
+                seq: app.transfer_seq,
                 device_id: "own".into(),
                 result: Err(crate::api::ApiError::Status {
                     status: 500,
@@ -52709,6 +53015,7 @@ mod tests {
             result: Err(crate::api::ApiError::RateLimited),
         });
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "phone".into(),
             result: Err(crate::api::ApiError::RateLimited),
         });
@@ -52731,6 +53038,7 @@ mod tests {
         assert!(!app.remote_poll_pending, "back to 15s once the window ends");
 
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "phone".into(),
             result: Ok(None),
         });
@@ -52746,8 +53054,9 @@ mod tests {
         }
     }
 
-    fn switch_answer(device: &str, status: Option<u16>) -> ApiResponse {
+    fn switch_answer(seq: u64, device: &str, status: Option<u16>) -> ApiResponse {
         ApiResponse::Transferred {
+            seq,
             device_id: device.into(),
             result: match status {
                 None => Ok(None),
@@ -52769,7 +53078,7 @@ mod tests {
         app.local_ready = false;
         app.transfer_remote("echo".into(), true);
         app.backend.take_transfer_requests();
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         assert!(app.waking_device.is_some());
         assert!(app.toasts.is_empty(), "nothing is reported yet");
         app
@@ -52796,16 +53105,16 @@ mod tests {
             assert!(
                 matches!(
                     app.backend.take_transfer_requests().as_slice(),
-                    [ApiRequest::Transfer { device_id, play: true }] if device_id == "echo"
+                    [ApiRequest::Transfer { device_id, play: true, .. }] if device_id == "echo"
                 ),
                 "one try at a time"
             );
-            app.handle_api(switch_answer("echo", Some(404)));
+            app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         }
         assert!(app.toasts.is_empty());
         assert_eq!(app.target(), Target::Remote(Some("echo".into())));
 
-        app.handle_api(switch_answer("echo", None));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", None));
         assert!(app.waking_device.is_none());
         assert_eq!(app.selected_device.as_deref(), Some("echo"));
         assert!(app.toasts.is_empty());
@@ -52825,7 +53134,7 @@ mod tests {
         assert!(app.waking_device.is_none());
         assert_eq!(app.selected_device, None);
         assert_eq!(app.toasts.len(), 1);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert_eq!(app.toasts.len(), 1, "the late answer is not reported");
     }
@@ -52835,13 +53144,13 @@ mod tests {
         let mut app = app_waking_an_echo();
         app.waking_device.as_mut().unwrap().since = Instant::now() - DEVICE_WAKE_TIMEOUT;
         retry_now(&mut app);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert_eq!(app.toasts.len(), 1);
 
         let mut app = app_waking_an_echo();
         retry_now(&mut app);
-        app.handle_api(switch_answer("echo", Some(500)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(500)));
         assert!(app.waking_device.is_none());
         assert_eq!(app.toasts.len(), 1);
 
@@ -52861,7 +53170,7 @@ mod tests {
         let mut app = app_waking_an_echo();
         app.transfer("phone".into());
         assert!(app.waking_device.is_none());
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert!(app.toasts.is_empty());
         assert_eq!(app.selected_device.as_deref(), Some("phone"));
@@ -52874,13 +53183,13 @@ mod tests {
         let mut app = app_waking_an_echo();
         app.transfer_remote("echo".into(), true);
         app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         assert!(app.waking_device.is_none(), "the song itself goes there");
 
         let mut app = app_waking_an_echo();
         app.reset_data();
         assert!(app.waking_device.is_none());
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert!(app.toasts.is_empty());
     }
@@ -52916,7 +53225,7 @@ mod tests {
                 received_at: Instant::now(),
             });
             app.transfer_remote("echo".into(), true);
-            app.handle_api(switch_answer("echo", Some(404)));
+            app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
             app.backend.take_transfer_requests();
             assert!(app.waking_device.is_some());
             app
@@ -52924,7 +53233,7 @@ mod tests {
         let ended = |app: &mut App| {
             assert!(app.waking_device.is_none());
             assert_eq!(app.selected_device.as_deref(), Some("phone"));
-            app.handle_api(switch_answer("echo", Some(404)));
+            app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
             app.retry_waking_device(&egui::Context::default());
             assert!(app.backend.take_transfer_requests().is_empty());
             assert!(app.toasts.is_empty());
@@ -52940,7 +53249,7 @@ mod tests {
         poll(&mut app, "tv");
         assert!(app.waking_device.is_some(), "it played there all along");
         retry_now(&mut app);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_seq, "echo", Some(404)));
         app.backend.take_transfer_requests();
         poll(&mut app, "tv");
         assert!(app.waking_device.is_some(), "after another try too");
@@ -52961,12 +53270,14 @@ mod tests {
         app.transfer_remote("sonos".into(), false);
 
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "phone".into(),
             result: Ok(None),
         });
         assert_eq!(app.selected_device.as_deref(), Some("sonos"));
 
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "phone".into(),
             result: Err(crate::api::ApiError::RateLimited),
         });
@@ -52988,6 +53299,7 @@ mod tests {
             app.selected_device = None;
 
             app.handle_api(ApiResponse::Transferred {
+                seq: app.transfer_seq,
                 device_id: "phone".into(),
                 result: if refused {
                     Err(crate::api::ApiError::RateLimited)
@@ -53024,6 +53336,7 @@ mod tests {
         app.apply(Action::ActivateReceiver(Box::new(receiver)), &ctx);
         assert!(app.selected_device.is_none());
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "sonos".into(),
             result: Ok(None),
         });
@@ -53039,6 +53352,7 @@ mod tests {
         let mut app = idle_sonos_app();
         app.transfer_remote("sonos".into(), false);
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "sonos".into(),
             result: Ok(None),
         });
@@ -63518,7 +63832,7 @@ mod tests {
         assert!(
             matches!(
                 transfers.as_slice(),
-                [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"
+                [ApiRequest::Transfer { device_id, play: true, .. }] if device_id == "own"
             ),
             "{transfers:?}"
         );
@@ -63570,11 +63884,12 @@ mod tests {
             let transfers = app.backend.take_transfer_requests();
             matches!(
                 transfers.as_slice(),
-                [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"
+                [ApiRequest::Transfer { device_id, play: true, .. }] if device_id == "own"
             )
         };
         assert!(moved_to_soloist(&mut app));
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "own".into(),
             result: Ok(None),
         });
@@ -63593,6 +63908,7 @@ mod tests {
         assert!(moved_to_soloist(&mut app), "move 2");
         assert_eq!(app.dj_handoff.as_ref().unwrap().moved.unwrap().1, 2);
         app.handle_api(ApiResponse::Transferred {
+            seq: app.transfer_seq,
             device_id: "own".into(),
             result: Ok(None),
         });
@@ -65242,7 +65558,7 @@ mod tests {
             assert!(
                 matches!(
                     transfers.as_slice(),
-                    [ApiRequest::Transfer { device_id, play: sent }]
+                    [ApiRequest::Transfer { device_id, play: sent, .. }]
                         if Some(device_id) == speaker.device_id.as_ref() && *sent == play
                 ),
                 "{at_click} {at_transfer}: {transfers:?}"

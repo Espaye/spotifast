@@ -1371,9 +1371,8 @@ pub struct App {
     /// itself for, so it moves once per change; `None` until it has positioned
     /// itself at all for this track.
     pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
-    /// When Previous last changed the song, until something else does: the
-    /// next one then comes into full screen lyrics from the other side.
-    pub went_back: Option<Instant>,
+    /// Which side a new song comes into full screen lyrics from.
+    pub travel: Travel,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -2395,7 +2394,7 @@ impl App {
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
             lyrics_line_shown: None,
-            went_back: None,
+            travel: Travel::default(),
             show_devices: false,
             toasts: Vec::new(),
             actions: Vec::new(),
@@ -22305,8 +22304,16 @@ impl App {
         let changes_song = self.changes_song_by_hand(&action);
         if changes_song {
             // Previous that only starts the song again goes nowhere.
-            self.went_back = matches!(&action, Action::Previous).then(Instant::now);
+            if matches!(&action, Action::Previous) {
+                self.travel.previous(Instant::now());
+            } else {
+                self.travel.forward();
+            }
             self.leave_repeat_one();
+        } else if matches!(&action, Action::Seek(_) | Action::SeekBy(_)) {
+            // Only a seek ends a song this soon after Previous, and the next
+            // one is then no song gone back to.
+            self.travel.forward();
         }
         // A control used while a song waits for its radio acts on that
         // song, so the song goes out first.
@@ -25541,6 +25548,12 @@ impl App {
             }
         }
         crate::window::keep_shadow_out_of_fullscreen(ctx, fastframe_titlebar::enabled());
+        if self.lyrics_fullscreen.is_some()
+            && let Some(now) = self.now_playing()
+        {
+            self.travel
+                .arrive(&now.uri, &now.title, &now.subtitle, drawn_from);
+        }
         // Switch to the main window when sign-in is required.
         let needs_sign_in = !(self.is_connected() && self.user.is_some())
             && !matches!(self.auth, AuthStatus::Connecting | AuthStatus::Starting)

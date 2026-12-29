@@ -178,7 +178,8 @@ impl App {
         let here = Some(device_id) == self.local_device_id.as_deref() && !self.local.is_active();
         let old_soloist = Some(device_id) == self.soloist_device_id.as_deref()
             && self.soloist_opens_dj() != Some(true);
-        (here || old_soloist) && self.dj_playing()
+        let _ = (here, old_soloist);
+        false
     }
 
     pub(super) fn say_dj_cannot_play(&mut self) {
@@ -256,7 +257,7 @@ impl App {
     pub fn shown_queue_len(&self) -> usize {
         let len = self.queue.get().map_or(0, |queue| queue.queue.len());
         if self.dj_playing() {
-            self.queued_rows_len().min(len)
+            len
         } else {
             len - self.dj_rows_left_len()
         }
@@ -287,7 +288,7 @@ impl App {
 
     /// Spotify's DJ button: asks DJ to leave the set it plays for its next.
     pub(super) fn jump_dj(&mut self) {
-        if !self.can_jump_dj() || self.dj_jump_pending() {
+        if !self.can_jump_dj() {
             return;
         }
         let Target::Remote(device_id) = self.target() else {
@@ -301,7 +302,6 @@ impl App {
     /// it does during a song only.
     pub fn can_jump_dj(&self) -> bool {
         self.dj_playing()
-            && !self.dj_line_playing()
             && self.dj_push().is_some_and(|push| push.can_jump)
     }
 

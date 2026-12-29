@@ -1160,16 +1160,20 @@ fn next_shows_the_djs_next_item_at_once() {
     app.backend.shutdown();
 }
 
-/// The DJ speaking is no song to resume: the one before it stays the resume
-/// point, with DJ as its context.
+/// The DJ speaking is no song to resume or to count as heard: the one before
+/// it stays the resume point, with DJ as its context.
 #[test]
-fn a_dj_line_is_no_resume_point() {
+fn a_dj_line_is_no_resume_point_and_no_song_heard() {
     let mut app = on_a_speaker(DJ_PLAYLIST, queued_song("spotify:track:song"), true);
     app.on_now_playing_changed();
+    app.note_listening();
     assert_eq!(app.resume_track.as_deref(), Some("spotify:track:song"));
+    assert!(app.listening.is_some(), "a song of DJ's counts");
     app.remote = Some(plays(Some("speaker"), DJ_PLAYLIST, Some(dj_line(LINE))));
     app.refresh_frame_now();
     app.on_now_playing_changed();
+    app.note_listening();
+    assert!(app.listening.is_none(), "a line does not");
     app.save_session();
     assert_eq!(app.resume_track.as_deref(), Some("spotify:track:song"));
     assert_eq!(app.resume_context.as_deref(), Some(DJ_PLAYLIST));

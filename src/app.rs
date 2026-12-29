@@ -1210,7 +1210,7 @@ pub struct App {
     /// hide stale state.
     assumed_context: Option<AssumedContext>,
     /// What the device playing the DJ last pushed of it.
-    remote_dj: Option<crate::player::DjView>,
+    pub(crate) remote_dj: Option<crate::player::DjView>,
     /// Set to stop a jump asked of the DJ, and names the latest one.
     dj_work: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// When the DJ was asked for another set, until it answers.
@@ -2554,7 +2554,8 @@ impl App {
     }
 
     pub fn soloist_stream(&self, uri: &str) -> Option<&crate::soloist::quality::Stream> {
-        if !self.targets_own_soloist() {
+        // Soloist names no item for some streams: none is the DJ speaking.
+        if !self.targets_own_soloist() || crate::dj::is_dj_line(uri) {
             return None;
         }
         self.soloist_streams
@@ -3429,6 +3430,7 @@ impl App {
     /// preview that echoed it, so nothing starts when the engine connects.
     fn cancel_queued_play(&mut self) {
         if self.queued_play.take().is_some() {
+            self.dj_start = None;
             self.intent_track = None;
             self.assumed_context = None;
             self.queue_start_pending = None;
@@ -4097,6 +4099,7 @@ impl App {
 
     fn clear_soloist_target(&mut self) {
         self.soloist_handback = false;
+        self.leave_dj_with_soloist();
         let Some(id) = self.soloist_device_id.take() else {
             return;
         };
@@ -4221,6 +4224,9 @@ impl App {
     /// only start at some surprising later moment.
     fn soloist_give_up(&mut self) {
         self.soloist_retry_at = None;
+        if self.dj_held() {
+            self.forget_dj_start();
+        }
         if self.queued_play.take().is_some() {
             self.clear_play_pending();
         }
@@ -4316,12 +4322,29 @@ impl App {
             let built_in_has_it =
                 built_in_playing || (self.local.is_active() && self.remote_elsewhere().is_none());
             let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
+            self.refuse_held_dj();
+            let dj_resumes = resume
+                && self
+                    .resume_context
+                    .as_deref()
+                    .is_some_and(crate::dj::is_dj_context);
             if self.queued_play.is_some() {
                 // A song chosen while the player was away outranks what it
                 // was playing before.
                 self.soloist_select = false;
                 self.selected_device = Some(id);
                 self.replay_queued_play();
+            } else if dj_resumes && self.soloist_refuses_dj() {
+                // An older build came back: DJ's song goes on alone.
+                self.soloist_select = false;
+                self.selected_device = Some(id);
+                self.resume_last();
+            } else if self.soloist_select
+                && self.remote_elsewhere().is_some()
+                && self.dj_stays_put(&id)
+            {
+                self.soloist_select = false;
+                self.say_dj_cannot_play();
             } else if std::mem::take(&mut self.soloist_select) {
                 let play = resume || self.now_playing().is_some_and(|now| now.playing);
                 self.transfer_remote(id, play);
@@ -4467,6 +4490,9 @@ impl App {
             }
             LocalPlayback::Failed(message) => {
                 self.local_ready = false;
+                if self.dj_held() {
+                    self.forget_dj_start();
+                }
                 if self.queued_play.take().is_some() {
                     self.clear_play_pending();
                     self.intent_track = None;
@@ -12434,9 +12460,7 @@ impl App {
         // pausing what the device plays still.
         if action == RemoteAction::Play && self.remote_plays_pending == 0 && self.dj_start.is_some()
         {
-            self.cancel_dj_work();
-            self.assumed_context = None;
-            self.queue_start_pending = None;
+            self.forget_dj_start();
         }
         self.optimistic_playing = None;
         self.pending_remote_position = None;
@@ -13023,6 +13047,12 @@ impl App {
             self.clear_play_pending();
             return;
         }
+        // A play held, or sent again after its device left, may meet a
+        // player that DJ cannot play on.
+        if dj::plays_dj(&request) && !self.dj_plays_on_target() {
+            self.refuse_dj_start();
+            return;
+        }
         if self.wait_for_liked_songs(&request, shuffle_first) {
             return;
         }
@@ -13032,7 +13062,9 @@ impl App {
         let dj = dj::plays_dj(&request);
         if dj {
             dj::dj_only(&mut request);
-            self.dj_start = Some(dj::DjStart::new(self.now_playing().map(|now| now.uri)));
+            self.dj_start = Some(dj::DjStart::new(
+                self.unheld_now_playing().map(|now| now.uri),
+            ));
         }
         self.leave_dj_rows(dj);
         self.queue_shuffle_pending = None;
@@ -13566,6 +13598,8 @@ impl App {
         let expected = request
             .context_uri
             .as_ref()
+            // DJ picks its own song.
+            .filter(|context| !crate::dj::is_dj_context(context))
             .and(request.offset_uri.clone())
             .map(|uri| (uri, request.position_ms));
         self.play_request(request, false);
@@ -15989,6 +16023,12 @@ impl App {
             }
             return;
         }
+        // Before the sleep timer, Repeat and what else follows a new play:
+        // a refused DJ leaves all as it was.
+        if self.starts_dj(&action) && !self.dj_plays_on_target() {
+            self.say_dj_cannot_play();
+            return;
+        }
         if matches!(
             &action,
             Action::Next
@@ -17291,6 +17331,9 @@ impl App {
                     return;
                 }
                 self.clear_soloist_target();
+                if self.dj_held() {
+                    self.forget_dj_start();
+                }
                 self.queued_play = None;
                 self.clear_play_pending();
                 self.supersede_play_search();
@@ -19827,6 +19870,8 @@ mod tests {
     use crate::api::models::{
         Episode, Image, Page as ApiPage, ResumePoint, SavedEpisode, SavedTrack, SearchResults,
     };
+
+    mod dj_playback;
 
     #[test]
     fn sleep_timer_deadline_fires_once_and_can_be_cancelled() {

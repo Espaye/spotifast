@@ -24,7 +24,7 @@ const DJ_START_HOLD: Duration = Duration::from_secs(15);
 /// A DJ start, until the DJ speaks or plays a song of its own. Until then
 /// the player shows the DJ, not the song left playing before.
 pub(super) struct DjStart {
-    asked: Instant,
+    pub(super) asked: Instant,
     /// The song shown when DJ was started.
     before: Option<String>,
     /// Whether the DJ has spoken since.
@@ -71,20 +71,29 @@ impl App {
             .is_some_and(|uri| crate::dj::is_dj_context(&uri))
     }
 
-    /// Whether the running Soloist plays DJ. A build whose version is not
-    /// known counts as one that does not.
-    fn soloist_opens_dj(&self) -> bool {
-        let crate::soloist::Status::Ready { version, .. } = &self.soloist_status else {
-            return false;
+    /// Whether the Soloist build here plays DJ, or `None` before it has told
+    /// its version. A version that does not read counts as too old.
+    fn soloist_opens_dj(&self) -> Option<bool> {
+        use crate::soloist::Status;
+        let (Status::Ready { version, .. } | Status::Pairing { version, .. }) =
+            &self.soloist_status
+        else {
+            return None;
         };
         let build: Option<Vec<u32>> = version.split('.').map(|part| part.parse().ok()).collect();
-        build.is_some_and(|build| build.len() == SOLOIST_DJ.len() && build[..] >= SOLOIST_DJ[..])
+        Some(build.is_some_and(|build| {
+            build.len() == SOLOIST_DJ.len() && build[..] >= SOLOIST_DJ[..]
+        }))
     }
 
-    /// Whether DJ plays where a play goes now.
+    /// Whether DJ plays where a play goes now. A Soloist on its way back
+    /// takes DJ like any other play, to be judged once it tells its version
+    /// (`refuse_held_dj`).
     pub(super) fn dj_plays_on_target(&self) -> bool {
         if self.soloist_waiting() || self.targets_own_soloist() {
-            return self.soloist_opens_dj();
+            return self
+                .soloist_opens_dj()
+                .unwrap_or_else(|| self.soloist_recovering());
         }
         match self.target() {
             Target::Local => false,
@@ -93,11 +102,80 @@ impl App {
         }
     }
 
+    pub(super) fn soloist_refuses_dj(&self) -> bool {
+        self.soloist_opens_dj() == Some(false)
+    }
+
+    /// Whether `action` starts DJ.
+    pub(super) fn starts_dj(&self, action: &Action) -> bool {
+        match action {
+            Action::PlayContext { uri, .. } | Action::ShufflePlay(uri) => {
+                crate::dj::is_dj_context(uri)
+            }
+            Action::PlaySearchMatch { uri, serial } => {
+                *serial == self.play_search_serial && crate::dj::is_dj_context(uri)
+            }
+            Action::PlayFromRow {
+                context: RowContext::Context { uri, .. },
+                ..
+            } => crate::dj::is_dj_context(uri),
+            _ => false,
+        }
+    }
+
+    /// Whether a DJ start waits for Soloist.
+    pub(super) fn dj_held(&self) -> bool {
+        self.queued_play.as_ref().is_some_and(plays_dj)
+    }
+
+    /// Takes back what a DJ start that comes to nothing shows.
+    pub(super) fn forget_dj_start(&mut self) {
+        self.cancel_dj_work();
+        if self
+            .assumed_context
+            .as_ref()
+            .is_some_and(|assumed| crate::dj::is_dj_context(&assumed.uri))
+        {
+            self.assumed_context = None;
+            self.queue_start_pending = None;
+        }
+    }
+
+    /// Drops a DJ start already shown that has nowhere to play, and says why.
+    pub(super) fn refuse_dj_start(&mut self) {
+        self.clear_play_pending();
+        self.forget_dj_start();
+        self.say_dj_cannot_play();
+    }
+
+    /// Drops a DJ start held for a Soloist that proves too old for DJ, so
+    /// that what played before goes on.
+    pub(super) fn refuse_held_dj(&mut self) {
+        if self.dj_held() && self.soloist_refuses_dj() {
+            self.queued_play = None;
+            self.refuse_dj_start();
+        }
+    }
+
+    /// DJ loses the Soloist it plays on. The songs it had lined up are not
+    /// what plays next here.
+    pub(super) fn leave_dj_with_soloist(&mut self) {
+        if !self.dj_playing() || !self.targets_own_soloist() {
+            return;
+        }
+        let shown = self.shown_queue_len();
+        if let Loadable::Loaded(queue) = &mut self.queue {
+            queue.queue.truncate(shown);
+        }
+        self.remote_dj = None;
+        self.forget_dj_start();
+    }
+
     /// Whether DJ, playing now, cannot move to `device_id`.
     pub(super) fn dj_stays_put(&self, device_id: &str) -> bool {
         let here = Some(device_id) == self.local_device_id.as_deref() && !self.local.is_active();
-        let old_soloist =
-            Some(device_id) == self.soloist_device_id.as_deref() && !self.soloist_opens_dj();
+        let old_soloist = Some(device_id) == self.soloist_device_id.as_deref()
+            && self.soloist_opens_dj() != Some(true);
         (here || old_soloist) && self.dj_playing()
     }
 
@@ -510,6 +588,12 @@ impl App {
         }
     }
 
+    /// Whether a DJ start has held long enough. One waiting for Soloist has
+    /// not begun.
+    fn dj_start_expired(&self, start: &DjStart) -> bool {
+        start.asked.elapsed() >= DJ_START_HOLD && !self.dj_held()
+    }
+
     /// Whether `now` shows as the DJ while DJ starts: what played before
     /// until the device tells of DJ, and the song shown at the start until
     /// the DJ has spoken. A line is the DJ already; any other song is DJ's
@@ -518,7 +602,7 @@ impl App {
         let Some(start) = &self.dj_start else {
             return false;
         };
-        if crate::dj::is_dj_line(&now.uri) || start.asked.elapsed() >= DJ_START_HOLD {
+        if crate::dj::is_dj_line(&now.uri) || self.dj_start_expired(start) {
             return false;
         }
         if !self.dj_playing() {
@@ -547,13 +631,16 @@ impl App {
     /// DJ's own pick plays or it has held long enough.
     pub(super) fn settle_dj_start(&mut self, now: Option<&NowPlaying>) {
         let holds = now.is_some_and(|now| self.dj_start_holds(now));
+        let expired = self
+            .dj_start
+            .as_ref()
+            .is_some_and(|start| self.dj_start_expired(start));
+        if expired {
+            self.dj_start = None;
+        }
         let Some(start) = &mut self.dj_start else {
             return;
         };
-        if start.asked.elapsed() >= DJ_START_HOLD {
-            self.dj_start = None;
-            return;
-        }
         let Some(now) = now else {
             return;
         };

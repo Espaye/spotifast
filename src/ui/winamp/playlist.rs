@@ -831,6 +831,43 @@ mod tests {
         assert_eq!(label(12, "", "Episode 12"), "12. Episode 12");
     }
 
+    /// While DJ plays, the playlist lists the song playing and those queued
+    /// by hand, not the ones DJ has lined up.
+    #[test]
+    fn during_dj_only_the_songs_queued_by_hand_are_listed() {
+        let root = std::env::temp_dir().join(format!("spotifast-winamp-dj-{}", std::process::id()));
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            crate::paths::AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        crate::demo::populate(&mut app);
+        let queued = app.queue.get().expect("the demo queue").queue[0].clone();
+        app.manual_queue = vec![queued.uri().to_string()];
+        let now = app.now_playing();
+        assert!(rows(&app, now.as_ref()).0.len() > 2, "another list");
+        if let Some(remote) = &mut app.remote {
+            remote.state.context = Some(crate::api::models::Context {
+                uri: crate::dj::CONTEXT_URI.into(),
+                kind: "playlist".into(),
+            });
+        }
+        let (rows, uris) = rows(&app, app.now_playing().as_ref());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(uris, [queued.uri()]);
+        app.backend.shutdown();
+    }
+
     #[test]
     fn a_notch_scrolls_three_rows_as_windows_did() {
         assert_eq!(rows_for_wheel(-1.0, 0.0, 0.0, 20.0, 8), 3.0);

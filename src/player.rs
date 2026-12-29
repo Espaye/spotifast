@@ -761,7 +761,10 @@ fn playback_rate(state: &PlayerState) -> f64 {
 fn position_elsewhere(state: &PlayerState, now_ms: i64) -> u32 {
     let elapsed = now_ms.saturating_sub(state.timestamp).max(0);
     let advance = (elapsed as f64 * playback_rate(state)) as i64;
-    let mut position = state.position_as_of_timestamp.max(0).saturating_add(advance);
+    let mut position = state
+        .position_as_of_timestamp
+        .max(0)
+        .saturating_add(advance);
     if state.duration > 0 {
         position = position.min(state.duration);
     }

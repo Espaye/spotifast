@@ -13483,8 +13483,16 @@ mod tests {
         c.provider = "queue".into();
         late.next_tracks.insert(0, c);
         *pending.borrow_mut() = VecDeque::from([late]);
-        let result =
-            edit_published_queue("device", &third, &[], 0, crate::player::QueueEditTarget::Remote, &mut read, &mut send).await;
+        let result = edit_published_queue(
+            "device",
+            &third,
+            &[],
+            0,
+            crate::player::QueueEditTarget::Remote,
+            &mut read,
+            &mut send,
+        )
+        .await;
         assert!(matches!(result, Err(ApiError::Status { status: 409, .. })));
         assert_eq!(
             bodies.borrow().len(),

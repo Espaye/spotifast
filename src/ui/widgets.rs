@@ -258,10 +258,15 @@ pub fn playing_cover_stands_in(
 ) -> bool {
     let id = egui::Id::unique(("playing-cover", key));
     let now = ui.input(|input| input.time);
-    let shown = ui.ctx().data(|data| data.get_temp::<ShownCover>(id)).or_else(|| {
-        let id = egui::Id::unique(("fullscreen-cover", key));
-        kept::<Vec<CoverLayer>>(ui, id)?.pop().map(|layer| layer.cover)
-    });
+    let shown = ui
+        .ctx()
+        .data(|data| data.get_temp::<ShownCover>(id))
+        .or_else(|| {
+            let id = egui::Id::unique(("fullscreen-cover", key));
+            kept::<Vec<CoverLayer>>(ui, id)?
+                .pop()
+                .map(|layer| layer.cover)
+        });
     stand_in(shown.as_ref(), url, now).is_some() && !url.is_some_and(|url| art.has_copy(url))
 }
 

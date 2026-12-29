@@ -9,8 +9,8 @@ use crate::api::models::PlayableItem;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
 use crate::model::{
-    Action, DragTrack, Loadable, NOW_PLAYING_ROW, QUEUE_TAIL_ROW, QUEUED_ROW, QueueRefusal,
-    PanelTab, QueueTab, RowContext, UPCOMING_ROW,
+    Action, DragTrack, Loadable, NOW_PLAYING_ROW, PanelTab, QUEUE_TAIL_ROW, QUEUED_ROW,
+    QueueRefusal, QueueTab, RowContext, UPCOMING_ROW,
 };
 use crate::theme::{self, Icon};
 

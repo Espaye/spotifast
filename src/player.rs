@@ -851,16 +851,27 @@ pub(crate) enum QueueEditTarget {
 }
 
 impl QueueEdit {
-    pub(crate) fn command(&self, state: &PlayerState, target: QueueEditTarget) -> Option<serde_json::Value> {
+    pub(crate) fn command(
+        &self,
+        state: &PlayerState,
+        target: QueueEditTarget,
+    ) -> Option<serde_json::Value> {
         let next = self.tracks(state, target)?;
         if target == QueueEditTarget::Sonos
-            && let QueueEditOperation::Move { from, to, into_manual: true } = self.operation
+            && let QueueEditOperation::Move {
+                from,
+                to,
+                into_manual: true,
+            } = self.operation
             && from >= self.manual
             && let Some(row) = next.get(to)
             && row.uid.is_empty()
         {
-            log::info!("Sonos queue move: manual row {to} sent without a source UID, {} rows in, {} out",
-                state.next_tracks.len(), next.len());
+            log::info!(
+                "Sonos queue move: manual row {to} sent without a source UID, {} rows in, {} out",
+                state.next_tracks.len(),
+                next.len()
+            );
         }
         Some(queue_command(state, next.iter().map(track_json).collect()))
     }
@@ -947,7 +958,8 @@ impl QueueEdit {
             // The Move can put the old Autoplay row at the front as well
             // as creating a new manual entry when the two share its UID.
             // Send the same fresh row as a manual insert, in this one edit.
-            if target == QueueEditTarget::Sonos && into_manual && row.provider == AUTOPLAY_PROVIDER {
+            if target == QueueEditTarget::Sonos && into_manual && row.provider == AUTOPLAY_PROVIDER
+            {
                 vec![ProvidedTrack {
                     uri: row.uri,
                     ..Default::default()
@@ -1112,7 +1124,12 @@ impl QueueEdit {
 
     /// Why `current` does not confirm the rewrite of `before`, for the log:
     /// revisions and row counts, no song names.
-    pub(crate) fn mismatch(&self, before: &PlayerState, current: &PlayerState, target: QueueEditTarget) -> String {
+    pub(crate) fn mismatch(
+        &self,
+        before: &PlayerState,
+        current: &PlayerState,
+        target: QueueEditTarget,
+    ) -> String {
         let Some(wanted) = self.tracks(before, target) else {
             return "the edit no longer fits the queue it was made on".into();
         };
@@ -4868,12 +4885,18 @@ mod tests {
             ],
         );
         state.queue_revision = "r0".into();
-        state.next_tracks[5].metadata.insert("context_index".into(), "99".into());
+        state.next_tracks[5]
+            .metadata
+            .insert("context_index".into(), "99".into());
         let edit = QueueEdit {
             playing: "now".into(),
             before: ["a", "b", "a", "c", "d", "a"].map(String::from).to_vec(),
             manual: 0,
-            operation: QueueEditOperation::Move { from: 5, to: 0, into_manual: true },
+            operation: QueueEditOperation::Move {
+                from: 5,
+                to: 0,
+                into_manual: true,
+            },
         };
         let sonos = QueueEditTarget::Sonos;
         let body = edit.command(&state, sonos).unwrap();
@@ -4884,7 +4907,10 @@ mod tests {
         assert_eq!(rows[0]["uri"], "a");
         assert_eq!(rows[0]["provider"], "queue");
         assert_eq!(rows[0]["uid"], "");
-        assert_eq!(rows[0]["metadata"], serde_json::json!({"is_queued": "true"}));
+        assert_eq!(
+            rows[0]["metadata"],
+            serde_json::json!({"is_queued": "true"})
+        );
         for (index, original) in [0, 1, 2, 3, 4, 6].into_iter().enumerate() {
             assert_eq!(rows[index + 1], track_json(&state.next_tracks[original]));
         }
@@ -4892,14 +4918,23 @@ mod tests {
         listed.queue_revision = "r1".into();
         let source = listed.next_tracks.remove(5);
         listed.next_tracks.insert(0, provided("a", "q0", "queue"));
-        assert_eq!(edit.confirmation(&state, &listed, sonos), QueueConfirmation::Exact);
+        assert_eq!(
+            edit.confirmation(&state, &listed, sonos),
+            QueueConfirmation::Exact
+        );
         // Same song id, different occurrences. Even a retained original
         // beyond the visible rows means the move did not land as requested.
         listed.next_tracks.push(source.clone());
-        assert_eq!(edit.confirmation(&state, &listed, sonos), QueueConfirmation::No);
+        assert_eq!(
+            edit.confirmation(&state, &listed, sonos),
+            QueueConfirmation::No
+        );
         listed.next_tracks.pop();
         listed.next_tracks.insert(1, source);
-        assert_eq!(edit.confirmation(&state, &listed, sonos), QueueConfirmation::No);
+        assert_eq!(
+            edit.confirmation(&state, &listed, sonos),
+            QueueConfirmation::No
+        );
         assert!(edit.command(&listed, sonos).is_none());
         for target in [QueueEditTarget::BuiltIn, QueueEditTarget::Remote] {
             assert_eq!(edit.tracks(&state, target).unwrap()[0].uid, "original");

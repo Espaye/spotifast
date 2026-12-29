@@ -9,8 +9,8 @@ use crate::api::models::PlayableItem;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
 use crate::model::{
-    Action, DragTrack, Loadable, NOW_PLAYING_ROW, QUEUE_TAIL_ROW, QUEUED_ROW, QueueRefusal,
-    PanelTab, QueueTab, RowContext, UPCOMING_ROW,
+    Action, DragTrack, Loadable, NOW_PLAYING_ROW, PanelTab, QUEUE_TAIL_ROW, QUEUED_ROW,
+    QueueRefusal, QueueTab, RowContext, UPCOMING_ROW,
 };
 use crate::theme::{self, Icon};
 
@@ -172,7 +172,19 @@ pub(super) fn panel_tabs(
     // A tab chosen by keyboard keeps the focus in the panel it moved to.
     let focus = egui::Id::unique("panel-tab-focus");
     let mut picked = None;
-    for (tab, label) in tab_labels(locale) {
+    let labels = tab_labels(locale);
+    // Keep Queue and Recent together when both fit on a fresh row.
+    let pair = theme::soft_button_width(&tabs, &labels[2].1)
+        + TAB_GAP
+        + theme::soft_button_width(&tabs, &labels[3].1);
+    for (tab, label) in labels {
+        if tab == PanelTab::Queue
+            && pair <= tabs.available_width()
+            && pair > tabs.available_rect_before_wrap().width()
+        {
+            tabs.end_row();
+            tabs.set_row_height(height);
+        }
         let chip = theme::soft_button(&mut tabs, palette, None, &label, tab == current);
         if tab == current && tabs.data(|data| data.get_temp::<PanelTab>(focus)) == Some(tab) {
             chip.request_focus();

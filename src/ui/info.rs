@@ -143,7 +143,14 @@ fn heading(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         );
         let response = theme::icon_button(&mut cell, icon, 18.0, color, hover, &tooltip);
         if let Some(item) = &song {
-            widgets::heart_menu(ui, app, &response, response.id.with("info-heart"), item, None);
+            widgets::heart_menu(
+                ui,
+                app,
+                &response,
+                response.id.with("info-heart"),
+                item,
+                None,
+            );
         }
     }
     ui.advance_cursor_after_rect(Rect::from_min_size(

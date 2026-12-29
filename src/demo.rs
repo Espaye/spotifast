@@ -11665,7 +11665,7 @@ mod tests {
                     .1
             };
             let tabs = ["Lyrics", "Info", "Queue", "Recent"].map(at);
-            assert!((tabs[2].center().y - tabs[3].center().y).abs() < 10.0);
+            assert!((tabs[2].center().y - tabs[3].center().y).abs() < 10.0, "{tabs:?}");
             for (index, tab) in tabs.iter().enumerate() {
                 for other in &tabs[index + 1..] {
                     assert!(!tab.intersects(*other), "{placed:?}");
@@ -11674,7 +11674,8 @@ mod tests {
             if lyrics {
                 // The local Sync lyrics button stays below the tabs.
                 assert!(
-                    tabs.iter().all(|tab| at("Sync lyrics").top() >= tab.bottom()),
+                    tabs.iter()
+                        .all(|tab| at("Sync lyrics").top() >= tab.bottom()),
                     "{placed:?}"
                 );
             }
@@ -11832,7 +11833,8 @@ mod tests {
                             .filter_map(|(_, node)| node.bounds())
                             .filter(|rect| {
                                 rect.x0 >= 1280.0 - f64::from(crate::theme::SIDE_PANEL_MIN_WIDTH)
-                                    && (rect.y0 < 140.0 || name == &*gettext(language, "Sync lyrics"))
+                                    && (rect.y0 < 140.0
+                                        || name == &*gettext(language, "Sync lyrics"))
                             })
                             .min_by(|a, b| a.y0.total_cmp(&b.y0))
                             .unwrap_or_else(|| panic!("{name} is missing from the header"))
@@ -12406,7 +12408,7 @@ mod tests {
             output.textures_delta.clear();
             output.shapes.iter().find_map(|shape| match &shape.shape {
                 // The player bar at the bottom names the song too.
-                egui::Shape::Text(text) if text.galley.job.text == wanted && text.pos.y < 780.0 => {
+                egui::Shape::Text(text) if one_line(&text.galley.job.text) == wanted && text.pos.y < 780.0 => {
                     Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
                 }
                 _ => None,
@@ -18507,8 +18509,16 @@ mod tests {
                         .iter()
                         .map(|name| {
                             if name == &*gettext(language, "Sync lyrics") {
-                                let id = accessible_node(&tree, name, egui::accesskit::Role::Button);
-                                return tree.nodes.iter().find(|(key, _)| *key == id).unwrap().1.bounds().unwrap();
+                                let id =
+                                    accessible_node(&tree, name, egui::accesskit::Role::Button);
+                                return tree
+                                    .nodes
+                                    .iter()
+                                    .find(|(key, _)| *key == id)
+                                    .unwrap()
+                                    .1
+                                    .bounds()
+                                    .unwrap();
                             }
                             panel_header_button(&tree, name, width)
                                 .unwrap_or_else(|| panic!("{language:?} {tab:?} {width}: {name}"))

@@ -11,8 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: shelves-after
-            ref: c55cebcb8643be8635054436cce9b1a82687f79a
+          - name: dj-before
+            ref: 2463f0208de7d80ff35203d95e1f795bebedb42a
+          - name: dj-after
+            ref: e540ec4cd69982b6497a0ecfcd40e378861894a3
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,41 +38,13 @@ jobs:
           key: captures-${{ matrix.name }}
       - name: Bright covers
         run: python3 tools/.github/capture/patch_covers.py app/src/demo.rs || echo "bright covers skipped"
+      - name: DJ states
+        run: python3 tools/.github/capture/patch_dj.py app
       - name: Build
         working-directory: app
         run: cargo build --locked --features demo
-      - name: Record Home shelves
-        shell: bash
-        run: |
-          set -eu
-          mkdir -p shots
-          export DISPLAY=:77
-          Xvfb :77 -screen 0 1920x1200x24 &
-          sleep 2
-          for size in 960x850; do
-            for theme in dark; do
-              home=$(mktemp -d)
-              options=()
-              if [ "$theme" = light ]; then options=(--demo-show light); fi
-              XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache timeout 50 app/target/debug/spotifast --demo --demo-page home --demo-size "$size" "${options[@]}" &
-              pid=$!
-              xdotool mousemove 3 3
-              sleep 9
-              kill -0 "$pid"
-              ffmpeg -loglevel error -y -f x11grab -draw_mouse 0 -video_size "$size" -i :77 -frames:v 1 "shots/home-$size-$theme.png"
-              if [ "$size-$theme" = 960x850-dark ]; then
-                ffmpeg -loglevel error -y -f x11grab -framerate 30 -video_size "$size" -i :77 -t 6 -c:v libx264 -pix_fmt yuv420p -crf 18 shots/paging.mp4 &
-                video=$!
-                sleep 1
-                xdotool mousemove 912 559 sleep 0.4 click 1 sleep 0.8 click 1
-                sleep 1
-                xdotool mousemove 298 559 sleep 0.4 click 1 sleep 0.8 click 1
-                wait "$video"
-              fi
-              kill "$pid" || true
-              wait "$pid" || true
-            done
-          done
+      - name: Shoot DJ
+        run: bash tools/.github/capture/shoot-dj.sh app/target/debug/spotifast shots
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -81,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c55cebcb8643be8635054436cce9b1a82687f79a
+          ref: e540ec4cd69982b6497a0ecfcd40e378861894a3
       - run: |
           export PATH="$(brew --prefix gettext)/bin:$PATH"
           bash .github/scripts/update-translations.sh --check
@@ -89,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        branch: [shared-shelf-arrows, previous-restarts-first-song]
+        branch: [remote-dj]
     steps:
       - uses: actions/checkout@v7
         with:

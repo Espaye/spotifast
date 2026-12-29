@@ -1360,6 +1360,9 @@ pub struct App {
     /// itself for, so it moves once per change; `None` until it has positioned
     /// itself at all for this track.
     pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
+    /// When Previous last changed the song, until something else does: the
+    /// next one then comes into full screen lyrics from the other side.
+    pub went_back: Option<Instant>,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -2375,6 +2378,7 @@ impl App {
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
             lyrics_line_shown: None,
+            went_back: None,
             show_devices: false,
             toasts: Vec::new(),
             actions: Vec::new(),
@@ -21834,6 +21838,7 @@ impl App {
             self.lyrics_fullscreen_restoring = Some(was_fullscreen);
             self.lyrics_fullscreen_seen = false;
             self.lyrics_line_shown = None;
+            self.lyrics_backdrop.end_fade();
             if std::mem::take(&mut self.skin_return) {
                 self.milkdrop_backdrop = self.settings.lyrics_milkdrop;
                 self.keep_skin = true;
@@ -21992,6 +21997,8 @@ impl App {
         }
         let changes_song = self.changes_song_by_hand(&action);
         if changes_song {
+            // Previous that only starts the song again goes nowhere.
+            self.went_back = matches!(&action, Action::Previous).then(Instant::now);
             self.leave_repeat_one();
         }
         // A control used while a song waits for its radio acts on that

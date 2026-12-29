@@ -5,7 +5,7 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, Vec2, 
 
 use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
-use crate::model::{Action, DragTrack, Page, RowContext};
+use crate::model::{Action, DragTrack, Page, RowContext, SongTab};
 use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
@@ -1061,18 +1061,32 @@ fn repeat_button(
     }
 }
 
+/// The volume slider's width, and the least it gives way to.
+const VOLUME_WIDTH: f32 = 92.0;
+const VOLUME_MIN_WIDTH: f32 = 40.0;
+
 /// What the right of the bar always holds, in points: the volume slider and
-/// its button, the devices, queue and lyrics buttons, and the gaps.
-const EXTRAS_WIDTH: f32 = 92.0 + 4.0 * (18.0 + theme::ICON_BUTTON_PAD) + 4.0 * 6.0 + 4.0;
+/// its button, the devices, queue, lyrics and info buttons, and the gaps.
+const EXTRAS_WIDTH: f32 = VOLUME_WIDTH + 5.0 * (18.0 + theme::ICON_BUTTON_PAD) + 5.0 * 6.0 + 4.0;
+
+/// A window button and the gap beside it.
+const WINDOW_BUTTON_WIDTH: f32 = 18.0 + theme::ICON_BUTTON_PAD + 6.0;
+
+/// The volume slider's width with `room` points right of the transport: it
+/// gives way before any button goes or reaches Repeat.
+fn volume_width(room: f32) -> f32 {
+    let buttons = WINDOW_BUTTON_WIDTH * window_buttons_that_fit(room) as f32;
+    let short = (EXTRAS_WIDTH + buttons + TRANSPORT_GAP - room).max(0.0);
+    (VOLUME_WIDTH - short).max(VOLUME_MIN_WIDTH)
+}
 
 /// How many of the two window buttons, full screen first and then the mini
 /// player, have room beside the rest, keeping clear of the transport, with
-/// `room` points to the right of it.
+/// `room` points to the right of it and the volume slider at its smallest.
 fn window_buttons_that_fit(room: f32) -> usize {
-    let spare = room - EXTRAS_WIDTH - TRANSPORT_GAP;
-    let button = 18.0 + theme::ICON_BUTTON_PAD + 6.0;
+    let spare = room - (EXTRAS_WIDTH - VOLUME_WIDTH + VOLUME_MIN_WIDTH) - TRANSPORT_GAP;
     (0..2)
-        .take_while(|fitted| spare >= button * (fitted + 1) as f32)
+        .take_while(|fitted| spare >= WINDOW_BUTTON_WIDTH * (fitted + 1) as f32)
         .count()
 }
 
@@ -1133,7 +1147,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             egui::Id::unique("volume-slider"),
             &gettext(app.locale, "Volume (%)"),
             shown as f32 / 100.0,
-            92.0,
+            volume_width(room),
             ThinSliderKind::Volume,
         ) {
             SliderEvent::Dragging(value) => {
@@ -1265,6 +1279,22 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             });
         }
     }
+    let info_open = app.show_lyrics_panel && app.song_tab == SongTab::Info;
+    if theme::toggle_icon_button(
+        ui,
+        Icon::Info,
+        18.0,
+        if info_open {
+            palette.accent
+        } else {
+            palette.secondary
+        },
+        &gettext(app.locale, "Info"),
+    )
+    .clicked()
+    {
+        app.actions.push(Action::ToggleInfoPanel);
+    }
     if theme::toggle_icon_button(
         ui,
         Icon::MicVocal,
@@ -1379,7 +1409,7 @@ fn dj_button(app: &mut App, ui: &mut egui::Ui) {
 /// Whether the lyrics button shows lyrics as open: in the side panel or in
 /// full screen, where the queue column can hold the side panel instead.
 pub(crate) fn lyrics_lit(app: &App) -> bool {
-    app.show_lyrics_panel || app.lyrics_fullscreen.is_some()
+    (app.show_lyrics_panel && app.song_tab == SongTab::Lyrics) || app.lyrics_fullscreen.is_some()
 }
 
 #[cfg(test)]
@@ -1570,5 +1600,8 @@ mod player_bar_tint_tests {
         assert_eq!(window_buttons_that_fit(400.0), 2);
         assert_eq!(window_buttons_that_fit(300.0), 1);
         assert_eq!(window_buttons_that_fit(200.0), 0);
+        assert_eq!(volume_width(400.0), VOLUME_WIDTH);
+        assert!(volume_width(270.0) < VOLUME_WIDTH);
+        assert_eq!(volume_width(100.0), VOLUME_MIN_WIDTH);
     }
 }

@@ -4877,3 +4877,27 @@ msgstr "Recolher biblioteca"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "Expandir biblioteca"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Ocultar barra lateral (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Ocultar barra lateral (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Toque algo para ver os detalhes."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Sobre o artista"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Abrir fila"

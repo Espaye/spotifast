@@ -4928,3 +4928,27 @@ msgstr "Réduire la bibliothèque"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "Développer la bibliothèque"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Masquer la barre latérale (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Masquer la barre latérale (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Infos"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Lancez une lecture pour voir ses détails."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "À propos de l’artiste"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Ouvrir la file d’attente"

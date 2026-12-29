@@ -4811,3 +4811,27 @@ msgstr "Thu gọn Thư viện"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "Mở rộng Thư viện"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Ẩn thanh bên (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Ẩn thanh bên (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Thông tin"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Phát gì đó để xem chi tiết."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Giới thiệu nghệ sĩ"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Mở hàng đợi"

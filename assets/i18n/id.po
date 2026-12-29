@@ -4816,3 +4816,27 @@ msgstr "Ciutkan Koleksi"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "Bentangkan Koleksi"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Sembunyikan bilah sisi (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Sembunyikan bilah sisi (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Putar sesuatu untuk melihat detailnya."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Tentang artis"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Buka antrean"

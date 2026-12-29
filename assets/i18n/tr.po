@@ -4878,3 +4878,27 @@ msgstr "Kitaplığı daralt"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "Kitaplığı genişlet"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Kenar çubuğunu gizle (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Kenar çubuğunu gizle (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Bilgi"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Ayrıntılarını görmek için bir şey çalın."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Sanatçı hakkında"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Sırayı aç"

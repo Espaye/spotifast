@@ -4887,3 +4887,27 @@ msgstr "Bibliotheek inklappen"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "Bibliotheek uitklappen"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Zijbalk verbergen (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Zijbalk verbergen (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Speel iets af om de details te zien."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Over de artiest"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Wachtrij openen"

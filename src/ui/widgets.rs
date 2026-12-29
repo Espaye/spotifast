@@ -3972,7 +3972,7 @@ fn heart_hidden(
 }
 
 /// The heart's icon, colour, hover colour and name.
-fn heart_look(app: &App, saved: bool) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
+pub(crate) fn heart_look(app: &App, saved: bool) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
     let palette = app.palette;
     let name = row_button_name(app.locale, "Add to playlist");
     // A green heart stays green under the pointer.

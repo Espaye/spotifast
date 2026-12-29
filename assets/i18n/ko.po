@@ -4798,3 +4798,27 @@ msgstr "라이브러리 접기"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "라이브러리 펼치기"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "사이드바 숨기기 (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "사이드바 숨기기 (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "정보"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "재생을 시작하면 세부 정보가 표시됩니다."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "아티스트 정보"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "대기열 열기"

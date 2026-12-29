@@ -4911,3 +4911,27 @@ msgstr "Zwiń bibliotekę"
 #: src/ui/sidebar_strip.rs:30
 msgid "Expand Library"
 msgstr "Rozwiń bibliotekę"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Ukryj pasek boczny (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Ukryj pasek boczny (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Włącz coś, aby zobaczyć szczegóły."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "O wykonawcy"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Otwórz kolejkę"

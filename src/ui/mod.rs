@@ -131,8 +131,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             friends::side_panel(app, ui);
         }
         central(app, ui);
-        if app.settings.sidebar_visible {
-            resize_over_page(ui, "sidebar");
+        if app.settings.sidebar_visible && resize_over_page(ui, "sidebar") {
+            // The page grip takes the first press before handing it to the
+            // panel. Remember the resting width on this path as well.
+            app.actions.push(Action::RememberSidebarWidth);
         }
     }
     keep_room_for_panels(app, ctx);
@@ -342,11 +344,12 @@ pub(crate) fn resize_from_outside(ui: &egui::Ui, id: &str) {
 /// once the page is drawn. It hands the drag to the panel's handle instead of
 /// raising that one, which would put the handle in the Tab order twice and
 /// send Tab from the page's last control back to it.
-pub(crate) fn resize_over_page(ui: &egui::Ui, id: &str) {
+/// Returns whether this frame handed a new drag to the handle.
+pub(crate) fn resize_over_page(ui: &egui::Ui, id: &str) -> bool {
     let handle = ui.make_persistent_id(id).with("__resize");
     let ctx = ui.ctx();
     let Some(drawn) = ctx.read_response(handle) else {
-        return;
+        return false;
     };
     let grip = ui.interact(drawn.rect, handle.with("over-page"), egui::Sense::DRAG);
     if grip.hovered() {
@@ -355,6 +358,7 @@ pub(crate) fn resize_over_page(ui: &egui::Ui, id: &str) {
     if grip.drag_started() {
         ctx.set_dragged_id(handle);
     }
+    grip.drag_started()
 }
 
 /// Whether the person started dragging the resize handle of the panel `id`

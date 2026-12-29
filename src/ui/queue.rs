@@ -172,7 +172,15 @@ pub(super) fn panel_tabs(
     // A tab chosen by keyboard keeps the focus in the panel it moved to.
     let focus = egui::Id::unique("panel-tab-focus");
     let mut picked = None;
-    for (tab, label) in tab_labels(locale) {
+    let labels = tab_labels(locale);
+    // Keep Queue and Recent together when both fit on a fresh row.
+    let pair = theme::soft_button_width(&tabs, &labels[2].1)
+        + TAB_GAP
+        + theme::soft_button_width(&tabs, &labels[3].1);
+    for (tab, label) in labels {
+        if tab == PanelTab::Queue && pair <= tabs.max_rect().width() && pair > tabs.available_width() {
+            tabs.end_row();
+        }
         let chip = theme::soft_button(&mut tabs, palette, None, &label, tab == current);
         if tab == current && tabs.data(|data| data.get_temp::<PanelTab>(focus)) == Some(tab) {
             chip.request_focus();

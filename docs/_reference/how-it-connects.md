@@ -1210,7 +1210,16 @@ poll can report the move, even when the new device first reports paused,
 as it often does while another app starts the move. During a play or transfer started in Spotifast,
 the controls wait for a poll sent after the request settles to confirm the
 switch: the answer to an earlier poll may still describe playback from
-before the choice. A transfer has a six-second hold.
+before the choice. Each switch has its own request number, so returning to
+the same device cannot let an earlier reply settle the new switch. After a
+transfer is accepted, Spotifast gives it ten seconds to settle, then checks
+playback once even if Spotify sends no more changes.
+
+If you press Pause while the move is in doubt, Spotifast asks the active
+player to pause. Connect can identify a Sonos even when the Web API omits
+its device ID. If the same song starts on the destination within six seconds
+of that press, Spotifast can repeat Pause there once. A new play or device
+choice cancels that follow-up.
 
 Spotify also pushes the Connect cluster to the session over its existing
 Dealer connection whenever playback changes anywhere. Spotifast reads the

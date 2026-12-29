@@ -495,6 +495,7 @@ pub enum ApiRequest {
         skips: usize,
     },
     Transfer {
+        seq: u64,
         device_id: String,
         play: bool,
     },
@@ -819,6 +820,7 @@ pub enum ApiResponse {
         result: ApiResult<()>,
     },
     Transferred {
+        seq: u64,
         device_id: String,
         result: ApiResult<Option<crate::sonos::QueueShortfall>>,
     },
@@ -6314,7 +6316,7 @@ impl Worker {
                         };
                         let account = api.account();
                         let soloist_id = soloist.device_id();
-                        if let ApiRequest::Transfer { device_id, play } = &request
+                        if let ApiRequest::Transfer { seq, device_id, play } = &request
                             && soloist_id.as_ref() == Some(device_id)
                             && let Some(engine) = engine.as_deref()
                             && same_account(&engine.session().username(), account.as_ref())
@@ -6323,6 +6325,7 @@ impl Worker {
                             let list = list.with_play(*play);
                             let result = connect.carry(engine.session(), device_id, &list).await;
                             let response = ApiResponse::Transferred {
+                                seq: *seq,
                                 device_id: device_id.clone(),
                                 result,
                             };
@@ -7834,7 +7837,12 @@ async fn handle(
                 result: routed!(shuffle_play(device_id.as_deref(), &play)),
             }
         }
-        ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
+        ApiRequest::Transfer {
+            seq,
+            device_id,
+            play,
+        } => ApiResponse::Transferred {
+            seq,
             result: routed!(transfer(&device_id, play)).map(|()| None),
             device_id,
         },
@@ -8273,7 +8281,7 @@ async fn over_connect(
                 result,
             }
         }
-        ApiRequest::Transfer { device_id, .. } => {
+        ApiRequest::Transfer { seq, device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
             // What plays on this computer goes along by name. Anything
             // else, a song queued by hand playing, the DJ's session or
@@ -8325,6 +8333,7 @@ async fn over_connect(
                 move_playback.await
             };
             ApiResponse::Transferred {
+                seq: *seq,
                 result,
                 device_id: device_id.clone(),
             }
@@ -13729,6 +13738,7 @@ mod tests {
                 device_id: speaker.clone(),
             },
             ApiRequest::Transfer {
+                seq: 1,
                 device_id: "speaker".into(),
                 play: true,
             },
@@ -13904,6 +13914,7 @@ mod tests {
             cast: false,
         }]);
         let transfer = ApiRequest::Transfer {
+            seq: 1,
             device_id: "speaker".into(),
             play: true,
         };
@@ -13927,6 +13938,7 @@ mod tests {
         worker.commands = send;
         let play = speaker_play();
         let kitchen = ApiRequest::Transfer {
+            seq: 1,
             device_id: "kitchen".into(),
             play: true,
         };
@@ -13985,6 +13997,7 @@ mod tests {
         let _entered = runtime.enter();
         let play = speaker_play();
         let kitchen = ApiRequest::Transfer {
+            seq: 1,
             device_id: "kitchen".into(),
             play: true,
         };

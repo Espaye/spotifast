@@ -178,8 +178,12 @@ pub(super) fn panel_tabs(
         + TAB_GAP
         + theme::soft_button_width(&tabs, &labels[3].1);
     for (tab, label) in labels {
-        if tab == PanelTab::Queue && pair <= tabs.max_rect().width() && pair > tabs.available_width() {
+        if tab == PanelTab::Queue
+            && pair <= tabs.available_width()
+            && pair > tabs.available_rect_before_wrap().width()
+        {
             tabs.end_row();
+            tabs.set_row_height(height);
         }
         let chip = theme::soft_button(&mut tabs, palette, None, &label, tab == current);
         if tab == current && tabs.data(|data| data.get_temp::<PanelTab>(focus)) == Some(tab) {

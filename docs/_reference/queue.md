@@ -270,6 +270,8 @@ counts once, and the notification reports only the rows actually added.
     shows where it will play. Drag between rows in *Next up* or *Next from*,
     or between that section and *Next in queue*. Moving a row moves that
     occurrence once, including when another occurrence has the same title.
+    On Sonos, moving an Autoplay row to *Next in queue* removes that
+    occurrence and sends a fresh manual entry in the same queue edit.
     Dropping a Next up row on the Queue button moves it to the end of the
     manual queue. To start an empty manual queue, use the button or drop
     above the Next up heading. The order comes from the active player's

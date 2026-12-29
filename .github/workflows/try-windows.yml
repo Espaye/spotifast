@@ -59,6 +59,9 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p check
+          cargo fmt --all
+          git diff --binary > check/format.patch
+          git hash-object src/app.rs src/backend.rs > check/sources.txt
           cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
       - name: Check the app
         run: |

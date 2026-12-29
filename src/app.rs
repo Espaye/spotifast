@@ -13877,7 +13877,9 @@ impl App {
                             && self.remote_elsewhere().is_some_and(|remote| {
                                 remote.state.is_playing
                                     && remote.state.device.as_ref().is_some_and(|device| {
-                                        device.is_restricted && device.id.is_none()
+                                        device.id.is_none()
+                                            && (device.is_restricted
+                                                || self.sonos_for_track(uri.as_deref()).is_some())
                                     })
                             })
                             && !self.takeover_held()
@@ -17547,6 +17549,14 @@ impl App {
         })
     }
 
+    /// The Web API can omit both the Sonos id and its restricted flag.
+    /// Only use a Connect report for the same song on a known speaker.
+    fn sonos_for_track(&self, uri: Option<&str>) -> Option<&str> {
+        let push = self.remote_previous.as_ref()?;
+        (push.track == uri? && self.is_discovered_sonos(&push.device))
+            .then_some(push.device.as_str())
+    }
+
     /// The Sonos playback commands go to, when one is selected.
     fn sonos_play_target(&self) -> Option<String> {
         match self.play_target() {
@@ -18292,12 +18302,17 @@ impl App {
         let Some(pause) = &away.pause else {
             return;
         };
-        if !away.answered
-            || seq <= pause.after_poll
-            || uri != Some(pause.uri.as_str())
-            || self.any_play_pending()
-            || self.local.is_active()
-        {
+        if !away.answered || seq <= pause.after_poll {
+            return;
+        }
+        let Some(uri) = uri else {
+            return;
+        };
+        if uri != pause.uri || self.local.is_active() {
+            self.cancel_transfer_pause();
+            return;
+        }
+        if self.any_play_pending() {
             return;
         }
         let Some(remote) = self.remote_elsewhere() else {
@@ -18306,29 +18321,36 @@ impl App {
         let Some(device) = &remote.state.device else {
             return;
         };
-        let arrived = device.id.as_ref() == Some(&away.device_id)
-            || (device.id.is_none()
-                && device.is_restricted
-                && self.is_discovered_sonos(&away.device_id)
-                && self.remote_previous.as_ref().is_some_and(|push| {
-                    push.device == away.device_id && push.track == pause.uri
-                }));
-        if !remote.state.is_playing {
-            // A paused report can now confirm where our own Pause landed.
-            if arrived {
-                self.select_transfer_output(Some(away.device_id.clone()));
-            } else if device.id == pause.source && (device.id.is_some() || device.is_restricted) {
+        let speaker = self.sonos_for_track(Some(uri));
+        let arrived = device.id.as_deref().or(speaker) == Some(away.device_id.as_str());
+        if !arrived {
+            // The source paused, but the transfer may still land later.
+            if !remote.state.is_playing
+                && device.id == pause.source
+                && (device.id.is_some() || device.is_restricted || speaker.is_some())
+            {
                 self.select_transfer_output(device.id.clone());
             }
-        } else if arrived && device.id != pause.source && pause.at.elapsed() < PLAYBACK_HOLD {
-            let id = away.device_id.clone();
-            if let Some(away) = &mut self.transfer_away {
-                away.pause = None;
-            }
-            self.select_transfer_output(Some(id.clone()));
+            return;
+        }
+        // A paused destination settles the press too. A later Play from
+        // another controller must stay in effect.
+        let id = away.device_id.clone();
+        let repeat = remote.state.is_playing
+            && device.id != pause.source
+            && pause.at.elapsed() < PLAYBACK_HOLD;
+        self.cancel_transfer_pause();
+        self.select_transfer_output(Some(id.clone()));
+        if repeat {
             self.set_play_pending(vec!["::toggle".into()]);
             self.remote(RemoteAction::Pause, Some(id));
             self.optimistic_playing = Some((false, Instant::now()));
+        }
+    }
+
+    fn cancel_transfer_pause(&mut self) {
+        if let Some(away) = &mut self.transfer_away {
+            away.pause = None;
         }
     }
 
@@ -18342,9 +18364,7 @@ impl App {
     }
 
     fn toggle_play(&mut self) {
-        if let Some(away) = &mut self.transfer_away {
-            away.pause = None;
-        }
+        self.cancel_transfer_pause();
         // A press now replaces a play waiting for the device list.
         self.drop_held_requests();
         self.soloist_handback = false;
@@ -19548,9 +19568,7 @@ impl App {
     /// The listener chose where playback goes. A switch seen before that,
     /// or reported by a poll sent before it, must not undo the choice.
     fn note_playback_choice(&mut self, device: Option<&str>) {
-        if let Some(away) = &mut self.transfer_away {
-            away.pause = None;
-        }
+        self.cancel_transfer_pause();
         self.deferred_takeover = None;
         self.takeover_after_poll = Some(self.remote_poll_seq);
         if let Some(device) = device {
@@ -37188,8 +37206,40 @@ mod tests {
     }
 
     #[test]
+    fn a_settled_pause_or_a_song_change_leaves_a_later_play_alone() {
+        for changed in [false, true] {
+            let mut app = move_still_playing("pause-settled");
+            app.refresh_frame_now();
+            app.toggle_play();
+            app.backend.take_remote_step_requests();
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Pause,
+                result: Ok(()),
+            });
+            let mut paused = playing_on("own", "spotify:track:now");
+            paused.is_playing = false;
+            for state in [
+                if changed {
+                    playing_on("own", "spotify:track:other")
+                } else {
+                    paused
+                },
+                playing_on("own", "spotify:track:now"),
+            ] {
+                app.poll_remote(true);
+                app.handle_api(ApiResponse::PlaybackState {
+                    seq: app.remote_poll_seq,
+                    result: Ok(Some(state)),
+                });
+                assert!(app.backend.take_remote_step_requests().is_empty());
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
     fn pause_during_a_move_from_soloist_follows_only_that_song_to_the_speaker() {
-        for same_song in [true, false] {
+        for (same_song, restricted) in [(true, true), (true, false), (false, true)] {
             let mut app = idle_sonos_app();
             app.auth = AuthStatus::Connected {
                 username: "alice".into(),
@@ -37222,9 +37272,11 @@ mod tests {
             };
             app.note_remote_push("sonos".into(), song.into(), Vec::new());
             app.poll_remote_if_due();
+            let mut state = sonos_playing(song);
+            state.device.as_mut().unwrap().is_restricted = restricted;
             app.handle_api(ApiResponse::PlaybackState {
                 seq: app.remote_poll_seq,
-                result: Ok(Some(sonos_playing(song))),
+                result: Ok(Some(state)),
             });
             let sent = app.backend.take_remote_step_requests();
             if same_song {

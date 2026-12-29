@@ -5024,7 +5024,7 @@ mod tests {
                 })],
                 from: None,
                 source_playlist: None,
-                from_queue: false,
+                queue_origin: None,
             },
         );
         release(&mut app);

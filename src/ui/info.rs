@@ -127,7 +127,11 @@ fn heading(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     );
     let used = text.min_rect();
     if !now.is_episode {
-        let saved = app.saved_anywhere(&now.uri);
+        let song = app.now_playing_item();
+        let saved = song.as_ref().map_or_else(
+            || app.saved_anywhere(&now.uri),
+            |item| app.saved_playlist_item(item),
+        );
         let (icon, color, hover, tooltip) = widgets::heart_look(app, saved);
         let mut cell = ui.new_child(
             UiBuilder::new()
@@ -137,8 +141,9 @@ fn heading(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
                 ))
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
-        if theme::icon_button(&mut cell, icon, 18.0, color, hover, &tooltip).clicked() {
-            app.actions.push(Action::ToggleSaved(now.uri.clone()));
+        let response = theme::icon_button(&mut cell, icon, 18.0, color, hover, &tooltip);
+        if let Some(item) = &song {
+            widgets::heart_menu(ui, app, &response, response.id.with("info-heart"), item, None);
         }
     }
     ui.advance_cursor_after_rect(Rect::from_min_size(

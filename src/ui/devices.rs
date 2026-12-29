@@ -70,6 +70,31 @@ fn rank_outputs(
     });
 }
 
+// A restricted speaker can be missing its id in playback, or absent
+// from the device list altogether. Match only a unique speaker name
+// for display. Never route a command by name.
+fn include_output(devices: &mut Vec<Device>, output: &Device) -> Option<String> {
+    if let Some(id) = &output.id {
+        if !devices.iter().any(|device| device.id == output.id) {
+            devices.push(output.clone());
+        }
+        return Some(id.clone());
+    }
+    if !output.is_restricted || output.name.is_empty() {
+        return None;
+    }
+    let mut matching = devices.iter().filter(|device| {
+        device.id.is_some()
+            && (device.is_restricted || device.kind.eq_ignore_ascii_case("speaker"))
+            && device.name == output.name
+    });
+    let first = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    first.id.clone()
+}
+
 fn receiver_is_listed(receiver: &crate::zeroconf::Receiver, devices: &[Device]) -> bool {
     devices
         .iter()
@@ -468,6 +493,13 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                 devices
                     .retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
 
+                let active_id = match app.remote_output() {
+                    Some(output) if output.id == active_id && (soloist_id.is_some() || output.is_restricted) => {
+                        include_output(&mut devices, output)
+                    }
+                    _ => active_id,
+                };
+
                 // Receivers on the network that Spotify has not listed yet.
                 // They are real speakers the user can see in the official
                 // client, so offering them here is the whole point.
@@ -605,8 +637,10 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                                         ui.painter().circle_filled(dot, 4.0, palette.accent);
                                     }
                                 }
+                                // While a speaker connects, this computer still
+                                // plays, and choosing it keeps playback here.
                                 if response.clicked()
-                                    && !active
+                                    && (!active || (is_local && app.leaving_this_computer()))
                                     && let Some(id) = &device.id
                                 {
                                     app.actions.push(Action::Transfer(id.clone()));
@@ -636,6 +670,34 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_includes_an_unlisted_phone_and_only_matches_unique_speakers() {
+        let mut devices = Vec::new();
+        let mut output = Device {
+            name: "S23".into(),
+            id: Some("phone".into()),
+            ..Default::default()
+        };
+        assert_eq!(super::include_output(&mut devices, &output), output.id);
+        assert_eq!(devices.len(), 1);
+        output.name = "Kitchen".into();
+        output.is_restricted = true;
+        let receiver = crate::zeroconf::Receiver {
+            name: output.name.clone(),
+            device_id: Some("speaker".into()),
+            address: "127.0.0.1".parse().unwrap(),
+            port: 1400,
+            path: "/spotifyzc".into(),
+            cast: false,
+        };
+        devices.push(crate::sonos::device_row(&receiver, false).unwrap());
+        output.id = None;
+        let active = super::include_output(&mut devices, &output);
+        assert_eq!(active.as_deref(), Some("speaker"));
+        devices.push(devices[1].clone());
+        assert_eq!(super::include_output(&mut devices, &output), None);
+    }
 
     #[test]
     fn active_then_frequent_outputs_rank_across_both_kinds_of_row() {

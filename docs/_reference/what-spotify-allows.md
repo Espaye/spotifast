@@ -118,13 +118,18 @@ clients. Spotifast uses its session for:
   playability; unpublished rows stay visible without entering playback. The
   session collection service reads pre-save state and writes it only after the
   user presses the button. No Web API grant implements this operation.
-- **Display names and avatars** for the user IDs attached to songs in a
-  playlist and for a playlist's owner, from the profile view Spotify's own
-  clients read. A Blend's header already carries its members' names and
-  avatars, so those are taken from the playlist without a lookup. A lookup
-  Spotify does not answer, such as one it rate limits, is asked again after
-  one minute, then two, four and eight, five asks in all; the ID shows until
-  a name arrives.
+- **Profiles** supply names and avatars for playlist owners and contributors,
+  public playlist counts and cards, and visible follower and following lists.
+  A Blend's header already carries its members' names and avatars, so those
+  are taken from the playlist without a lookup.
+  The Development Mode Web API no longer serves other people's profiles. A
+  name lookup Spotify does not answer, such as one it rate limits, is asked
+  again after one minute, then two, four and eight, five asks in all; the ID
+  shows until a name arrives.
+  Your own monthly top artists and tracks come from the Web API.
+  Following and unfollowing a person, and whether you follow them, go
+  through the Web API library (`/me/library` with the person's
+  `spotify:user:` URI), as saving does.
 - **Precise EP types** for releases that the Web API groups with singles.
 - **Made for you** through Spotify's personalized Home section. This private
   request uses the playback session and an already verified Web API grant;
@@ -197,8 +202,9 @@ macOS and x86_64 Windows. Each listener supplies a personal Soloist key and
 pairs once in the official Spotify app. Spotifast renews expiring builds
 from Spotify's download server and retains its existing library connections.
 Basic controls and state use Soloist's loopback API; collection offsets use
-the existing Spotify playback requests. Full queue editing and audio access
-remain unavailable through Soloist's documented API. On Linux with PipeWire,
+the existing Spotify playback requests. Positional queue edits use the
+same-account Spotify Connect session when the active device allows them.
+Soloist's documented API provides queue reads and additions. On Linux with PipeWire,
 Spotifast processes its owned Soloist output through the operating system for
 EQ and visualizers; it does not capture the system mix.
 [Native audio support](/soloist/#native-audio) adds process-only Mac
@@ -208,18 +214,6 @@ redirected. Spotify/phone volume events change that output level before the
 source is reset, so Spotify's indicator returns to 100%. Windows capture
 comes after source volume, which the visualizers undo, and cannot provide an
 audible EQ route.
-
-## Spotify DJ
-
-DJ plays on a device with a Spotify player of its own: Soloist 2.1.1.13 or
-later, Sonos speakers and other Spotify devices. Spotifast starts its playlist
-there like any other and shows what the device reports. The built-in player
-cannot play it.
-
-The **DJ** button, which asks for something else, sends the `jump` signal over
-Spotify Connect, for Soloist too. That signal is outside Soloist's documented
-API and Spotify can change it, so the button is on only while the playing
-device offers it.
 
 ## librespot playback
 
@@ -286,12 +280,10 @@ The Web API and librespot do not provide these features:
   generates these for its own clients. Spotifast only has plain shuffle.
   A Blend that a Spotify app already made opens like any playlist, with
   who added each song, but Spotifast cannot start or manage one.
-- **Spotify DJ on the built-in player.** Its special playlist context does not
-  expose playable tracks to librespot. See
-  [librespot issue #1604](https://github.com/librespot-org/librespot/issues/1604).
-  It plays on [Soloist and other Spotify devices](#spotify-dj).
-- **Asking DJ for music by voice or text.** Neither the Web API nor librespot
-  offers a request for it.
+- **Spotify DJ with unmodified librespot.** The playlist has no playable rows.
+  The local test build uses a patch based on [librespot #1797](https://github.com/librespot-org/librespot/pull/1797)
+  for built-in playback. Soloist and compatible Connect receivers can play
+  DJ independently. Voice and text requests are unavailable here.
 - **Lossless through librespot.** librespot does not receive lossless streams.
   The optional [Soloist player](/soloist/) uses Spotify's own implementation.
   Its API does not report the delivered format or expose raw audio for

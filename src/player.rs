@@ -427,14 +427,19 @@ impl RemoteList {
 fn unnamed_list(state: &PlayerState) -> bool {
     let uri = state.context_uri.as_str();
     (matches!(uri, "-" | "") || uri.starts_with("spotify:webapi:"))
-        && !state.context_url.starts_with("hm://lexicon-session-provider/")
+        && !state
+            .context_url
+            .starts_with("hm://lexicon-session-provider/")
         && state.context_url != crate::made_for_you::UNSUPPORTED_DJ_URI
 }
 
 fn listed_song(row: &ProvidedTrack) -> bool {
     !row.uid.starts_with("delimiter")
         && row.provider != "unavailable"
-        && row.metadata.get("hidden").is_none_or(|value| value != "true")
+        && row
+            .metadata
+            .get("hidden")
+            .is_none_or(|value| value != "true")
         && matches!(crate::util::uri_kind(&row.uri), Some("track" | "episode"))
 }
 
@@ -3312,6 +3317,7 @@ mod tests {
         let set_here = 3276;
         assert_eq!(Heard::at(set_here).level(), set_here);
     }
+
     fn provided(uri: &str, uid: &str, provider: &str) -> ProvidedTrack {
         ProvidedTrack {
             uri: uri.into(),
@@ -3376,6 +3382,36 @@ mod tests {
     fn a_list_moved_back_from_sonos_to_soloist_keeps_its_place_and_queue() {
         check_list_to_soloist("-");
         check_list_to_soloist("");
+    }
+
+    #[test]
+    fn a_shuffled_list_moves_once_with_manual_copies_in_order() {
+        let mut state = carried_state("-", provided("spotify:track:now", "", "context"));
+        let options = state.options.mut_or_insert_default();
+        options.shuffling_context = true;
+        options.repeating_context = true;
+        state.prev_tracks = vec![provided("spotify:track:before", "", "context")];
+        state.next_tracks = vec![
+            provided("spotify:track:q", "q1", "queue"),
+            provided("spotify:track:r", "q2", "queue"),
+            provided("spotify:track:q", "q3", "queue"),
+            provided("spotify:track:gone", "", "unavailable"),
+            provided("spotify:track:next", "", "context"),
+            provided("spotify:delimiter", "", ""),
+            provided("spotify:track:now", "", "context"),
+        ];
+        let list = Carried::for_soloist(&state, 0).unwrap();
+        let songs = ["spotify:track:now", "spotify:track:next"];
+        assert_eq!(list.play.uris, songs);
+        assert_eq!(list.play.offset_position, Some(0));
+        assert_eq!(
+            list.queued,
+            ["spotify:track:q", "spotify:track:r", "spotify:track:q"]
+        );
+        let body = crate::sonos::carried_play(&list);
+        let options = &body["command"]["options"]["player_options_override"];
+        assert_eq!(options["shuffling_context"], true);
+        assert_eq!(options["repeating_context"], true);
     }
 
     #[test]

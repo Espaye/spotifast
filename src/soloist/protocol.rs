@@ -122,7 +122,11 @@ impl Client {
     pub(crate) fn is_bound_to(&self, id: &str) -> bool {
         let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
         state.port.is_some()
-            && state.device.as_ref().and_then(|device| device.id.as_deref()) == Some(id)
+            && state
+                .device
+                .as_ref()
+                .and_then(|device| device.id.as_deref())
+                == Some(id)
     }
 
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {

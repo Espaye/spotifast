@@ -61,30 +61,24 @@ impl Controller {
         self.known.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn speakers(
-        receivers: &[crate::zeroconf::Receiver],
-    ) -> impl Iterator<Item = (String, Speaker)> {
-        receivers.iter().filter(|r| is_sonos(r)).filter_map(|r| {
-            let id = r.device_id.as_ref()?;
-            Some((
-                id.clone(),
-                Speaker {
-                    device_id: id.clone(),
-                    name: r.name.clone(),
-                    address: r.address,
-                },
-            ))
-        })
-    }
-
-    /// Keep a speaker that has not answered this browse yet controllable.
-    pub(crate) fn remember_more(&self, receivers: &[crate::zeroconf::Receiver]) {
-        self.known().speakers.extend(Self::speakers(receivers));
-    }
-
-    /// The complete browse drops speakers that have left.
+    /// Remembers the Sonos players among resolved receivers.
     pub fn remember(&self, receivers: &[crate::zeroconf::Receiver]) {
-        self.known().speakers = Self::speakers(receivers).collect();
+        let mut known = self.known();
+        known.speakers = receivers
+            .iter()
+            .filter(|receiver| is_sonos(receiver))
+            .filter_map(|receiver| {
+                let id = receiver.device_id.as_ref()?;
+                Some((
+                    id.clone(),
+                    Speaker {
+                        device_id: id.clone(),
+                        name: receiver.name.clone(),
+                        address: receiver.address,
+                    },
+                ))
+            })
+            .collect();
     }
 
     /// The Sonos player behind a Connect device id, if it is one.
@@ -262,6 +256,19 @@ fn play_command(request: &PlayRequest) -> Value {
     })
 }
 
+pub(crate) fn carried_play(carried: &crate::player::Carried) -> Value {
+    let mut command = play_command(&carried.play);
+    command["options"]["player_options_override"] = json!({
+        "shuffling_context": carried.shuffle,
+        "repeating_context": carried.repeat_context,
+        "repeating_track": carried.repeat_track,
+    });
+    if carried.paused {
+        command["options"]["initially_paused"] = json!(true);
+    }
+    json!({ "command": command })
+}
+
 fn failure(error: impl std::fmt::Display) -> crate::api::client::ApiError {
     crate::api::client::ApiError::Network(error.to_string())
 }
@@ -332,6 +339,35 @@ impl Controller {
                     .map(drop)
                     .map_err(failure)
             }
+        }
+    }
+
+    pub(crate) async fn carry(
+        &self,
+        session: &Session,
+        to: &str,
+        carried: &crate::player::Carried,
+    ) -> Result<(), crate::api::client::ApiError> {
+        command(session, to, &carried_play(carried)).await?;
+        if carried.paused {
+            self.pause_moved(session, to).await;
+        }
+        let (added, result) = self.add_to_queue(session, to, &carried.queued).await;
+        if let Err(error) = result {
+            log::warn!(
+                "{added} of {} queued songs moved with playback: {error}",
+                carried.queued.len()
+            );
+        }
+        Ok(())
+    }
+
+    /// Pauses the device a paused song moved to, for one that starts
+    /// playing all the same.
+    async fn pause_moved(&self, session: &Session, to: &str) {
+        let pause = json!({ "command": { "endpoint": "pause" } });
+        if let Err(error) = command(session, to, &pause).await {
+            log::debug!("pausing the device playback moved to failed: {error}");
         }
     }
 
@@ -553,15 +589,9 @@ mod tests {
     fn discovery_updates_addresses_and_only_offers_resolved_identities() {
         let controller = Controller::default();
         let mut found = receiver(1400, "/spotifyzc");
-        let mut other = found.clone();
-        other.device_id = Some("previous".into());
-        controller.remember(&[other]);
-        controller.remember_more(std::slice::from_ref(&found));
-        assert!(controller.speaker("previous").is_some());
-        assert!(controller.speaker("d0c4").is_some());
+        controller.remember(std::slice::from_ref(&found));
         found.address = "192.168.2.48".parse().unwrap();
         controller.remember(std::slice::from_ref(&found));
-        assert!(controller.speaker("previous").is_none());
         assert_eq!(controller.speaker("d0c4").unwrap().address, found.address);
         assert_eq!(device_row(&found, false).unwrap().id, found.device_id);
         found.device_id = None;

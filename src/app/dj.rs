@@ -81,9 +81,11 @@ impl App {
             return None;
         };
         let build: Option<Vec<u32>> = version.split('.').map(|part| part.parse().ok()).collect();
-        Some(build.is_some_and(|build| {
-            build.len() == SOLOIST_DJ.len() && build[..] >= SOLOIST_DJ[..]
-        }))
+        Some(
+            build.is_some_and(|build| {
+                build.len() == SOLOIST_DJ.len() && build[..] >= SOLOIST_DJ[..]
+            }),
+        )
     }
 
     /// Whether DJ plays where a play goes now. A Soloist on its way back

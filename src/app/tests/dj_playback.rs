@@ -791,7 +791,10 @@ fn a_dj_line_shows_as_the_dj_speaking() {
     }];
     let now = app.now_playing().expect("the DJ is on show");
     assert_eq!(now.uri, LINE);
-    assert_eq!((now.title.as_str(), now.subtitle.as_str()), ("Up next", "DJ X"));
+    assert_eq!(
+        (now.title.as_str(), now.subtitle.as_str()),
+        ("Up next", "DJ X")
+    );
     assert!(now.artists.is_empty());
     assert_eq!((now.id, now.art_url), (None, None));
     assert!(now.playing);
@@ -872,7 +875,10 @@ fn a_dj_reported_with_no_item_shows_from_its_connect_push() {
         },
     );
     let now = app.now_playing().expect("the song is on show");
-    assert_eq!((now.uri.as_str(), now.title.as_str()), ("spotify:track:a", "Song A"));
+    assert_eq!(
+        (now.uri.as_str(), now.title.as_str()),
+        ("spotify:track:a", "Song A")
+    );
     assert!(!now.is_episode && now.playing);
 
     app.resume_track = None;
@@ -899,7 +905,10 @@ fn a_dj_start_shows_the_dj_until_its_new_pick_plays() {
     app.refresh_frame_now();
     let now = app.now_playing().expect("the DJ shows");
     assert!(the_dj(&now));
-    assert_eq!((now.title.as_str(), now.subtitle.as_str()), ("DJ", "Loading…"));
+    assert_eq!(
+        (now.title.as_str(), now.subtitle.as_str()),
+        ("DJ", "Loading…")
+    );
     // A state still naming the music before does not undo it, nor does DJ
     // reported on the song before.
     assert!(the_dj(&shows(&mut app, before(), OTHER)));
@@ -1137,10 +1146,16 @@ fn next_shows_the_djs_next_item_at_once() {
         app.now_playing().expect("something shows")
     };
     let now = next(&mut app);
-    assert_eq!((now.uri.as_str(), now.title.as_str()), ("spotify:media:b", "Up next"));
+    assert_eq!(
+        (now.uri.as_str(), now.title.as_str()),
+        ("spotify:media:b", "Up next")
+    );
     assert_eq!(now.id, None);
     let now = next(&mut app);
-    assert_eq!((now.uri.as_str(), now.title.as_str()), ("spotify:track:b", "Pick"));
+    assert_eq!(
+        (now.uri.as_str(), now.title.as_str()),
+        ("spotify:track:b", "Pick")
+    );
     app.backend.shutdown();
 }
 
@@ -1189,7 +1204,7 @@ fn a_session_saved_during_dj_restores_only_the_songs_queued_by_hand() {
             ..SessionState::default()
         }
         .save(&dirs().session_file());
-        let app = App::new(
+        let mut app = App::new(
             &Waker::default(),
             dirs(),
             Settings::default(),

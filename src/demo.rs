@@ -11520,7 +11520,9 @@ mod tests {
         app.backend.take_remote_play_requests();
         for click in double_click(name) {
             view_frame(&ctx, &mut app, click, view);
-            app.apply_actions(&ctx);
+            for action in std::mem::take(&mut app.actions) {
+                app.apply(action, &ctx);
+            }
         }
         assert_eq!(app.backend.take_remote_play_requests().len(), 1);
         app.backend.shutdown();

@@ -553,6 +553,7 @@ fn a_refused_click_on_dj_changes_nothing() {
         app.backend.set_offline(true);
         app.local.connected = true;
         app.local.repeat = RepeatMode::Track;
+        app.local.track.as_mut().expect("a song").duration_ms = 180_000;
         app.shuffle_wanted = true;
         app.refresh_frame_now();
         app.apply(Action::SleepAtTrackEnd, &ctx);
@@ -1281,6 +1282,8 @@ fn play_on_a_paused_dj_line_on_a_sonos_goes_on_to_its_song() {
 
         app.apply(Action::TogglePlay, &ctx);
         app.actions.clear();
+        // The song on show is read anew once its frame is over.
+        app.frame_now = None;
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Play,
             result: Ok(()),

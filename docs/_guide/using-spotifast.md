@@ -259,6 +259,35 @@ default order, where the rows on screen match the order saved on Spotify.
 Right-clicking the playing song in the player bar offers the same removal
 while it plays from a playlist you can edit.
 
+## Sample connections
+
+Right-click a Spotify song and choose **Sample connections**.
+
+The view lists the recordings the song samples under **Samples used**, the
+ones that sample it under **Sampled by**, and the people behind it under
+**Contributors**. Click a recording to explore its own samples, and use the
+back arrow to return. A recording MusicBrainz links to a Spotify track has a
+play button; for any other, the search button looks for it on Spotify, where
+you can pick an available version.
+
+Click a contributor to open their Spotify artist page in Spotifast: the one
+MusicBrainz links, or else the Spotify artist with exactly that name. Without
+either, their MusicBrainz profile opens in your browser. Hover a picture for
+its source and credit. A missing picture keeps its placeholder.
+
+MusicBrainz is community maintained and coverage varies. No samples listed
+does not mean a song has none. MusicBrainz keeps a separate entry for each
+release's copy of a song, and sample links may be on any of them, so
+Spotifast lists the samples of every copy with the same title and artist.
+Covers, remixes and live versions are left out. The view covers recording
+samples, not interpolations, and has no sample timestamps or play counts.
+
+A song is looked up only when you open the view, never because it plays.
+MusicBrainz answers about one request a second, so a lookup takes a few
+seconds, or longer when it is busy; what is known so far shows meanwhile. If
+MusicBrainz is too busy to answer, the view says so and offers **Try again**.
+What is sent, and to whom, is on the [privacy page](/privacy/).
+
 ## Viewing cover artwork
 
 Click the cover at the top of a playlist, album, artist, or podcast page to

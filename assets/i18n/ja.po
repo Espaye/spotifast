@@ -4752,3 +4752,111 @@ msgstr "このプレイリストに重複はありません"
 #: src/ui/collection.rs
 msgid "Every song is in it once."
 msgstr "どの曲も1回だけ入っています。"
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "サンプリングのつながり"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "MusicBrainz で録音を見る"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr ""
+"MusicBrainz コミュニティのメタデータです。情報の充実度は録音によって異なりま"
+"す。"
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "サンプリング情報を検索中…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "MusicBrainz に一致する録音が見つかりませんでした。"
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr ""
+"サンプリング情報を読み込めませんでした。MusicBrainz が混み合っている可能性が"
+"あります。しばらくしてからもう一度お試しください。"
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "この曲のサンプル情報はまだ登録されていません。"
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "使用しているサンプル"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "サンプリングした曲"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "サンプリングをたどる"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "Spotify で検索"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "参加者の情報が見つかりませんでした。"
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "参加アーティスト・制作陣"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "メインアーティスト"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "プロデュース"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "エンジニア"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "ミキシング"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "作曲"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "作詞"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "楽曲制作"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "楽器演奏"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "ボーカル"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "{count} 件のサンプルを使用"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "{count} 曲でサンプリング"

@@ -4798,3 +4798,114 @@ msgstr "В этом плейлисте нет дубликатов"
 #: src/ui/collection.rs
 msgid "Every song is in it once."
 msgstr "Каждый трек встречается один раз."
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "Связи семплов"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "Посмотреть запись в MusicBrainz"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr ""
+"Метаданные сообщества MusicBrainz. Полнота информации зависит от записи."
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "Поиск информации о семплах…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "В MusicBrainz не найдено подходящей записи."
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr ""
+"Не удалось загрузить информацию о семплах. Возможно, MusicBrainz перегружен. "
+"Повторите попытку позже."
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "Для этой песни семплы пока не указаны."
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "Использованные семплы"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "Семплируется в"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "Исследовать семплы"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "Найти в Spotify"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "Информация об участниках не найдена."
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "Участники записи"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "Основной исполнитель"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "Продюсирование"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "Звукорежиссура"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "Сведение"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "Музыка"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "Текст"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "Авторство"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "Инструменты"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "Вокал"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "Использует {count} семпл"
+msgstr[1] "Использует {count} семпла"
+msgstr[2] "Использует {count} семплов"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "Семплируется в {count} песне"
+msgstr[1] "Семплируется в {count} песнях"
+msgstr[2] "Семплируется в {count} песнях"

@@ -381,6 +381,92 @@ song whose audio does not arrive is skipped as before.
   macOS security assessment. Apps running from a disk image or an App Translocation
   directory must be moved to a writable installation directory first.
 
+## Sample connections
+
+`sample_connections::Provider` uses the shared, credential-free `Http` handle
+for GETs to `https://musicbrainz.org/ws/2/` and
+`https://api.listenbrainz.org/1/metadata/recording/`. Neither needs a key.
+
+A song is looked up only when its view is opened, or a recording in the view
+is clicked. Playing a song sends nothing. A lookup reports each stage as it
+arrives, so the view fills in:
+
+1. The song's ISRC, asked for with its recording and artist relationships.
+   This one request brings the samples in both directions and the recording's
+   credits, and they show at once. A result with another title is ignored.
+   Without an ISRC or a match, an escaped search for the title, without a
+   version suffix Spotify adds such as " - Remastered 2011", and the first
+   credited artist, then for the title as it is. Among results with the
+   song's title and artist, a plain copy ranks before a noted version (an
+   "explicit", "clean" or "album version" note counts as plain), then a
+   length within three seconds, then the closest length, then the search's
+   order. The listener never chooses one.
+2. The song's other copies. Sample links belong to one recording, and a
+   popular song has many, with its links spread over them. The copies share a
+   work: the one the recording performs, or, when it names none, the one found
+   by searching works for the recordings of step 1. Browsing that work's
+   recordings brings 100 copies and their sample links in each request, for up
+   to five requests. Samples of every copy with the song's title and artist
+   are merged; covers, remixes, live and other versions are not. If no work is
+   known, up to two more copies from the search are read on their own.
+3. The recording's full credits, including the writers of the performed work,
+   and one ListenBrainz request per 100 recordings for every year, cover and
+   linked Spotify track. If either fails, the samples stay.
+
+If step 2 fails, the samples found so far show. With none found, the view says
+that they could not be loaded and offers **Try again**, rather than that none
+are listed. Such an answer is not cached.
+
+Relationships with type ID `9efd9ce9-e702-448b-8e76-641515e8fe62` populate
+the two sample directions. Remixes, covers, and interpolations are not
+presented as samples. Work credits are read only from the performed work, not
+from works it is based on. Artist identities merge contributor roles.
+
+MusicBrainz requests start at least 1.1 seconds apart, including cancelled
+ones; only the start is spaced. MusicBrainz often answers 503 when busy and
+asks for another try a second later. A 429 or 503 whose `Retry-After` (seconds
+or HTTP date) is at most three seconds is tried again, up to six tries in all
+and for at most 20 seconds.
+A longer one is an error with **Try again**, and its cooldown is kept. The
+other hosts take at most two requests at a time, unspaced. Two asks for the
+same URL send one request. Each request times out after 20 seconds and
+response bodies are capped at 4 MiB.
+
+Answers go to an app-side cache (32 lookups and 512 pictures, one hour each),
+so a song seen before opens filled in without a request. Failures are not
+kept.
+
+A cover the bulk answer lacks is resolved only for a card in view: from a
+linked Spotify track's link preview, or by browsing up to 100 releases with
+that exact recording for one with front art, preferring official releases and
+original albums. Cover Art Archive supplies 250-pixel images, with redirects
+to Internet Archive storage. A Spotify song's own cover takes precedence in
+the header.
+
+A portrait first takes the photo of the Spotify artist whose name matches
+exactly, through the signed-in Web API's search. Without one, or when signed
+out, it uses the contributor's MusicBrainz artist ID and linked Spotify
+artist page, whose photo comes from Spotify's documented
+`https://open.spotify.com/oembed` link-preview API. Only a known Spotify
+artist-photo image ID is accepted. If that has no photo, the artist's linked
+Wikidata entity's non-deprecated P18 claim names a Commons file, and the
+Commons imageinfo API supplies a thumbnail, author, license and description
+page. Only HTTPS Wikimedia image hosts are accepted. Credits show on hover;
+HTML metadata is reduced to plain text and embed HTML is never rendered.
+
+A contributor opens the `open.spotify.com` artist page in the artist's
+`url-rels`. Without one, the same exact-name search is used, and then the
+MusicBrainz artist page in the browser. A recording plays only the exact
+Spotify track MusicBrainz links to it; otherwise its button runs an ordinary
+in-app search for the title and artist.
+
+Requests run on the backend runtime, use the configured proxy, carry a
+contactable Spotifast User-Agent, and, apart from the Web API search, carry
+no Spotify authorization. There is no new state file or setting. Closing the
+view, choosing another recording, or signing out cancels its tasks; signing
+out also empties the app-side cache. Request serials reject late results, and a failure never replaces an
+answer the view already shows.
+
 ## Collection loading and artwork
 
 Since 0.9.0, opening a playlist, album, artist, or podcast keeps any
@@ -1300,7 +1386,7 @@ The mode selects the protocol. Host and port are separate fields.
 These settings apply to Spotifast's requests. The external browser used
 for Spotify approval keeps its own network and proxy settings.
 
-The Web API, artwork, lyrics, update checks and downloads, and MilkDrop preset
+The Web API, artwork, lyrics, sample connections, update checks and downloads, and MilkDrop preset
 downloads follow that mode. Update downloads retain their release-host redirect
 restrictions and checksum verification. Local receivers on the LAN are never sent through a proxy.
 

@@ -413,6 +413,16 @@ pub enum ApiRequest {
         query: String,
         serial: u64,
     },
+    /// The Spotify artist of a sample view's contributor, `id` on
+    /// MusicBrainz, when MusicBrainz links no page or photo: the best match
+    /// by `name`. `open` is set for a click, which opens their page; the
+    /// answer otherwise only fills their portrait.
+    SampleArtist {
+        request: u64,
+        id: String,
+        name: String,
+        open: bool,
+    },
     Artist {
         id: String,
     },
@@ -751,6 +761,14 @@ pub enum ApiResponse {
         serial: u64,
         result: ApiResult<Option<String>>,
     },
+    /// The artist for a [`ApiRequest::SampleArtist`], or `None` when no
+    /// artist has exactly that name.
+    SampleArtist {
+        request: u64,
+        id: String,
+        open: bool,
+        result: ApiResult<Option<crate::api::models::Artist>>,
+    },
     Artist {
         id: String,
         result: ApiResult<Artist>,
@@ -904,6 +922,21 @@ pub enum Command {
     SoloistUpdate {
         generation: u64,
         update: crate::soloist::Update,
+    },
+    SampleConnections {
+        request: u64,
+        query: crate::sample_connections::Query,
+    },
+    CancelSampleConnections,
+    SamplePicture {
+        request: u64,
+        target: crate::sample_connections::images::Target,
+        /// A recording's `spotify:track:` URI, where one is linked.
+        track: Option<String>,
+    },
+    SampleArtist {
+        request: u64,
+        id: String,
     },
     OpenThemesFolder,
     /// Create a folder if needed and open it in the file manager, off the UI
@@ -1236,6 +1269,25 @@ pub enum Event {
     Profile(u64, Result<Box<session_reads::ProfileView>, String>),
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
+    SamplePicture {
+        request: u64,
+        target: crate::sample_connections::images::Target,
+        picture: Option<crate::sample_connections::images::Picture>,
+    },
+    /// The Spotify page of the contributor `id` on MusicBrainz.
+    SampleArtist {
+        request: u64,
+        id: String,
+        /// The `spotify:` URI, or `None` when MusicBrainz links none.
+        uri: Option<String>,
+    },
+    /// A stage of the answer, which later ones add to until `done`.
+    SampleConnections {
+        request: u64,
+        query: crate::sample_connections::Query,
+        result: Result<crate::sample_connections::Found, String>,
+        done: bool,
+    },
     /// The folder picked in the local files dialog; `None` when cancelled.
     LocalFilesFolderChosen(Option<std::path::PathBuf>),
     /// The songs in `folder`, by the `spotify:local:` URIs they play for.
@@ -1496,6 +1548,8 @@ pub struct Backend {
     #[cfg(test)]
     playlist_sample_requests: std::sync::Mutex<Vec<(String, u32, u64)>>,
     #[cfg(test)]
+    sample_lookups: std::sync::Mutex<Vec<crate::sample_connections::Query>>,
+    #[cfg(test)]
     playlist_add_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     remote_play_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1611,6 +1665,8 @@ impl Backend {
             #[cfg(test)]
             playlist_sample_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
+            sample_lookups: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
             playlist_add_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
@@ -1662,6 +1718,13 @@ impl Backend {
     }
 
     pub fn send(&self, command: Command) {
+        #[cfg(test)]
+        if let Command::SampleConnections { query, .. } = &command {
+            self.sample_lookups
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(query.clone());
+        }
         #[cfg(test)]
         if let Command::EpisodeAccess(uris) = &command {
             self.episode_access_requests
@@ -1976,6 +2039,16 @@ impl Backend {
         std::mem::take(
             &mut *self
                 .playlist_item_bulk
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn take_sample_lookups(&self) -> Vec<crate::sample_connections::Query> {
+        std::mem::take(
+            &mut *self
+                .sample_lookups
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         )
@@ -2370,6 +2443,9 @@ struct Worker {
     engine_proxy: Option<reqwest::Url>,
     web_client_id: Option<String>,
     http: Http,
+    sample_connections: Arc<crate::sample_connections::Provider>,
+    sample_task: Option<tokio::task::JoinHandle<()>>,
+    sample_images: tokio::task::JoinSet<()>,
     /// Friends' names and avatars and their playlists' names, kept between
     /// Friend activity polls.
     friend_names: Arc<tokio::sync::Mutex<session_reads::FriendNames>>,
@@ -2544,7 +2620,10 @@ impl Worker {
             connect: Arc::default(),
             receiver_discovery: None,
             background_session: Arc::new(tokio::sync::Semaphore::new(4)),
+            sample_connections: Arc::new(crate::sample_connections::Provider::new(http.clone())),
             http,
+            sample_task: None,
+            sample_images: tokio::task::JoinSet::new(),
             friend_names: Arc::default(),
             art,
             events,
@@ -3302,6 +3381,73 @@ impl Worker {
                             .and_then(|updater| updater.handoff(*prepared, arguments))
                             .map_err(|error| format!("{error:#}"));
                         let _ = events.send(Event::UpdateInstalling(result));
+                        waker.wake();
+                    });
+                }
+                Command::SampleConnections { request, query } => {
+                    self.cancel_sample_connections();
+                    let provider = Arc::clone(&self.sample_connections);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    self.sample_task = Some(tokio::spawn(async move {
+                        let stage = |connections: &crate::sample_connections::Connections| {
+                            let found = crate::sample_connections::Found::Connections(Box::new(
+                                connections.clone(),
+                            ));
+                            let _ = events.send(Event::SampleConnections {
+                                request,
+                                query: query.clone(),
+                                result: Ok(found),
+                                done: false,
+                            });
+                            waker.wake();
+                        };
+                        let result = provider
+                            .fetch(&query, stage)
+                            .await
+                            .map_err(|error| format!("{error:#}"));
+                        let _ = events.send(Event::SampleConnections {
+                            request,
+                            query,
+                            result,
+                            done: true,
+                        });
+                        waker.wake();
+                    }));
+                }
+                Command::CancelSampleConnections => self.cancel_sample_connections(),
+                Command::SamplePicture {
+                    request,
+                    target,
+                    track,
+                } => {
+                    while self.sample_images.try_join_next().is_some() {}
+                    let provider = Arc::clone(&self.sample_connections);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    self.sample_images.spawn(async move {
+                        // Missing artwork never replaces the recording's metadata with an error.
+                        let picture = provider
+                            .picture(&target, track.as_deref())
+                            .await
+                            .ok()
+                            .flatten();
+                        let _ = events.send(Event::SamplePicture {
+                            request,
+                            target,
+                            picture,
+                        });
+                        waker.wake();
+                    });
+                }
+                Command::SampleArtist { request, id } => {
+                    let provider = Arc::clone(&self.sample_connections);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    self.sample_images.spawn(async move {
+                        // A failed lookup falls back like a missing link.
+                        let uri = provider.spotify_artist(&id).await.ok().flatten();
+                        let _ = events.send(Event::SampleArtist { request, id, uri });
                         waker.wake();
                     });
                 }
@@ -4186,6 +4332,7 @@ impl Worker {
 
     /// Cancels in-flight account work and drops cached Home data on sign-out.
     fn sign_out(&mut self) {
+        self.cancel_sample_connections();
         self.spotify_restore_started = true;
         self.cancel_search();
         self.signed_in = false;
@@ -5733,6 +5880,13 @@ impl Worker {
         self.start_album_type_lookup();
     }
 
+    fn cancel_sample_connections(&mut self) {
+        self.sample_images.abort_all();
+        if let Some(task) = self.sample_task.take() {
+            task.abort();
+        }
+    }
+
     fn fetch_lyrics(&self, request: LyricsRequest) {
         let http = self.http.client();
         let events = self.events.clone();
@@ -6544,7 +6698,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         {
             Operation::PlaylistSearch
         }
-        ApiRequest::PlaySearch { .. } | ApiRequest::SearchMore { .. } => Operation::CatalogSearch,
+        ApiRequest::PlaySearch { .. }
+        | ApiRequest::SearchMore { .. }
+        | ApiRequest::SampleArtist { .. } => Operation::CatalogSearch,
         ApiRequest::PlaylistCover {
             from_library: true, ..
         } => Operation::PlaylistLibrary,
@@ -7645,6 +7801,25 @@ async fn handle(
             kind,
             offset,
             serial,
+        },
+        ApiRequest::SampleArtist {
+            request,
+            id,
+            name,
+            open,
+        } => ApiResponse::SampleArtist {
+            result: routed!(search(&name, &["artist"])).map(|results| {
+                // Spotify ranks by relevance, so the first of that exact
+                // name is the best known of any namesakes.
+                results.artists.and_then(|page| {
+                    page.items
+                        .into_iter()
+                        .find(|artist| crate::sample_connections::same_name(&artist.name, &name))
+                })
+            }),
+            request,
+            id,
+            open,
         },
         ApiRequest::SearchPlaylists { query, serial } => ApiResponse::SearchPlaylists {
             result: routed!(search(&query, &["playlist"]))

@@ -4598,3 +4598,107 @@ msgstr "此歌单中没有重复歌曲"
 #: src/ui/collection.rs
 msgid "Every song is in it once."
 msgstr "每首歌曲只出现一次。"
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "采样关联"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "在 MusicBrainz 上查看录音"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr "元数据由 MusicBrainz 社区提供。不同录音的信息完整度有所不同。"
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "正在查找采样信息…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "在 MusicBrainz 上未找到匹配的录音。"
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr "无法加载采样信息。MusicBrainz 可能正忙，请稍后重试。"
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "这首歌曲尚无采样记录。"
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "使用的采样"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "被采样于"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "探索采样"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "在 Spotify 中查找"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "未找到参与人员信息。"
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "参与人员"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "主要艺人"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "制作"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "音频工程"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "混音"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "作曲"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "作词"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "词曲创作"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "器乐演奏"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "人声"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "使用了 {count} 个采样"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "被 {count} 首歌曲采样"

@@ -23,9 +23,6 @@ const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 const MADE_FOR_YOU: &str = "spotify:section:0JQ5DAUnp4wcj0bCb3wh3S";
 const TOP_MIXES: &str = "spotify:section:0JQ5DAnM3wGh0gz1MXnu89";
 const QUERY_HASH: &str = "eb3fba2d388cf4fc4d696b1757a58584e9538a3b515ea742e9cc9465807340be";
-// Spotify DJ: its plain playlist is an empty shell naming a DJ session. Its
-// card is kept, and a play of it starts DJ rather than a list of songs.
-pub(crate) const UNSUPPORTED_DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
 const CACHE_AGE: Duration = Duration::from_secs(600);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_SIZE: usize = 20;
@@ -488,12 +485,12 @@ mod tests {
     #[test]
     fn dj_card_is_kept_with_dj_named_playlists() {
         let result = parse_page(shelf(json!([
-            {"content":{"data":{"__typename":"Playlist","uri":UNSUPPORTED_DJ_URI,"name":"DJ"}}},
+            {"content":{"data":{"__typename":"Playlist","uri":crate::dj::CONTEXT_URI,"name":"DJ"}}},
             {"content":{"data":{"__typename":"Playlist","uri":"spotify:playlist:1234567890123456789012","name":"DJ Mix"}}}
         ]))).unwrap();
         assert_eq!(result.count, 2);
         assert_eq!(result.playlists.len(), 2);
-        assert_eq!(result.playlists[0].uri, UNSUPPORTED_DJ_URI);
+        assert_eq!(result.playlists[0].uri, crate::dj::CONTEXT_URI);
         assert_eq!(result.playlists[0].id, "37i9dQZF1EYkqdzj48dyYq");
         assert_eq!(result.playlists[1].name, "DJ Mix");
     }

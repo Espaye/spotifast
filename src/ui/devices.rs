@@ -366,7 +366,11 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
             // the button, so the list asks for its height rather than taking
             // what last frame's popup left below it.
             let height = (choices.len() as f32 * 34.0).min(204.0);
-            let height = if docked { height.min(ui.available_height().max(34.0)) } else { height };
+            let height = if docked {
+                height.min(ui.available_height().max(34.0))
+            } else {
+                height
+            };
             egui::ScrollArea::vertical()
                 .id_salt("audio-outputs")
                 .max_height(height)
@@ -418,7 +422,11 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             super::widgets::menu_frame(&palette).show(ui, |ui| {
                 ui.set_width(width);
-                contents(app, ui, Some((position.y - ctx.content_rect().top() - 62.0).clamp(52.0, 416.0)));
+                contents(
+                    app,
+                    ui,
+                    Some((position.y - ctx.content_rect().top() - 62.0).clamp(52.0, 416.0)),
+                );
             });
         });
     let popup_rect = area.response.rect;
@@ -446,7 +454,17 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
             palette.text,
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if popup_limit.is_none() && theme::icon_button(ui, Icon::X, 18.0, palette.secondary, palette.text, &gettext(locale, "Close")).clicked() {
+            if popup_limit.is_none()
+                && theme::icon_button(
+                    ui,
+                    Icon::X,
+                    18.0,
+                    palette.secondary,
+                    palette.text,
+                    &gettext(locale, "Close"),
+                )
+                .clicked()
+            {
                 app.actions.push(Action::ToggleDevicesPopup);
             }
             if app.devices_loading {
@@ -504,19 +522,19 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
             .iter()
             .any(|device| device.id.is_some() && device.id == receiver.device_id);
         if !listed
-            && let Some(row) =
-                crate::sonos::device_row(receiver, receiver.device_id == active_id)
+            && let Some(row) = crate::sonos::device_row(receiver, receiver.device_id == active_id)
         {
             devices.push(row);
         }
     }
     name_devices(&mut devices, &app.receivers);
     let mut seen = std::collections::HashSet::new();
-    devices
-        .retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
+    devices.retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
 
     let active_id = match app.remote_output() {
-        Some(output) if output.id == active_id && (soloist_id.is_some() || output.is_restricted) => {
+        Some(output)
+            if output.id == active_id && (soloist_id.is_some() || output.is_restricted) =>
+        {
             include_output(&mut devices, output)
         }
         _ => active_id,
@@ -539,7 +557,8 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
         .collect();
     if hide_builtin {
         rows.retain(|row| {
-            row.identity().is_none_or(|id| Some(id) != local_id.as_deref())
+            row.identity()
+                .is_none_or(|id| Some(id) != local_id.as_deref())
         });
     }
     rank_outputs(
@@ -558,7 +577,8 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
         0.0
     };
     let reserved = if output { 112.0 + extra } else { 44.0 };
-    let max_height = popup_limit.unwrap_or_else(|| (ui.available_height() - reserved + 36.0).max(52.0));
+    let max_height =
+        popup_limit.unwrap_or_else(|| (ui.available_height() - reserved + 36.0).max(52.0));
     crate::autoscroll::show(
         ui,
         "connect-device-list",
@@ -600,18 +620,14 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                         gettext(locale, "This computer").into_owned()
                     } else if is_local {
                         // Translators: {name} is the name this computer uses in Spotify Connect.
-                        gettext(locale, "{name} (this computer)")
-                            .replace("{name}", &device.name)
+                        gettext(locale, "{name} (this computer)").replace("{name}", &device.name)
                     } else {
                         device.name.clone()
                     };
-                    let (rect, response) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 52.0),
-                        Sense::click(),
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
-                    });
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+                    response
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
                     if response.hovered() {
                         ui.painter().rect_filled(
                             rect,
@@ -619,14 +635,22 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                             palette.surface_hover,
                         );
                     }
-                    let color = if active && !is_soloist { palette.accent } else { palette.text };
+                    let color = if active && !is_soloist {
+                        palette.accent
+                    } else {
+                        palette.text
+                    };
                     let icon_rect = Rect::from_center_size(
                         pos2(rect.left() + 24.0, rect.center().y),
                         egui::Vec2::splat(22.0),
                     );
-                    (if is_soloist { Icon::Laptop } else { device_icon(&device.kind) })
-                        .image(color, 22.0)
-                        .paint_at(ui, icon_rect);
+                    (if is_soloist {
+                        Icon::Laptop
+                    } else {
+                        device_icon(&device.kind)
+                    })
+                    .image(color, 22.0)
+                    .paint_at(ui, icon_rect);
                     let painter = ui.painter().with_clip_rect(rect);
                     crate::bidi::paint_line(
                         &painter,
@@ -662,8 +686,9 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                     if active {
                         let dot = pos2(rect.right() - 16.0, rect.center().y);
                         if is_soloist {
-                            Icon::Check.image(palette.secondary, 16.0).paint_at(ui,
-                                Rect::from_center_size(dot, egui::Vec2::splat(16.0)));
+                            Icon::Check
+                                .image(palette.secondary, 16.0)
+                                .paint_at(ui, Rect::from_center_size(dot, egui::Vec2::splat(16.0)));
                         } else {
                             ui.painter().circle_filled(dot, 4.0, palette.accent);
                         }

@@ -42,56 +42,90 @@ fn fields(bytes: &[u8], path: &[u32]) -> Result<Vec<Vec<u8>>> {
 }
 
 fn strings(bytes: &[u8], path: &[u32]) -> impl Iterator<Item = String> {
-    fields(bytes, path).unwrap_or_default().into_iter()
-        .filter_map(|s| String::from_utf8(s).ok()).filter(|s| !s.is_empty())
+    fields(bytes, path)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|s| String::from_utf8(s).ok())
+        .filter(|s| !s.is_empty())
 }
 
 fn credits(bytes: &[u8]) -> Result<Vec<Contributor>> {
     let mut result: Vec<Contributor> = Vec::new();
     for entry in fields(bytes, &[1])? {
-        let Some(name) = strings(&entry, &[2]).next() else { continue };
-        let uri = strings(&entry, &[1]).find(|s| id(s, "spotify:artist:").is_some())
+        let Some(name) = strings(&entry, &[2]).next() else {
+            continue;
+        };
+        let uri = strings(&entry, &[1])
+            .find(|s| id(s, "spotify:artist:").is_some())
             .unwrap_or_else(|| format!("credit:{name}"));
         let index = result.iter().position(|c| c.id == uri).unwrap_or_else(|| {
-            result.push(Contributor { name, id: uri, roles: Vec::new() });
+            result.push(Contributor {
+                name,
+                id: uri,
+                roles: Vec::new(),
+            });
             result.len() - 1
         });
         let roles = &mut result[index].roles;
         for role in strings(&entry, &[3, 1]) {
             let role = role.to_lowercase();
-            if !roles.contains(&role) { roles.push(role); }
+            if !roles.contains(&role) {
+                roles.push(role);
+            }
         }
     }
     Ok(result)
 }
 
 fn picture(url: String, uri: &str) -> Picture {
-    Picture { url, credit: "Spotify".into(), source: uri.to_owned() }
+    Picture {
+        url,
+        credit: "Spotify".into(),
+        source: uri.to_owned(),
+    }
 }
 
 fn recording(uri: &str, identity: &[u8], visual: &[u8]) -> Option<Recording> {
     let (title, track) = if id(uri, "spotify:sample:").is_some() {
-        (strings(identity, &[4, 1]).next()?, strings(identity, &[4, 2]).next()?)
+        (
+            strings(identity, &[4, 1]).next()?,
+            strings(identity, &[4, 2]).next()?,
+        )
     } else {
         (strings(identity, &[2]).next()?, uri.to_owned())
     };
     id(&track, "spotify:track:")?;
     let cover = strings(visual, &[1, 1, 1, 1])
         .filter(|url| url.starts_with("https://i.scdn.co/image/"))
-        .last().map(|url| picture(url, &track));
+        .last()
+        .map(|url| picture(url, &track));
     Some(Recording {
-        id: uri.to_owned(), title,
+        id: uri.to_owned(),
+        title,
         artist: strings(identity, &[5, 1]).collect::<Vec<_>>().join(", "),
-        disambiguation: String::new(), cover, spotify: Some(track),
-        duration_ms: None, year: None,
+        disambiguation: String::new(),
+        cover,
+        spotify: Some(track),
+        duration_ms: None,
+        year: None,
     })
 }
 
 fn detail(item: &Item) -> String {
-    let attr = |key: &str| item.attributes.format_attributes.iter()
-        .find(|a| a.key() == key).map(|a| a.value()).filter(|v| !v.is_empty());
-    let time = |key: &str| attr(key)?.parse::<u32>().ok()
-        .map(|s| format!("{}:{:02}", s / 60, s % 60));
+    let attr = |key: &str| {
+        item.attributes
+            .format_attributes
+            .iter()
+            .find(|a| a.key() == key)
+            .map(|a| a.value())
+            .filter(|v| !v.is_empty())
+    };
+    let time = |key: &str| {
+        attr(key)?
+            .parse::<u32>()
+            .ok()
+            .map(|s| format!("{}:{:02}", s / 60, s % 60))
+    };
     let mut parts = Vec::new();
     if let Some(at) = time("sampling-track-start-seconds") {
         parts.push(match time("sampled-track-start-seconds") {
@@ -100,14 +134,19 @@ fn detail(item: &Item) -> String {
         });
     }
     for key in ["sample-type", "cover-type", "musical-part-sampled"] {
-        if let Some(value) = attr(key) { parts.push(value.to_owned()); }
+        if let Some(value) = attr(key) {
+            parts.push(value.to_owned());
+        }
     }
     parts.join(" · ")
 }
 
 async fn list(session: &Session, kind: &str, track: &str) -> Result<SelectedListContent> {
     let path = format!("/playlist/v2/list/{kind}/{track}");
-    let bytes = session.spclient().request(&http::Method::GET, &path, None, None).await?;
+    let bytes = session
+        .spclient()
+        .request(&http::Method::GET, &path, None, None)
+        .await?;
     Ok(SelectedListContent::parse_from_bytes(&bytes)?)
 }
 
@@ -118,22 +157,30 @@ async fn metadata(session: &Session, uris: &[String], kinds: &[i32]) -> Result<T
     for uri in uris {
         request.entity_request.push(EntityRequest {
             entity_uri: uri.clone(),
-            query: kinds.iter().map(|&kind| ExtensionQuery {
-                extension_kind: EnumOrUnknown::from_i32(kind),
-                ..Default::default()
-            }).collect(),
+            query: kinds
+                .iter()
+                .map(|&kind| ExtensionQuery {
+                    extension_kind: EnumOrUnknown::from_i32(kind),
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         });
     }
     let response = session.spclient().get_extended_metadata(request).await?;
     let mut result = HashMap::new();
     for array in &response.extended_metadata {
-        if !matches!(array.header.provider_error_status, 0 | 200) { continue; }
+        if !matches!(array.header.provider_error_status, 0 | 200) {
+            continue;
+        }
         for row in &array.extension_data {
             if matches!(row.header.status_code, 0 | 200)
                 && let Some(data) = row.extension_data.as_ref()
             {
-                result.insert((row.entity_uri.clone(), array.extension_kind.value()), data.value.clone());
+                result.insert(
+                    (row.entity_uri.clone(), array.extension_kind.value()),
+                    data.value.clone(),
+                );
             }
         }
     }
@@ -179,7 +226,12 @@ async fn load(session: &Session, query: &Query) -> Result<Found> {
         if let Ok(list) = &lists[index] {
             for item in &list.contents.items {
                 let key = item.uri();
-                let bytes = |kind| traits.get(&(key.to_owned(), kind)).map(Vec::as_slice).unwrap_or_default();
+                let bytes = |kind| {
+                    traits
+                        .get(&(key.to_owned(), kind))
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                };
                 if let Some(mut found) = recording(key, bytes(IDENTITY), bytes(VISUAL)) {
                     found.disambiguation = detail(item);
                     rows.push(found);
@@ -190,20 +242,40 @@ async fn load(session: &Session, query: &Query) -> Result<Found> {
         }
         rows
     };
-    let contributors = people.as_ref().ok().and_then(|data| data.get(&(uri.to_owned(), CREDITS)))
-        .and_then(|data| credits(data).ok()).unwrap_or_default();
+    let contributors = people
+        .as_ref()
+        .ok()
+        .and_then(|data| data.get(&(uri.to_owned(), CREDITS)))
+        .and_then(|data| credits(data).ok())
+        .unwrap_or_default();
     let recording = match query {
         Query::Recording(row) => row.clone(),
-        Query::Song { title, artist, duration_ms, cover, .. } => Recording {
-            id: uri.to_owned(), title: title.clone(), artist: artist.clone(),
-            duration_ms: Some(*duration_ms), spotify: Some(uri.to_owned()),
+        Query::Song {
+            title,
+            artist,
+            duration_ms,
+            cover,
+            ..
+        } => Recording {
+            id: uri.to_owned(),
+            title: title.clone(),
+            artist: artist.clone(),
+            duration_ms: Some(*duration_ms),
+            spotify: Some(uri.to_owned()),
             cover: cover.clone().map(|url| picture(url, uri)),
-            year: None, disambiguation: String::new(),
-        }
+            year: None,
+            disambiguation: String::new(),
+        },
     };
     Ok(Found::Connections(Box::new(Connections {
-        recording, contributors, samples_from: resolve(0), sampled_by: resolve(1),
-        covers: resolve(2), work: None, searching: false, incomplete: incomplete || people.is_err(),
+        recording,
+        contributors,
+        samples_from: resolve(0),
+        sampled_by: resolve(1),
+        covers: resolve(2),
+        work: None,
+        searching: false,
+        incomplete: incomplete || people.is_err(),
         detailed: false,
     })))
 }
@@ -222,7 +294,10 @@ mod tests {
         let uri = "spotify:track:66TDFKCZpMRfLcgJpa15xq";
         let title = [field(1, b"Hier encore"), field(2, uri.as_bytes())].concat();
         let data = [field(4, &title), field(5, &field(1, b"Charles Aznavour"))].concat();
-        let art = field(1, &field(1, &field(1, &field(1, b"https://i.scdn.co/image/cover"))));
+        let art = field(
+            1,
+            &field(1, &field(1, &field(1, b"https://i.scdn.co/image/cover"))),
+        );
         let song = recording("spotify:sample:0vhJPkxuZqBtEvQJuZ785P", &data, &art).unwrap();
         assert_eq!(song.title, "Hier encore");
         assert_eq!(song.artist, "Charles Aznavour");
@@ -236,7 +311,12 @@ mod tests {
         let uri = "spotify:track:5ChkMS8OtdzJeqyybCc9R5";
         let song = recording(uri, &field(2, b"Billie Jean"), &[]).unwrap();
         assert_eq!(song.spotify.as_deref(), Some(uri));
-        let role = |name| field(1, &[field(2, b"Artist"), field(3, &field(1, name))].concat());
+        let role = |name| {
+            field(
+                1,
+                &[field(2, b"Artist"), field(3, &field(1, name))].concat(),
+            )
+        };
         let people = credits(&[role(b"Composer"), role(b"Producer")].concat()).unwrap();
         assert_eq!(people.len(), 1);
         assert_eq!(people[0].roles, ["composer", "producer"]);

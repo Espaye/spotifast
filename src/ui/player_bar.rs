@@ -530,9 +530,13 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         && app.settings.sidebar_visible
         && !super::sidebar_is_strip(app.settings.sidebar_width);
     let over_expand = offer_expand && ui.rect_contains_pointer(expand_rect);
-    cover_response.widget_info(|| egui::WidgetInfo::labeled(
-        egui::Role::Button, ui.is_enabled(), gettext(app.locale, "Now playing").as_ref(),
-    ));
+    cover_response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled(),
+            gettext(app.locale, "Now playing").as_ref(),
+        )
+    });
     if cover_response.clicked() && !over_expand {
         app.actions.push(Action::ToggleInfoPanel);
     }
@@ -1113,7 +1117,8 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     let room = ui.max_rect().right() - transport_right - dj_width;
     let window_buttons = window_buttons_that_fit(room);
     if window_buttons > 0 {
-        let inside = app.lyrics_fullscreen.is_some() || ui.input(|i| i.viewport().fullscreen == Some(true));
+        let inside =
+            app.lyrics_fullscreen.is_some() || ui.input(|i| i.viewport().fullscreen == Some(true));
         let (icon, tip) = if inside {
             (Icon::Shrink, gettext(app.locale, "Leave full screen (Esc)"))
         } else {
@@ -1224,7 +1229,8 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     } else if super::widgets::rested_on(ui, &devices) {
         app.actions.push(Action::WarmDevices);
     }
-    let queue_open = !app.show_devices && (app.show_queue_panel || matches!(app.page(), Page::Queue));
+    let queue_open =
+        !app.show_devices && (app.show_queue_panel || matches!(app.page(), Page::Queue));
     let queue_button = theme::toggle_icon_button(
         ui,
         Icon::ListVideo,
@@ -1291,7 +1297,8 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     )
     .clicked()
     {
-        app.actions.push(Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()));
+        app.actions
+            .push(Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()));
     }
     if dj {
         dj_button(app, ui);

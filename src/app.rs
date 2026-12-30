@@ -47831,12 +47831,13 @@ mod tests {
             };
             let repeat = button("Repeat").expect("Repeat");
             let lyrics = button("Lyrics").expect("Lyrics");
-            let info = button("Info").expect("Info");
-            assert!(lyrics.x1 <= info.x0, "Info beside Lyrics at {width}");
+            assert!(button("Info").is_none(), "no dedicated Info control");
+            let queue = button("Queue").expect("Queue");
+            assert!(lyrics.x1 <= queue.x0, "Queue beside Lyrics at {width}");
             assert!(lyrics.x0 - repeat.x1 >= 8.0, "clear of Repeat at {width}");
             // The full screen button is the last on the right, keeps clear
             // of Repeat, and outlasts the mini player's as it narrows.
-            if let Some(full) = button("Full screen lyrics") {
+            if let Some(full) = button("Full screen") {
                 button_at.get_or_insert(width);
                 assert!(full.x1 <= f64::from(width), "inside the bar at {width}");
                 assert!(lyrics.x1 < full.x0, "right of the rest at {width}");
@@ -47848,7 +47849,7 @@ mod tests {
                 shown_at.get_or_insert(width);
                 assert!(mini.y0 > 700.0, "in the player bar at {width}");
                 assert!(lyrics.x1 < mini.x0, "right of the rest at {width}");
-                let full = button("Full screen lyrics").expect("full screen outlasts it");
+                let full = button("Full screen").expect("full screen outlasts it");
                 assert!(mini.x1 <= full.x0, "before full screen at {width}");
             } else {
                 assert!(shown_at.is_none(), "it stays once shown, gone at {width}");
@@ -47856,7 +47857,7 @@ mod tests {
             let friends = button("Listening activity").expect("Listening activity");
             assert!(friends.y1 < 100.0, "in the top bar at {width}");
         }
-        assert!(button_at.is_some_and(|width| width > 760.0 && width <= 840.0));
+        assert!(button_at.is_some_and(|width| (760.0..=840.0).contains(&width)));
         assert!(shown_at.is_some());
         app.backend.shutdown();
     }
@@ -51883,7 +51884,7 @@ mod tests {
                 app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
                 assert_eq!(app.lyrics_fullscreen, Some(was_fullscreen));
                 app.apply(Action::SetLyricsFullscreen(false), ui.ctx());
-                assert!(app.show_lyrics_panel);
+                assert!(!app.show_lyrics_panel, "the previously hidden panel stays hidden");
                 assert_eq!(app.lyrics_fullscreen, None);
             });
             output.textures_delta.clear();

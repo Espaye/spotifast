@@ -66,7 +66,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         );
         ui.add_space(window_controls.queue_top);
         if app.show_devices {
-            super::devices::contents(app, ui, ui.available_height());
+            super::devices::contents(app, ui, None);
             return;
         }
         let tab = app.queue_tab;

@@ -269,7 +269,7 @@ fn saved_output_name<'a>(saved: &'a str, devices: &'a [DeviceInfo]) -> &'a str {
 /// shown by name and saved by its id in `audio_device` (#963). Choosing one
 /// restarts local playback on it. Listed only when asked, so the popup
 /// opens at once; a saved device lists them once, for its name.
-fn output_picker(app: &mut App, ui: &mut egui::Ui) {
+fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
     let palette = app.palette;
     let locale = app.locale;
     let open_id = ui.make_persistent_id("audio-output-open");
@@ -365,8 +365,8 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
             // As tall as its rows, up to six; the popup grows upwards from
             // the button, so the list asks for its height rather than taking
             // what last frame's popup left below it.
-            let height = (choices.len() as f32 * 34.0).min(204.0)
-                .min(ui.available_height().max(34.0));
+            let height = (choices.len() as f32 * 34.0).min(204.0);
+            let height = if docked { height.min(ui.available_height().max(34.0)) } else { height };
             egui::ScrollArea::vertical()
                 .id_salt("audio-outputs")
                 .max_height(height)
@@ -418,7 +418,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             super::widgets::menu_frame(&palette).show(ui, |ui| {
                 ui.set_width(width);
-                contents(app, ui, (position.y - ctx.content_rect().top() - 18.0).clamp(96.0, 460.0));
+                contents(app, ui, Some((position.y - ctx.content_rect().top() - 62.0).clamp(52.0, 416.0)));
             });
         });
     let popup_rect = area.response.rect;
@@ -434,7 +434,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, height: f32) {
+pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32>) {
     let palette = app.palette;
     let locale = app.locale;
     ui.horizontal(|ui| {
@@ -446,7 +446,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, height: f32) {
             palette.text,
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::icon_button(ui, Icon::X, 18.0, palette.secondary, palette.text, &gettext(locale, "Close")).clicked() {
+            if popup_limit.is_none() && theme::icon_button(ui, Icon::X, 18.0, palette.secondary, palette.text, &gettext(locale, "Close")).clicked() {
                 app.actions.push(Action::ToggleDevicesPopup);
             }
             if app.devices_loading {
@@ -558,7 +558,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, height: f32) {
         0.0
     };
     let reserved = if output { 112.0 + extra } else { 44.0 };
-    let max_height = (height - reserved).max(52.0);
+    let max_height = popup_limit.unwrap_or_else(|| (ui.available_height() - reserved + 36.0).max(52.0));
     crate::autoscroll::show(
         ui,
         "connect-device-list",
@@ -681,7 +681,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, height: f32) {
         },
     );
     if app.local_ready && !hide_builtin {
-        output_picker(app, ui);
+        output_picker(app, ui, popup_limit.is_none());
     }
 }
 

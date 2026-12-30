@@ -7638,8 +7638,14 @@ mod tests {
         assert!(!app.settings.lyrics_milkdrop);
         run(&ctx, &mut app, Vec::new());
         run(&ctx, &mut app, Vec::new());
+        // The microphone is now the way back into lyrics.
+        let tree = accessible_frame(&ctx, &mut app, Vec::new());
+        let mic = tree.nodes.iter().filter(|(_, node)| node.label() == Some("Lyrics"))
+            .filter_map(|(_, node)| node.bounds()).find(|r| r.y0 > 700.0).expect("player microphone");
+        let button = egui::pos2((mic.x0 + mic.x1) as f32 * 0.5, (mic.y0 + mic.y1) as f32 * 0.5);
+        run(&ctx, &mut app, vec![egui::Event::PointerMoved(button)]);
         run(&ctx, &mut app, pointer_click(button, Primary));
-        assert!(app.lyrics_fullscreen.is_some(), "and enters");
+        assert!(app.lyrics_fullscreen.is_some(), "the microphone enters lyrics");
         assert!(!app.settings.lyrics_milkdrop);
     }
 

@@ -8,6 +8,15 @@ use crate::model::{Action, Dialog};
 use crate::theme;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
+    // Lent to the view rather than cloned every frame: a song can be sampled
+    // by hundreds of others.
+    if matches!(app.dialog, Some(Dialog::SampleConnections(_)))
+        && let Some(Dialog::SampleConnections(view)) = app.dialog.take()
+    {
+        super::sample_connections::show(app, ctx, &view);
+        app.dialog = Some(Dialog::SampleConnections(view));
+        return;
+    }
     let Some(dialog) = app.dialog.clone() else {
         return;
     };
@@ -49,7 +58,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_width(420.0);
             match dialog {
                 // Drawn by cover_art above.
-                Dialog::CoverArt { .. } => {}
+                Dialog::CoverArt { .. } | Dialog::SampleConnections(_) => {}
                 // Unreachable: returned early above. `super::palette` draws it.
                 Dialog::Palette => {}
                 Dialog::PersonalAppIntro => {
@@ -124,12 +133,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     items,
                     position,
                     duplicate_uris,
+                    similar_uris,
+                    repeated_uris,
                     duplicate_check_complete,
                 } => {
                     let multiple = items.len() > 1;
                     theme::text(
                         ui,
-                        if multiple {
+                        if !similar_uris.is_empty() {
+                            gettext(locale, "A similar version is already in this playlist")
+                        } else if duplicate_uris.is_empty() && !repeated_uris.is_empty() {
+                            gettext(locale, "The same song more than once")
+                        } else if multiple {
                             gettext(locale, "Songs already in this playlist")
                         } else {
                             gettext(locale, "Song already in this playlist")
@@ -138,7 +153,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         palette.text,
                     );
                     ui.add_space(8.0);
-                    let body = duplicate_message(locale, &playlist_name, &items, &duplicate_uris);
+                    let held = if !similar_uris.is_empty() {
+                        let names = items.iter()
+                            .filter(|item| similar_uris.iter().chain(&duplicate_uris).any(|uri| uri == item.uri()))
+                            .map(crate::api::models::PlayableItem::name)
+                            .collect::<Vec<_>>().join(", ");
+                        Some(format!("{playlist_name}\n{names}"))
+                    } else if duplicate_uris.is_empty() && !repeated_uris.is_empty() {
+                        None
+                    } else {
+                        Some(duplicate_message(locale, &playlist_name, &items, &duplicate_uris))
+                    };
+                    let repeated = (!repeated_uris.is_empty())
+                        .then(|| repeated_message(locale, &items, &repeated_uris));
+                    let body = [held, repeated]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(body)
@@ -168,7 +200,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 playlist_name: playlist_name.clone(),
                                 items: items.clone(),
                                 position,
-                                duplicate_uris: duplicate_uris.clone(),
+                                duplicate_uris: duplicate_uris
+                                    .iter()
+                                    .chain(&repeated_uris)
+                                    .cloned()
+                                    .collect(),
                             });
                         }
                         if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
@@ -263,6 +299,38 @@ fn buttons(ui: &mut egui::Ui, add_buttons: impl FnOnce(&mut egui::Ui)) {
         Layout::right_to_left(Align::Center),
         add_buttons,
     );
+}
+
+/// Names the songs chosen more than once, as different releases.
+fn repeated_message(
+    locale: Locale,
+    items: &[crate::api::models::PlayableItem],
+    repeated_uris: &[String],
+) -> String {
+    const NAMED: usize = 5;
+    let mut names: Vec<&str> = Vec::new();
+    let mut more = false;
+    for item in items {
+        let name = item.name();
+        if !repeated_uris.iter().any(|uri| uri == item.uri()) || names.contains(&name) {
+            continue;
+        }
+        if names.len() == NAMED {
+            more = true;
+            break;
+        }
+        names.push(name);
+    }
+    let mut names = names.join(", ");
+    if more {
+        names.push_str(", …");
+    }
+    // Translators: {names} lists song names.
+    gettext(
+        locale,
+        "Selected more than once, from different releases: {names}. Add all of them?",
+    )
+    .replace("{names}", &names)
 }
 
 fn duplicate_message(
@@ -369,11 +437,13 @@ fn text_field(
 fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
-    let busy = app.playlist_busy;
+    let busy = app.playlist_busy || app.creating_playlist();
     let Some(Dialog::CreatePlaylist {
         name,
         public,
         add_uris,
+        cover,
+        description,
     }) = &mut app.dialog
     else {
         return;
@@ -385,48 +455,114 @@ fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
         palette.text,
     );
     ui.add_space(12.0);
-    theme::text(
-        ui,
-        gettext(locale, "Name"),
-        theme::medium(13.0),
-        palette.secondary,
-    );
-    let field = text_field(
-        ui,
-        &palette,
-        locale,
-        "playlist-name",
-        name,
-        &gettext(locale, "My playlist"),
-        true,
-    );
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        super::widgets::switch(ui, &palette, &gettext(locale, "Public playlist"), public);
-        theme::text(
-            ui,
-            gettext(locale, "Public playlist"),
-            theme::regular(14.0),
-            palette.text,
-        );
-    });
-    if !add_uris.is_empty() {
-        ui.add_space(6.0);
-        let count = add_uris.len();
-        theme::text(
-            ui,
-            ngettext(
+    let choosing = cover.request.is_some();
+    // A long description scrolls; Create and Cancel stay in the window.
+    let field = egui::ScrollArea::vertical()
+        .max_height((ui.ctx().content_rect().height() - 210.0).max(100.0))
+        .show(ui, |ui| {
+            // The cover is picked now and uploaded once the playlist exists.
+            ui.horizontal(|ui| {
+                if let Some(selected) = &cover.selection {
+                    ui.ctx()
+                        .include_bytes(selected.uri.clone(), selected.jpeg.clone());
+                    ui.add(
+                        egui::Image::new(selected.uri.clone())
+                            .texture_options(crate::images::COVER_TEXTURE)
+                            .fit_to_exact_size(egui::vec2(72.0, 72.0))
+                            .alt_text(gettext(locale, "Selected playlist cover")),
+                    );
+                }
+                if cover.request.is_some() {
+                    theme::spinner(ui, 18.0, palette.accent);
+                    theme::text(
+                        ui,
+                        gettext(locale, "Choosing cover…"),
+                        theme::regular(13.0),
+                        palette.secondary,
+                    );
+                } else if !busy
+                    && theme::pill_button(ui, &palette, &gettext(locale, "Choose cover"), false)
+                        .clicked()
+                {
+                    app.actions.push(Action::ChoosePlaylistCover(String::new()));
+                }
+            });
+            if let Some(error) = &cover.error {
+                ui.add(egui::Label::new(egui::RichText::new(error).color(palette.text)).wrap());
+            }
+            ui.add_space(10.0);
+            theme::text(
+                ui,
+                gettext(locale, "Name"),
+                theme::medium(13.0),
+                palette.secondary,
+            );
+            let field = text_field(
+                ui,
+                &palette,
                 locale,
-                // Translators: {count} is the number of songs.
-                "{count} song will be added.",
-                "{count} songs will be added.",
-                count as u32,
-            )
-            .replace("{count}", &count.to_string()),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-    }
+                "playlist-name",
+                name,
+                &gettext(locale, "My playlist"),
+                true,
+            );
+            ui.add_space(10.0);
+            theme::text(
+                ui,
+                gettext(locale, "Description"),
+                theme::medium(13.0),
+                palette.secondary,
+            );
+            Frame::new()
+                .fill(palette.surface)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    super::widgets::text_edit(
+                        ui,
+                        locale,
+                        egui::TextEdit::multiline(description)
+                            .id(egui::Id::unique("new-playlist-description"))
+                            .hint_text(
+                                egui::RichText::new(gettext(locale, "Optional description"))
+                                    .color(palette.dim),
+                            )
+                            .font(theme::regular(14.0))
+                            .frame(egui::Frame::NONE)
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                super::widgets::switch(ui, &palette, &gettext(locale, "Public playlist"), public);
+                theme::text(
+                    ui,
+                    gettext(locale, "Public playlist"),
+                    theme::regular(14.0),
+                    palette.text,
+                );
+            });
+            if !add_uris.is_empty() {
+                ui.add_space(6.0);
+                let count = add_uris.len();
+                theme::text(
+                    ui,
+                    ngettext(
+                        locale,
+                        // Translators: {count} is the number of songs.
+                        "{count} song will be added.",
+                        "{count} songs will be added.",
+                        count as u32,
+                    )
+                    .replace("{count}", &count.to_string()),
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
+            }
+            field
+        })
+        .inner;
     ui.add_space(20.0);
     let submit = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     let name_value = name.trim().to_string();
@@ -439,7 +575,7 @@ fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
             let create = theme::pill_button(ui, &palette, &gettext(locale, "Create"), true)
                 .clicked()
                 || submit;
-            if create && !name_value.is_empty() {
+            if create && !choosing && !name_value.is_empty() {
                 app.actions.push(Action::CreatePlaylist {
                     name: name_value.clone(),
                     public: public_value,

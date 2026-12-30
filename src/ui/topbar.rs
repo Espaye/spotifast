@@ -41,6 +41,8 @@ const SEARCH_MIN: f32 = 80.0;
 /// are measured on top of it because they come and go.
 const RIGHT_CONTROLS_WIDTH: f32 =
     super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + 3.0 * ICON_BUTTON_SIZE + 3.0 * ITEM_SPACING;
+/// The Listening activity button beside Settings, and its gap. It is the
+/// first control to go in a narrow bar, so it is not part of the fixed width.
 
 /// What precedes the field until the bar has drawn once: the page padding,
 /// the back and forward buttons and the gaps after them.
@@ -117,13 +119,14 @@ fn topbar_fit(room: f32, controls: f32, labelled: f32, icons: f32) -> TopbarFit 
 
 /// The controls at the right end that make way, one at a time in this order,
 /// when a window held narrow by its monitor leaves less than `least_width`.
-/// Each is within reach elsewhere: Settings in the account menu, MilkDrop and
-/// the mini player on their shortcuts, the device in the player bar. The
-/// offline sign goes last: without it the pages still say so.
+/// Most are within reach elsewhere: Settings in the account menu, MilkDrop on
+/// its shortcut, the device in the player bar. Listening activity is not, so
+/// it is the last of the buttons to go. The offline sign goes after
+/// everything: without it the pages still say so.
 const YIELDING: [Yielding; 7] = [
     Yielding::Settings,
     Yielding::Visualizer,
-    Yielding::MiniPlayer,
+    Yielding::Friends,
     Yielding::Spinner,
     Yielding::Device,
     Yielding::Update,
@@ -134,7 +137,7 @@ const YIELDING: [Yielding; 7] = [
 enum Yielding {
     Settings,
     Visualizer,
-    MiniPlayer,
+    Friends,
     Spinner,
     Device,
     Update,
@@ -264,11 +267,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let width = ui.available_width();
     let mut window_controls = super::window_controls_reservation(
         ui.ctx(),
-        app.show_queue_panel || app.show_friends_panel,
-        app.show_lyrics_panel,
+        app.show_devices || app.show_queue_panel || app.show_friends_panel,
+        app.show_lyrics_panel && !app.show_devices,
         width,
     );
-    if !app.settings.sidebar_visible {
+    let left_controls = fastframe_titlebar::footprint(ui.ctx(), theme::CUSTOM_TOP_BAR_HEIGHT).left;
+    if super::topbar_clears_left_controls(super::sidebar_least_width(app), left_controls) {
         window_controls.topbar_top = window_controls
             .topbar_top
             .max(super::linux_left_controls_inset(ui.ctx()));
@@ -415,7 +419,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.ctx().data_mut(|data| data.insert_temp(lead_id(), lead));
             let button = ICON_BUTTON_SIZE + ITEM_SPACING;
             let widths = YIELDING.map(|control| match control {
-                Yielding::Settings | Yielding::MiniPlayer => button,
+                Yielding::Settings | Yielding::Friends => button,
                 Yielding::Visualizer if app.visualizers_available() => button,
                 Yielding::Spinner if busy => SPINNER_SIZE + ITEM_SPACING,
                 Yielding::Visualizer | Yielding::Spinner => 0.0,
@@ -592,6 +596,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         });
                         let ui = menu;
                         super::widgets::menu_separator(ui, &palette);
+                        if let Some(id) = app.user_id().map(str::to_owned)
+                            && super::widgets::menu_item(
+                                ui,
+                                &palette,
+                                Some(Icon::User),
+                                &gettext(locale, "Profile"),
+                            )
+                        {
+                            let id = crate::link::encode_user_id(&id);
+                            app.actions.push(Action::Open(Page::User(id)));
+                        }
                         if super::widgets::menu_item(
                             ui,
                             &palette,
@@ -661,11 +676,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     )
                     .clicked()
                 {
-                    app.actions.push(Action::Open(Page::Settings));
+                    // A second click closes them again, back to where the
+                    // first one came from.
+                    app.actions.push(if app.page() != &Page::Settings {
+                        Action::Open(Page::Settings)
+                    } else if app.can_go_back() {
+                        Action::Back
+                    } else {
+                        Action::Open(Page::Home)
+                    });
                 }
-                if app.visualizers_available()
-                    && shows(Yielding::Visualizer)
-                    && theme::icon_button(
+                if app.visualizers_available() && shows(Yielding::Visualizer) {
+                    let milkdrop = theme::icon_button(
                         ui,
                         Icon::AudioLines,
                         ICON_BUTTON_ICON,
@@ -679,26 +701,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             &gettext(locale, "MilkDrop visualiser (Ctrl+Shift+K)"),
                             &gettext(locale, "MilkDrop visualiser (Cmd+Shift+K)"),
                         ),
-                    )
-                    .clicked()
-                {
-                    app.actions.push(Action::ToggleWinampMilkdrop);
+                    );
+                    if milkdrop.clicked() {
+                        app.actions.push(Action::ToggleWinampMilkdrop);
+                    }
+                    #[cfg(feature = "milkdrop")]
+                    fastframe_ui::Menu::new().show_context(&milkdrop, |ui| {
+                        if super::widgets::menu_item(
+                            ui,
+                            &palette,
+                            None,
+                            &gettext(locale, "Show MilkDrop only"),
+                        ) {
+                            app.actions.push(Action::EnterImmersive);
+                        }
+                    });
                 }
-                if shows(Yielding::MiniPlayer)
+                if shows(Yielding::Friends)
                     && theme::icon_button(
                         ui,
-                        Icon::Shrink,
+                        Icon::Users,
                         ICON_BUTTON_ICON,
-                        palette.secondary,
+                        if app.show_friends_panel {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        },
                         palette.text,
-                        super::keys::platform_shortcut(
-                            &gettext(locale, "Mini player (Ctrl+M)"),
-                            &gettext(locale, "Mini player (Cmd+Shift+M)"),
-                        ),
+                        &gettext(locale, "Listening activity"),
                     )
                     .clicked()
                 {
-                    app.actions.push(Action::ToggleWinampWindow);
+                    app.actions.push(Action::ToggleFriendsPanel);
                 }
                 // A quiet spinner once the app has been at something in the
                 // background for a while, long enough that fast requests
@@ -725,6 +759,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     };
                     if response.clicked() {
                         app.actions.push(Action::ToggleDevicesPopup);
+                    } else if super::widgets::rested_on(ui, &response) {
+                        app.actions.push(Action::WarmDevices);
                     }
                 }
                 // A newer release. Most people never visit a releases page,

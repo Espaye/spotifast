@@ -970,8 +970,10 @@ a Previous, because a device given Previous applies its own rule and a
 Sonos always steps back. This computer's player does the same, and shows
 the song before from the previous tracks its own engine publishes, so
 Previous here is as immediate as Next. When the earlier song is unknown,
-the first Connect push identifying the new song can update the display before the
-next Web API poll. Previous history crosses the delimiter at a context
+the current clock continues until the device identifies a new song. Repeated
+presses still restart the song once it reaches three seconds. The first
+Connect push identifying a new song can update the display before the next
+Web API poll. Previous history crosses the delimiter at a context
 boundary. With lyrics open, Spotifast prepares the known previous song's
 cover and lyrics along with the next song's. It reuses cached details and
 requests the previous song's details when they are missing.

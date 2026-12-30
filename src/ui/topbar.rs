@@ -313,8 +313,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.add_space(2.0);
             }
-            if nav_button(ui, &palette, Icon::House, true, &gettext(locale, "Home")).clicked()
-            {
+            if nav_button(ui, &palette, Icon::House, true, &gettext(locale, "Home")).clicked() {
                 app.actions.push(Action::Open(Page::Home));
             }
             if nav_button(
@@ -477,7 +476,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 app.search.typed_at = Some(std::time::Instant::now());
             }
-            let changed=before != app.search.query;
+            let changed = before != app.search.query;
             super::search::suggestions(app, ui, &response, search_width, changed);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -590,7 +589,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             Some(Icon::Settings),
                             &gettext(locale, "Settings"),
                         ) {
-                            app.actions.push(if app.page()!=&Page::Settings { Action::Open(Page::Settings) }else if app.can_go_back(){Action::Back}else{Action::Open(Page::Home)});
+                            app.actions.push(if app.page() != &Page::Settings {
+                                Action::Open(Page::Settings)
+                            } else if app.can_go_back() {
+                                Action::Back
+                            } else {
+                                Action::Open(Page::Home)
+                            });
                         }
                         if super::widgets::menu_item(
                             ui,

@@ -166,7 +166,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             if !queue_key_is_the_lists {
                 key(Modifiers::NONE, Key::Q, Action::ToggleQueuePanel);
             }
-            key(Modifiers::NONE,Key::L,Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()));
+            key(
+                Modifiers::NONE,
+                Key::L,
+                Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()),
+            );
             key(Modifiers::NONE, Key::Slash, Action::FocusSearch);
             key(
                 Modifiers::NONE,
@@ -230,7 +234,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if forward {
         app.actions.push(Action::Forward);
     }
-    if ctx.input(|input| input.key_pressed(Key::Escape)) && !ctx.memory(|m|m.has_focus(egui::Id::unique("global-search"))) {
+    if ctx.input(|input| input.key_pressed(Key::Escape))
+        && !ctx.memory(|m| m.has_focus(egui::Id::unique("global-search")))
+    {
         if app.dialog.is_some() {
             app.actions.push(Action::CloseDialog);
         } else if app.show_devices {

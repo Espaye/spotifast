@@ -16207,14 +16207,21 @@ impl App {
                 self.receive_info_artist(&id, &result);
                 // Resolve only the requested Spotify ID. Credits never create
                 // artist pages, follow lookups or biography requests.
-                if let Some(Dialog::SampleConnections(view))=&mut self.dialog
-                    && let Ok(artist)=&result && artist.id==id {
-                    let uri=format!("spotify:artist:{id}");
-                    let target=crate::sample_connections::images::Target::Artist(uri.clone());
-                    if view.unpictured_artist(view.request,&uri).is_some(){
-                        let _=view.receive_spotify_artist(view.request,&uri,false,Some(artist.clone()));
-                        if let Some(Some(photo))=view.pictures.get(&target) {
-                            self.sample_cache.keep_picture(target,photo.clone());
+                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog
+                    && let Ok(artist) = &result
+                    && artist.id == id
+                {
+                    let uri = format!("spotify:artist:{id}");
+                    let target = crate::sample_connections::images::Target::Artist(uri.clone());
+                    if view.unpictured_artist(view.request, &uri).is_some() {
+                        let _ = view.receive_spotify_artist(
+                            view.request,
+                            &uri,
+                            false,
+                            Some(artist.clone()),
+                        );
+                        if let Some(Some(photo)) = view.pictures.get(&target) {
+                            self.sample_cache.keep_picture(target, photo.clone());
                         }
                     }
                 }
@@ -23928,12 +23935,22 @@ impl App {
                         // A portrait asks Spotify first: it answers at once,
                         // where MusicBrainz takes a second for each artist.
                         crate::sample_connections::images::Target::Artist(id) => {
-                            if let Some(artist)=id.strip_prefix("spotify:artist:"){
-                                if self.network_reachable && !self.info_artists.get(artist).is_some_and(Loadable::is_loading)
-                                    && !self.artist_pages.get(artist).is_some_and(|p|p.artist.is_loading()) {
-                                    self.backend.api(ApiRequest::Artist{id:artist.to_owned()});
+                            if let Some(artist) = id.strip_prefix("spotify:artist:") {
+                                if self.network_reachable
+                                    && !self
+                                        .info_artists
+                                        .get(artist)
+                                        .is_some_and(Loadable::is_loading)
+                                    && !self
+                                        .artist_pages
+                                        .get(artist)
+                                        .is_some_and(|p| p.artist.is_loading())
+                                {
+                                    self.backend.api(ApiRequest::Artist {
+                                        id: artist.to_owned(),
+                                    });
                                 }
-                            }else if let Some(name) = view.unpictured_artist(request, id) {
+                            } else if let Some(name) = view.unpictured_artist(request, id) {
                                 self.backend.api(ApiRequest::SampleArtist {
                                     request,
                                     id: id.clone(),
@@ -24291,7 +24308,7 @@ impl App {
                     self.show_panel_tab(PanelTab::Info);
                 }
             }
-            Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics,ctx),
+            Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics, ctx),
             Action::ToggleInfoPanel => self.toggle_song_panel(SongTab::Info, ctx),
             Action::SetSongTab(tab) => self.show_song_tab(tab),
             Action::RequestArtistInfo(id) => self.request_artist_info(&id),
@@ -24305,13 +24322,13 @@ impl App {
                 }
             }
             Action::ToggleAppFullscreen => {
-                let full=ctx.input(|i|i.viewport().fullscreen==Some(true));
+                let full = ctx.input(|i| i.viewport().fullscreen == Some(true));
                 if self.lyrics_fullscreen.is_some() {
                     self.leave_lyrics_fullscreen(ctx);
                 } else {
                     // winit retains the original Windows placement, including
                     // maximization. See window::fullscreen_size.
-                    crate::ui::player_bar::toggle_fullscreen(ctx,full);
+                    crate::ui::player_bar::toggle_fullscreen(ctx, full);
                 }
             }
             Action::SetLyricsFullscreen(fullscreen) => {
@@ -48247,13 +48264,21 @@ mod tests {
     fn app_fullscreen_and_the_lyrics_view_have_separate_lifetimes() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
-        let mut maximized=egui::RawInput::default();
-        maximized.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().maximized=Some(true);
+        let mut maximized = egui::RawInput::default();
+        maximized
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .maximized = Some(true);
         let mut output = ctx.run_ui(maximized, |ui| {
             app.apply(Action::ToggleAppFullscreen, ui.ctx());
         });
         output.textures_delta.clear();
-        assert!(!output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::Maximized(false)));
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Maximized(false))
+        );
         assert!(
             output.viewport_output[&egui::ViewportId::ROOT]
                 .commands
@@ -48538,15 +48563,40 @@ mod tests {
         }
         fn click_settings(ctx: &egui::Context, app: &mut App) {
             let tree = draw(ctx, app, Vec::new());
-            let name=app.user.as_ref().unwrap().name().to_string();
-            assert!(!tree.nodes.iter().any(|(_,n)| n.role()==Role::Button && n.label()==Some("Settings")));
-            let avatar=tree.nodes.iter().find(|(_,n)|n.role()==Role::Button && n.label()==Some(name.as_str())).unwrap().0;
-            draw(ctx,app,vec![egui::Event::AccessKitActionRequest(ActionRequest{
-                target_tree:TreeId::ROOT,target_node:avatar,action:AccessibleAction::Click,data:None,
-            })]);
-            draw(ctx,app,Vec::new());
-            let tree=draw(ctx,app,Vec::new());
-            let id=tree.nodes.iter().find(|(_,node)|node.label()==Some("Settings") && matches!(node.role(),Role::MenuItem|Role::Button)).expect("Settings in account menu").0;
+            let name = app.user.as_ref().unwrap().name().to_string();
+            assert!(
+                !tree
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.role() == Role::Button && n.label() == Some("Settings"))
+            );
+            let avatar = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Button && n.label() == Some(name.as_str()))
+                .unwrap()
+                .0;
+            draw(
+                ctx,
+                app,
+                vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                    target_tree: TreeId::ROOT,
+                    target_node: avatar,
+                    action: AccessibleAction::Click,
+                    data: None,
+                })],
+            );
+            draw(ctx, app, Vec::new());
+            let tree = draw(ctx, app, Vec::new());
+            let id = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label() == Some("Settings")
+                        && matches!(node.role(), Role::MenuItem | Role::Button)
+                })
+                .expect("Settings in account menu")
+                .0;
             draw(
                 ctx,
                 app,
@@ -70569,32 +70619,64 @@ mod tests {
     }
 
     #[test]
-    fn songdna_portraits_use_artist_ids_and_stay_out_of_follow_requests(){
-        use crate::sample_connections::{Found,Query,images};
-        let ctx=egui::Context::default();
-        let mut app=headless_app();
-        app.auth=AuthStatus::Connected{username:"listener".into()};
-        app.network_reachable=true;
-        let query=Query::from_track(&Track{id:Some("rock".into()),uri:"spotify:track:rock".into(),name:"Example".into(),..Default::default()}).unwrap();
-        let mut data=crate::sample_connections::parse_connections(&serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap()).unwrap();
-        let uri="spotify:artist:1234567890123456789012";
-        data.contributors[0].id=uri.into();
-        app.sample_cache.keep_found(query.clone(),Found::Connections(Box::new(data)));
-        app.apply(Action::SampleConnections(query),&ctx);
-        let Some(Dialog::SampleConnections(view))=&app.dialog else{panic!("SongDNA")};
-        let request=view.request;
-        let target=images::Target::Artist(uri.into());
-        app.apply(Action::SamplePicture{request,target:target.clone()},&ctx);
-        let id=uri.strip_prefix("spotify:artist:").unwrap().to_string();
-        let photo="https://i.scdn.co/image/portrait";
-        app.handle_api(ApiResponse::Artist{id:id.clone(),result:Ok(Artist{id:id.clone(),images:vec![crate::api::models::Image{url:photo.into(),width:Some(160),height:Some(160)}],..Default::default()})});
-        let Some(Dialog::SampleConnections(view))=&app.dialog else{panic!("SongDNA closed")};
-        assert_eq!(view.pictures[&target].as_ref().unwrap().url,photo);
+    fn songdna_portraits_use_artist_ids_and_stay_out_of_follow_requests() {
+        use crate::sample_connections::{Found, Query, images};
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.network_reachable = true;
+        let query = Query::from_track(&Track {
+            id: Some("rock".into()),
+            uri: "spotify:track:rock".into(),
+            name: "Example".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut data = crate::sample_connections::parse_connections(
+            &serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap(),
+        )
+        .unwrap();
+        let uri = "spotify:artist:1234567890123456789012";
+        data.contributors[0].id = uri.into();
+        app.sample_cache
+            .keep_found(query.clone(), Found::Connections(Box::new(data)));
+        app.apply(Action::SampleConnections(query), &ctx);
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("SongDNA")
+        };
+        let request = view.request;
+        let target = images::Target::Artist(uri.into());
+        app.apply(
+            Action::SamplePicture {
+                request,
+                target: target.clone(),
+            },
+            &ctx,
+        );
+        let id = uri.strip_prefix("spotify:artist:").unwrap().to_string();
+        let photo = "https://i.scdn.co/image/portrait";
+        app.handle_api(ApiResponse::Artist {
+            id: id.clone(),
+            result: Ok(Artist {
+                id: id.clone(),
+                images: vec![crate::api::models::Image {
+                    url: photo.into(),
+                    width: Some(160),
+                    height: Some(160),
+                }],
+                ..Default::default()
+            }),
+        });
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("SongDNA closed")
+        };
+        assert_eq!(view.pictures[&target].as_ref().unwrap().url, photo);
         assert!(app.sample_cache.pictures().contains_key(&target));
         assert!(!app.info_artists.contains_key(&id) && !app.saved_pending.contains(uri));
         app.backend.shutdown();
     }
-
 
     /// A song seen before opens filled in, pictures included, with no
     /// request at all. A failed retry never takes the shown answer away, and

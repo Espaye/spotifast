@@ -442,8 +442,10 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
         section(ui, &palette, &heading, list.len());
         grid(ui, list, CARD_MIN, 2, CARD_HEIGHT, |ui, rect, recording| {
             if !ui.is_rect_visible(rect) {
-                if !app.metered() && let Some(url)=cover_url(view,recording){
-                    app.backend.art().prefetch(ui.ctx(),&url);
+                if !app.metered()
+                    && let Some(url) = cover_url(view, recording)
+                {
+                    app.backend.art().prefetch(ui.ctx(), &url);
                 }
                 return;
             }
@@ -498,8 +500,10 @@ fn grid<T>(
             vec2(cell_width, height),
         );
         // Warm only the next two rows. Offscreen cells never receive input.
-        if ui.is_rect_visible(at) || (at.top() >= ui.clip_rect().bottom()
-            && at.top() < ui.clip_rect().bottom()+2.0*(height+GAP)) {
+        if ui.is_rect_visible(at)
+            || (at.top() >= ui.clip_rect().bottom()
+                && at.top() < ui.clip_rect().bottom() + 2.0 * (height + GAP))
+        {
             cell(ui, at, item);
         }
     }
@@ -523,7 +527,9 @@ fn skeletons(
     let fill = palette.surface_active;
     let cells = vec![(); count];
     grid(ui, &cells, least, most, height, |ui, rect, ()| {
-        if !ui.is_rect_visible(rect) {return;}
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
         let inset = (height - picture) / 2.0;
         // Portraits line up with their heading; covers sit inside a card.
         let left = if radius < picture / 2.0 { inset } else { 0.0 };
@@ -703,16 +709,34 @@ fn contributors(app: &mut App, ui: &mut egui::Ui, view: &View, credits: &[Contri
         3,
         CREDIT_HEIGHT,
         |ui, rect, credit| {
-            let visible=ui.is_rect_visible(rect);
-            if let Some(id)=credit.id.strip_prefix("spotify:artist:") && (visible || !app.metered()) {
-                let target=Target::Artist(credit.id.clone());
-                if let Some(url)=view.pictures.get(&target).and_then(Option::as_ref).map(|p|p.url.as_str()).or_else(||app.info_artist(id).and_then(|a|crate::api::models::pick_image(&a.images,160))){
-                    if !visible {app.backend.art().prefetch(ui.ctx(),url);}
-                }else if !view.pictures.contains_key(&target) {
-                    app.actions.push(Action::SamplePicture{request:view.request,target});
+            let visible = ui.is_rect_visible(rect);
+            if let Some(id) = credit.id.strip_prefix("spotify:artist:")
+                && (visible || !app.metered())
+            {
+                let target = Target::Artist(credit.id.clone());
+                if let Some(url) = view
+                    .pictures
+                    .get(&target)
+                    .and_then(Option::as_ref)
+                    .map(|p| p.url.as_str())
+                    .or_else(|| {
+                        app.info_artist(id)
+                            .and_then(|a| crate::api::models::pick_image(&a.images, 160))
+                    })
+                {
+                    if !visible {
+                        app.backend.art().prefetch(ui.ctx(), url);
+                    }
+                } else if !view.pictures.contains_key(&target) {
+                    app.actions.push(Action::SamplePicture {
+                        request: view.request,
+                        target,
+                    });
                 }
             }
-            if visible {tile(app, ui, view, credit, rect);}
+            if visible {
+                tile(app, ui, view, credit, rect);
+            }
         },
     );
 }
@@ -761,8 +785,8 @@ fn tile(app: &mut App, ui: &mut egui::Ui, view: &View, credit: &Contributor, rec
         ui,
         &palette,
         picture.map(|picture| picture.url.as_str()).or_else(|| {
-            let artist=app.info_artist(credit.id.strip_prefix("spotify:artist:")?)?;
-            crate::api::models::pick_image(&artist.images,160)
+            let artist = app.info_artist(credit.id.strip_prefix("spotify:artist:")?)?;
+            crate::api::models::pick_image(&artist.images, 160)
         }),
         portrait,
         PORTRAIT / 2.0,

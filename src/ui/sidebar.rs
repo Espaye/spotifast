@@ -1528,13 +1528,21 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         let label = &shelves.iter().find(|(kind, _)| *kind == filter).unwrap().1;
-        let button = ui.add(egui::Button::image_and_text(
-            Icon::ChevronDown.image(palette.text, 14.0),
-            egui::RichText::new(label.as_ref()).font(theme::semibold(13.0)),
-        ).fill(palette.surface).corner_radius(12).min_size(vec2(0.0, 28.0)));
+        let button = ui.add(
+            egui::Button::image_and_text(
+                Icon::ChevronDown.image(palette.text, 14.0),
+                egui::RichText::new(label.as_ref()).font(theme::semibold(13.0)),
+            )
+            .fill(palette.surface)
+            .corner_radius(12)
+            .min_size(vec2(0.0, 28.0)),
+        );
         fastframe_ui::Menu::new().show(&button, |ui| {
             for (kind, label) in &shelves {
-                if ui.add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*kind == filter)).clicked() {
+                if ui
+                    .add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*kind == filter))
+                    .clicked()
+                {
                     filter = *kind;
                 }
             }

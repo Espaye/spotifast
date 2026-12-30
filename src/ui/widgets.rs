@@ -3122,7 +3122,16 @@ fn track_row_contents(
         ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
     }
     // The compact Next in queue preview shares its heading's left edge.
-    let mut x = rect.left() + if row.compact && row.number.is_none() && queue_menu && matches!(row.context, RowContext::Queue) { -2.0 } else { 8.0 };
+    let mut x = rect.left()
+        + if row.compact
+            && row.number.is_none()
+            && queue_menu
+            && matches!(row.context, RowContext::Queue)
+        {
+            -2.0
+        } else {
+            8.0
+        };
 
     // Number / play.
     if cols.number > 0.0 {

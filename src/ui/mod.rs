@@ -1040,7 +1040,7 @@ mod window_chrome_tests {
         };
         let width = BUTTONS.right;
         assert_eq!(values(BUTTONS, false, false), [width, 0.0, 0.0, 0.0]);
-        for (queue, lyrics) in [(true, false),(false,true),(true,true)] {
+        for (queue, lyrics) in [(true, false), (false, true), (true, true)] {
             assert_eq!(values(BUTTONS, queue, lyrics), [width, 0.0, 0.0, 0.0]);
         }
         // No buttons on the right: full screen, the native frame, macOS's

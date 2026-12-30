@@ -4873,3 +4873,15 @@ msgstr "Om artisten"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "Öppna kön"
+
+msgid "Full screen"
+msgstr "Helskärm"
+
+msgid "Covers"
+msgstr "Covers"
+
+msgid "Show all"
+msgstr "Visa alla"
+
+msgid "Couldn't load sample information."
+msgstr "Det gick inte att läsa in information om samplingar."

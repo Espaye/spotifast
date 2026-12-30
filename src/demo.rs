@@ -11795,6 +11795,33 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[test]
+    fn now_playing_opens_the_cached_songdna_for_this_track_only() {
+        use crate::sample_connections::{Found, Query};
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("now-playing-samples");
+        apply_flags(&mut app, None, Some("info"));
+        let Some(PlayableItem::Track(track)) = app.now_playing_item() else { panic!("no track") };
+        let query = Query::from_track(&track).unwrap();
+        let data = crate::sample_connections::parse_connections(
+            &serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap()
+        ).unwrap();
+        app.sample_cache.keep_found(query.clone(), Found::Connections(Box::new(data)));
+        accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
+        let button = accessible_node(&tree, "Show all", Role::Link);
+        accessible_frame_height(&ctx, &mut app, vec![accessible_action(
+            button, egui::accesskit::Action::Click, None)], 2000.0);
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else { panic!("dialog missing") };
+        assert!(view.query.is(&query));
+        assert!(view.result.get().is_some());
+        assert!(app.backend.take_sample_lookups().is_empty());
+        let mut other = track;
+        other.uri = "spotify:track:another".into();
+        assert!(app.sample_cache.found(&Query::from_track(&other).unwrap()).is_none());
+        app.backend.shutdown();
+    }
+
     /// Nothing playing says so; a podcast episode has no lyrics card and no
     /// artist, only the show and what is next.
     #[cfg(feature = "demo")]

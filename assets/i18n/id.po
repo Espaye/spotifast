@@ -4840,3 +4840,15 @@ msgstr "Tentang artis"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "Buka antrean"
+
+msgid "Full screen"
+msgstr "Layar penuh"
+
+msgid "Covers"
+msgstr "Versi cover"
+
+msgid "Show all"
+msgstr "Tampilkan semua"
+
+msgid "Couldn't load sample information."
+msgstr "Informasi sampel tidak dapat dimuat."

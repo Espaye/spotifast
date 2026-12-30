@@ -343,7 +343,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             rect.left() + PADDING
         };
         let below = galley.size().y + GAP;
-        ui.painter().galley(pos2(x, y), galley, palette.text);
+        ui.painter().galley(pos2(x, y), galley, egui::Color32::WHITE);
         y += below;
     }
     if response

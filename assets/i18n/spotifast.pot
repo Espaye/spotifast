@@ -4676,3 +4676,15 @@ msgstr ""
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr ""
+
+msgid "Full screen"
+msgstr ""
+
+msgid "Covers"
+msgstr ""
+
+msgid "Show all"
+msgstr ""
+
+msgid "Couldn't load sample information."
+msgstr ""

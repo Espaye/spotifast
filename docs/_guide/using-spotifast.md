@@ -261,32 +261,16 @@ while it plays from a playlist you can edit.
 
 ## Sample connections
 
-Right-click a Spotify song and choose **Sample connections**.
+Right-click a Spotify song and choose **Sample connections**, or choose
+**Show all** in Now Playing. Spotify SongDNA lists samples, interpolations,
+songs that sample this one, covers and contributors when available.
+The time on the left marks the sample in the newer song. An arrow points
+back to the time in the original when Spotify supplies both.
 
-The view lists the recordings the song samples under **Samples used**, the
-ones that sample it under **Sampled by**, and the people behind it under
-**Contributors**. Click a recording to explore its own samples, and use the
-back arrow to return. A recording MusicBrainz links to a Spotify track has a
-play button; for any other, the search button looks for it on Spotify, where
-you can pick an available version.
-
-Click a contributor to open their Spotify artist page in Spotifast: the one
-MusicBrainz links, or else the Spotify artist with exactly that name. Without
-either, their MusicBrainz profile opens in your browser. Hover a picture for
-its source and credit. A missing picture keeps its placeholder.
-
-MusicBrainz is community maintained and coverage varies. No samples listed
-does not mean a song has none. MusicBrainz keeps a separate entry for each
-release's copy of a song, and sample links may be on any of them, so
-Spotifast lists the samples of every copy with the same title and artist.
-Covers, remixes and live versions are left out. The view covers recording
-samples, not interpolations, and has no sample timestamps or play counts.
-
-A song is looked up only when you open the view, never because it plays.
-MusicBrainz answers about one request a second, so a lookup takes a few
-seconds, or longer when it is busy; what is known so far shows meanwhile. If
-MusicBrainz is too busy to answer, the view says so and offers **Try again**.
-What is sent, and to whom, is on the [privacy page](/privacy/).
+Use Play to hear a linked song, click its card to explore its connections
+and use the back arrow to return. A contributor opens their Spotify artist
+page or a search for their name. An empty list means Spotify lists no
+connections for this recording. Coverage varies.
 
 ## Viewing cover artwork
 
@@ -1058,14 +1042,11 @@ use your own Client ID, authorize it again in Settings as well.
 
 ## Lyrics
 
-Choose the microphone button in the player bar, or press **L**, to open lyrics.
-The tabs at the top of the panel on the right are **Lyrics**,
-[**Info**](#song-info), **Queue** and [**Recent**](#recent). Choose one to see
-it, and use the close button to close the panel. The panel keeps its width as
-you change tabs, within each tab's limits: Lyrics and Info can be dragged a
-little wider than Queue and Recent, and keep that extra width through a visit
-to either unless you narrow the panel there. When the tabs do not fit on one
-row, in a narrow panel or a longer language, they continue on a second one.
+Choose the microphone in the player bar or the lyrics preview in
+[Now Playing](#song-info) for full-screen lyrics. Press **L** for lyrics in
+the side panel. The icons along the top switch between lyrics, Now Playing,
+the queue and [Recent](#recent). Hover over an icon to see its name.
+
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
@@ -1084,10 +1065,11 @@ Untimed lyrics stop with only a small margin below the last line.
 Where Spotify's synced lyrics mark a stretch without singing, a music note
 stands in for it and lights up while the band plays on.
 
-The expand button in the lyrics panel or at the right of the player bar, or
-**F** when no text field has focus, opens lyrics in full screen. A narrow
-window has no room for the player bar's button. Press **F** or **Esc**, or
-choose the shrink button, to return to your previous window size. Full-screen lyrics
+Press **F** to switch in and out of full-screen lyrics. The expand button
+in the player bar puts the entire app in full screen, including the library
+and the current page. It hides when the window is too narrow. **Esc** leaves
+lyrics first and then leaves app full screen if it was already on.
+Full-screen lyrics
 scroll smoothly and highlight the playing line automatically. Scrolling by
 hand pauses following; choose **Sync lyrics** to resume. Lyrics without
 timing follow the song's progress instead and have no **Sync lyrics**: they
@@ -1134,9 +1116,15 @@ the next launch stuck in full screen: the window returns to its previous size.
 
 ## Song info
 
-Choose the **i** button in the player bar to open **Info**, about the song that
-is playing. It shows:
+Now Playing opens on the right by default. Click the small cover in the
+player bar to hide or reopen it. The title still opens the album or show.
+Queue and Devices take its place until you close them. If you hid Now
+Playing, it stays hidden when you close those panels and when you restart.
 
+The panel shows the following when available.
+
+- [SongDNA](#sample-connections) and contributor previews for Spotify songs
+  on unmetered connections, with **Show all** for the complete list
 - the cover, which opens the album or show, with the title, the artists and the
   Like button;
 - a few lines of the lyrics, following the song when they are timed. Choose

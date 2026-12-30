@@ -4822,3 +4822,15 @@ msgstr "아티스트 정보"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "대기열 열기"
+
+msgid "Full screen"
+msgstr "전체 화면"
+
+msgid "Covers"
+msgstr "커버곡"
+
+msgid "Show all"
+msgstr "모두 보기"
+
+msgid "Couldn't load sample information."
+msgstr "샘플 정보를 불러올 수 없습니다."

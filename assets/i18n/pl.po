@@ -4935,3 +4935,15 @@ msgstr "O wykonawcy"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "Otwórz kolejkę"
+
+msgid "Full screen"
+msgstr "Pełny ekran"
+
+msgid "Covers"
+msgstr "Covery"
+
+msgid "Show all"
+msgstr "Pokaż wszystko"
+
+msgid "Couldn't load sample information."
+msgstr "Nie udało się wczytać informacji o samplach."

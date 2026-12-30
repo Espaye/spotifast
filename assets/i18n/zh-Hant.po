@@ -4732,3 +4732,15 @@ msgstr "關於藝人"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "開啟佇列"
+
+msgid "Full screen"
+msgstr "全螢幕"
+
+msgid "Covers"
+msgstr "翻唱"
+
+msgid "Show all"
+msgstr "顯示全部"
+
+msgid "Couldn't load sample information."
+msgstr "無法載入取樣資訊。"

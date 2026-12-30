@@ -4911,3 +4911,15 @@ msgstr "Over de artiest"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "Wachtrij openen"
+
+msgid "Full screen"
+msgstr "Volledig scherm"
+
+msgid "Covers"
+msgstr "Covers"
+
+msgid "Show all"
+msgstr "Alles tonen"
+
+msgid "Couldn't load sample information."
+msgstr "Kan de samplegegevens niet laden."

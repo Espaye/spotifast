@@ -12,6 +12,139 @@ use crate::theme::{self, Icon};
 
 use super::widgets::{self, TrackRow};
 
+/// The field owns the popup, so dismissing it needs no navigation or
+/// scroll restoration. The existing debounce and serial still own the results.
+pub(super) fn suggestions(app:&mut App,ui:&egui::Ui,field:&egui::Response,width:f32,changed:bool){
+    use egui::{Key,Modifiers};
+    let ctx=ui.ctx();
+    let key=field.id.with("results");
+    let (mut open,mut selected)=ctx.data(|d|d.get_temp::<(bool,Option<usize>)>(key).unwrap_or_default());
+    let enter=field.lost_focus() && ctx.input(|i|i.key_pressed(Key::Enter));
+    if field.has_focus() || changed || enter {open=true;}
+    if changed {selected=None;}
+    let query=app.search.query.trim();
+    let escape=ctx.input(|i|i.key_pressed(Key::Escape));
+    if !open || escape || query.is_empty() || app.dialog.is_some() {
+        ctx.data_mut(|d|d.insert_temp(key,(false,None::<usize>)));
+        if escape {field.surrender_focus();}
+        return;
+    }
+    if crate::link::parse(query).is_some(){
+        if enter {app.actions.push(Action::Search(app.search.query.clone()));}
+        ctx.data_mut(|d|d.insert_temp(key,(false,None::<usize>)));
+        return;
+    }
+    let palette=app.palette;
+    let locale=app.locale;
+    let current=app.search.committed==query;
+    let mut items=Vec::new();
+    if current && let Some(data)=app.search.results.get() {
+        let size=app.art_px(36.0);
+        // Keep the first songs and artists in view together. Scrolling
+        // reaches the other matches from the same Spotify result.
+        for group in 0..2 {
+            let start=if group==0 {0}else{3};
+            let take=if group==0 {3}else{usize::MAX};
+            if let Some(tracks)=&data.tracks {
+                for t in tracks.items.iter().skip(start).take(take) {
+                    items.push((&t.name,t.artist_names(),t.image(size),false,Action::PlayUris{uris:vec![t.uri.clone()],index:0}));
+                }
+            }
+            if let Some(artists)=&data.artists{
+                for a in artists.items.iter().skip(start).take(take){
+                    items.push((&a.name,gettext(locale,"Artist").into_owned(),pick_image(&a.images,size),true,Action::Open(Page::Artist(a.id.clone()))));
+                }
+            }
+        }
+        if let Some(albums)=&data.albums{
+            for a in &albums.items{
+                items.push((&a.name,gettext(locale,"Album").into_owned(),pick_image(&a.images,size),false,Action::Open(Page::Album(a.id.clone()))));
+            }
+        }
+        if let Some(lists)=&data.playlists{
+            for p in &lists.items{
+                items.push((&p.name,gettext(locale,"Playlist").into_owned(),pick_image(&p.images,size),false,Action::Open(Page::Playlist(p.id.clone()))));
+            }
+        }
+        if let Some(shows)=&data.shows{
+            for s in &shows.items{
+                items.push((&s.name,gettext(locale,"Podcast").into_owned(),pick_image(&s.images,size),false,Action::Open(Page::Show(s.id.clone()))));
+            }
+        }
+        if let Some(episodes)=&data.episodes{
+            for e in &episodes.items{
+                items.push((&e.name,gettext(locale,"Episode").into_owned(),pick_image(&e.images,size),false,Action::PlayUris{uris:vec![e.uri.clone()],index:0}));
+            }
+        }
+    }
+    let down=field.has_focus() && ctx.input_mut(|i|i.consume_key(Modifiers::NONE,Key::ArrowDown));
+    let up=field.has_focus() && ctx.input_mut(|i|i.consume_key(Modifiers::NONE,Key::ArrowUp));
+    if !items.is_empty() && (down||up){
+        selected=Some(match selected {
+            Some(i) if up=>i.saturating_sub(1),
+            Some(i)=>(i+1).min(items.len()-1),
+            None if up=>items.len()-1,
+            None=>0,
+        });
+    }
+    let mut pick=None;
+    let pos=field.rect.left_bottom()+vec2(-34.0,8.0);
+    let room=ctx.content_rect();
+    let width=width.max(320.0).min(room.width()-28.0);
+    let area=egui::Area::new(key).order(egui::Order::Foreground).fixed_pos(pos).show(ctx,|ui|{
+        widgets::menu_frame(&palette).show(ui,|ui|{
+            ui.set_width(width);
+            let height=(room.bottom()-pos.y-theme::PLAYER_BAR_HEIGHT-26.0).clamp(50.0,396.0);
+            if items.is_empty(){
+                ui.add_space(6.0);
+                if current && let Some(error)=&app.search.error{
+                    ui.label(error);
+                }else if !current || app.search.catalogue_pending || app.search.playlists_pending || app.search.typed_at.is_some(){
+                    theme::spinner(ui,18.0,palette.accent);
+                }else{
+                    ui.label(gettext(locale,"No results for “{query}”").replace("{query}",query));
+                }
+                ui.add_space(6.0);
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt(query).max_height(height).show(ui,|ui|{
+                ui.spacing_mut().item_spacing.y=0.0;
+                for (i,(title,byline,url,round,action)) in items.into_iter().enumerate(){
+                    let (rect,hit)=ui.allocate_exact_size(vec2(ui.available_width(),48.0),Sense::click());
+                    hit.widget_info(||egui::WidgetInfo::labeled(egui::accesskit::Role::Button,true,format!("{title}, {byline}")));
+                    let active=selected==Some(i);
+                    if active && (up||down){hit.scroll_to_me(None);}
+                    if ui.is_rect_visible(rect){
+                        if active || hit.hovered(){ui.painter().rect_filled(rect,6.0,palette.surface_hover);}
+                        let art=Rect::from_min_size(rect.min+vec2(6.0,6.0),Vec2::splat(36.0));
+                        widgets::paint_cover(ui,&palette,url,art,if round{18.0}else{4.0},if round{Icon::User}else{Icon::Music},Some(app.backend.art()));
+                        for (s,y,font,col) in [(title.as_str(),6.0,theme::semibold(14.0),palette.text),(byline.as_str(),25.0,theme::regular(12.5),palette.secondary)]{
+                            let text=widgets::ellipsized(ui,s,font,col,rect.width()-64.0,1);
+                            let x=if text.job.halign==Align::RIGHT{rect.right()-8.0}else{rect.left()+52.0};
+                            ui.painter().galley(pos2(x,rect.top()+y),text,col);
+                        }
+                    }
+                    if hit.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (enter && active) {
+                        pick=Some(action);
+                    }
+                }
+            });
+        });
+    });
+    let outside=ctx.input(|i|i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p|!area.response.rect.contains(p) && !field.rect.expand2(vec2(34.0,2.0)).contains(p)));
+    if let Some(action)=pick{
+        app.actions.push(Action::EndSearchRun);
+        app.actions.push(action);
+        field.surrender_focus();
+        open=false;
+    }else if outside || (!field.has_focus() && !enter && !ctx.input(|i|i.pointer.any_down() || i.pointer.any_released())){
+        open=false;
+    }else if enter{
+        field.request_focus();
+    }
+    ctx.data_mut(|d|d.insert_temp(key,(open,if open{selected}else{None})));
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     if app.search.committed.is_empty() && app.search.typed_at.is_none() {

@@ -11,7 +11,7 @@ use crate::model::{
 use crate::settings::{LIKED_SONGS_KEY, LibraryShelf as Filter, LibrarySort};
 use crate::theme::{self, Icon, Palette};
 
-const DEFAULT_ROW_HEIGHT: f32 = 60.0;
+const DEFAULT_ROW_HEIGHT: f32 = 52.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
 /// The padding inside the sidebar's right edge.
 const RIGHT_PADDING: i8 = 8;
@@ -607,11 +607,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let strip = super::sidebar_is_strip(app.settings.sidebar_width);
     let expanded_art = !strip && has_expanded_art(app);
     let floating_art = app.settings.sidebar_grid && expanded_art;
-    // The traffic lights float over the top-left of the sidebar now, so the
-    // first nav row has to start below them.
-    let top = 12
-        + theme::titlebar_inset(ui.ctx()) as i8
-        + super::linux_left_controls_inset(ui.ctx()) as i8;
+    let top = 6;
     let beside = if app.show_devices
         || app.show_queue_panel
         || app.show_lyrics_panel
@@ -642,7 +638,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             left: if strip { 8 } else { 12 },
             right: RIGHT_PADDING,
             top,
-            bottom: if expanded_art { 0 } else { 8 },
+            bottom: 0,
         }));
     let response = panel.show(ui, |ui| {
         if strip {
@@ -1090,38 +1086,6 @@ fn playlist_entry(
     }
 }
 
-fn nav_row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    icon: Icon,
-    label: &str,
-    active: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let color = if active || response.hovered() {
-            palette.text
-        } else {
-            palette.secondary
-        };
-        let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), Vec2::splat(22.0));
-        icon.image(color, 22.0).paint_at(ui, icon_rect);
-        ui.painter().text(
-            pos2(rect.left() + 46.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::bold(15.0),
-            color,
-        );
-    }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, label)
-    });
-    theme::focus_ring(ui, &response);
-    response
-}
-
 fn shelf_filter_id() -> egui::Id {
     egui::Id::unique("sidebar-filter")
 }
@@ -1462,38 +1426,7 @@ impl RowDrag {
 /// Playlist ownership and text filters are applied before ordering and pin placement.
 fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let palette = app.palette;
-    let page = app.page().clone();
     let locale = app.locale;
-    ui.add_space(4.0);
-    if nav_row(
-        ui,
-        &palette,
-        Icon::House,
-        &gettext(locale, "Home"),
-        page == Page::Home,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::Open(Page::Home));
-    }
-    if nav_row(
-        ui,
-        &palette,
-        Icon::Search,
-        &gettext(locale, "Search"),
-        page == Page::Search,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::FocusSearch);
-    }
-    ui.add_space(10.0);
-    ui.painter().hline(
-        ui.max_rect().x_range().shrink(4.0),
-        ui.cursor().top(),
-        egui::Stroke::new(1.0, palette.outline),
-    );
-    ui.add_space(10.0);
 
     let mut filter = shelf_filter(ui);
     let show_search_id = egui::Id::unique("sidebar-show-search");
@@ -1586,23 +1519,27 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     });
     ui.add_space(6.0);
 
+    let shelves = [
+        (Filter::Playlists, gettext(locale, "Playlists")),
+        (Filter::Albums, gettext(locale, "Albums")),
+        (Filter::Artists, gettext(locale, "Artists")),
+        (Filter::Podcasts, gettext(locale, "Podcasts")),
+    ];
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (value, label) in [
-            (Filter::Playlists, gettext(locale, "Playlists")),
-            (Filter::Albums, gettext(locale, "Albums")),
-            (Filter::Artists, gettext(locale, "Artists")),
-            (Filter::Podcasts, gettext(locale, "Podcasts")),
-        ] {
-            if theme::soft_button(ui, &palette, None, &label, filter == value).clicked() {
-                filter = value;
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        let label = &shelves.iter().find(|(kind, _)| *kind == filter).unwrap().1;
+        let button = ui.add(egui::Button::image_and_text(
+            Icon::ChevronDown.image(palette.text, 14.0),
+            egui::RichText::new(label.as_ref()).font(theme::semibold(13.0)),
+        ).fill(palette.surface).corner_radius(12).min_size(vec2(0.0, 28.0)));
+        fastframe_ui::Menu::new().show(&button, |ui| {
+            for (kind, label) in &shelves {
+                if ui.add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*kind == filter)).clicked() {
+                    filter = *kind;
+                }
             }
-        }
-    });
-    let sort = selected_sort(app, filter);
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        sort_menu(app, ui, filter, sort);
+        });
+        sort_menu(app, ui, filter, selected_sort(app, filter));
         if filter == Filter::Playlists {
             // Translators: Library filter for playlists created by the signed-in user.
             let label = gettext(locale, "By You");
@@ -1616,6 +1553,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             }
         }
     });
+    let sort = selected_sort(app, filter);
     ui.data_mut(|data| {
         data.insert_temp(shelf_filter_id(), filter);
         data.insert_temp(show_search_id, show_search);
@@ -1921,7 +1859,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 }
 
 const EXPANDED_ART_GAP: f32 = 10.0;
-const LIBRARY_ITEM_PADDING: f32 = 8.0;
+const LIBRARY_ITEM_PADDING: f32 = 5.0;
 /// The cover of a list row.
 pub(super) const ROW_ART: f32 = 44.0;
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;

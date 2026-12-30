@@ -304,6 +304,18 @@ mod fullscreen_size {
         id: usize,
         _data: usize,
     ) -> LRESULT {
+        // A maximized, undecorated winit window normally limits the client
+        // area to rcWork. In borderless fullscreen winit drops WS_CAPTION.
+        // Let the client span the supplied rectangle then, so entering from
+        // maximized never has to pass through the restored window rectangle.
+        if message == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCCALCSIZE && wparam != 0 {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongW,GWL_STYLE,WS_CAPTION,WS_MAXIMIZE};
+            // SAFETY: hwnd belongs to this live subclass invocation.
+            let style=unsafe { GetWindowLongW(hwnd,GWL_STYLE) } as u32;
+            if style & (WS_CAPTION|WS_MAXIMIZE)==WS_MAXIMIZE {
+                return 0;
+            }
+        }
         if message == WM_NCDESTROY {
             // The last message a window gets.
             unsafe { RemoveWindowSubclass(hwnd, Some(procedure), id) };

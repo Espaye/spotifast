@@ -118,6 +118,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         lyrics::forget_fullscreen_controls(ctx);
         player_bar::show(app, ui);
+        egui::Panel::top("navigation")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(app.palette.panel))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                topbar::show(app, ui);
+            });
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
         }
@@ -514,7 +522,6 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             // colour, which shows as a pale band over a cover's tint; the
             // page casts a shadow under the header instead.
             ui.spacing_mut().scroll.fade.strength = 0.0;
-            topbar::show(app, ui);
             // One banner at a time: a song that will not play matters more
             // than a slow app, which waits its turn.
             if app.dialog.is_none() && page != Page::Settings {
@@ -800,13 +807,11 @@ pub(super) struct WindowControlsReservation {
     pub lyrics_top: f32,
 }
 
-/// The caption buttons on the right belong to the outermost header: the
-/// queue's or the lyrics' when either panel is open, otherwise the top bar,
-/// beside its controls or above them when the page is too narrow.
+/// Only the full-width navigation bar needs to clear the caption controls.
 fn controls_reservation(
     footprint: fastframe_titlebar::Footprint,
-    queue: bool,
-    lyrics: bool,
+    _queue: bool,
+    _lyrics: bool,
     topbar_width: f32,
 ) -> WindowControlsReservation {
     let mut space = WindowControlsReservation {
@@ -818,11 +823,7 @@ fn controls_reservation(
     if footprint.right <= 0.0 {
         return space;
     }
-    if queue {
-        space.queue_top = footprint.height;
-    } else if lyrics {
-        space.lyrics_top = footprint.height;
-    } else {
+    {
         let reserve = footprint.reserve(topbar_width, TOPBAR_MIN_CONTENT);
         space.topbar_width = reserve.inline_width;
         space.topbar_top = reserve.push_down;
@@ -1037,11 +1038,11 @@ mod window_chrome_tests {
                 space.lyrics_top,
             ]
         };
-        let [width, height] = [BUTTONS.right, BUTTONS.height];
+        let width = BUTTONS.right;
         assert_eq!(values(BUTTONS, false, false), [width, 0.0, 0.0, 0.0]);
-        assert_eq!(values(BUTTONS, true, false), [0.0, 0.0, height, 0.0]);
-        assert_eq!(values(BUTTONS, false, true), [0.0, 0.0, 0.0, height]);
-        assert_eq!(values(BUTTONS, true, true), [0.0, 0.0, height, 0.0]);
+        for (queue, lyrics) in [(true, false),(false,true),(true,true)] {
+            assert_eq!(values(BUTTONS, queue, lyrics), [width, 0.0, 0.0, 0.0]);
+        }
         // No buttons on the right: full screen, the native frame, macOS's
         // traffic lights, or a GNOME layout with them all on the left.
         let none = Footprint {

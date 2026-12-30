@@ -16,11 +16,11 @@ use fastframe_ui::{MenuItem, MenuUi};
 
 use super::line::{Flow, Line};
 
-pub const CARD_WIDTH: f32 = 172.0;
-/// The cover inside a card, within its 12 point padding.
-pub const CARD_ART: f32 = CARD_WIDTH - 24.0;
-pub const CARD_GAP: f32 = 14.0;
-pub const PAGE_PADDING: f32 = 24.0;
+const CARD_PAD: f32 = 6.0;
+pub const CARD_ART: f32 = 148.0;
+pub const CARD_WIDTH: f32 = CARD_ART + 2.0 * CARD_PAD;
+pub const CARD_GAP: f32 = 8.0;
+pub const PAGE_PADDING: f32 = 16.0;
 
 /// Draws an image (or a placeholder) in a square.
 pub fn cover(
@@ -3121,7 +3121,8 @@ fn track_row_contents(
     if row_faded(&row, &look) {
         ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
     }
-    let mut x = rect.left() + 8.0;
+    // The compact Next in queue preview shares its heading's left edge.
+    let mut x = rect.left() + if row.compact && row.number.is_none() && queue_menu && matches!(row.context, RowContext::Queue) { -2.0 } else { 8.0 };
 
     // Number / play.
     if cols.number > 0.0 {
@@ -4417,10 +4418,10 @@ impl CardCover {
 
 /// Fixed height of a [`card`] row for virtualised grids.
 pub fn card_row_height(ui: &mut Ui) -> f32 {
-    const PAD: f32 = 12.0;
-    const TITLE_GAP: f32 = 10.0;
+    const PAD: f32 = CARD_PAD;
+    const TITLE_GAP: f32 = 6.0;
     const SUBTITLE_GAP: f32 = 2.0;
-    const BOTTOM_PAD: f32 = 8.0;
+    const BOTTOM_PAD: f32 = 5.0;
     let image_size = CARD_ART;
     let title_font = theme::semibold(14.0);
     let subtitle_font = theme::regular(12.5);
@@ -4448,10 +4449,10 @@ pub fn card(
         playing,
     } = cover;
     let palette = app.palette;
-    const PAD: f32 = 12.0;
-    const TITLE_GAP: f32 = 10.0;
+    const PAD: f32 = CARD_PAD;
+    const TITLE_GAP: f32 = 6.0;
     const SUBTITLE_GAP: f32 = 2.0;
-    const BOTTOM_PAD: f32 = 8.0;
+    const BOTTOM_PAD: f32 = 5.0;
     let image_size = CARD_ART;
     let text_width = image_size;
     let title_font = theme::semibold(14.0);

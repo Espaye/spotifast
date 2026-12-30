@@ -1398,7 +1398,6 @@ pub struct App {
     /// playlist's does, and why. The next Edit details offers it again.
     failed_covers: HashMap<String, (crate::playlist_cover::Cover, String)>,
     now_playing_open: bool,
-    app_restore_maximized: bool,
     lyrics_return_panel: Option<Option<SongTab>>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
@@ -2451,7 +2450,6 @@ impl App {
             failed_covers: HashMap::new(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             now_playing_open: session.now_playing_open.unwrap_or(options.restore_sign_in),
-            app_restore_maximized: false,
             lyrics_return_panel: None,
             show_lyrics_panel: !session.queue_open.unwrap_or(false)
                 && session.now_playing_open.unwrap_or(options.restore_sign_in),
@@ -22704,6 +22702,15 @@ impl App {
         let uri = format!("spotify:artist:{id}");
         // Monthly listeners and the biography, as the artist page reads them.
         self.request_play_counts(&uri);
+        if !self.info_artists.contains_key(id) {
+            self.request_contains(vec![uri]);
+        }
+        self.request_portrait(id);
+    }
+
+    /// SongDNA needs only the picture, without biography or follow state.
+    fn request_portrait(&mut self, id:&str) {
+        if !self.is_connected() || !self.network_reachable {return;}
         let page = self.artist_pages.get(id).map(|page| &page.artist);
         if self.info_artists.contains_key(id) || page.is_some_and(Loadable::is_loading) {
             return;
@@ -22713,7 +22720,6 @@ impl App {
             .or_else(|| self.known_artist(id))
             .filter(|artist| !artist.images.is_empty())
             .cloned();
-        self.request_contains(vec![uri]);
         let entry = match known {
             Some(artist) => Loadable::Loaded(artist),
             None => {
@@ -23917,7 +23923,9 @@ impl App {
                         // A portrait asks Spotify first: it answers at once,
                         // where MusicBrainz takes a second for each artist.
                         crate::sample_connections::images::Target::Artist(id) => {
-                            if let Some(name) = view.unpictured_artist(request, id) {
+                            if let Some(artist)=id.strip_prefix("spotify:artist:"){
+                                self.request_portrait(artist);
+                            }else if let Some(name) = view.unpictured_artist(request, id) {
                                 self.backend.api(ApiRequest::SampleArtist {
                                     request,
                                     id: id.clone(),
@@ -24162,9 +24170,6 @@ impl App {
             Action::SetTopPeriod(period) => self.set_top_period(period),
             Action::FocusSearch => {
                 self.search.focus_requested = true;
-                if !matches!(self.page(), Page::Search) {
-                    self.open(Page::Search);
-                }
             }
             Action::LoadMore(page) => self.load_more(page),
             Action::LoadWindow { page, position } => self.load_window(page, position),
@@ -24278,7 +24283,7 @@ impl App {
                     self.show_panel_tab(PanelTab::Info);
                 }
             }
-            Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics, ctx),
+            Action::ToggleLyricsPanel => self.apply(Action::SetLyricsFullscreen(self.lyrics_fullscreen.is_none()),ctx),
             Action::ToggleInfoPanel => self.toggle_song_panel(SongTab::Info, ctx),
             Action::SetSongTab(tab) => self.show_song_tab(tab),
             Action::RequestArtistInfo(id) => self.request_artist_info(&id),
@@ -24292,25 +24297,13 @@ impl App {
                 }
             }
             Action::ToggleAppFullscreen => {
-                let (full, maximized) = ctx.input(|i| {
-                    (
-                        i.viewport().fullscreen == Some(true),
-                        i.viewport().maximized == Some(true),
-                    )
-                });
+                let full=ctx.input(|i|i.viewport().fullscreen==Some(true));
                 if self.lyrics_fullscreen.is_some() {
                     self.leave_lyrics_fullscreen(ctx);
-                } else if full {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                    if std::mem::take(&mut self.app_restore_maximized) {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-                    }
                 } else {
-                    self.app_restore_maximized = cfg!(windows) && maximized;
-                    if self.app_restore_maximized {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
-                    }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                    // winit retains the original Windows placement, including
+                    // maximization. See window::fullscreen_size.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
                 }
             }
             Action::SetLyricsFullscreen(fullscreen) => {
@@ -48176,10 +48169,9 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Lyrics and Info are two tabs of one panel: each button opens it on its
-    /// tab, switches to it, and closes it only from its own tab.
+    /// The lyrics shortcut is independent of the side panel.
     #[test]
-    fn the_lyrics_and_info_buttons_share_one_panel() {
+    fn fullscreen_lyrics_return_to_the_selected_panel() {
         let ctx = egui::Context::default();
         let mut app = test_app("song-panel-tabs");
         let shown = |app: &App| app.show_lyrics_panel.then_some(app.song_tab);
@@ -48187,16 +48179,15 @@ mod tests {
         app.apply(Action::ToggleInfoPanel, &ctx);
         assert_eq!(shown(&app), Some(SongTab::Info));
         assert!(!app.show_queue_panel);
-        app.apply(Action::ToggleLyricsPanel, &ctx);
-        assert_eq!(shown(&app), Some(SongTab::Lyrics));
-        app.apply(Action::ToggleInfoPanel, &ctx);
+        app.apply(Action::SetLyricsFullscreen(true), &ctx);
+        assert!(app.lyrics_fullscreen.is_some());
+        app.apply(Action::SetLyricsFullscreen(false), &ctx);
         assert_eq!(shown(&app), Some(SongTab::Info));
-        // Close on Info is the Info toggle, on Lyrics the Lyrics one.
         app.apply(Action::ToggleInfoPanel, &ctx);
         assert_eq!(shown(&app), None);
-        app.apply(Action::ToggleLyricsPanel, &ctx);
-        assert_eq!(shown(&app), Some(SongTab::Lyrics));
-        app.apply(Action::ToggleLyricsPanel, &ctx);
+        app.apply(Action::SetLyricsFullscreen(true), &ctx);
+        assert!(app.lyrics_fullscreen.is_some());
+        app.apply(Action::SetLyricsFullscreen(false), &ctx);
         assert_eq!(shown(&app), None);
 
         app.apply(Action::ToggleInfoPanel, &ctx);
@@ -48254,10 +48245,13 @@ mod tests {
     fn app_fullscreen_and_the_lyrics_view_have_separate_lifetimes() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(Default::default(), |ui| {
+        let mut maximized=egui::RawInput::default();
+        maximized.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().maximized=Some(true);
+        let mut output = ctx.run_ui(maximized, |ui| {
             app.apply(Action::ToggleAppFullscreen, ui.ctx());
         });
         output.textures_delta.clear();
+        assert!(!output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::Maximized(false)));
         assert!(
             output.viewport_output[&egui::ViewportId::ROOT]
                 .commands

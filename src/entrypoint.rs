@@ -55,10 +55,9 @@ struct Cli {
     /// `windows-taskbar`, `start-in-tray`, `german`, `lyrics`, `lyrics-fullscreen`, `collection-loading`,
     /// `shuffle-selected`, `shuffle-started`, `undated-mix`, `signed-out`, `connecting`, `library-list`,
     /// `library-list-narrow`, `library-list-wide`, `library-grid`, `library-grid-narrow`,
-    /// `library-grid-wide`, `library-strip`, `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`,
+    /// `library-grid-wide`, `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`,
     /// `sign-in-shared-retired`, `sign-in-unknown-client`, `sign-in-not-allowed`,
-    /// `shared-grant`, `own-app`, `sample-rockafeller`, `sample-tomatoes`,
-    /// `sample-loading`, `sample-searching`, `sample-empty`, `sample-incomplete`, or `sample-error`. `wmp-skin=PATH` wears a Windows Media
+    /// `shared-grant`, or `own-app`. `wmp-skin=PATH` wears a Windows Media
     /// Player skin, and `wmp-run=SCRIPT` runs script in it once it starts
     /// (`|` for a comma), to open a drawer or view for a capture.
     #[cfg(feature = "demo")]
@@ -727,18 +726,6 @@ pub(crate) fn run() -> eframe::Result<()> {
                 }
             }
             app.attach(&cc.egui_ctx);
-            #[cfg(windows)]
-            {
-                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-                if let Ok(handle) = cc.window_handle()
-                    && let RawWindowHandle::Win32(window) = handle.as_raw()
-                {
-                    spotifast::window::keep_frame_with_compositor(window.hwnd.get());
-                    // Before the taskbar toolbar puts its own procedure on
-                    // the window, so the two come off in the reverse order.
-                    spotifast::window::keep_fullscreen_with_compositor(window.hwnd.get());
-                }
-            }
             #[cfg(windows)]
             let thumbbar = {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1418,6 +1405,7 @@ impl Shell {
         // unplugged since) comes back onto one.
         if !std::mem::replace(&mut self.recovery_checked, true) {
             fastframe_shell::window::recover_offscreen(ctx, frame);
+            self.app.leave_restored_full_screen(ctx);
         }
         self.read_screen_hz(ctx, frame);
         let app = &mut *self.app;

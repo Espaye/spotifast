@@ -258,29 +258,6 @@ impl SlowAppBanner {
     pub const MAX_DISMISSALS: u8 = 3;
 }
 
-/// The columns a playlist's song list shows, chosen from its column
-/// headings' menu. Each still waits for the width it needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TrackColumns {
-    pub album: bool,
-    pub added: bool,
-    /// The album's release date, where Spotify sent one with the song.
-    pub released: bool,
-    pub duration: bool,
-}
-
-impl Default for TrackColumns {
-    fn default() -> Self {
-        Self {
-            album: true,
-            added: true,
-            released: false,
-            duration: true,
-        }
-    }
-}
-
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -363,8 +340,6 @@ pub struct Settings {
     pub queue_width: f32,
     /// Use compact single-line rows without cover art in track lists.
     pub tracklist_compact: bool,
-    /// The optional columns of a playlist's song list.
-    pub track_columns: TrackColumns,
     /// Linux: middle-click a list to autoscroll it. Off by default, because
     /// Linux desktops usually paste the primary selection on middle click.
     /// Windows always autoscrolls and macOS never does.
@@ -561,7 +536,6 @@ impl Default for Settings {
             lyrics_width: 360.0,
             queue_width: 360.0,
             tracklist_compact: false,
-            track_columns: TrackColumns::default(),
             middle_click_autoscroll: false,
             search_history: Vec::new(),
             show_shortcut_hints: true,
@@ -1362,21 +1336,6 @@ mod tests {
         assert_eq!(real, (144, 144), "a real rate stays");
     }
 
-    /// The collapsed strip is saved as its width, with no field of its own,
-    /// so the file stays readable both ways.
-    #[test]
-    fn a_collapsed_sidebar_is_saved_as_its_width() {
-        let collapsed = Settings {
-            sidebar_width: crate::ui::SIDEBAR_STRIP_WIDTH,
-            ..Settings::default()
-        };
-        let restored: Settings = serde_json::from_str(&collapsed.encode().unwrap()).unwrap();
-        assert!(restored.sidebar_visible);
-        assert!(crate::ui::sidebar_is_strip(restored.sidebar_width));
-        let older: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!crate::ui::sidebar_is_strip(older.sidebar_width));
-    }
-
     #[test]
     fn older_settings_keep_the_sidebar_visible() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
@@ -1935,10 +1894,6 @@ pub struct SessionState {
     /// Queue rows displayed on the next start. Playback restores manual rows
     /// from `last_added_queue`; it does not enqueue this list.
     pub last_queue_rows: Vec<crate::api::models::PlayableItem>,
-    /// The songs DJ's sets opened with on this computer. Spotify opens a
-    /// running DJ session with its first set each time, also after a restart.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub dj_openings: Vec<String>,
     /// Sidebar folders rolled up, by their rootlist ids.
     pub collapsed_folders: Vec<String>,
     /// Last good playlist tree, scoped to the account that supplied it.
@@ -1963,8 +1918,6 @@ pub struct SessionState {
     pub window_maximized: bool,
     /// Whether the queue panel was open.
     pub queue_open: Option<bool>,
-    /// Restore the underlying Now Playing view after temporary panels close.
-    pub now_playing_open: Option<bool>,
     /// Which tab the queue panel showed: `queue` or `recents`.
     pub queue_tab: Option<String>,
     /// Last outer position of the Winamp window.
@@ -2055,19 +2008,6 @@ mod session_tests {
             let saved: SessionState = serde_json::from_str(&session.encode().unwrap()).unwrap();
             assert_eq!(saved.soloist_volume, Some(volume));
         }
-    }
-
-    #[test]
-    fn dj_openings_are_kept_and_absent_from_old_sessions() {
-        let old: SessionState = serde_json::from_str("{}").unwrap();
-        assert!(old.dj_openings.is_empty());
-        assert!(!old.encode().unwrap().contains("dj_openings"));
-        let session = SessionState {
-            dj_openings: vec!["spotify:track:a".into()],
-            ..old
-        };
-        let saved: SessionState = serde_json::from_str(&session.encode().unwrap()).unwrap();
-        assert_eq!(saved.dj_openings, ["spotify:track:a"]);
     }
 
     #[test]

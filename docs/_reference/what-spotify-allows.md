@@ -118,18 +118,13 @@ clients. Spotifast uses its session for:
   playability; unpublished rows stay visible without entering playback. The
   session collection service reads pre-save state and writes it only after the
   user presses the button. No Web API grant implements this operation.
-- **Profiles** supply names and avatars for playlist owners and contributors,
-  public playlist counts and cards, and visible follower and following lists.
-  A Blend's header already carries its members' names and avatars, so those
-  are taken from the playlist without a lookup.
-  The Development Mode Web API no longer serves other people's profiles. A
-  name lookup Spotify does not answer, such as one it rate limits, is asked
-  again after one minute, then two, four and eight, five asks in all; the ID
-  shows until a name arrives.
-  Your own monthly top artists and tracks come from the Web API.
-  Following and unfollowing a person, and whether you follow them, go
-  through the Web API library (`/me/library` with the person's
-  `spotify:user:` URI), as saving does.
+- **Display names and avatars** for the user IDs attached to songs in a
+  playlist and for a playlist's owner, from the profile view Spotify's own
+  clients read. A Blend's header already carries its members' names and
+  avatars, so those are taken from the playlist without a lookup. A lookup
+  Spotify does not answer, such as one it rate limits, is asked again after
+  one minute, then two, four and eight, five asks in all; the ID shows until
+  a name arrives.
 - **Precise EP types** for releases that the Web API groups with singles.
 - **Made for you** through Spotify's personalized Home section. This private
   request uses the playback session and an already verified Web API grant;
@@ -170,9 +165,8 @@ clients. Spotifast uses its session for:
   request tied to one market, which replaces a relinked song's ID. The
   `linked_from` field that names the album's own song is deprecated, and
   Spotify's February 2026 changes removed it for apps in Development Mode.
-- **Monthly listeners** on an artist page and in Now Playing, and the
-  artist's **biography** in Now Playing, from the same artist query. The
-  Web API has neither. A biography the answer leaves out is left out.
+- **Monthly listeners** on an artist page, from the same artist query. The
+  Web API has no such number.
 - **Listening activity**: what the people the account follows are playing,
   from the private feed behind Spotify's own panel. The Web API has no such
   request. Spotify may change this response without notice; when the feed
@@ -203,10 +197,11 @@ macOS and x86_64 Windows. Each listener supplies a personal Soloist key and
 pairs once in the official Spotify app. Spotifast renews expiring builds
 from Spotify's download server and retains its existing library connections.
 Basic controls and state use Soloist's loopback API; collection offsets use
-the existing Spotify playback requests. Positional queue edits use the
-same-account Spotify Connect session when the active device allows them.
-Soloist's documented API provides queue reads and additions. On Linux with PipeWire,
-Spotifast processes its owned Soloist output through the operating system for
+the existing Spotify playback requests. Removing, clearing, reordering and
+**Play next** go through the same-account Spotify Connect session once
+**Spotify access** is connected and the active queue allows the edit;
+Soloist's documented API itself provides queue reads and additions, and no
+audio stream. On Linux with PipeWire, Spotifast processes its owned Soloist output through the operating system for
 EQ and visualizers; it does not capture the system mix.
 [Native audio support](/soloist/#native-audio) adds process-only Mac
 EQ and visualizers, and Windows visualizers. The Mac route applies Spotifast’s
@@ -263,13 +258,6 @@ audio key, nothing in Spotifast can fix it; see
 [Spotify refused the audio key](/troubleshooting/#audio-key). The patches are listed in
 `Cargo.toml` and dropped as librespot merges them.
 
-## External recording metadata
-
-**Sample connections and contributors** come from Spotify SongDNA via the
-existing playback session. The service is undocumented. It can supply sample
-types, parts, timing, linked recordings, covers and credits. Coverage varies
-by recording and access may vary by account.
-
 ## Not available
 
 The Web API and librespot do not provide these features:
@@ -288,10 +276,9 @@ The Web API and librespot do not provide these features:
   generates these for its own clients. Spotifast only has plain shuffle.
   A Blend that a Spotify app already made opens like any playlist, with
   who added each song, but Spotifast cannot start or manage one.
-- **Spotify DJ with unmodified librespot.** The playlist has no playable rows.
-  The local test build uses a patch based on [librespot #1797](https://github.com/librespot-org/librespot/pull/1797)
-  for built-in playback. Soloist and compatible Connect receivers can play
-  DJ independently. Voice and text requests are unavailable here.
+- **Spotify DJ.** Its special playlist context does not expose playable tracks
+  to librespot, so Spotifast leaves its card out of Made for you. See
+  [librespot issue #1604](https://github.com/librespot-org/librespot/issues/1604).
 - **Lossless through librespot.** librespot does not receive lossless streams.
   The optional [Soloist player](/soloist/) uses Spotify's own implementation.
   Its API does not report the delivered format or expose raw audio for

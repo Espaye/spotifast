@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::api::models::*;
 
@@ -131,9 +131,6 @@ pub enum Page {
     Playlist(String),
     Album(String),
     Artist(String),
-    User(String),
-    Followers(String),
-    Following(String),
     ArtistLikedSongs(String),
     Show(String),
     /// Spotify's radio seeded by a song, playlist, album, or artist, by the
@@ -158,9 +155,6 @@ impl Page {
             Page::Playlist(id) => format!("playlist:{id}"),
             Page::Album(id) => format!("album:{id}"),
             Page::Artist(id) => format!("artist:{id}"),
-            Page::User(id) => format!("user:{id}"),
-            Page::Followers(id) => format!("followers:{id}"),
-            Page::Following(id) => format!("following:{id}"),
             Page::ArtistLikedSongs(id) => format!("artist-liked:{id}"),
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
@@ -188,9 +182,6 @@ impl Page {
                     "playlist" => Page::Playlist(id.into()),
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
-                    "user" => Page::User(crate::link::user_id(id)?),
-                    "followers" => Page::Followers(crate::link::user_id(id)?),
-                    "following" => Page::Following(crate::link::user_id(id)?),
                     "artist-liked" => Page::ArtistLikedSongs(id.into()),
                     "show" => Page::Show(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
@@ -210,47 +201,9 @@ impl Page {
             "playlist" => Page::Playlist(id),
             "album" => Page::Album(id),
             "artist" => Page::Artist(id),
-            "user" if parts.next().is_none() => Page::User(crate::link::user_id(&id)?),
             "show" => Page::Show(id),
             _ => return None,
         })
-    }
-}
-
-/// Which side of the song panel is on show. Not saved: it opens on Lyrics.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SongTab {
-    #[default]
-    Lyrics,
-    /// What is known about the playing song and its artist.
-    Info,
-}
-
-/// A tab of the row both right panels show: two belong to the song panel,
-/// two to the queue panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PanelTab {
-    Lyrics,
-    Info,
-    Queue,
-    Recents,
-}
-
-impl From<SongTab> for PanelTab {
-    fn from(tab: SongTab) -> Self {
-        match tab {
-            SongTab::Lyrics => Self::Lyrics,
-            SongTab::Info => Self::Info,
-        }
-    }
-}
-
-impl From<QueueTab> for PanelTab {
-    fn from(tab: QueueTab) -> Self {
-        match tab {
-            QueueTab::Queue => Self::Queue,
-            QueueTab::Recents => Self::Recents,
-        }
     }
 }
 
@@ -824,7 +777,7 @@ impl TopPeriod {
             ),
             Self::LongTerm => gettext(
                 locale,
-                "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it.",
+                "Calculated from several years of listening history.",
             ),
         }
     }
@@ -1023,8 +976,6 @@ pub struct PlaylistPage {
     pub playlist: Loadable<Playlist>,
     pub items: PagedList<PlaylistItem>,
     pub filter: String,
-    /// Show only the songs that are in the playlist more than once.
-    pub duplicates_only: bool,
     /// Contributor IDs from loaded pages and a sample of the final page.
     pub contributors: std::collections::BTreeSet<String>,
     /// Whether contributors were sampled from the final page.
@@ -1085,14 +1036,6 @@ pub struct PlaylistPage {
     pub cover_reads: u8,
     /// When to ask the Web API for that cover again.
     pub cover_read_at: Option<Instant>,
-}
-
-impl PlaylistPage {
-    /// Whether the page leaves rows out, and so needs all of them to be sure
-    /// of the ones it shows.
-    pub fn shows_some_rows(&self) -> bool {
-        self.duplicates_only || !self.filter.trim().is_empty()
-    }
 }
 
 /// A contiguous playlist prefix on disk, valid for exactly one snapshot.
@@ -1164,72 +1107,6 @@ impl DiscographyFilter {
     }
 }
 
-/// Only the most recently opened person's data is kept. All three screens
-/// share it, and late responses carry the generation of the original read.
-#[derive(Default)]
-pub struct ProfilePage {
-    /// The account id as in its URI, percent-encoded.
-    pub id: String,
-    pub generation: u64,
-    pub has_session: bool,
-    pub own: bool,
-    pub view: Loadable<crate::session_reads::ProfileView>,
-    pub top_artists: Loadable<Vec<Artist>>,
-    pub top_tracks: Loadable<Vec<Track>>,
-    pub filter: Option<bool>, // Some(true) selects artists, Some(false) profiles.
-    /// Followers the listener's own presses added (or took away) since the
-    /// read, so the count moves with the Follow button.
-    pub follow_change: i64,
-    /// The first read generation asked after Spotify took the last press,
-    /// whose count therefore holds it.
-    pub follow_counted_from: Option<u64>,
-    /// A newer read of the profile on show is on its way.
-    pub rereading: bool,
-}
-
-impl ProfilePage {
-    pub fn user_uri(&self) -> String {
-        format!("spotify:user:{}", self.id)
-    }
-
-    /// Whether `me` follows this person: `saved`, Spotify's answer, once
-    /// it has come; until then whether the followers list holds them.
-    pub fn followed_by(&self, me: Option<&str>, saved: Option<bool>) -> bool {
-        saved.unwrap_or_else(|| Self::lists(self.view.get().map(|v| &v.followers), me))
-    }
-
-    /// Whether this person follows `me`; false when the list is hidden.
-    pub fn follows(&self, me: Option<&str>) -> bool {
-        Self::lists(self.view.get().map(|v| &v.following), me)
-    }
-
-    /// Takes back the listener's presses from the count once the read on
-    /// show was asked after Spotify took them, so its count holds them. An
-    /// earlier read may predate them, and its lists, read apart from the
-    /// count, say nothing of the count: a hidden list never holds anyone.
-    pub fn settle_follow_change(&mut self) {
-        if self
-            .follow_counted_from
-            .is_some_and(|from| self.generation >= from)
-        {
-            self.follow_change = 0;
-            self.follow_counted_from = None;
-        }
-    }
-
-    fn lists(entries: Option<&Vec<crate::session_reads::ProfileEntry>>, me: Option<&str>) -> bool {
-        // Ids on a page are kept encoded, as in their URIs.
-        let Some(me) = me.map(crate::link::encode_user_id) else {
-            return false;
-        };
-        entries.is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|e| matches!(&e.page, Page::User(id) if *id == me))
-        })
-    }
-}
-
 #[derive(Default)]
 pub struct ArtistPage {
     pub artist: Loadable<Artist>,
@@ -1283,8 +1160,6 @@ pub enum SortColumn {
     AddedBy,
     /// Spotify's play count, where the list shows one.
     Plays,
-    /// The song's album's release date.
-    Released,
     /// The list's own order, for playing it reversed from the # heading.
     Index,
 }
@@ -1302,9 +1177,6 @@ pub enum RowContext {
     Uris(Arc<[String]>),
     /// A Next up row. Playing it consumes that row and all rows before it.
     Queue,
-    /// A row of the queue's tail, songs queued for a device elsewhere that
-    /// Spotifast has still to send; see [`crate::app::App::queue_tail`].
-    QueueTail,
     /// A sorted or filtered context view that plays the displayed rows.
     View {
         uris: Arc<[String]>,
@@ -1314,13 +1186,6 @@ pub enum RowContext {
         /// stay disabled; removal is URI-based and safe.
         editable_playlist: Option<(String, Option<String>)>,
     },
-}
-
-impl RowContext {
-    pub(crate) fn is_playlist(&self) -> bool {
-        matches!(self, Self::Context { uri, .. } | Self::View { context_uri: uri, .. }
-            if uri.starts_with("spotify:playlist:"))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1346,43 +1211,12 @@ pub struct DragTrack {
     /// [`NOW_PLAYING_ROW`] for its Now playing row.
     pub from: Option<(String, u32)>,
     /// The editable playlist the rows were dragged from, however many there
-    /// are. Several rows have no `from`, and dropping them back into their
-    /// own playlist must not add copies of them (#669).
+    /// are, with each row's position in it in the order of `items` (none
+    /// when the table does not know them). Several rows have no `from`:
+    /// dropped back between their own playlist's rows they move with these,
+    /// and they must never add copies of themselves (#669).
     pub source_playlist: Option<(String, Vec<u32>)>,
     pub queue_origin: Option<QueueOrigin>,
-}
-
-/// The `from` origin of a row dragged out of Next in queue.
-pub const QUEUED_ROW: &str = "queue";
-
-/// The `from` origin of a row dragged out of the queue's rows after Next in
-/// queue, which play from the context in its own order.
-pub const UPCOMING_ROW: &str = "queue-upcoming";
-
-/// The `from` origin of the open queue's Now playing row.
-pub const NOW_PLAYING_ROW: &str = "queue-now-playing";
-
-/// The `from` origin of a row dragged out of the queue's tail, with its
-/// index in the tail.
-pub const QUEUE_TAIL_ROW: &str = "queue-tail";
-
-impl DragTrack {
-    /// Whether the row was dragged out of Next in queue or Now playing,
-    /// which never queues it again. A row of Next up can be queued.
-    pub fn is_queued_or_playing(&self) -> bool {
-        self.from.as_ref().is_some_and(|(origin, _)| {
-            [QUEUED_ROW, QUEUE_TAIL_ROW, NOW_PLAYING_ROW].contains(&origin.as_str())
-        })
-    }
-}
-
-/// Why a song dropped on the open queue stayed where it was.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QueueRefusal {
-    /// It was the Now playing row: the song is already playing.
-    NowPlaying,
-    /// The attempted move or insert is unavailable for this queue.
-    Locked { insert: bool },
 }
 
 #[derive(Clone, Debug)]
@@ -1400,6 +1234,35 @@ pub enum AlbumAddTarget {
         position: Option<u32>,
     },
     LikedSongs,
+}
+
+/// The `from` origin of a row dragged out of Next in queue.
+pub const QUEUED_ROW: &str = "queue";
+
+/// The `from` origin of a row dragged out of the queue's rows after Next in
+/// queue, which play from the context in its own order.
+pub const UPCOMING_ROW: &str = "queue-upcoming";
+
+/// The `from` origin of the open queue's Now playing row.
+pub const NOW_PLAYING_ROW: &str = "queue-now-playing";
+
+impl DragTrack {
+    /// Whether the row was dragged out of Next in queue or Now playing,
+    /// which never queues it again. A row of Next up can be queued.
+    pub fn is_queued_or_playing(&self) -> bool {
+        self.from
+            .as_ref()
+            .is_some_and(|(origin, _)| [QUEUED_ROW, NOW_PLAYING_ROW].contains(&origin.as_str()))
+    }
+}
+
+/// Why a song dropped on the open queue stayed where it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueRefusal {
+    /// It was the Now playing row: the song is already playing.
+    NowPlaying,
+    /// The attempted move or insert is unavailable for this queue.
+    Locked { insert: bool },
 }
 
 /// Where the playing songs come from, as the queue's header names it.
@@ -1420,7 +1283,6 @@ pub struct DragEntry {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
-    SampleConnections(Box<crate::sample_connections::View>),
     /// A page's header cover, enlarged. Clicking anywhere or Esc closes it.
     CoverArt {
         /// The largest artwork Spotify has.
@@ -1433,8 +1295,6 @@ pub enum Dialog {
         name: String,
         public: bool,
         add_uris: Vec<String>,
-        cover: crate::playlist_cover::Draft,
-        description: String,
     },
     EditPlaylist {
         cover: crate::playlist_cover::Draft,
@@ -1456,9 +1316,6 @@ pub enum Dialog {
         items: Vec<PlayableItem>,
         position: Option<u32>,
         duplicate_uris: Vec<String>,
-        similar_uris: Vec<String>,
-        /// Songs that are another release of one before them in `items`.
-        repeated_uris: Vec<String>,
         /// Only a complete membership answer makes skipping safe.
         duplicate_check_complete: bool,
     },
@@ -1470,30 +1327,6 @@ pub enum Dialog {
     PremiumNeeded,
     /// Introduce personal Spotify apps to eligible listeners once.
     PersonalAppIntro,
-}
-
-impl Dialog {
-    /// New playlist, private and without a cover or description yet.
-    pub fn new_playlist(name: String, add_uris: Vec<String>) -> Self {
-        Self::CreatePlaylist {
-            name,
-            public: false,
-            add_uris,
-            cover: Default::default(),
-            description: String::new(),
-        }
-    }
-
-    /// The cover being picked for playlist `id`; New playlist's has no id yet.
-    pub fn cover_draft(&mut self, id: &str) -> Option<&mut crate::playlist_cover::Draft> {
-        match self {
-            Self::CreatePlaylist { cover, .. } if id.is_empty() => Some(cover),
-            Self::EditPlaylist {
-                id: current, cover, ..
-            } if current == id => Some(cover),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1519,83 +1352,9 @@ pub enum LyricsPosition {
     Clock { position_ms: u32, duration_ms: u32 },
 }
 
-/// How long after Previous a change of song can still be its doing.
-const WENT_BACK: Duration = Duration::from_secs(2);
-
-/// Which way full screen lyrics went to the song it shows. Each Previous
-/// accounts for one change of song, so the one after it goes forward again.
-#[derive(Default)]
-pub struct Travel {
-    /// Whether the song shown is one gone back to.
-    pub back: bool,
-    /// The changes of song Previous still has to bring.
-    pub steps: u32,
-    asked: Option<Instant>,
-    song: Option<ShownSong>,
-}
-
-struct ShownSong {
-    uri: String,
-    title: String,
-    subtitle: String,
-}
-
-impl Travel {
-    /// Previous was used, and goes to another song.
-    pub fn previous(&mut self, now: Instant) {
-        if !self.recent(now) {
-            self.steps = 0;
-        }
-        self.steps += 1;
-        self.asked = Some(now);
-    }
-
-    /// Something other than Previous picked the song.
-    pub fn forward(&mut self) {
-        self.steps = 0;
-    }
-
-    /// Notes the song now shown. The same text under another address is no
-    /// new song.
-    pub fn arrive(&mut self, uri: &str, title: &str, subtitle: &str, now: Instant) {
-        if let Some(song) = &mut self.song {
-            if song.uri == uri {
-                return;
-            }
-            if song.title == title && song.subtitle == subtitle {
-                song.uri = uri.to_owned();
-                return;
-            }
-        }
-        self.song = Some(ShownSong {
-            uri: uri.to_owned(),
-            title: title.to_owned(),
-            subtitle: subtitle.to_owned(),
-        });
-        self.back = self.steps > 0 && self.recent(now);
-        self.steps = self.steps.saturating_sub(1);
-    }
-
-    fn recent(&self, now: Instant) -> bool {
-        self.asked
-            .is_some_and(|asked| now.saturating_duration_since(asked) < WENT_BACK)
-    }
-}
-
 /// Actions emitted while drawing and applied afterward to avoid borrow conflicts.
 #[derive(Clone, Debug)]
 pub enum Action {
-    /// Opens a song's or recording's sample connections. From inside the
-    /// view, a different recording keeps the one left behind for Back.
-    SampleConnections(crate::sample_connections::Query),
-    /// Returns the sample view to the recording explored before this one.
-    SampleBack,
-    SamplePicture {
-        request: u64,
-        target: crate::sample_connections::images::Target,
-    },
-    /// Opens a contributor's Spotify page, by their MusicBrainz ID.
-    SampleArtist(String),
     Open(Page),
     /// Opens the radio of a song shown in a list, after caching the row's
     /// song so the page has its name and cover (#644).
@@ -1649,12 +1408,8 @@ pub enum Action {
     SetSleepTimer(Option<u64>),
     SleepAtTrackEnd,
     TogglePlay,
-    /// A media or control command that names the desired playback state.
-    SetPlaying(bool),
     Next,
     Previous,
-    /// Spotify's DJ button: the DJ leaves the set it plays for its next.
-    DjJump,
     Seek(u32),
     SeekBy(i64),
     SetVolume(u8),
@@ -1675,7 +1430,8 @@ pub enum Action {
     QueueMany {
         songs: Vec<(String, String)>,
     },
-    /// Put songs first in the manual queue, in order, only on this computer.
+    /// Put songs first in the manual queue, in order, on this computer or the
+    /// managed Soloist with Spotify access.
     PlayNext {
         items: Vec<PlayableItem>,
     },
@@ -1706,18 +1462,6 @@ pub enum Action {
     RemoveFromQueue {
         rows: Vec<(usize, String)>,
     },
-    /// Move a song within the queue's tail, from its index there to the
-    /// slot before row `to` of it; see [`crate::app::App::queue_tail`].
-    MoveInQueueTail {
-        from: usize,
-        to: usize,
-    },
-    /// Take a song out of the queue's tail, named by its index there and
-    /// its URI.
-    RemoveFromQueueTail {
-        index: usize,
-        uri: String,
-    },
     /// Say why a song dropped on the open queue stayed where it was.
     RefuseQueueDrop(QueueRefusal),
     /// Set saved state for several songs explicitly.
@@ -1735,10 +1479,9 @@ pub enum Action {
         target: AlbumAddTarget,
     },
     /// Copy dragged songs into an open playlist at an absolute position.
-    /// Copy dragged songs into an open playlist at a position or at the end.
-    DropInPlaylist {
+    InsertInPlaylist {
         playlist_id: String,
-        position: Option<u32>,
+        position: u32,
         items: Vec<PlayableItem>,
     },
     ConfirmAddToPlaylist {
@@ -1797,12 +1540,6 @@ pub enum Action {
     /// Send the account to a receiver found on the local network.
     ActivateReceiver(Box<crate::zeroconf::Receiver>),
     RefreshDevices,
-    /// The pointer rests on a device button: fetch the device list ahead of
-    /// the click, unless it is fresh.
-    WarmDevices,
-    /// The pointer has rested on an album's card: fetch the album ahead of
-    /// the click.
-    PreloadAlbum(String),
     /// List this computer's audio outputs for the device picker.
     ListOutputDevices,
     /// Start Spotifast when the person logs in, this way, or not at all.
@@ -1817,11 +1554,6 @@ pub enum Action {
     SaveRadio(String),
     /// Find out which playlists hold a song, for the heart's checklist.
     FindInPlaylists(String),
-    /// Show only a playlist's duplicate songs, or all of its songs again.
-    ShowDuplicates {
-        playlist_id: String,
-        shown: bool,
-    },
     /// Hide a song in one of Spotify's playlists, or show it again (#779).
     SetHiddenInPlaylist {
         playlist_uri: String,
@@ -1854,7 +1586,6 @@ pub enum Action {
     /// next query starts a new run of typing.
     EndSearchRun,
     ForgetSearch(String),
-    FilterPeople(Option<bool>),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
     FocusSearch,
@@ -1889,33 +1620,12 @@ pub enum Action {
     /// audio. Unlike [`Action::ToggleDevicesPopup`] it never closes it.
     PlayOnAnotherDevice,
     ToggleSidebar,
-    /// Collapse the sidebar to its strip of covers, or open it again.
-    SetSidebarStrip(bool),
-    /// The sidebar's edge was dragged to a new width.
-    SetSidebarWidth(f32),
-    /// Keep the open sidebar's width for when the strip opens again.
-    RememberSidebarWidth,
     ToggleQueuePanel,
     ToggleLyricsPanel,
-    /// Opens the song panel on Info, switches to it, or closes it.
-    ToggleInfoPanel,
-    ToggleAppFullscreen,
-    PreviewSongDna(crate::sample_connections::Query),
-    SetSongTab(SongTab),
-    /// A side panel's tab was chosen: show it, in the other panel if it
-    /// lives there.
-    ShowPanelTab(PanelTab),
-    /// The Info tab is on show for this artist id: read what it lacks.
-    RequestArtistInfo(String),
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),
-    /// The lyrics view that drew this position, full screen or the panel,
-    /// has it in place.
-    LyricsLineShown {
-        position: LyricsPosition,
-        fullscreen: bool,
-    },
+    LyricsLineShown(LyricsPosition),
     FollowLyrics,
     PauseLyricsFollow,
     RetryLyrics,
@@ -1941,8 +1651,6 @@ pub enum Action {
         sort: crate::settings::LibrarySort,
     },
     SetLibraryGrid(bool),
-    /// The optional columns of playlists' song lists.
-    SetTrackColumns(crate::settings::TrackColumns),
     ToggleLibraryFolder(String),
     ArrangeLibrary {
         pinned: Vec<String>,
@@ -2055,48 +1763,6 @@ pub enum Action {
     /// in the list.
     DownloadMilkdropPack(usize),
     Quit,
-}
-
-#[cfg(test)]
-mod travel_tests {
-    use super::*;
-
-    /// Previous turns only the changes of song it brings, and only when they
-    /// come soon.
-    #[test]
-    fn previous_accounts_for_one_change_of_song() {
-        let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        let mut travel = Travel::default();
-        let arrive = |travel: &mut Travel, song: &str, ms: u64| {
-            travel.arrive(song, song, "", at(ms));
-            travel.back
-        };
-        assert!(!arrive(&mut travel, "c", 0));
-
-        travel.previous(at(100));
-        assert!(arrive(&mut travel, "b", 200));
-        assert!(arrive(&mut travel, "b", 300), "still the one gone back to");
-        travel.arrive("b-elsewhere", "b", "", at(400));
-        assert!(travel.back, "the same song under another address");
-        assert!(!arrive(&mut travel, "c", 500), "it ended by itself");
-
-        travel.previous(at(1_000));
-        travel.previous(at(1_100));
-        assert!(arrive(&mut travel, "b", 1_200));
-        assert!(arrive(&mut travel, "a", 1_300), "the second one too");
-        assert!(!arrive(&mut travel, "b", 1_400));
-
-        travel.previous(at(2_000));
-        travel.forward();
-        assert!(
-            !arrive(&mut travel, "c", 2_100),
-            "something else was picked"
-        );
-
-        travel.previous(at(3_000));
-        assert!(!arrive(&mut travel, "d", 9_000), "too late");
-    }
 }
 
 #[cfg(test)]

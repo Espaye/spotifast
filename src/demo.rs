@@ -3409,7 +3409,6 @@ mod tests {
         let search = accessible_node(&tree, &gettext(locale, "What do you want to play?"), Role::TextInput);
             accessible_node(&tree, &gettext(locale, "Create a playlist"), Role::Button);
         accessible_node(&tree,&gettext(locale,"Playlists"),Role::Button);
-            let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::Button);
             accessible_frame(
                 &ctx,
                 &mut app,
@@ -3418,11 +3417,17 @@ mod tests {
             accessible_frame(&ctx,&mut app,vec![keyboard(egui::Key::F,egui::Modifiers::COMMAND)]);
             let tree=accessible_frame(&ctx,&mut app,vec![]);
             assert_eq!(tree.focus,search,"Search remains keyboard accessible");
-            accessible_frame(
+            // Dismiss the demo query's suggestions before navigating the Library.
+            accessible_frame(&ctx,&mut app,vec![keyboard(egui::Key::Escape,egui::Modifiers::NONE)]);
+            let tree=accessible_frame(&ctx,&mut app,vec![]);
+            let name=gettext(locale,"Liked Songs");
+            let liked=tree.nodes.iter().find(|(_,n)| n.role()==Role::Button && n.label()==Some(name.as_ref()) && n.bounds().is_some_and(|b|b.x0<250.0)).expect("Liked Songs in the Library").0;
+            let focused=accessible_frame(
                 &ctx,
                 &mut app,
                 vec![accessible_action(liked, AccessibleAction::Focus, None)],
             );
+            assert_eq!(focused.focus,liked,"focus on the Library row in {locale:?}");
             accessible_frame(
                 &ctx,
                 &mut app,
@@ -17627,7 +17632,9 @@ mod tests {
         let targets: [(&str, &str, Pick); 3] = [
             ("album header", "Remove from Your Library", |_| true),
             ("song row", "Add to playlist", |b| b.y1 < 700.0),
-            ("player bar", "Add to playlist", |b| b.y0 >= 800.0-f64::from(crate::theme::PLAYER_BAR_HEIGHT)),
+            // The shorter rows can include an offscreen song below the player.
+            // Target the heart aligned with the cover at the left of the bar.
+            ("player bar", "Add to playlist", |b| b.x0<350.0 && ((b.y0+b.y1)/2.0-(800.0-f64::from(crate::theme::PLAYER_BAR_HEIGHT)*0.5)).abs()<1.0),
         ];
         for theme in ["dark", "light"] {
             for (place, label, pick) in targets {

@@ -277,7 +277,9 @@ counts once, and the notification reports only the rows actually added.
     above the Next up heading. The order comes from the active player's
     queue and each drop appears immediately. You can keep dragging while a
     device confirms earlier drops. Spotifast sends them in order using the
-    latest confirmed queue revision. **Clear queue** is hidden until they
+    latest confirmed queue revision. After reconnecting, the first edit
+    can use the queue Spotify returns for the active device, without waiting
+    for the next song. **Clear queue** is hidden until they
     are confirmed.
     Confirmation requires a new revision with the edited occurrences in
     place; an addition appended meanwhile can stay. A removal that leaves

@@ -985,6 +985,11 @@ restrictions allow `set_queue` and the reorder or removal, and the push's
 `queue` provider rows decide which songs show under Next in queue. Each
 command logs one line with counts.
 
+After reconnect, Spotify returns the active device and player state at
+registration. If no queue update has arrived yet, the first edit can use
+that device's revision after checking the song, affected rows and permissions.
+Only a later queue update can confirm the edit.
+
 Positional queue drags and removal of an individual upcoming song use the
 rows published by the built-in player or the active Connect device. The Web
 API supplies track details. A failed metadata refresh keeps the loaded rows;

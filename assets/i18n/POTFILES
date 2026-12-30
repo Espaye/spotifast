@@ -1,10 +1,8 @@
 src/ui/sidebar.rs
-src/ui/sidebar_strip.rs
 src/i18n.rs
 src/ui/player_bar.rs
 src/ui/queue.rs
 src/ui/lyrics.rs
-src/ui/info.rs
 src/ui/friends.rs
 src/ui/widgets.rs
 src/app.rs
@@ -12,7 +10,6 @@ src/ui/settings.rs
 src/ui/soloist.rs
 src/soloist/mod.rs
 src/api/models.rs
-src/app/dj.rs
 src/app/radio.rs
 src/milkdrop.rs
 src/model.rs
@@ -30,9 +27,7 @@ src/ui/login.rs
 src/ui/mod.rs
 src/ui/palette.rs
 src/ui/prerelease.rs
-src/ui/profile.rs
 src/ui/radio.rs
-src/ui/sample_connections.rs
 src/ui/search.rs
 src/ui/show.rs
 src/ui/topbar.rs

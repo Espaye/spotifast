@@ -8,6 +8,11 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::recordings::Release;
+
+/// What a recording key starts with when it holds a recording code.
+pub(crate) const RECORDING_CODE: &str = "isrc:";
+
 fn skip_nulls<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -362,19 +367,55 @@ impl Track {
             .and_then(|album| pick_image(&album.images, target))
     }
 
+    /// Narrows a metadata lookup to plausible copies. Only recording
+    /// identifiers or Spotify's track links confirm a match.
+    pub(crate) fn could_be_same_recording(&self, other: &Self) -> bool {
+        self.uri != other.uri
+            && !self.name.is_empty()
+            && self.name.eq_ignore_ascii_case(&other.name)
+            && self.duration_ms > 0
+            && other.duration_ms > 0
+            && self.duration_ms.abs_diff(other.duration_ms) <= 2_000
+            && self.artists.iter().any(|artist| {
+                other
+                    .artists
+                    .iter()
+                    .any(|other| match (&artist.id, &other.id) {
+                        (Some(left), Some(right)) => left == right,
+                        _ => {
+                            !artist.name.is_empty() && artist.name.eq_ignore_ascii_case(&other.name)
+                        }
+                    })
+            })
+    }
+
+    /// A separately released track that could be what the listener already saved.
+    pub(crate) fn similar_release(&self, other: &Self) -> bool {
+        self.uri != other.uri && Release::of(self).similar(&Release::of(other))
+    }
+
+    /// The recording code (ISRC) in one spelling: Spotify writes the same
+    /// code with and without dashes, and in either case.
+    pub(crate) fn recording_code(&self) -> Option<String> {
+        let code: String = self
+            .external_ids
+            .isrc
+            .as_ref()?
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        (!code.is_empty()).then(|| format!("{RECORDING_CODE}{code}"))
+    }
+
     /// Stable identity shared by market-specific releases of one recording.
     pub fn recording_key(&self) -> Option<String> {
-        self.external_ids
-            .isrc
-            .as_ref()
-            .filter(|isrc| !isrc.is_empty())
-            .map(|isrc| format!("isrc:{isrc}"))
-            .or_else(|| {
-                self.linked_from
-                    .as_ref()
-                    .filter(|track| !track.uri.is_empty())
-                    .map(|track| format!("linked:{}", track.uri))
-            })
+        self.recording_code().or_else(|| {
+            self.linked_from
+                .as_ref()
+                .filter(|track| !track.uri.is_empty())
+                .map(|track| format!("linked:{}", track.uri))
+        })
     }
 
     /// Whether this track is the one `uri` asked for: its own URI, or the
@@ -658,6 +699,44 @@ impl Playlist {
     }
 }
 
+/// Tracks that warrant a duplicate warning for a playlist add.
+#[derive(Debug, Default)]
+pub struct PlaylistDuplicates {
+    pub confirmed: Vec<String>,
+    pub similar: Vec<String>,
+    /// Songs the playlist does not hold that are another release of one
+    /// before them among the songs to add.
+    pub repeated: Vec<String>,
+    /// Spotify did not say whether some song is another release of one the
+    /// playlist holds.
+    pub unchecked: bool,
+}
+
+impl PlaylistDuplicates {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.confirmed.is_empty() && self.similar.is_empty() && self.repeated.is_empty()
+    }
+
+    /// Takes in the songs that repeat one another, but for those the
+    /// playlist holds already.
+    pub(crate) fn add_repeated(&mut self, repeated: Vec<String>) {
+        for uri in repeated {
+            if !self.confirmed.contains(&uri) && !self.repeated.contains(&uri) {
+                self.repeated.push(uri);
+            }
+        }
+    }
+}
+
+impl From<Vec<String>> for PlaylistDuplicates {
+    fn from(confirmed: Vec<String>) -> Self {
+        Self {
+            confirmed,
+            ..Self::default()
+        }
+    }
+}
+
 /// A track or an episode, as returned wherever Spotify mixes both.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -667,6 +746,21 @@ pub enum PlayableItem {
 }
 
 impl PlayableItem {
+    /// The item's own URI, and the one Spotify substituted it for.
+    pub(crate) fn spotify_uris(&self) -> impl Iterator<Item = String> {
+        let original = match self {
+            Self::Track(track) => track
+                .linked_from
+                .as_ref()
+                .filter(|link| !link.uri.is_empty())
+                .map(|link| link.uri.clone()),
+            Self::Episode(_) => None,
+        };
+        [Some(self.uri().to_owned()), original]
+            .into_iter()
+            .flatten()
+    }
+
     pub(crate) fn needs_queue_details(&self) -> bool {
         matches!(self, Self::Track(track) if track.needs_queue_details())
     }
@@ -859,6 +953,9 @@ pub struct PlaybackState {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Queue {
+    /// Soloist marks the leading manually queued occurrences explicitly.
+    #[serde(skip)]
+    pub(crate) manual_count: Option<usize>,
     #[serde(default)]
     pub currently_playing: Option<PlayableItem>,
     #[serde(default, deserialize_with = "skip_nulls")]
@@ -1300,6 +1397,12 @@ mod tests {
             Some("spotify:track:original")
         );
         assert_eq!(track.recording_key().as_deref(), Some("isrc:GBUM71029604"));
+        let json = r#"{"external_ids":{"isrc":"gb-um7-10-29604"}}"#;
+        let spelled: Track = serde_json::from_str(json).unwrap();
+        assert_eq!(spelled.recording_key(), track.recording_key());
+        let json = r#"{"external_ids":{"isrc":" - "}}"#;
+        let blank: Track = serde_json::from_str(json).unwrap();
+        assert_eq!(blank.recording_key(), None);
     }
 
     #[test]

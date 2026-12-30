@@ -118,69 +118,26 @@ impl Client {
     pub fn clear(&self) {
         *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) = Endpoint::default();
     }
+    /// Soloist's Spotify Connect device id, while it is bound and listening.
+    pub fn device_id(&self) -> Option<String> {
+        let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        state.port?;
+        state.device.as_ref()?.id.clone()
+    }
 
-    /// Answers a request meant for Soloist. A skip or a new play waits for
-    /// a queue edit still on its way over Connect, or it would act on the
-    /// order from before the edit. `None` when the request takes another
-    /// route, which waits for its own turn.
-    pub async fn answer(
+    #[cfg(test)]
+    pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
+        let connect = std::sync::Arc::new(crate::sonos::Controller::default());
+        let place = connect.place(false);
+        self.dispatch_tracked(request, &place, None).await
+    }
+
+    pub async fn dispatch_tracked(
         &self,
         request: &ApiRequest,
         place: &crate::sonos::Place,
+        tracking: Option<&crate::player::Engine>,
     ) -> Option<ApiResponse> {
-        let controller = &place.controller;
-        let _turn = match request {
-            ApiRequest::SkipTo { device_id, .. } | ApiRequest::ShufflePlay { device_id, .. }
-                if self.is_own(device_id.as_deref()) =>
-            {
-                Some(controller.queue_skip_turn().await)
-            }
-            ApiRequest::Remote {
-                action, device_id, ..
-            } if self.is_own(device_id.as_deref()) => controller.command_turn(*action).await,
-            _ => None,
-        };
-        match request {
-            ApiRequest::SkipTo {
-                device_id, skips, ..
-            } => self.skip_down(device_id.as_deref(), *skips, place).await,
-            _ => self.dispatch(request).await,
-        }
-    }
-
-    fn is_own(&self, device_id: Option<&str>) -> bool {
-        let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
-        let own = state.device.as_ref().and_then(|device| device.id.as_deref());
-        own.is_some() && own == device_id
-    }
-
-    /// A Next up click meant for Soloist: one skip per row, in turn, since
-    /// its own commands have no skip that names a song. `None` when the
-    /// click is for another device.
-    pub async fn skip_down(
-        &self,
-        device_id: Option<&str>,
-        skips: usize,
-        place: &crate::sonos::Place,
-    ) -> Option<ApiResponse> {
-        let port = {
-            let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
-            let own = state.device.as_ref()?.id.as_deref()?;
-            (device_id == Some(own)).then_some(state.port?)?
-        };
-        let _guard = self.serial.lock().await;
-        let next = |_| async {
-            let command = json!({"command":"skip_next"});
-            self.rpc_unlocked(port, command, None).await.map(drop)
-        };
-        let (_, result) = place.step_down(skips.max(1), next).await;
-        Some(ApiResponse::Remote {
-            action: RemoteAction::Next,
-            result: result.map_err(failure),
-        })
-    }
-
-    pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
         let (port, device, active) = {
             let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
             (state.port?, state.device.clone()?, state.active)
@@ -205,38 +162,42 @@ impl Client {
                     .map_err(failure);
                 Some(ApiResponse::PlaybackState { seq: *seq, result })
             }
-            ApiRequest::Queue { seq } if active => {
-                let state = self
-                    .rpc(port, json!({"command":"get_state"}), Some("playback_state"))
-                    .await;
-                if state
+            ApiRequest::Queue {
+                seq,
+                transfer_device,
+            } if active
+                && transfer_device
                     .as_ref()
-                    .is_ok_and(|state| state["is_active"] == false)
-                {
-                    self.active(false);
+                    .is_none_or(|target| device.id.as_ref() == Some(target)) =>
+            {
+                let _guard = self.serial.lock().await;
+                let is_current = |endpoint: &Endpoint| {
+                    endpoint.active
+                        && endpoint.port == Some(port)
+                        && endpoint
+                            .device
+                            .as_ref()
+                            .is_some_and(|bound| bound.id == device.id)
+                };
+                if !is_current(&self.endpoint.read().unwrap_or_else(|e| e.into_inner())) {
                     return None;
                 }
-                let result = async {
-                    let state = state?;
-                    let queue = self
-                        .rpc(
-                            port,
-                            json!({"command":"get_queue", "limit":0}),
-                            Some("queue_changed"),
-                        )
-                        .await?;
-                    Ok(Queue {
-                        currently_playing: item(&state["item"]),
-                        queue: queue["upcoming"]
-                            .as_array()
-                            .context("Missing Soloist queue")?
-                            .iter()
-                            .filter_map(|entry| item(&entry["item"]))
-                            .collect(),
-                    })
+                let result = tokio::time::timeout(Duration::from_secs(5), queue_snapshot(port))
+                    .await
+                    .context("Soloist did not answer in time")
+                    .and_then(|result| result);
+                let mut endpoint = self.endpoint.write().unwrap_or_else(|e| e.into_inner());
+                if !is_current(&endpoint) {
+                    return None;
                 }
-                .await
-                .map_err(failure);
+                let result = match result {
+                    Ok(Some(queue)) => Ok(queue),
+                    Ok(None) => {
+                        endpoint.active = false;
+                        return None;
+                    }
+                    Err(error) => Err(failure(error)),
+                };
                 Some(ApiResponse::Queue { seq: *seq, result })
             }
             ApiRequest::Remote {
@@ -255,6 +216,30 @@ impl Client {
                 Some(ApiResponse::Remote {
                     action: *action,
                     result,
+                })
+            }
+            // A Next up click whose row Spotify Connect could not name
+            // (`backend::soloist_named_skip`): Soloist's own commands have
+            // no skip that names its song, so one skip per row, in turn,
+            // until a song is started.
+            ApiRequest::SkipTo {
+                device_id, skips, ..
+            } if device_id.is_some() && device_id == &device.id => {
+                let _guard = self.serial.lock().await;
+                let skips = (*skips).max(1);
+                let next = |_| async {
+                    let command = json!({"command":"skip_next"});
+                    self.rpc_unlocked(port, command, None).await.map(drop)
+                };
+                let (sent, result) = place.step_down(skips, next).await;
+                if sent < skips
+                    && let (Some(engine), Some(id)) = (tracking, device_id.as_deref())
+                {
+                    engine.remote_skip_stopped(id, sent);
+                }
+                Some(ApiResponse::Remote {
+                    action: RemoteAction::Next,
+                    result: result.map_err(failure),
                 })
             }
             ApiRequest::ShufflePlay { device_id, play }
@@ -296,26 +281,58 @@ impl Client {
         }
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut socket = connect(port).await?;
-            send(&mut socket, body.clone()).await?;
-            loop {
-                let response = receive(&mut socket).await?;
-                let kind = response["type"].as_str().unwrap_or_default();
-                if kind == "error" {
-                    bail!("Soloist refused this command. Check its connection and try again.");
-                }
-                if response_type == Some(kind)
-                    || (response_type.is_none()
-                        && kind == "command_result"
-                        && response["command"] == body["command"])
-                {
-                    return Ok(response);
-                }
-            }
+            exchange(&mut socket, body, response_type).await
         })
         .await
         .context("Soloist did not answer in time")?
     }
 }
+/// Read one listening session on one connection and one deadline.
+async fn queue_snapshot(port: u16) -> Result<Option<Queue>> {
+    let mut socket = connect(port).await?;
+    let state_request = json!({"command":"get_state"});
+    let before = exchange(&mut socket, state_request.clone(), Some("playback_state")).await?;
+    if before["is_active"] == false {
+        return Ok(None);
+    }
+    let queue = exchange(
+        &mut socket,
+        json!({"command":"get_queue", "limit":0}),
+        Some("queue_changed"),
+    )
+    .await?;
+    let after = exchange(&mut socket, state_request, Some("playback_state")).await?;
+    if after["is_active"] == false {
+        return Ok(None);
+    }
+    if after["item"]["uri"] != before["item"]["uri"]
+        || after["context"]["uri"] != before["context"]["uri"]
+        || after["options"] != before["options"]
+    {
+        bail!("Playback changed while reading Soloist's queue");
+    }
+    read_queue(&before, &queue).map(Some)
+}
+
+async fn exchange(socket: &mut Socket, body: Value, response_type: Option<&str>) -> Result<Value> {
+    let command = response_type.is_none().then(|| body["command"].clone());
+    send(socket, body).await?;
+    loop {
+        let response = receive(socket).await?;
+        let kind = response["type"].as_str().unwrap_or_default();
+        if kind == "error" {
+            bail!("Soloist refused this command. Check its connection and try again.");
+        }
+        if response_type == Some(kind)
+            || (kind == "command_result"
+                && command.is_some()
+                && response.get("command") == command.as_ref())
+        {
+            return Ok(response);
+        }
+    }
+}
+
 /// The song to hand Soloist's `play`, when the request is one song with
 /// nothing around it, from its start: a one-song list (a search row) or a
 /// track as its own context (`play-uri`, `play-search`).
@@ -325,7 +342,10 @@ impl Client {
 /// its own, and Spotify's Autoplay carries on from it, as a song from a search
 /// does in the Spotify apps and in local playback (see `local_load`). Soloist
 /// has no Autoplay switch of its own, so with Autoplay off the song keeps the
-/// Web API route and stops where it ends.
+/// Web API route and stops where it ends. With Autoplay on, the app sends a
+/// lone song with its radio after it (`App::play_remote`), so a song comes
+/// here alone only when no radio can follow it (Repeat on, no playback
+/// session) or its radio failed or came late.
 fn single_song(play: &crate::api::PlayRequest, autoplay: bool) -> Option<&str> {
     let uri = match (play.uris.as_slice(), play.context_uri.as_deref()) {
         ([uri], None) => uri.as_str(),
@@ -385,13 +405,13 @@ fn commands(request: &ApiRequest, autoplay: bool) -> Option<Vec<Value>> {
         RemoteAction::Seek => json!({"command":"seek", "position_ms":position_ms}),
         RemoteAction::Volume { .. } => json!({"command":"set_volume", "volume":percent.min(&100)}),
         RemoteAction::Shuffle => json!({"command":"set_shuffle", "enabled":flag}),
-        RemoteAction::Repeat if repeat == "track" => {
+        RemoteAction::Repeat { .. } if repeat == "track" => {
             return Some(vec![
                 json!({"command":"set_repeat_context", "enabled":false}),
                 json!({"command":"set_repeat_track", "enabled":true}),
             ]);
         }
-        RemoteAction::Repeat => {
+        RemoteAction::Repeat { .. } => {
             return Some(vec![
                 json!({"command":"set_repeat_track", "enabled":repeat == "track"}),
                 json!({"command":"set_repeat_context", "enabled":repeat == "context"}),
@@ -437,6 +457,30 @@ fn images(entity: &Value) -> Vec<Image> {
         })
         .collect()
 }
+fn read_queue(state: &Value, response: &Value) -> Result<Queue> {
+    let mut manual = Vec::new();
+    let mut context = Vec::new();
+    for row in response["upcoming"]
+        .as_array()
+        .context("Missing Soloist queue")?
+    {
+        if let Some(item) = item(&row["item"]) {
+            if row["source"] == "queue" {
+                manual.push(item);
+            } else {
+                context.push(item);
+            }
+        }
+    }
+    let manual_count = manual.len();
+    manual.extend(context);
+    Ok(Queue {
+        currently_playing: item(&state["item"]),
+        queue: manual,
+        manual_count: Some(manual_count),
+    })
+}
+
 fn item(entity: &Value) -> Option<PlayableItem> {
     let decorations = &entity["decorations"];
     let duration_ms = decorations["playback"]["duration_ms"]
@@ -446,6 +490,17 @@ fn item(entity: &Value) -> Option<PlayableItem> {
     let explicit = decorations["playback"]["content_ratings"]
         .as_array()
         .is_some_and(|ratings| ratings.iter().any(|rating| rating == "explicit"));
+    // One of the DJ's spoken lines, "Up next" by "N/A", is named after the
+    // song it introduces. It shows as the DJ speaking, with nothing of that
+    // song: no ID, artist, album or cover (see `crate::dj`).
+    if crate::dj::is_dj_line(&uri(entity)) {
+        return Some(PlayableItem::Track(Track {
+            uri: uri(entity),
+            name: crate::dj::TITLE.into(),
+            duration_ms,
+            ..Default::default()
+        }));
+    }
     match entity["entity_type"].as_str()? {
         "track" => {
             let parent = &decorations["parent"]["entity"];
@@ -521,7 +576,9 @@ fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<Playback
     Ok(PlaybackState {
         device: Some(device),
         item: item(&state["item"]),
-        is_playing: active && state["status"] == "playing",
+        // A song that still fills its buffer is on: Soloist passes through
+        // `buffering` at the start of each one.
+        is_playing: active && matches!(state["status"].as_str(), Some("playing" | "buffering")),
         progress_ms: Some(heard.min(u32::MAX as u64) as u32),
         // A plain list of songs has no context. Soloist names it with a
         // placeholder Spotify makes up, where the Web API reports none.
@@ -556,6 +613,52 @@ mod tests {
         assert_eq!(position(9000), Some(0));
     }
 
+    /// A song still filling its buffer counts as playing, so the play
+    /// buttons do not flip while it starts.
+    #[test]
+    fn a_buffering_song_counts_as_playing() {
+        let plays = |status: &str, active: bool| {
+            let state = json!({"is_active":active,"status":status});
+            playback(&state, Device::default(), 0).unwrap().is_playing
+        };
+        assert!(plays("playing", true));
+        assert!(plays("buffering", true));
+        assert!(!plays("paused", true));
+        assert!(!plays("idle", true));
+        assert!(!plays("buffering", false));
+    }
+
+    #[test]
+    fn queue_sources_keep_manual_copies_and_context_repeats() {
+        let track = |uri| json!({"entity_type": "track", "uri": uri});
+        let state = json!({"item": track("spotify:track:now")});
+        let response = json!({
+            "upcoming": [
+                {"source": "context", "item": track("spotify:track:next")},
+                {"source": "queue", "item": track("spotify:track:next")},
+                {"source": "queue", "item": track("spotify:track:queued")},
+                {"source": "context", "item": track("spotify:track:now")},
+                {"source": "autoplay", "item": track("spotify:track:next")}
+            ]
+        });
+        let queue = read_queue(&state, &response).unwrap();
+        assert_eq!(queue.manual_count, Some(2));
+        assert_eq!(
+            queue
+                .queue
+                .iter()
+                .map(PlayableItem::uri)
+                .collect::<Vec<_>>(),
+            [
+                "spotify:track:next",
+                "spotify:track:queued",
+                "spotify:track:next",
+                "spotify:track:now",
+                "spotify:track:next",
+            ]
+        );
+    }
+
     #[test]
     fn documented_state_keeps_context_and_metadata() {
         let state = json!({"is_active":true,"status":"playing","volume":52,"position":{"position_ms":2300,"speed":0},"context":{"uri":"spotify:playlist:p","entity_type":"playlist"},"options":{"shuffle":true,"repeat":"track"},"item":{"uri":"spotify:track:t","entity_type":"track","decorations":{"identity":{"name":"Song"},"playback":{"duration_ms":123000},"creators":[{"entity":{"uri":"spotify:artist:a","decorations":{"identity":{"name":"Artist"}}}}]}}});
@@ -573,6 +676,43 @@ mod tests {
         assert_eq!(got.item.unwrap().name(), "Song");
         assert_eq!(got.repeat_state, "track");
         assert!(got.shuffle_state);
+    }
+
+    /// A DJ line, "Up next" by "N/A" and named after the song it
+    /// introduces, reads as the DJ speaking with its own progress, whatever
+    /// entity type Soloist gives it, and none of that song's details.
+    #[test]
+    fn a_dj_line_reads_as_the_dj_speaking() {
+        for entity_type in ["track", "unknown"] {
+            let line = json!({"uri":"spotify:media:4uLU6hMCjMI75M1A2tKUQC","entity_type":entity_type,"decorations":{"identity":{"name":"Up next"},"playback":{"duration_ms":3200},"creators":[{"entity":{"uri":"","decorations":{"identity":{"name":"N/A"}}}}]}});
+            let state = json!({"is_active":true,"status":"playing","position":{"position_ms":1200,"speed":0},"context":{"uri":"spotify:playlist:37i9dQZF1EYkqdzj48dyYq","entity_type":"playlist"},"item":line.clone()});
+            let got = playback(&state, Device::default(), 0).unwrap();
+            assert!(got.is_playing);
+            assert_eq!(got.progress_ms, Some(1200));
+            let item = got.item.expect("the line is what plays");
+            assert_eq!(item.uri(), "spotify:media:4uLU6hMCjMI75M1A2tKUQC");
+            assert_eq!(item.name(), "DJ");
+            assert_eq!(item.id(), None);
+            assert_eq!(item.subtitle(), "");
+            assert_eq!(item.duration_ms(), 3200);
+            assert_eq!(item.image(64), None);
+            // A line in the queue is read too, so it is never mistaken for
+            // the song after it.
+            let response = json!({"upcoming": [
+                {"source": "context", "item": line},
+                {"source": "context", "item": {"entity_type": "track", "uri": "spotify:track:4uLU6hMCjMI75M1A2tKUQC"}}
+            ]});
+            let queue = read_queue(&state, &response).unwrap();
+            assert_eq!(queue.currently_playing.unwrap().name(), "DJ");
+            assert_eq!(
+                queue
+                    .queue
+                    .iter()
+                    .map(PlayableItem::name)
+                    .collect::<Vec<_>>(),
+                ["DJ", ""]
+            );
+        }
     }
 
     /// A list of songs plays with no context, as the Web API reports it, so
@@ -734,101 +874,6 @@ mod tests {
             server.await.unwrap();
         }
     }
-    /// A Next up click on Soloist sends one skip per row, and a song
-    /// started meanwhile ends the ones left.
-    #[tokio::test]
-    async fn a_next_up_click_skips_per_row_until_a_song_is_started() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let connect = std::sync::Arc::new(crate::sonos::Controller::default());
-        let starts = std::sync::Arc::clone(&connect);
-        let server = tokio::spawn(async move {
-            for skip in 0..2 {
-                let (stream, _) = listener.accept().await.unwrap();
-                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-                let message = socket.next().await.unwrap().unwrap();
-                let command: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
-                assert_eq!(command["command"], "skip_next");
-                if skip == 1 {
-                    starts.place(true);
-                }
-                let result = json!({"type":"command_result", "command":"skip_next"});
-                socket
-                    .send(Message::Text(result.to_string().into()))
-                    .await
-                    .unwrap();
-            }
-        });
-        let client = Client::default();
-        client.listening(Some(port));
-        client.bind(Some(Device {
-            id: Some("soloist".into()),
-            ..Default::default()
-        }));
-        let place = connect.place(false);
-        let other = client.skip_down(Some("speaker"), 5, &place).await;
-        assert!(other.is_none());
-        let Some(ApiResponse::Remote { action, result }) =
-            client.skip_down(Some("soloist"), 5, &place).await
-        else {
-            panic!("the click did not reach Soloist");
-        };
-        assert_eq!(action, RemoteAction::Next);
-        assert!(result.is_ok(), "a third skip would find no server");
-        server.await.unwrap();
-    }
-    /// Next and a Next up click pressed right after a reorder reach Soloist
-    /// once the edit is done, so they follow the new order. Pause does not
-    /// depend on the order and goes at once.
-    #[tokio::test]
-    async fn skips_wait_for_a_queue_edit_still_on_its_way() {
-        async fn acknowledge(listener: &tokio::net::TcpListener) -> Value {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let message = socket.next().await.unwrap().unwrap();
-            let command: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
-            let result = json!({"type":"command_result", "command":command["command"]});
-            socket
-                .send(Message::Text(result.to_string().into()))
-                .await
-                .unwrap();
-            command["command"].clone()
-        }
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = Client::default();
-        client.listening(Some(listener.local_addr().unwrap().port()));
-        client.bind(Some(Device {
-            id: Some("soloist".into()),
-            ..Default::default()
-        }));
-        let controller = Arc::new(crate::sonos::Controller::default());
-        let place = controller.place(false);
-        let click = ApiRequest::SkipTo {
-            device_id: Some("soloist".into()),
-            uri: "spotify:track:a".into(),
-            occurrence: 0,
-            skips: 1,
-        };
-        for request in [remote(RemoteAction::Next), click] {
-            let edit = controller.queue_skip_turn().await;
-            let pause = remote(RemoteAction::Pause);
-            let (paused, _) = tokio::join!(client.answer(&pause, &place), acknowledge(&listener));
-            assert!(paused.is_some(), "a pause does not wait");
-            let mut skip = Box::pin(client.answer(&request, &place));
-            tokio::select! {
-                _ = &mut skip => panic!("the skip did not wait for the edit"),
-                _ = listener.accept() => panic!("the skip went out during the edit"),
-                () = tokio::time::sleep(Duration::from_millis(50)) => {}
-            }
-            drop(edit);
-            let (skipped, command) = tokio::join!(skip, acknowledge(&listener));
-            assert_eq!(command, "skip_next");
-            assert!(matches!(
-                skipped,
-                Some(ApiResponse::Remote { result: Ok(()), .. })
-            ));
-        }
-    }
     #[tokio::test]
     async fn event_connection_recovers_after_soloist_drops_it() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -910,7 +955,7 @@ mod tests {
     }
     #[test]
     fn repeat_track_does_not_also_enable_context_repeat() {
-        let mut request = remote(RemoteAction::Repeat);
+        let mut request = remote(RemoteAction::Repeat { request: 0 });
         if let ApiRequest::Remote { repeat, .. } = &mut request {
             *repeat = "track".into();
         }
@@ -922,6 +967,61 @@ mod tests {
             ]
         );
     }
+    #[tokio::test]
+    async fn queue_read_reuses_one_connection_and_discards_a_late_handoff() {
+        for active_after in [true, false] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let state = |active| json!({"type":"playback_state","is_active":active});
+                let queue = json!({"type":"queue_changed","upcoming":[
+                    {"source":"queue","item":{"entity_type":"track","uri":"spotify:track:next"}}
+                ]});
+                for (expected, reply) in [
+                    ("get_state", state(true)),
+                    ("get_queue", queue),
+                    ("get_state", state(active_after)),
+                ] {
+                    let incoming = socket.next().await.unwrap().unwrap();
+                    let command: Value = serde_json::from_str(incoming.to_text().unwrap()).unwrap();
+                    assert_eq!(command["command"], expected);
+                    socket
+                        .send(Message::Text(reply.to_string().into()))
+                        .await
+                        .unwrap();
+                }
+            });
+            let client = Client::default();
+            client.listening(Some(port));
+            client.bind(Some(Device {
+                id: Some("soloist".into()),
+                ..Default::default()
+            }));
+            client.active(true);
+            let result = client
+                .dispatch(&ApiRequest::Queue {
+                    seq: 10,
+                    transfer_device: Some("soloist".into()),
+                })
+                .await;
+            if active_after {
+                let Some(ApiResponse::Queue {
+                    seq: 10,
+                    result: Ok(queue),
+                }) = result
+                else {
+                    panic!("expected Soloist's queue");
+                };
+                assert_eq!(queue.manual_count, Some(1));
+            } else {
+                assert!(result.is_none());
+            }
+            server.await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn a_transfer_during_a_queue_read_leaves_the_new_devices_queue_alone() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -950,7 +1050,10 @@ mod tests {
         client.active(true);
         assert!(
             client
-                .dispatch(&ApiRequest::Queue { seq: 9 })
+                .dispatch(&ApiRequest::Queue {
+                    seq: 9,
+                    transfer_device: None,
+                })
                 .await
                 .is_none()
         );

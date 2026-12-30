@@ -85,14 +85,6 @@ msgstr "Hem"
 msgid "Search"
 msgstr "Sök"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Dölj sidofältet (Ctrl+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Dölj sidofältet (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Visa som lista"
@@ -4403,6 +4395,217 @@ msgstr ""
 "eller slå på GPU-acceleration för den virtuella maskinen. Öppna {url} för "
 "att läsa mer?"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Visualiseringen visar bara musik som spelas på den här datorn"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Klicka för att byta visualisering"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Lägg till sist i spellistan"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Upprepning är av. Klicka för att upprepa allt."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Upprepar allt. Klicka för att upprepa den här låten."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Upprepar den här låten. Klicka för att stänga av upprepning."
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "Sortera efter {column}"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "Sortera efter spellistans ordning"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "Ursprunglig ordning, omvänd"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "TITEL"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "ALBUM"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "TILLAGD AV"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "DATUM TILLAGD"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "UTGIVNINGSDATUM"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "SPELNINGAR"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "Visualisering i spelarfältet"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "Klicka på uppspelningsfältet för att byta visualisering"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Visar låten i rörelse bakom spelarfältets kontroller. Bara musik som spelas "
+"på den här datorn, inte på en högtalare eller en annan enhet."
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Tillåt klick på tomma ytor i uppspelningsfältet för att växla visualisering."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Hur ofta spelarfältets och minispelarens visualiseringar ritas. Lägre "
+"frekvens använder mindre resurser. MilkDrop har en egen."
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr "Byggd med Rust, egui och librespot. Inte associerad med Spotify."
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "Datum tillagd"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "Utgivningsdatum"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "Längd"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Välj omslag"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} offentlig spellista"
+msgstr[1] "{count} offentliga spellistor"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "Följer {count}"
+msgstr[1] "Följer {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Följer dig"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Redigera profilen i Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Offentliga spellistor"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Följare"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Följer"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Anslut Spotify för att se den här profilen."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Bara synligt för dig"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Toppartister den här månaden"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Topplåtar den här månaden"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify kunde inte visa den här listan."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Det finns ingen offentlig lista att visa."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profiler"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "Installerad från Fedora COPR. Uppdatera den med det här kommandot:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"Installerad från ett DEB-paket. Ladda ner det nya och installera det sedan "
+"med det här kommandot:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr ""
+"Installerad från ett RPM-paket. Installera det nya med det här kommandot:"
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Alldeles nyss"
+
 #. Translators: Songs added manually, before the current playlist or album continues.
 #: src/ui/queue.rs:583
 msgid "Next in queue"
@@ -4438,10 +4641,6 @@ msgstr "Låtarna du just lade till är fortfarande på väg. Försök igen om en
 msgid "This device does not let Spotifast reorder its queue"
 msgstr "Den här enheten låter inte Spotifast ordna om sin kö"
 
-#: src/app.rs:8434
-msgid "This device does not let Spotifast insert into its queue"
-msgstr "Den här enheten låter inte Spotifast infoga låtar i sin kö"
-
 #: src/app.rs:7885
 msgid "The queue changed. Drag the song again."
 msgstr "Kön har ändrats. Dra låten igen."
@@ -4452,9 +4651,237 @@ msgstr "Kön har ändrats. Dra låten igen."
 msgid "Couldn't change the queue: {error}"
 msgstr "Det gick inte att ändra kön: {error}"
 
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Den här enheten låter inte Spotifast infoga låtar i sin kö"
 
-#~ msgid "Go to anything"
-#~ msgstr "Gå till vad som helst"
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
 
-#~ msgid "min"
-#~ msgstr "min"
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Visa bara MilkDrop"
+
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Synka låttext"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "Slå på eller av MilkDrop-bakgrunden (V)"
+
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "En liknande version finns redan i den här spellistan"
+
+#: src/app.rs
+msgid "Up next"
+msgstr "Härnäst"
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ startade inte. Försök igen."
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ bytte inte musik. Försök igen."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: spela något annat"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "Sedan: rekommenderade låtar"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "Samma låt mer än en gång"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "Valda mer än en gång, från olika utgåvor: {names}. Lägg till alla?"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "Det gick inte att söka efter dubbletter i ”{playlist}”"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Visa dubbletter"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Visa alla låtar"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Visar dubbletter"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Inga dubbletter i den här spellistan"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Varje låt finns med en gång."
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "Samplekopplingar"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "Visa inspelningen på MusicBrainz"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr ""
+"Metadata från MusicBrainz-gemenskapen. Täckningen varierar mellan "
+"inspelningar."
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "Söker information om samplingar…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "Ingen matchande inspelning hittades på MusicBrainz."
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr ""
+"Det gick inte att läsa in information om samplingar. MusicBrainz kan vara "
+"överbelastat. Försök igen senare."
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "Inga samplingar har lagts till för den här låten än."
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "Använda samplingar"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "Samplad av"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "Utforska samplingar"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "Hitta på Spotify"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "Ingen information om medverkande hittades."
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "Medverkande"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "Huvudartist"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "Produktion"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "Ljudteknik"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "Mixning"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "Komposition"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "Låttext"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "Låtskrivande"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "Instrument"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "Sång"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "Använder {count} sampling"
+msgstr[1] "Använder {count} samplingar"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "Samplad av {count} låt"
+msgstr[1] "Samplad av {count} låtar"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Fäll ihop biblioteket"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Fäll ut biblioteket"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Dölj sidofältet (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Dölj sidofältet (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Spela något för att se information om det."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Om artisten"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Öppna kön"
+
+msgid "Full screen"
+msgstr "Helskärm"
+
+msgid "Covers"
+msgstr "Covers"
+
+msgid "Show all"
+msgstr "Visa alla"
+
+msgid "Couldn't load sample information."
+msgstr "Det gick inte att läsa in information om samplingar."

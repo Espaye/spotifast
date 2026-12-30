@@ -86,14 +86,6 @@ msgstr "Главная"
 msgid "Search"
 msgstr "Поиск"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Скрыть боковую панель (Ctrl+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Скрыть боковую панель (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Показать списком"
@@ -4460,6 +4452,219 @@ msgstr ""
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr ""
+"Визуализатор показывает только музыку, которая играет на этом компьютере"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Нажмите, чтобы сменить визуализатор"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Добавить в конец плейлиста"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Повтор выключен. Нажмите, чтобы повторять всё."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Повторяется всё. Нажмите, чтобы повторять этот трек."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Повторяется этот трек. Нажмите, чтобы выключить повтор."
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "Сортировка: {column}"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "Сортировать в порядке плейлиста"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "Исходный порядок, обратный"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "НАЗВАНИЕ"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "АЛЬБОМ"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "КТО ДОБАВИЛ"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "ДАТА ДОБАВЛЕНИЯ"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "ДАТА ВЫХОДА"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "ПРОСЛУШИВАНИЯ"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "Визуализатор в панели плеера"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "Нажатие на панель воспроизведения меняет визуализацию"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Показывает движение трека за кнопками панели плеера. Только музыку, которая "
+"играет на этом компьютере, а не на колонке или другом устройстве."
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Разрешить переключение визуализации нажатием на пустое место панели "
+"воспроизведения."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Как часто рисуют визуализации панели плеера и мини-плеера. Низкая частота "
+"расходует меньше ресурсов. У MilkDrop своя частота."
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr "Создано на Rust, egui и librespot. Не связано со Spotify."
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "Дата добавления"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "Дата выхода"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "Длительность"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Выбрать обложку"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} открытый плейлист"
+msgstr[1] "{count} открытых плейлиста"
+msgstr[2] "{count} открытых плейлистов"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} подписка"
+msgstr[1] "{count} подписки"
+msgstr[2] "{count} подписок"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Подписан(а) на вас"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Профиль"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Изменить профиль в Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Открытые плейлисты"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Подписчики"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Подписки"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Подключите Spotify, чтобы видеть этот профиль."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Видно только вам"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Топ-исполнители этого месяца"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Топ-треки этого месяца"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify не удалось показать этот список."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Нет открытого списка для показа."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Профили"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "Установлено из Fedora COPR. Обнови этой командой:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"Установлено из пакета DEB. Скачай новый, затем установи его этой командой:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr "Установлено из пакета RPM. Установи новый этой командой:"
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Только что"
+
 #. Translators: Songs added manually, before the current playlist or album continues.
 #: src/ui/queue.rs:583
 msgid "Next in queue"
@@ -4495,10 +4700,6 @@ msgstr "Только что добавленные треки ещё в пути
 msgid "This device does not let Spotifast reorder its queue"
 msgstr "Это устройство не позволяет Spotifast менять порядок очереди"
 
-#: src/app.rs:8434
-msgid "This device does not let Spotifast insert into its queue"
-msgstr "Это устройство не позволяет Spotifast вставлять треки в очередь"
-
 #: src/app.rs:7885
 msgid "The queue changed. Drag the song again."
 msgstr "Очередь изменилась. Перетащите трек ещё раз."
@@ -4509,9 +4710,238 @@ msgstr "Очередь изменилась. Перетащите трек ещ�
 msgid "Couldn't change the queue: {error}"
 msgstr "Не удалось изменить очередь: {error}"
 
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Это устройство не позволяет Spotifast вставлять треки в очередь"
 
-#~ msgid "Go to anything"
-#~ msgstr "Перейти куда угодно"
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
 
-#~ msgid "min"
-#~ msgstr "мин"
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Показать только MilkDrop"
+
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Синхронизировать текст"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "Включить или выключить фон MilkDrop (V)"
+
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "Похожая версия уже есть в этом плейлисте"
+
+#: src/app.rs
+msgid "Up next"
+msgstr "Далее"
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "Не удалось запустить DJ. Попробуйте ещё раз."
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ не сменил музыку. Попробуйте ещё раз."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: включить что-нибудь другое"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "Далее: рекомендуемые треки"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "Один и тот же трек несколько раз"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "Выбраны несколько раз из разных релизов: {names}. Добавить все?"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "Не удалось проверить плейлист «{playlist}» на дубликаты"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Показать дубликаты"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Показать все треки"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Показаны дубликаты"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "В этом плейлисте нет дубликатов"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Каждый трек встречается один раз."
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "Связи семплов"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "Посмотреть запись в MusicBrainz"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr ""
+"Метаданные сообщества MusicBrainz. Полнота информации зависит от записи."
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "Поиск информации о семплах…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "В MusicBrainz не найдено подходящей записи."
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr ""
+"Не удалось загрузить информацию о семплах. Возможно, MusicBrainz перегружен. "
+"Повторите попытку позже."
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "Для этой песни семплы пока не указаны."
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "Использованные семплы"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "Семплируется в"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "Исследовать семплы"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "Найти в Spotify"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "Информация об участниках не найдена."
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "Участники записи"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "Основной исполнитель"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "Продюсирование"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "Звукорежиссура"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "Сведение"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "Музыка"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "Текст"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "Авторство"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "Инструменты"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "Вокал"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "Использует {count} семпл"
+msgstr[1] "Использует {count} семпла"
+msgstr[2] "Использует {count} семплов"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "Семплируется в {count} песне"
+msgstr[1] "Семплируется в {count} песнях"
+msgstr[2] "Семплируется в {count} песнях"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Свернуть медиатеку"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Развернуть медиатеку"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Скрыть боковую панель (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Скрыть боковую панель (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Инфо"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Включите что-нибудь, чтобы увидеть подробности."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Об исполнителе"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Открыть очередь"
+
+msgid "Full screen"
+msgstr "На весь экран"
+
+msgid "Covers"
+msgstr "Каверы"
+
+msgid "Show all"
+msgstr "Показать все"
+
+msgid "Couldn't load sample information."
+msgstr "Не удалось загрузить информацию о семплах."

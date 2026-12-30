@@ -85,14 +85,6 @@ msgstr "Start"
 msgid "Search"
 msgstr "Suche"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Seitenleiste ausblenden (Strg+B)"
-
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Seitenleiste ausblenden (Cmd+B)"
-
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"
 msgstr "Als Liste anzeigen"
@@ -4467,6 +4459,219 @@ msgstr ""
 "Grafiktreiber oder schalte die GPU-Beschleunigung der virtuellen Maschine "
 "ein. {url} öffnen, um mehr zu erfahren?"
 
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Der Visualizer zeigt nur Musik, die auf diesem Computer läuft"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Klicken, um den Visualizer zu wechseln"
+
+#: src/ui/widgets.rs:3464
+msgid "Add to end of playlist"
+msgstr "Am Ende der Playlist hinzufügen"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Wiederholen ist aus. Klicken, um alles zu wiederholen."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Alles wird wiederholt. Klicken, um diesen Titel zu wiederholen."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Dieser Titel wird wiederholt. Klicken, um Wiederholen auszuschalten."
+
+#. Translators: {column} is a column heading of a song list, such as Title.
+#: src/ui/widgets.rs:2579
+#, rust-format
+msgid "Sort by {column}"
+msgstr "Nach {column} sortieren"
+
+#: src/ui/widgets.rs:2629
+msgid "Sort by playlist order"
+msgstr "Nach Playlist-Reihenfolge sortieren"
+
+#: src/ui/widgets.rs:2664
+msgid "Original order, reversed"
+msgstr "Ursprüngliche Reihenfolge, umgekehrt"
+
+#: src/ui/widgets.rs:2677
+msgctxt "column heading"
+msgid "TITLE"
+msgstr "TITEL"
+
+#: src/ui/widgets.rs:2706
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr "ALBUM"
+
+#: src/ui/widgets.rs:2715
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr "HINZUGEFÜGT VON"
+
+#: src/ui/widgets.rs:2724
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr "HINZUGEFÜGT AM"
+
+#: src/ui/widgets.rs:3026
+msgctxt "column heading"
+msgid "RELEASE DATE"
+msgstr "ERSCHEINUNGSDATUM"
+
+#: src/ui/widgets.rs:2507
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr "WIEDERGABEN"
+
+#: src/ui/settings.rs:1242
+msgid "Player bar visualiser"
+msgstr "Visualizer in der Wiedergabeleiste"
+
+#: src/ui/settings.rs:1243
+msgid "Click player bar to change visualiser"
+msgstr "Klick auf die Wiedergabeleiste ändert die Visualisierung"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Zeigt den Song in Bewegung hinter den Steuerelementen der Wiedergabeleiste. "
+"Nur Musik, die auf diesem Computer läuft, nicht auf einem Lautsprecher oder "
+"einem anderen Gerät."
+
+#: src/ui/settings.rs:1348
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Klicks auf freie Bereiche der Wiedergabeleiste wechseln die Visualisierung."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Wie oft die Visualisierungen der Wiedergabeleiste und des Mini-Players "
+"zeichnen. Niedrigere Raten brauchen weniger Ressourcen. MilkDrop hat eine "
+"eigene."
+
+#: src/ui/settings.rs:2497
+msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
+msgstr "Entwickelt mit Rust, egui und librespot. Nicht mit Spotify verbunden."
+
+#: src/ui/collection.rs:1641
+msgid "Date added"
+msgstr "Hinzugefügt am"
+
+#: src/ui/collection.rs:1642
+msgid "Release date"
+msgstr "Erscheinungsdatum"
+
+#: src/ui/collection.rs:1643
+msgid "Duration"
+msgstr "Dauer"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Cover auswählen"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} öffentliche Playlist"
+msgstr[1] "{count} öffentliche Playlists"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} Folge ich"
+msgstr[1] "{count} Folge ich"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Folgt dir"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Profil in Spotify bearbeiten"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Öffentliche Playlists"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Follower"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Folge ich"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Verbinde Spotify, um dieses Profil zu sehen."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Nur für dich sichtbar"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Top-Künstler dieses Monats"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Top-Songs dieses Monats"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify konnte diese Liste nicht anzeigen."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Keine öffentliche Liste vorhanden."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profile"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:290
+msgid "Installed from the Fedora COPR. Update it with this command:"
+msgstr "Aus dem Fedora COPR installiert. Aktualisiere es mit diesem Befehl:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:296
+msgid ""
+"Installed from a DEB package. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"Aus einem DEB-Paket installiert. Lade das neue herunter und installiere es "
+"dann mit diesem Befehl:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:301
+msgid "Installed from an RPM package. Install the new one with this command:"
+msgstr ""
+"Aus einem RPM-Paket installiert. Installiere das neue mit diesem Befehl:"
+
+#. Translators: When a song was added or played, less than a minute ago.
+#: src/util.rs:136
+msgid "Just now"
+msgstr "Gerade eben"
+
 #. Translators: Songs added manually, before the current playlist or album continues.
 #: src/ui/queue.rs:583
 msgid "Next in queue"
@@ -4502,10 +4707,6 @@ msgstr "Die gerade hinzugefügten Titel sind noch unterwegs. Versuche es gleich 
 msgid "This device does not let Spotifast reorder its queue"
 msgstr "Auf diesem Gerät kann Spotifast die Warteschlange nicht neu ordnen"
 
-#: src/app.rs:8434
-msgid "This device does not let Spotifast insert into its queue"
-msgstr "Auf diesem Gerät kann Spotifast keine Titel in die Warteschlange einfügen"
-
 #: src/app.rs:7885
 msgid "The queue changed. Drag the song again."
 msgstr "Die Warteschlange hat sich geändert. Ziehe den Titel noch einmal."
@@ -4516,9 +4717,237 @@ msgstr "Die Warteschlange hat sich geändert. Ziehe den Titel noch einmal."
 msgid "Couldn't change the queue: {error}"
 msgstr "Die Warteschlange konnte nicht geändert werden: {error}"
 
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Auf diesem Gerät kann Spotifast keine Titel in die Warteschlange einfügen"
 
-#~ msgid "Go to anything"
-#~ msgstr "Zu allem springen"
+#: src/model.rs:668
+msgid "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
+msgstr "Ranked by Spotify from about a year of listening. New activity is included as Spotify processes it."
 
-#~ msgid "min"
-#~ msgstr "Min."
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Nur MilkDrop anzeigen"
+
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Songtext synchronisieren"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "MilkDrop-Hintergrund ein/aus (V)"
+
+#: src/ui/dialogs.rs
+msgid "A similar version is already in this playlist"
+msgstr "Eine ähnliche Version ist bereits in dieser Playlist"
+
+#: src/app.rs
+msgid "Up next"
+msgstr "Als Nächstes"
+
+#: src/app/dj.rs
+msgid "DJ didn't start. Try again."
+msgstr "DJ konnte nicht gestartet werden. Versuche es erneut."
+
+#: src/app/dj.rs
+msgid "DJ didn't switch. Try again."
+msgstr "DJ hat nicht gewechselt. Versuche es erneut."
+
+#: src/ui/player_bar.rs
+msgid "DJ: play something else"
+msgstr "DJ: Etwas anderes spielen"
+
+#. Translators: Heading of the upcoming songs when they are Spotify's recommendations after a finished playlist or album, as Spotify's apps show it.
+#: src/ui/queue.rs
+msgid "Next up: Recommended tracks"
+msgstr "Danach: Empfohlene Titel"
+
+#: src/ui/dialogs.rs
+msgid "The same song more than once"
+msgstr "Derselbe Song mehrfach"
+
+#. Translators: {names} lists song names.
+#: src/ui/dialogs.rs
+#, rust-format
+msgid "Selected more than once, from different releases: {names}. Add all of them?"
+msgstr "Mehrfach ausgewählt, aus verschiedenen Veröffentlichungen: {names}. Alle hinzufügen?"
+
+#. Translators: {playlist} is the playlist's name.
+#: src/app.rs
+#, rust-format
+msgid "Couldn't check “{playlist}” for duplicates"
+msgstr "„{playlist}“ konnte nicht auf Dubletten geprüft werden"
+
+#: src/ui/collection.rs
+msgid "Show duplicates"
+msgstr "Dubletten anzeigen"
+
+#: src/ui/collection.rs
+msgid "Show all songs"
+msgstr "Alle Songs anzeigen"
+
+#: src/ui/collection.rs
+msgid "Showing duplicates"
+msgstr "Dubletten werden angezeigt"
+
+#: src/ui/collection.rs
+msgid "No duplicates in this playlist"
+msgstr "Keine Dubletten in dieser Playlist"
+
+#: src/ui/collection.rs
+msgid "Every song is in it once."
+msgstr "Jeder Song ist nur einmal enthalten."
+
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
+msgid "Sample connections"
+msgstr "Sample-Verbindungen"
+
+#: src/ui/sample_connections.rs:180
+msgid "View recording on MusicBrainz"
+msgstr "Aufnahme auf MusicBrainz ansehen"
+
+#: src/ui/sample_connections.rs:198
+msgid "Community metadata from MusicBrainz. Coverage varies by recording."
+msgstr ""
+"Metadaten aus der MusicBrainz-Community. Der Umfang variiert je nach "
+"Aufnahme."
+
+#: src/ui/sample_connections.rs:293
+msgid "Looking up sample information…"
+msgstr "Sample-Informationen werden gesucht…"
+
+#: src/ui/sample_connections.rs:383
+msgid "No matching recording found on MusicBrainz."
+msgstr "Keine passende Aufnahme auf MusicBrainz gefunden."
+
+#: src/ui/sample_connections.rs:402
+msgid ""
+"Couldn't load sample information. MusicBrainz may be busy. Please try again "
+"later."
+msgstr ""
+"Die Sample-Informationen konnten nicht geladen werden. MusicBrainz ist "
+"möglicherweise ausgelastet. Bitte versuche es später erneut."
+
+#: src/ui/sample_connections.rs:425
+msgid "No samples are listed for this song yet."
+msgstr "Für diesen Song sind noch keine Samples eingetragen."
+
+#: src/ui/sample_connections.rs:436
+msgid "Samples used"
+msgstr "Verwendete Samples"
+
+#: src/ui/sample_connections.rs:437
+msgid "Sampled by"
+msgstr "Gesampelt von"
+
+#: src/ui/sample_connections.rs:550
+msgid "Explore samples"
+msgstr "Samples erkunden"
+
+#: src/ui/sample_connections.rs:642
+msgid "Find on Spotify"
+msgstr "Auf Spotify suchen"
+
+#: src/ui/sample_connections.rs:678
+msgid "No contributor information found."
+msgstr "Keine Informationen zu Mitwirkenden gefunden."
+
+#: src/ui/sample_connections.rs:685
+msgid "Contributors"
+msgstr "Mitwirkende"
+
+#: src/ui/sample_connections.rs:783
+msgid "Main artist"
+msgstr "Hauptinterpret"
+
+#: src/ui/sample_connections.rs:784
+msgid "Producer"
+msgstr "Produktion"
+
+#: src/ui/sample_connections.rs:785
+msgid "Engineer"
+msgstr "Tontechnik"
+
+#: src/ui/sample_connections.rs:786
+msgid "Mixing"
+msgstr "Abmischung"
+
+#: src/ui/sample_connections.rs:787
+msgid "Composer"
+msgstr "Komposition"
+
+#: src/ui/sample_connections.rs:788
+msgid "Lyricist"
+msgstr "Liedtext"
+
+#: src/ui/sample_connections.rs:789
+msgid "Writer"
+msgstr "Songwriting"
+
+#: src/ui/sample_connections.rs:790
+msgid "Instrumentalist"
+msgstr "Instrumente"
+
+#: src/ui/sample_connections.rs:791
+msgid "Vocals"
+msgstr "Gesang"
+
+#. Translators: How many recordings a song samples. {count} is a number.
+#: src/ui/sample_connections.rs:854
+#, rust-format
+msgid "Uses {count} sample"
+msgid_plural "Uses {count} samples"
+msgstr[0] "Verwendet {count} Sample"
+msgstr[1] "Verwendet {count} Samples"
+
+#. Translators: How many songs sample this one. {count} is a number.
+#: src/ui/sample_connections.rs:862
+#, rust-format
+msgid "Sampled by {count} song"
+msgid_plural "Sampled by {count} songs"
+msgstr[0] "Gesampelt von {count} Song"
+msgstr[1] "Gesampelt von {count} Songs"
+
+#: src/ui/sidebar.rs:1469
+msgid "Collapse Library"
+msgstr "Bibliothek einklappen"
+
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Bibliothek ausklappen"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Seitenleiste ausblenden (Strg+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Seitenleiste ausblenden (Cmd+B)"
+
+#: src/ui/player_bar.rs:1229 src/ui/queue.rs:137
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Spiele etwas ab, um Details dazu zu sehen."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Über den Künstler"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Warteschlange öffnen"
+
+msgid "Full screen"
+msgstr "Vollbild"
+
+msgid "Covers"
+msgstr "Coverversionen"
+
+msgid "Show all"
+msgstr "Alle anzeigen"
+
+msgid "Couldn't load sample information."
+msgstr "Sample-Informationen konnten nicht geladen werden."

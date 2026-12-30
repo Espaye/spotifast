@@ -234,9 +234,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if app.dialog.is_some() {
             app.actions.push(Action::CloseDialog);
         } else if app.show_devices {
-            app.show_devices = false;
+            app.actions.push(Action::ToggleDevicesPopup);
         } else if app.lyrics_fullscreen.is_some() {
             app.actions.push(Action::SetLyricsFullscreen(false));
+        } else if ctx.input(|input| input.viewport().fullscreen == Some(true)) {
+            app.actions.push(Action::ToggleAppFullscreen);
         }
     }
 }

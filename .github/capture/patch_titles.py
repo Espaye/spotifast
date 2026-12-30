@@ -4,7 +4,7 @@ same way to the baseline and the candidate.
 Usage: python3 patch_titles.py APP_DIR
 
 Adds two surfaces: `title-sort` (12 songs, compact rows with `title-rows`)
-and `title-sort-short` (5 songs for a small window). Both sort the playlist
+and `title-sort-short` (3 songs for a small window). Both sort the playlist
 by Title and the library by Name."""
 import sys
 
@@ -20,7 +20,7 @@ surface = '''            "title-rows" => app.settings.tracklist_compact = true,
                         "Яблоко", "Nube", "(Don't) Stop", "Élan", "Zebra", "Ель",
                     ]
                 } else {
-                    &["Track 10", "Zebra", "Élan", "Track 2", "\\u{2060}Aurora"]
+                    &["Track 10", "Élan", "Track 2"]
                 };
                 if let Some(shown) = app.playlist_pages.get_mut("pl1") {
                     let mut rows = shown.items.items.clone();

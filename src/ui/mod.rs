@@ -121,13 +121,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
         }
-        if app.show_queue_panel {
+        if app.show_devices || app.show_queue_panel {
             queue::side_panel(app, ui);
-        }
-        if app.show_lyrics_panel {
+        } else if app.show_lyrics_panel {
             lyrics::side_panel(app, ui);
-        }
-        if app.show_friends_panel {
+        } else if app.show_friends_panel {
             friends::side_panel(app, ui);
         }
         central(app, ui);
@@ -156,7 +154,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 /// immersive one call this, so an overlay cannot be present in one and missing
 /// from the other.
 pub(crate) fn modals(app: &mut App, ctx: &Context) {
-    devices::popup(app, ctx);
+    if app.settings.winamp_window || app.lyrics_fullscreen.is_some() || app.immersive() {
+        devices::popup(app, ctx);
+    }
     // `dialogs::show` steps aside for the palette, which draws its own modal.
     dialogs::show(app, ctx);
     palette::show(app, ctx);
@@ -248,7 +248,7 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
         } else {
             0.0
         },
-        panels && (app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel),
+        panels && (app.show_devices || app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel),
         ctx.input(|input| input.viewport().monitor_size.map(|size| size.x)),
     )
     .round();

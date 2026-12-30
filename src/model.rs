@@ -1899,6 +1899,8 @@ pub enum Action {
     ToggleLyricsPanel,
     /// Opens the song panel on Info, switches to it, or closes it.
     ToggleInfoPanel,
+    ToggleAppFullscreen,
+    PreviewSongDna(crate::sample_connections::Query),
     SetSongTab(SongTab),
     /// A side panel's tab was chosen: show it, in the other panel if it
     /// lives there.

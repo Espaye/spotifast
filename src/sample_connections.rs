@@ -1,9 +1,4 @@
-//! Recording sample relationships from MusicBrainz, never audio.
-//!
-//! A lookup happens only for a view the listener opened. Its answer comes in
-//! stages, so the samples show before the rest is known: the song's own
-//! recording first, then the links entered on its other copies, then the
-//! writers' credits and every related recording's cover together.
+//! SongDNA and the sample dialog shared with the original PR fixtures.
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +13,7 @@ use crate::http::Http;
 use crate::model::{Action, Loadable};
 
 pub mod images;
+pub mod songdna;
 
 const SAMPLES: &str = "9efd9ce9-e702-448b-8e76-641515e8fe62";
 const ROOT: &str = "https://musicbrainz.org/ws/2/";
@@ -79,6 +75,7 @@ impl Recording {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
     Song {
+        uri: String,
         title: String,
         /// Every credited artist, as the song shows them.
         artist: String,
@@ -98,6 +95,7 @@ impl Query {
             return None;
         }
         Some(Self::Song {
+            uri: track.uri.clone(),
             title: track.name.clone(),
             artist: track.artist_names(),
             first_artist: track
@@ -113,6 +111,13 @@ impl Query {
                 .and_then(|album| crate::api::models::pick_image(&album.images, 300))
                 .map(str::to_owned),
         })
+    }
+
+    pub fn uri(&self) -> Option<&str> {
+        match self {
+            Self::Song { uri, .. } => Some(uri.as_str()).filter(|v| !v.is_empty()),
+            Self::Recording(recording) => recording.spotify.as_deref(),
+        }
     }
 
     pub fn title(&self) -> &str {
@@ -131,6 +136,9 @@ impl Query {
 
     /// Whether both ask about the same song, whatever is known of its cover.
     pub fn is(&self, other: &Self) -> bool {
+        if self.uri().is_some() || other.uri().is_some() {
+            return self.uri() == other.uri();
+        }
         match (self, other) {
             (Self::Recording(a), Self::Recording(b)) => a.id == b.id,
             (
@@ -165,6 +173,7 @@ pub struct Connections {
     pub contributors: Vec<Contributor>,
     pub samples_from: Vec<Recording>,
     pub sampled_by: Vec<Recording>,
+    pub covers: Vec<Recording>,
     /// The MusicBrainz work this is a recording of, which lists its copies.
     pub work: Option<String>,
     /// The song's other copies are still being read for their sample links.
@@ -182,7 +191,7 @@ impl Connections {
     }
 
     fn related(&self) -> impl Iterator<Item = &Recording> {
-        self.samples_from.iter().chain(&self.sampled_by)
+        self.samples_from.iter().chain(&self.sampled_by).chain(&self.covers)
     }
 
     pub fn related_recording(&self, id: &str) -> Option<&Recording> {
@@ -1302,6 +1311,7 @@ pub fn parse_connections(value: &Value) -> Result<Connections> {
         contributors: contributors(value),
         samples_from: Vec::new(),
         sampled_by: Vec::new(),
+        covers: Vec::new(),
         searching: false,
         incomplete: false,
         detailed: false,
@@ -1773,6 +1783,7 @@ mod tests {
 
     fn song() -> Query {
         Query::Song {
+            uri: String::new(),
             title: "The Rockafeller Skank".into(),
             artist: "Fatboy Slim".into(),
             first_artist: "Fatboy Slim".into(),
@@ -1815,6 +1826,7 @@ mod tests {
             unreachable!()
         };
         Query::Song {
+            uri: String::new(),
             title,
             artist,
             first_artist,
@@ -1980,6 +1992,7 @@ mod tests {
         ])
         .await;
         let query = Query::Song {
+            uri: String::new(),
             title: "The Rockafeller Skank - Remastered 2015".into(),
             artist: "Fatboy Slim, Guest".into(),
             first_artist: "Fatboy Slim".into(),
@@ -2192,6 +2205,7 @@ mod tests {
     #[test]
     fn copies_of_a_song_are_told_from_its_covers_and_other_versions() {
         let query = |title: &str, artist: &str| Query::Song {
+            uri: String::new(),
             title: title.into(),
             artist: artist.into(),
             first_artist: artist.into(),
@@ -2503,6 +2517,7 @@ mod tests {
             ("Bring The Noise", "Public Enemy", None, 226_000),
         ] {
             let query = Query::Song {
+                uri: String::new(),
                 title: title.into(),
                 artist: artist.into(),
                 first_artist: artist.split(", ").next().unwrap().into(),

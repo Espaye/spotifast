@@ -1456,6 +1456,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 )
                 .unwrap();
                 connections.detailed = true;
+                connections.recording.spotify = Some("spotify:track:sample-demo".into());
                 for recording in connections
                     .samples_from
                     .iter_mut()
@@ -2539,7 +2540,7 @@ mod tests {
                     .iter()
                     .find_map(|shape| match &shape.shape {
                         egui::Shape::Text(text)
-                            if text.galley.job.text == "View recording on MusicBrainz" =>
+                            if text.galley.job.text == "Open in Spotify" =>
                         {
                             let rect = text.galley.rect.translate(text.pos.to_vec2());
                             Some((rect, shape.clip_rect))
@@ -4965,6 +4966,44 @@ mod tests {
         );
         let tree = sidebar_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "Pin to top", egui::accesskit::Role::Button);
+        app.backend.shutdown();
+    }
+
+    /// The strip shows covers alone: the open Library marks what plays and
+    /// what is pinned.
+    #[test]
+    fn strip_covers_carry_no_playing_or_pin_marks() {
+        let (ctx, mut app) = collapsed_app("library-strip-plain");
+        assert!(app.believed_playing());
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:playlist:pl1")
+        );
+        assert!(!app.settings.library_pins().is_empty());
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 2200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| crate::ui::sidebar::show(&mut app, ui),
+        );
+        let middle = crate::ui::SIDEBAR_STRIP_WIDTH / 2.0;
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Rect(rect) => assert!(
+                    rect.stroke.is_empty() || rect.stroke.color != app.palette.accent,
+                    "a ring around a cover"
+                ),
+                // A folder's badge sits on the right.
+                egui::Shape::Circle(circle) => {
+                    assert!(circle.center.x > middle, "a badge on a cover's left");
+                }
+                _ => {}
+            }
+        }
         app.backend.shutdown();
     }
 

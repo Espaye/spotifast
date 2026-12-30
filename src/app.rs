@@ -3743,12 +3743,11 @@ impl App {
             let past_line = reported.is_some_and(|uri| {
                 crate::dj::is_dj_line(&intent.uri) && crate::dj::line_for(uri) == intent.uri
             });
-            arrived =
-                !unanswered
-                    && (reported == Some(intent.uri.as_str())
-                        || past_line
-                        || alternate
-                        || turn_arrived);
+            arrived = !unanswered
+                && (reported == Some(intent.uri.as_str())
+                    || past_line
+                    || alternate
+                    || turn_arrived);
             let still_previous = intent.at.elapsed() < PLAYBACK_HOLD
                 && intent
                     .previous_remote
@@ -13004,9 +13003,7 @@ impl App {
             let differs = listed
                 .filter(|view| view.track == playing)
                 .and_then(|view| view.rows.first())
-                .is_some_and(|(uri, _)| {
-                    uri != item.uri() && !self.same_recording(uri, item.uri())
-                });
+                .is_some_and(|(uri, _)| uri != item.uri() && !self.same_recording(uri, item.uri()));
             if differs || !self.row_playable(item) {
                 return None;
             }
@@ -55315,8 +55312,10 @@ mod tests {
         assert_eq!(now.uri, "spotify:track:b");
         assert!(now.playing && !now.loading);
         assert!(now.position_ms < 5_000, "{}", now.position_ms);
-        let after: (Option<String>, Vec<String>) =
-            (Some("spotify:track:b".into()), vec!["spotify:track:c".into()]);
+        let after: (Option<String>, Vec<String>) = (
+            Some("spotify:track:b".into()),
+            vec!["spotify:track:c".into()],
+        );
         assert_eq!(queue_uris(&app), after);
         assert!(app.manual_queue.is_empty());
         assert!(app.backend.take_remote_step_requests().is_empty());

@@ -4726,3 +4726,15 @@ msgstr "关于艺人"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "打开播放队列"
+
+msgid "Full screen"
+msgstr "全屏"
+
+msgid "Covers"
+msgstr "翻唱"
+
+msgid "Show all"
+msgstr "显示全部"
+
+msgid "Couldn't load sample information."
+msgstr "无法加载采样信息。"

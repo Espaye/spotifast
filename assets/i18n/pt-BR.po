@@ -4901,3 +4901,15 @@ msgstr "Sobre o artista"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "Abrir fila"
+
+msgid "Full screen"
+msgstr "Tela cheia"
+
+msgid "Covers"
+msgstr "Covers"
+
+msgid "Show all"
+msgstr "Mostrar tudo"
+
+msgid "Couldn't load sample information."
+msgstr "Não foi possível carregar as informações dos samples."

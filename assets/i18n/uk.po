@@ -4945,3 +4945,15 @@ msgstr "Про виконавця"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "Відкрити чергу"
+
+msgid "Full screen"
+msgstr "На весь екран"
+
+msgid "Covers"
+msgstr "Кавери"
+
+msgid "Show all"
+msgstr "Показати все"
+
+msgid "Couldn't load sample information."
+msgstr "Не вдалося завантажити інформацію про семпли."

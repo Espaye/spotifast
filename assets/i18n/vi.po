@@ -4835,3 +4835,15 @@ msgstr "Giới thiệu nghệ sĩ"
 #: src/ui/info.rs:399
 msgid "Open queue"
 msgstr "Mở hàng đợi"
+
+msgid "Full screen"
+msgstr "Toàn màn hình"
+
+msgid "Covers"
+msgstr "Bản cover"
+
+msgid "Show all"
+msgstr "Hiện tất cả"
+
+msgid "Couldn't load sample information."
+msgstr "Không thể tải thông tin mẫu nhạc."

@@ -38655,11 +38655,11 @@ mod tests {
                 state: at(a, 90_000),
                 received_at: Instant::now(),
             });
-            for (index, uri) in picks.iter().enumerate() {
+            for (index, uri) in (0..).zip(picks) {
                 app.apply(
                     Action::PlayFromRow {
                         context: pl1_row(),
-                        uri: (*uri).into(),
+                        uri: uri.into(),
                         index,
                     },
                     &egui::Context::default(),

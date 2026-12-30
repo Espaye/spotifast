@@ -2154,6 +2154,23 @@ mod session_tests {
     }
 
     #[test]
+    fn now_playing_visibility_survives_queue_restore_and_old_sessions() {
+        let old: SessionState = serde_json::from_str(r#"{"queue_open":false}"#).unwrap();
+        assert_eq!(old.now_playing_open, None);
+        for visible in [true, false] {
+            let state = SessionState {
+                queue_open: Some(true),
+                now_playing_open: Some(visible),
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&state).unwrap();
+            let restored: SessionState = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored.queue_open, Some(true));
+            assert_eq!(restored.now_playing_open, Some(visible));
+        }
+    }
+
+    #[test]
     fn a_new_session_atomically_replaces_the_previous_one() {
         let root = std::env::temp_dir().join(format!(
             "spotifast-session-test-{}-{:?}",

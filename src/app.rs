@@ -22153,6 +22153,9 @@ impl App {
         self.lyrics_line_shown = None;
         self.request_lyrics();
         if tab == SongTab::Info {
+            if matches!(self.sample_preview, Some((_, Loadable::Failed(_)))) {
+                self.sample_preview = None;
+            }
             // Coming back to it asks once more for an artist that failed.
             self.info_artists
                 .retain(|_, artist| !matches!(artist, Loadable::Failed(_)));
@@ -23343,7 +23346,7 @@ impl App {
                 }
             }
             Action::PreviewSongDna(query) => {
-                if self.dialog.is_none() && self.is_connected() && self.network_reachable
+                if self.dialog.is_none() && self.is_connected() && self.network_reachable && self.local_ready
                     && self.sample_cache.found(&query).is_none()
                     && !self.sample_preview.as_ref().is_some_and(|(q, _)| q.is(&query))
                 {
@@ -23733,6 +23736,10 @@ impl App {
                 self.session_dirty = true;
                 self.show_queue_panel = !self.show_queue_panel;
                 if self.show_queue_panel {
+                    if self.show_lyrics_panel && self.song_tab == SongTab::Info {
+                        self.carry_panel_width(false);
+                    }
+                    self.queue_tab = QueueTab::Queue;
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
                     self.open_queue_panel();
@@ -23798,7 +23805,7 @@ impl App {
                     if !self.show_queue_panel {
                         self.show_lyrics_panel = true;
                     }
-                    // The panel that comes back afterwards shows lyrics too.
+                    // Keep the side-panel choice in lyrics_return_panel until exit.
                     self.song_tab = SongTab::Lyrics;
                     self.show_friends_panel = false;
                     self.lyrics_following = true;
@@ -23834,6 +23841,9 @@ impl App {
                 if self.show_devices {
                     if !self.settings.winamp_window {
                         self.leave_lyrics_fullscreen(ctx);
+                        if self.show_lyrics_panel && self.song_tab == SongTab::Info {
+                            self.carry_panel_width(false);
+                        }
                         if self.show_queue_panel {
                             self.show_queue_panel = false;
                             self.session_dirty = true;

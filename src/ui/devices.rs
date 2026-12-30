@@ -365,7 +365,8 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
             // As tall as its rows, up to six; the popup grows upwards from
             // the button, so the list asks for its height rather than taking
             // what last frame's popup left below it.
-            let height = (choices.len() as f32 * 34.0).min(204.0);
+            let height = (choices.len() as f32 * 34.0).min(204.0)
+                .min(ui.available_height().max(34.0));
             egui::ScrollArea::vertical()
                 .id_salt("audio-outputs")
                 .max_height(height)
@@ -548,7 +549,16 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, height: f32) {
         active_id.as_deref(),
     );
 
-    let max_height = (height - if app.local_ready && !hide_builtin { 112.0 } else { 44.0 }).max(52.0);
+    // Keep room for the expanded local output list even with many receivers.
+    let output = app.local_ready && !hide_builtin;
+    let open_id = ui.make_persistent_id("audio-output-open");
+    let extra = if output && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+        210.0
+    } else {
+        0.0
+    };
+    let reserved = if output { 112.0 + extra } else { 44.0 };
+    let max_height = (height - reserved).max(52.0);
     crate::autoscroll::show(
         ui,
         "connect-device-list",

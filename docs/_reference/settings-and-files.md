@@ -525,6 +525,9 @@ registering Spotifast, before and while the session connects;
 after each way Spotify can turn a sign-in down. `shared-grant` shows
 Settings for a listener still on a shared grant from before 0.14.2, and
 `own-app` for one using their own Client ID.
+Use `--demo-show info-songdna` to see Now Playing with sample connections
+and contributor cards from a fixture.
+
 The `sample-` surfaces play a recording from the bundled MusicBrainz fixtures
 and open its **Sample connections** view: with its samples, contributors and
 pictures (`sample-rockafeller`, `sample-tomatoes`), while loading

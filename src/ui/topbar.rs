@@ -268,7 +268,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut window_controls = super::window_controls_reservation(
         ui.ctx(),
         app.show_devices || app.show_queue_panel || app.show_friends_panel,
-        app.show_lyrics_panel,
+        app.show_lyrics_panel && !app.show_devices,
         width,
     );
     let left_controls = fastframe_titlebar::footprint(ui.ctx(), theme::CUSTOM_TOP_BAR_HEIGHT).left;

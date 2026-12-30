@@ -2183,7 +2183,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     },
                 );
             }
-            "info" => {
+            "info" | "info-songdna" => {
+                if surface == "info-songdna"
+                    && let Some(PlayableItem::Track(track)) = app.now_playing_item()
+                    && let Some(query) = crate::sample_connections::Query::from_track(&track)
+                {
+                    let mut data = crate::sample_connections::parse_connections(
+                        &serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap()
+                    ).unwrap();
+                    data.recording.title.clone_from(&track.name);
+                    data.recording.artist = track.artist_names();
+                    data.recording.spotify = Some(track.uri.clone());
+                    app.sample_cache.keep_found(query, crate::sample_connections::Found::Connections(Box::new(data)));
+                }
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
                 app.show_lyrics_panel = true;
@@ -11796,11 +11808,40 @@ mod tests {
     }
 
     #[test]
+    fn player_bar_switches_the_sidebar_and_opens_lyrics_directly() {
+        let (ctx, mut app) = accessible_app("player-sidebar");
+        let click = |app: &mut App, label: &str| {
+            accessible_frame(&ctx, app, Vec::new());
+            let tree = accessible_frame(&ctx, app, Vec::new());
+            let bar = |node: &egui::accesskit::Node| {
+                node.role() == egui::accesskit::Role::Button
+                    && node.bounds().is_some_and(|rect| rect.y0 > 700.0)
+            };
+            assert!(!tree.nodes.iter().any(|(_, node)| bar(node) && node.label() == Some("Info")));
+            let id = tree.nodes.iter().find(|(_, node)| bar(node) && node.label() == Some(label))
+                .unwrap_or_else(|| panic!("missing player button {label}")).0;
+            accessible_frame(&ctx, app, vec![accessible_action(id, egui::accesskit::Action::Click, None)]);
+        };
+        click(&mut app, "Now playing");
+        assert_eq!(shown_panel_tab(&app), Some(PanelTab::Info));
+        click(&mut app, "Queue");
+        assert_eq!(shown_panel_tab(&app), Some(PanelTab::Queue));
+        click(&mut app, "Connect to a device");
+        assert!(app.show_devices && !app.show_queue_panel);
+        click(&mut app, "Connect to a device");
+        assert!(!app.show_devices);
+        assert_eq!(shown_panel_tab(&app), Some(PanelTab::Info));
+        click(&mut app, "Lyrics");
+        assert!(app.lyrics_fullscreen.is_some());
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn now_playing_opens_the_cached_songdna_for_this_track_only() {
         use crate::sample_connections::{Found, Query};
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("now-playing-samples");
-        apply_flags(&mut app, None, Some("info"));
+        app.apply(Action::ShowPanelTab(PanelTab::Info), &ctx);
         let Some(PlayableItem::Track(track)) = app.now_playing_item() else { panic!("no track") };
         let query = Query::from_track(&track).unwrap();
         let data = crate::sample_connections::parse_connections(

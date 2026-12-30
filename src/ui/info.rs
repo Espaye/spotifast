@@ -166,7 +166,7 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
     let found = app.sample_cache.found(&query)
         .or_else(|| preview.and_then(|(_, state)| state.get()));
     let Some(Found::Connections(data)) = found else {
-        if preview.is_none() && !app.metered() && app.dialog.is_none() {
+        if preview.is_none() && app.local_ready && !app.metered() && app.dialog.is_none() {
             app.actions.push(Action::PreviewSongDna(query));
         }
         return;

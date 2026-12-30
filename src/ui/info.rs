@@ -14,8 +14,8 @@ use crate::theme::{self, Icon};
 use super::artist::{follow_label, monthly_listeners_label};
 use super::widgets;
 
-/// How many lines of the words the preview shows.
-const PREVIEW_LINES: usize = 3;
+/// Bound text layout to the visible neighbourhood, including the previous lines.
+const HISTORY:usize=5;
 /// How many lines of a biography show before "See more".
 const BIOGRAPHY_LINES: usize = 4;
 const SECTION_GAP: f32 = 5.0;
@@ -53,7 +53,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
 
 fn collapse(app:&mut App,ui:&mut egui::Ui, center:egui::Pos2){
     let rect=Rect::from_center_size(center,vec2(30.0,30.0));
-    let hit=ui.interact(rect,ui.id().with("close-now-playing"), Sense::click());
+    let hit=ui.interact(rect,ui.scope_id().with("close-now-playing"), Sense::click());
     let label=gettext(app.locale,"Close");
     hit.widget_info(||WidgetInfo::labeled(Role::Button,true,label.as_ref()));
     ui.painter().circle_filled(center,15.0,egui::Color32::from_black_alpha(if hit.hovered(){220}else{155}));
@@ -334,10 +334,8 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// The words the preview shows at `position_ms`, each with whether it is
-/// being sung: from the sung line on for timed words, the first ones before
-/// it starts and for words without timing. Nothing for an instrumental.
-fn preview_lines(lyrics: &Lyrics, position_ms: u32,count:usize) -> Vec<(&str, bool)> {
+/// Include enough history for either size, even at the end of the song.
+fn preview_lines(lyrics:&Lyrics,position_ms:u32,count:usize)->Vec<(&str,bool)>{
     if lyrics.instrumental {
         return Vec::new();
     }
@@ -347,7 +345,7 @@ fn preview_lines(lyrics: &Lyrics, position_ms: u32,count:usize) -> Vec<(&str, bo
             .lines
             .iter()
             .enumerate()
-            .skip(active.unwrap_or(0))
+            .skip(active.unwrap_or(0).saturating_sub(HISTORY))
             .take(count)
             .map(|(index, line)| {
                 // A timed line with no words is the band playing on.
@@ -382,6 +380,12 @@ fn next_line_in(lyrics: &Lyrics, position_ms: u32) -> Option<Duration> {
     ))
 }
 
+/// Pin the middle of the whole wrapped line. A tall line must remain fully visible.
+fn lyric_top(height:f32,line:f32,expanded:bool)->f32{
+    let anchor=if expanded {height/3.0}else{height/2.0};
+    (anchor-line/2.0).clamp(0.0,(height-line).max(0.0))
+}
+
 /// A few of the song's words; choosing the card shows them all.
 fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let tint = app
@@ -394,7 +398,9 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let Loadable::Loaded(Some(lyrics)) = &app.lyrics else {
         return;
     };
-    let lines = preview_lines(lyrics, now.position_ms, PREVIEW_LINES * 5);
+    let key=egui::Id::unique("now-playing-lyrics-expanded");
+    let expanded=ui.data(|d| d.get_temp::<bool>(key).unwrap_or_default());
+    let lines=preview_lines(lyrics,now.position_ms,if expanded {17}else{10});
     if lines.is_empty() {
         return;
     }
@@ -408,17 +414,15 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     }
     const PAD:f32=11.0;
     const GAP:f32=5.0;
-    let key=egui::Id::unique("now-playing-lyrics-expanded");
-    let expanded=ui.data(|d| d.get_temp::<bool>(key).unwrap_or_default());
     ui.add_space(SECTION_GAP);
     let width=ui.available_width();
     let inner=width-2.0*PAD;
     let white=egui::Color32::WHITE;
     let quiet=egui::Color32::from_white_alpha(122);
     let wrap=|text:&str,color| crate::bidi::layout(ui.painter(),text,theme::bold(21.0),color,inner,usize::MAX,None);
-    let words:Vec<_>=lines.iter().map(|(text,sung)|wrap(text,if *sung|| !lyrics.synced {white}else{quiet})).collect();
-    // At a normal line change, slide the outgoing row off the top. Seeks
-    // and song changes snap directly to the new position.
+    // Slide between the centres of consecutive wrapped lines. A seek or
+    // change of song positions the new line immediately.
+    let index=lines.iter().position(|(_,active)| *active).unwrap_or(0);
     let motion=egui::Id::unique("now-playing-lyrics-motion");
     let active=lyrics.active_line(now.position_ms);
     let time=ui.input(|i|i.time);
@@ -429,16 +433,22 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         _=>time-1.0,
     };
     ui.data_mut(|d|d.insert_temp(motion,(now.uri.clone(),active,start)));
-    let outgoing=active.and_then(|i|i.checked_sub(1)).filter(|_|now.playing && time-start<0.24)
-        .map(|i|{
-            ui.ctx().request_repaint();
-            let text=&lyrics.lines[i].text;
-            wrap(if text.is_empty(){"♪"}else{text},quiet)
-        });
+    let duration=f64::from(crate::motion::seconds(ui.ctx(),0.26));
+    let shifting=index>0 && now.playing && time-start<duration;
+    let progress=if shifting{
+        ui.ctx().request_repaint();
+        let t=((time-start)/duration).clamp(0.0,1.0) as f32;
+        t*t*(3.0-2.0*t)
+    }else{1.0};
+    let words:Vec<_>=lines.iter().enumerate().map(|(i,(text,sung))|{
+        let weight=if !lyrics.synced{1.0}else if *sung{progress}else if i+1==index{1.0-progress}else{0.0};
+        wrap(text,quiet.lerp_to_gamma(white,weight))
+    }).collect();
     let head=widgets::ellipsized(ui,&title,theme::semibold(12.0),white,inner-30.0,1);
-    let body=if expanded { 326.0_f32 }else{ 146.0_f32 }.max(words[0].size().y);
+    let body=(if expanded{326.0_f32}else{146.0_f32}).max(words[index].size().y);
     let (rect,response)=ui.allocate_exact_size(vec2(width,body+44.0),Sense::click());
-    response.widget_info(||WidgetInfo::labeled(Role::Button,true,title.as_ref()));
+    let name=std::iter::once(title.as_ref()).chain(lines.iter().skip(index.saturating_sub(if expanded{3}else{1})).take(if expanded { 8 } else { 4 }).map(|(s,_)|*s)).collect::<Vec<_>>().join("\n");
+    response.widget_info(||WidgetInfo::labeled(Role::Button,true,name));
     let fill=egui::Color32::BLACK.lerp_to_gamma(tint,if response.hovered(){0.46}else{0.40});
     ui.painter().rect_filled(rect,10.0,fill);
     theme::focus_ring(ui,&response);
@@ -452,11 +462,16 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let clip=Rect::from_min_max(rect.min+vec2(PAD,33.0),rect.max-vec2(PAD,PAD));
     let painter=ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
     let mut y=clip.top();
-    if let Some(line)=&outgoing{
-        let t=((time-start)/0.24).clamp(0.0,1.0) as f32;
-        y-=(line.size().y+GAP)*t*t*(3.0-2.0*t);
+    if active.is_some(){
+        let target=lyric_top(body,words[index].size().y,expanded);
+        y+=target-words[..index].iter().map(|w|w.size().y+GAP).sum::<f32>();
+        if shifting{
+            let last=words[index-1].size().y;
+            let travel=lyric_top(body,last,expanded)+last+GAP-target;
+            y+=(1.0-progress)*travel;
+        }
     }
-    for line in outgoing.into_iter().chain(words){
+    for line in words{
         if y>=clip.bottom(){break;}
         let x=if line.job.halign==Align::RIGHT{clip.right()}else{clip.left()};
         let h=line.size().y;
@@ -640,17 +655,29 @@ mod tests {
     ];
 
     #[test]
+    fn lyric_preview_centres_the_sung_line_and_leaves_history_above_it(){
+        for line in [24.0,48.0,96.0] {
+            assert_eq!(lyric_top(146.0,line,false)+line/2.0,73.0);
+            assert!((lyric_top(326.0,line,true)+line/2.0-326.0/3.0).abs()<0.01);
+        }
+        assert_eq!(lyric_top(150.0,150.0,true),0.0);
+        let words=lyrics(true,WORDS);
+        let end=preview_lines(&words,9000,10);
+        assert!(end.iter().position(|(_,sung)|*sung).unwrap()>0);
+    }
+
+    #[test]
     fn the_preview_follows_timed_words() {
         let words = lyrics(true, WORDS);
         assert_eq!(
-            preview_lines(&words, 0, PREVIEW_LINES),
+            preview_lines(&words, 0, 3),
             [("one", false), ("\u{266a}", false), ("three", false)]
         );
         assert_eq!(
-            preview_lines(&words, 2_500, PREVIEW_LINES),
-            [("\u{266a}", true), ("three", false), ("four", false)]
+            preview_lines(&words, 2_500, 4),
+            [("one",false), ("♪", true), ("three", false), ("four", false)]
         );
-        assert_eq!(preview_lines(&words, 9_000, PREVIEW_LINES), [("four", true)]);
+        assert_eq!(preview_lines(&words,9_000,10).last(),Some(&("four",true)));
         assert_eq!(next_line_in(&words, 0), Some(Duration::from_millis(1_001)));
         assert_eq!(
             next_line_in(&words, 2_500),
@@ -663,7 +690,7 @@ mod tests {
     fn the_preview_of_untimed_words_is_their_first_lines() {
         let words = lyrics(false, WORDS);
         assert_eq!(
-            preview_lines(&words, 9_000, PREVIEW_LINES),
+            preview_lines(&words, 9_000, 3),
             [("one", false), ("three", false), ("four", false)]
         );
         assert_eq!(next_line_in(&words, 0), None);
@@ -671,9 +698,9 @@ mod tests {
 
     #[test]
     fn there_is_no_preview_without_words() {
-        assert!(preview_lines(&lyrics(true, &[]), 0, PREVIEW_LINES).is_empty());
+        assert!(preview_lines(&lyrics(true, &[]), 0, 3).is_empty());
         let mut instrumental = lyrics(true, WORDS);
         instrumental.instrumental = true;
-        assert!(preview_lines(&instrumental, 1_500, PREVIEW_LINES).is_empty());
+        assert!(preview_lines(&instrumental, 1_500, 3).is_empty());
     }
 }

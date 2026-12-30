@@ -590,7 +590,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             Some(Icon::Settings),
                             &gettext(locale, "Settings"),
                         ) {
-                            app.actions.push(Action::Open(Page::Settings));
+                            app.actions.push(if app.page()!=&Page::Settings { Action::Open(Page::Settings) }else if app.can_go_back(){Action::Back}else{Action::Open(Page::Home)});
                         }
                         if super::widgets::menu_item(
                             ui,

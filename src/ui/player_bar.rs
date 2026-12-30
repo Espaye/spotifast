@@ -47,17 +47,74 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
 /// The bar's side margins, inside its fill.
 const SIDE_MARGIN: i8 = 16;
 
+// Windows has to change the native frame in one step. Ease the player
+// through the space formerly occupied by the taskbar, in both directions.
+#[derive(Clone,Copy)]
+struct FullscreenSlide {
+    before:Vec2,
+    leaving:bool,
+    started:Option<f64>,
+}
+
+fn slide_id()->egui::Id {egui::Id::unique("app-fullscreen-slide")}
+
+pub(crate) fn toggle_fullscreen(ctx:&egui::Context,full:bool){
+    let id=slide_id();
+    if cfg!(windows) && !crate::motion::reduced(ctx) {
+        if !full && ctx.input(|i|i.viewport().maximized==Some(true)) {
+            let before=ctx.content_rect().size();
+            ctx.data_mut(|d|d.insert_temp(id,FullscreenSlide{before,leaving:false,started:None}));
+        }else if full && let Some(mut slide)=ctx.data(|d|d.get_temp::<FullscreenSlide>(id)){
+            let delta=ctx.content_rect().size()-slide.before;
+            if delta.x.abs()<4.0 && (2.0..=96.0).contains(&delta.y) {
+                slide.leaving=true;
+                slide.started=None;
+                ctx.data_mut(|d|d.insert_temp(id,slide));
+                ctx.request_repaint();
+                return;
+            }
+        }
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+}
+
+fn taskbar_gap(ctx:&egui::Context)->i8{
+    let id=slide_id();
+    let Some(mut slide)=ctx.data(|d|d.get_temp::<FullscreenSlide>(id)) else{return 0};
+    if !ctx.input(|i|i.viewport().fullscreen==Some(true)){
+        if slide.started.is_some(){ctx.data_mut(|d|d.remove::<FullscreenSlide>(id));}
+        return 0;
+    }
+    let now=ctx.input(|i|i.time);
+    let delta=ctx.content_rect().size()-slide.before;
+    if slide.started.is_none(){
+        if delta.y<2.0 && !slide.leaving {return 0;}
+        slide.started=Some(now);
+        ctx.data_mut(|d|d.insert_temp(id,slide));
+    }
+    let t=((now-slide.started.unwrap_or(now))/0.22).clamp(0.0,1.0) as f32;
+    if t<1.0 {ctx.request_repaint();}
+    else if slide.leaving {
+        ctx.data_mut(|d|d.remove::<FullscreenSlide>(id));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+    }
+    if delta.x.abs()>=4.0 || !(2.0..=96.0).contains(&delta.y){return 0;}
+    let eased=t*t*(3.0-2.0*t);
+    (delta.y*if slide.leaving{eased}else{1.0-eased}).round() as i8
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let bottom=taskbar_gap(ui.ctx());
     let palette = app.palette;
     let fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
     egui::Panel::bottom("player-bar")
-        .exact_size(theme::PLAYER_BAR_HEIGHT)
+        .exact_size(theme::PLAYER_BAR_HEIGHT+f32::from(bottom))
         .resizable(false)
         .show_separator_line(false)
         .frame(
             Frame::new()
                 .fill(fill)
-                .inner_margin(Margin::symmetric(SIDE_MARGIN, 0)),
+                .inner_margin(Margin{bottom,..Margin::symmetric(SIDE_MARGIN, 0)}),
         )
         .show(ui, |ui| contents(app, ui));
 }
@@ -794,7 +851,6 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     // centre each widget in the row height known when it is added, which
     // left earlier icons riding high next to the play disc.
     //
-    // The buttons row (36) and the progress row (~15, after a 6px gap) form
     // Centre the transport and progress as a group in the shorter bar.
     //
     // The DJ speaking between songs is no song to follow or seek in: the

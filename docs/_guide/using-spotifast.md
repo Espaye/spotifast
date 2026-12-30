@@ -307,6 +307,17 @@ podcast again instead of reusing the episodes loaded earlier, so new
 episodes appear without restarting Spotifast. The episodes already shown
 stay until the new list arrives.
 
+## Navigation and search
+
+Home and global search are in the top bar. Open Settings from the account
+menu. Type in the search field to see results underneath it while keeping
+your place on the current page. Choose a song to play it or an artist to
+open their page. Use the arrow keys and Enter to choose, or Esc to dismiss.
+
+In the Library, choose the current category to switch between Playlists,
+Albums, Artists and Podcasts. The magnifying glass in the Library filters
+only that category.
+
 ## Collapsing the Library
 
 The button at the right of the Library heading collapses the sidebar to a
@@ -464,7 +475,8 @@ Winamp skins do not yet have equivalent accessibility coverage.
 | `B` | Like or unlike the playing song |
 | `S` / `R` | Shuffle / cycle repeat |
 | `Q` | Queue panel, or the queue column in full screen |
-| `F` | Enter or leave full screen lyrics |
+| `F` | Toggle full screen for the app |
+| `L` | Toggle full-screen lyrics |
 | `V` | Full screen lyrics: MilkDrop or the cover's art behind the words |
 | `N` / `P` | Full screen lyrics: next or previous MilkDrop preset |
 | `Ctrl+F` or `/` | Search |
@@ -899,7 +911,7 @@ volume for Spotifast alone.
 ## Listening activity
 
 The people button in the top bar opens what the people you follow on Spotify
-are listening to. It takes the place of the Queue or Lyrics panel on the
+are listening to. It takes the place of the Queue or Now Playing panel on the
 right, and they take its place in turn. While it is open it refreshes every
 15 seconds.
 
@@ -1042,10 +1054,12 @@ use your own Client ID, authorize it again in Settings as well.
 
 ## Lyrics
 
-Choose the microphone in the player bar or the lyrics preview in
-[Now Playing](#song-info) for full-screen lyrics. Press **L** for lyrics in
-the side panel. The icons along the top switch between lyrics, Now Playing,
-the queue and [Recent](#recent). Hover over an icon to see its name.
+Press **L**, choose the microphone in the player bar or click the words in
+[Now Playing](#song-info) to open full-screen lyrics. The chevron in the
+lyrics card doubles its height without leaving Now Playing. Select it again
+to collapse the card. The sung line stays centred in the small preview and
+about a third of the way down in the expanded one. The icons above the queue switch between Queue and
+[Recent](#recent).
 
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
@@ -1058,16 +1072,13 @@ Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Sync lyrics** to resume it, or choose a line to jump to that part of the song.
 Scrolling to the end of synced lyrics removes the empty room once the lines
 below the sung line fill the view. Near the end, just enough room remains for
-the sung line to reach its follow position: about a fifth of the way down in
-the side panel, and a third of the way down in full screen (where the initial
-top spacing stays the same).
+the sung line to reach its position a third of the way down in full screen.
 Untimed lyrics stop with only a small margin below the last line.
 Where Spotify's synced lyrics mark a stretch without singing, a music note
 stands in for it and lights up while the band plays on.
 
-Press **F** to switch in and out of full-screen lyrics. The expand button
-in the player bar puts the entire app in full screen, including the library
-and the current page. It hides when the window is too narrow. **Esc** leaves
+Press **F** or choose Expand in the player bar to switch the entire app
+in and out of full screen. The button hides in narrow windows. **Esc** leaves
 lyrics first and then leaves app full screen if it was already on.
 Full-screen lyrics
 scroll smoothly and highlight the playing line automatically. Scrolling by
@@ -1123,8 +1134,7 @@ Playing, it stays hidden when you close those panels and when you restart.
 
 The panel shows the following when available.
 
-- [SongDNA](#sample-connections) and contributor previews for Spotify songs
-  on unmetered connections, with **Show all** for the complete list
+- one [SongDNA](#sample-connections) card with samples and contributors on unmetered connections. Choose **Show all** for the full list. The window loads available artist portraits and prepares nearby artwork as you scroll.
 - the cover, which opens the album or show, with the title, the artists and the
   Like button;
 - a few lines of the lyrics, following the song when they are timed. Choose

@@ -395,7 +395,10 @@ Now Playing requests the current song on unmetered connections. The
 song menu can request it on any connection. The dialog shares the same
 request and in-memory cache. A new search cancels the last outstanding
 lookup. Signing out clears results and invalidates outstanding replies.
-There is no separate API key or third-party metadata lookup.
+The full list reuses artist portraits by Spotify ID and requests missing
+ones through the existing artist lookup. On unmetered connections it
+prepares artwork for the next two rows as you scroll. There is no separate
+API key or third-party metadata lookup.
 
 ## Collection loading and artwork
 

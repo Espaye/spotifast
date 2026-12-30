@@ -448,7 +448,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let body=(if expanded{326.0_f32}else{146.0_f32}).max(words[index].size().y);
     let (rect,response)=ui.allocate_exact_size(vec2(width,body+44.0),Sense::click());
     let name=std::iter::once(title.as_ref()).chain(lines.iter().skip(index.saturating_sub(if expanded{3}else{1})).take(if expanded { 8 } else { 4 }).map(|(s,_)|*s)).collect::<Vec<_>>().join("\n");
-    response.widget_info(||WidgetInfo::labeled(Role::Button,true,name));
+    response.widget_info(||WidgetInfo::labeled(Role::Button,true,&name));
     let fill=egui::Color32::BLACK.lerp_to_gamma(tint,if response.hovered(){0.46}else{0.40});
     ui.painter().rect_filled(rect,10.0,fill);
     theme::focus_ring(ui,&response);

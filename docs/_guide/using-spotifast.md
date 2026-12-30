@@ -811,14 +811,11 @@ Spotifast on Windows, macOS, or X11 again.
 
 Since 0.8.0, the top bar reserves room for the device and update
 badges beside Search. In narrow windows those badges show only their icons.
-The bar stays above the page. Library, Queue and Lyrics keep their full height.
-When the window narrows, Library, Queue and Lyrics give up width before the
-top bar runs out of room, and return to the widths you chose once it widens.
-With Queue or Lyrics open, the window reserves room for them beside the page,
-but limits that minimum width to fit the current monitor. When a narrow display
-leaves too little room, the top bar leaves out what does not fit, starting with
-Settings, MilkDrop and Listening activity. Settings stays in the account menu,
-MilkDrop keeps its shortcut, and closing a panel brings the buttons back.
+The bar spans the window above the Library, current page and right panel.
+As the window narrows, the panels give up width and return to the widths you
+chose once it widens. The minimum window width is limited to the current
+monitor. Where necessary the top bar hides MilkDrop and Listening activity.
+Settings stays in the account menu and MilkDrop keeps its shortcut.
 Moving between displays also updates the minimum for that display's scaling.
 On Windows, reopening the window uses the destination display's scaling
 so a higher scale on the primary display does not enlarge the saved size.

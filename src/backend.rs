@@ -6450,14 +6450,6 @@ impl Worker {
                     if let Some(held) = &held {
                         held.send_replace(true);
                     }
-                    if gives_way(&request, &place) {
-                        log::info!("a play gave way to a song picked after it");
-                        let response = ApiResponse::Remote {
-                            action: RemoteAction::Play,
-                            result: Ok(()),
-                        };
-                        return (response, Vec::new());
-                    }
                     let soloist_response = if let Some(soloist) = soloist {
                         // Queue skips must take their turn after an in-flight
                         // Connect edit, even when sent through Soloist itself.
@@ -8127,20 +8119,6 @@ fn starts_song(request: &ApiRequest) -> bool {
                 ..
             }
     )
-}
-
-/// Whether a play still waiting its turn is for a song the user has since
-/// replaced with another. Sent anyway, the device would load and play it
-/// only to drop it, and the song meant would start later.
-fn gives_way(request: &ApiRequest, place: &crate::sonos::Place) -> bool {
-    matches!(
-        request,
-        ApiRequest::Remote {
-            action: RemoteAction::Play,
-            play: Some(_),
-            ..
-        }
-    ) && place.overtaken()
 }
 
 /// The answer to a skip to a Next up row that a song started since ended
@@ -14046,30 +14024,6 @@ mod tests {
             drop(pause_sent);
             assert!(after.changed().await.is_err(), "the pause has gone");
         });
-    }
-
-    /// Of songs picked while an earlier play is unanswered only the last is
-    /// sent. A resume names no song, so it neither gives way nor ends one.
-    #[test]
-    fn a_waiting_play_gives_way_to_a_newer_song() {
-        let connect = Arc::new(crate::sonos::Controller::default());
-        let play = speaker_play();
-        let resume = ApiRequest::Remote {
-            action: RemoteAction::Play,
-            device_id: Some("speaker".into()),
-            play: None,
-            position_ms: 0,
-            percent: 0,
-            flag: false,
-            repeat: String::new(),
-        };
-        let first = connect.place(starts_song(&play));
-        let resumed = connect.place(starts_song(&resume));
-        assert!(!gives_way(&play, &first), "a resume replaces no song");
-        let last = connect.place(starts_song(&play));
-        assert!(gives_way(&play, &first));
-        assert!(!gives_way(&resume, &resumed));
-        assert!(!gives_way(&play, &last));
     }
 
     /// Songs added to the queue while a play is unanswered go after it,

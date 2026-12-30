@@ -552,7 +552,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::same(theme::SIDE_PANEL_PADDING)),
+                .inner_margin(Margin { bottom: 0, ..Margin::same(theme::SIDE_PANEL_PADDING) }),
         );
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
@@ -562,10 +562,10 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             ui.available_width(),
         );
         ui.add_space(window_controls.lyrics_top);
-        header(app, ui);
-        ui.add_space(8.0);
         match app.song_tab {
             SongTab::Lyrics => {
+                header(app, ui);
+                ui.add_space(8.0);
                 let room = ui.available_rect_before_wrap();
                 contents(app, ui);
                 sync_button(app, ui, room, &palette);

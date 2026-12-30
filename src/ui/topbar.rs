@@ -34,19 +34,13 @@ const SEARCH_FLOOR: f32 = 130.0;
 // After the badges collapse, a right panel can leave less than 130 points.
 // Keep the original 80-point minimum inside the page's own toolbar.
 const SEARCH_MIN: f32 = 80.0;
-/// Everything at the right end whose width never changes: the page padding,
-/// the avatar, the gap the account menu leaves, the three icon buttons, and
-/// the spacing between them. The cursor stops at the left edge of the last
-/// button, so this counts three gaps, not four. The spinner and the badges
-/// are measured on top of it because they come and go.
+/// Account, listening activity and visualizer with their gaps.
 const RIGHT_CONTROLS_WIDTH: f32 =
-    super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + 3.0 * ICON_BUTTON_SIZE + 3.0 * ITEM_SPACING;
-/// The Listening activity button beside Settings, and its gap. It is the
-/// first control to go in a narrow bar, so it is not part of the fixed width.
+    super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + 2.0 * ICON_BUTTON_SIZE + 2.0 * ITEM_SPACING;
 
 /// What precedes the field until the bar has drawn once: the page padding,
 /// the back and forward buttons and the gaps after them.
-const LEAD_GUESS: f32 = super::widgets::PAGE_PADDING + 2.0 * 32.0 + 3.0 * ITEM_SPACING + 8.0;
+const LEAD_GUESS: f32 = super::widgets::PAGE_PADDING + 3.0 * 32.0 + 4.0 * ITEM_SPACING + 8.0;
 /// A badge collapsed to its icon: a square as tall as its 12.5 pt label.
 const BADGE_CHIP: f32 = 15.0 + BADGE_PADDING_Y;
 
@@ -123,8 +117,7 @@ fn topbar_fit(room: f32, controls: f32, labelled: f32, icons: f32) -> TopbarFit 
 /// its shortcut, the device in the player bar. Listening activity is not, so
 /// it is the last of the buttons to go. The offline sign goes after
 /// everything: without it the pages still say so.
-const YIELDING: [Yielding; 7] = [
-    Yielding::Settings,
+const YIELDING: [Yielding; 6] = [
     Yielding::Visualizer,
     Yielding::Friends,
     Yielding::Spinner,
@@ -135,7 +128,6 @@ const YIELDING: [Yielding; 7] = [
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Yielding {
-    Settings,
     Visualizer,
     Friends,
     Spinner,
@@ -272,7 +264,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         width,
     );
     let left_controls = fastframe_titlebar::footprint(ui.ctx(), theme::CUSTOM_TOP_BAR_HEIGHT).left;
-    if super::topbar_clears_left_controls(super::sidebar_least_width(app), left_controls) {
+    if super::topbar_clears_left_controls(0.0, left_controls) {
         window_controls.topbar_top = window_controls
             .topbar_top
             .max(super::linux_left_controls_inset(ui.ctx()));
@@ -321,8 +313,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.add_space(2.0);
             }
-            if !app.settings.sidebar_visible
-                && nav_button(ui, &palette, Icon::House, true, &gettext(locale, "Home")).clicked()
+            if nav_button(ui, &palette, Icon::House, true, &gettext(locale, "Home")).clicked()
             {
                 app.actions.push(Action::Open(Page::Home));
             }
@@ -419,7 +410,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.ctx().data_mut(|data| data.insert_temp(lead_id(), lead));
             let button = ICON_BUTTON_SIZE + ITEM_SPACING;
             let widths = YIELDING.map(|control| match control {
-                Yielding::Settings | Yielding::Friends => button,
+                Yielding::Friends => button,
                 Yielding::Visualizer if app.visualizers_available() => button,
                 Yielding::Spinner if busy => SPINNER_SIZE + ITEM_SPACING,
                 Yielding::Visualizer | Yielding::Spinner => 0.0,
@@ -478,12 +469,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &gettext(locale, "What do you want to play?"),
                 search_width,
             );
-            // Clear empties the field and hands it focus in the same frame.
-            // Neither should leave the page: only typing a query does.
-            let cleared = app.search.query.is_empty() && !before.is_empty();
-            if response.gained_focus() && !cleared && !matches!(app.page(), Page::Search) {
-                app.actions.push(Action::Open(Page::Search));
-            }
             if app.search.query != before {
                 // Typing over a selection, or emptying the field, starts a
                 // new query rather than editing the last one.
@@ -491,17 +476,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::EndSearchRun);
                 }
                 app.search.typed_at = Some(std::time::Instant::now());
-                if !cleared && !matches!(app.page(), Page::Search) {
-                    app.actions.push(Action::Open(Page::Search));
-                }
             }
-            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                let query = app.search.query.clone();
-                app.actions.push(Action::Search(query));
-            }
-            if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                response.surrender_focus();
-            }
+            let changed=before != app.search.query;
+            super::search::suggestions(app, ui, &response, search_width, changed);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(window_controls.topbar_width);
@@ -665,27 +642,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ));
                 }
                 ui.add_space(4.0);
-                if shows(Yielding::Settings)
-                    && theme::icon_button(
-                        ui,
-                        Icon::Settings,
-                        ICON_BUTTON_ICON,
-                        palette.secondary,
-                        palette.text,
-                        &gettext(locale, "Settings"),
-                    )
-                    .clicked()
-                {
-                    // A second click closes them again, back to where the
-                    // first one came from.
-                    app.actions.push(if app.page() != &Page::Settings {
-                        Action::Open(Page::Settings)
-                    } else if app.can_go_back() {
-                        Action::Back
-                    } else {
-                        Action::Open(Page::Home)
-                    });
-                }
                 if app.visualizers_available() && shows(Yielding::Visualizer) {
                     let milkdrop = theme::icon_button(
                         ui,
@@ -877,22 +833,22 @@ mod topbar_fit_tests {
     fn a_bar_below_its_least_width_leaves_out_what_does_not_fit() {
         let button = ICON_BUTTON_SIZE + ITEM_SPACING;
         let spinner = SPINNER_SIZE + ITEM_SPACING;
-        let widths = [button, button, button, spinner, CHIP, CHIP, 0.0];
+        let widths = [button, button, spinner, CHIP, CHIP, 0.0];
         let all: f32 = widths.iter().sum();
         let needed = least_width_after(0.0);
         assert_eq!(controls_to_drop(needed, needed, widths), 0);
         assert_eq!(controls_to_drop(needed - 1.0, needed, widths), 1);
         assert_eq!(controls_to_drop(needed - 40.0, needed, widths), 2);
         // A control that is away gives nothing back.
-        let no_visualizer = [button, 0.0, button, spinner, CHIP, CHIP, 0.0];
+        let no_visualizer = [0.0, button, spinner, CHIP, CHIP, 0.0];
         assert_eq!(controls_to_drop(needed - 40.0, needed, no_visualizer), 3);
         // The offline sign stays while leaving out the rest is enough.
         assert_eq!(
             controls_to_drop(needed - all + ITEM_SPACING, needed, widths),
-            6
+            5
         );
-        assert_eq!(controls_to_drop(needed - all, needed, widths), 7);
-        assert_eq!(controls_to_drop(0.0, needed, widths), 7);
+        assert_eq!(controls_to_drop(needed - all, needed, widths), 6);
+        assert_eq!(controls_to_drop(0.0, needed, widths), 6);
     }
 
     #[test]

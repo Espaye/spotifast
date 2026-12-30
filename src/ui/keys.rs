@@ -174,7 +174,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 if app.milkdrop_framed() {
                     Action::MilkdropFullscreen
                 } else {
-                    Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none())
+                    Action::ToggleAppFullscreen
                 },
             );
             #[cfg(feature = "milkdrop")]
@@ -230,7 +230,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if forward {
         app.actions.push(Action::Forward);
     }
-    if ctx.input(|input| input.key_pressed(Key::Escape)) {
+    if ctx.input(|input| input.key_pressed(Key::Escape)) && !ctx.memory(|m|m.has_focus(egui::Id::unique("global-search"))) {
         if app.dialog.is_some() {
             app.actions.push(Action::CloseDialog);
         } else if app.show_devices {
@@ -324,7 +324,7 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
         (keys("R"), gettext(locale, "Cycle repeat")),
         (keys("Q"), gettext(locale, "Show the queue")),
         (keys("L"), gettext(locale, "Show the lyrics")),
-        (keys("F"), gettext(locale, "Full screen lyrics")),
+        (keys("F"), gettext(locale, "Full screen")),
         #[cfg(feature = "milkdrop")]
         (
             keys("V"),
@@ -622,7 +622,7 @@ mod tests {
             (Key::Q, Modifiers::NONE, Action::ToggleQueuePanel),
             (Key::L, Modifiers::NONE, Action::ToggleLyricsPanel),
             (Key::Slash, Modifiers::NONE, Action::FocusSearch),
-            (Key::F, Modifiers::NONE, Action::SetLyricsFullscreen(true)),
+            (Key::F, Modifiers::NONE, Action::ToggleAppFullscreen),
             (
                 Key::Questionmark,
                 Modifiers::NONE,
@@ -864,14 +864,14 @@ mod tests {
         );
         assert_eq!(
             press(&mut app, Key::F, Modifiers::NONE),
-            format!("{:?}", [Action::SetLyricsFullscreen(true)]),
-            "F enters lyrics full screen"
+            format!("{:?}", [Action::ToggleAppFullscreen]),
+            "F toggles the full app"
         );
         app.lyrics_fullscreen = Some(false);
         assert_eq!(
-            press(&mut app, Key::F, Modifiers::NONE),
-            format!("{:?}", [Action::SetLyricsFullscreen(false)]),
-            "F leaves lyrics full screen"
+            press(&mut app, Key::L, Modifiers::NONE),
+            format!("{:?}", [Action::ToggleLyricsPanel]),
+            "L leaves lyrics full screen"
         );
         if crate::soloist::install::supported() {
             app.soloist_onboarding = crate::settings::SoloistOnboarding::Welcome;

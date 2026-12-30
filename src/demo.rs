@@ -5884,11 +5884,11 @@ mod tests {
             ctx.memory(|memory| memory.has_focus(egui::Id::unique("global-search"))),
             "the field stays ready for the next query"
         );
-        // Typing a new query still goes to the search page.
+        // Typing also leaves the current page in place.
         accessible_frame(&ctx, &mut app, vec![egui::Event::Text("Rework".into())]);
         accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.search.query, "Rework");
-        assert!(matches!(app.page(), Page::Search));
+        assert!(matches!(app.page(), Page::Home));
         app.backend.shutdown();
     }
 
@@ -17990,7 +17990,7 @@ mod tests {
     }
 
     #[test]
-    fn side_panels_keep_their_full_height_beside_the_page_toolbar() {
+    fn side_panels_fill_the_space_between_navigation_and_player() {
         for theme in ["dark", "light"] {
             let (ctx, mut app) = accessible_app(&format!("full-height-panels-{theme}"));
             app.open(Page::Playlist("pl1".into()));
@@ -18029,12 +18029,12 @@ mod tests {
                     let library = rect("sidebar");
                     let player = rect("player-bar");
                     assert_eq!(side.top(), library.top(), "{panel} at {width} in {theme}");
-                    assert_eq!(side.top(), 0.0, "{panel} must start at the window top");
+                assert_eq!(side.top(), rect("navigation").bottom());
                     assert_eq!(side.bottom(), player.top());
                     let search = ctx
                         .read_response(egui::Id::unique("global-search"))
                         .unwrap();
-                    assert!(side.top() < search.rect.top());
+                assert!(side.top() >= search.rect.bottom());
                 }
             }
             app.backend.shutdown();
@@ -18568,11 +18568,9 @@ mod tests {
     }
 
     /// The four tab names of the side panels, in their order.
-    fn panel_tab_names(locale: crate::i18n::Locale) -> [(PanelTab, String); 4] {
+    fn panel_tab_names(locale: crate::i18n::Locale) -> [(PanelTab, String); 2] {
         use crate::i18n::gettext;
         [
-            (PanelTab::Lyrics, gettext(locale, "Lyrics").into_owned()),
-            (PanelTab::Info, gettext(locale, "Info").into_owned()),
             (PanelTab::Queue, gettext(locale, "Queue").into_owned()),
             (PanelTab::Recents, gettext(locale, "Recent").into_owned()),
         ]
@@ -18831,7 +18829,7 @@ mod tests {
     #[test]
     fn a_tab_chosen_by_keyboard_keeps_the_focus() {
         let (ctx, mut app) = accessible_app("panel-tab-focus");
-        app.apply(Action::ShowPanelTab(PanelTab::Lyrics), &ctx);
+        app.apply(Action::ShowPanelTab(PanelTab::Recents), &ctx);
         accessible_frame(&ctx, &mut app, Vec::new());
         let tree = accessible_frame(&ctx, &mut app, Vec::new());
         let name = |tab| {
@@ -18868,9 +18866,7 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Choosing the tab already on show asks for it afresh: Lyrics follows the
-    /// song again and Info asks once more for an artist that failed. The panel
-    /// stays as it was.
+    /// Reopening now playing retries artist data. Lyrics restarts following on entry.
     #[test]
     fn choosing_the_shown_tab_again_refreshes_it() {
         let (ctx, mut app) = accessible_app("panel-tab-again");
@@ -18879,38 +18875,18 @@ mod tests {
             .now_playing()
             .and_then(|now| now.artists.first().and_then(|artist| artist.id.clone()))
             .expect("the demo song has an artist");
-        let click = |app: &mut App, tab: PanelTab| {
-            let name = panel_tab_names(app.locale)
-                .into_iter()
-                .find(|(found, _)| *found == tab)
-                .unwrap()
-                .1;
-            let tree = accessible_frame(&ctx, app, Vec::new());
-            let chip = panel_header_button(&tree, &name, 360.0).unwrap().0;
-            accessible_frame(
-                &ctx,
-                app,
-                vec![accessible_action(
-                    chip,
-                    egui::accesskit::Action::Click,
-                    None,
-                )],
-            );
-            assert_eq!(shown_panel_tab(app), Some(tab));
-        };
         let widths = (app.settings.queue_width, app.settings.lyrics_width);
-
-        app.apply(Action::ShowPanelTab(PanelTab::Lyrics), &ctx);
-        accessible_frame(&ctx, &mut app, Vec::new());
-        app.lyrics_following = false;
-        click(&mut app, PanelTab::Lyrics);
+        app.lyrics_following=false;
+        app.apply(Action::SetLyricsFullscreen(true),&ctx);
         assert!(app.lyrics_following);
 
+        app.apply(Action::SetLyricsFullscreen(false),&ctx);
         app.apply(Action::ShowPanelTab(PanelTab::Info), &ctx);
         accessible_frame(&ctx, &mut app, Vec::new());
         app.info_artists
             .insert(artist.clone(), Loadable::Failed("offline".into()));
-        click(&mut app, PanelTab::Info);
+        app.apply(Action::ToggleInfoPanel,&ctx);
+        app.apply(Action::ToggleInfoPanel,&ctx);
         assert!(!matches!(
             app.info_artists.get(&artist),
             Some(Loadable::Failed(_))

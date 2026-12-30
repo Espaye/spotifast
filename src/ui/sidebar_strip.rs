@@ -13,7 +13,7 @@ use crate::settings::LibraryShelf;
 use crate::theme::{self, Icon, Palette};
 
 /// A row holds one cover and the space around it.
-const ROW_HEIGHT: f32 = ROW_ART + 8.0;
+const ROW_HEIGHT: f32 = ROW_ART + 4.0;
 
 /// Draw the way back to the full sidebar, the two destinations, and the
 /// covers of the shelf the open Library shows, in the same order. The
@@ -34,35 +34,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     {
         app.actions.push(Action::SetSidebarStrip(false));
     }
-    if icon_row(
-        ui,
-        &palette,
-        Icon::House,
-        &gettext(locale, "Home"),
-        Some(page == Page::Home),
-    )
-    .clicked()
-    {
-        app.actions.push(Action::Open(Page::Home));
-    }
-    if icon_row(
-        ui,
-        &palette,
-        Icon::Search,
-        &gettext(locale, "Search"),
-        Some(page == Page::Search),
-    )
-    .clicked()
-    {
-        app.actions.push(Action::FocusSearch);
-    }
-    ui.add_space(10.0);
-    ui.painter().hline(
-        ui.max_rect().x_range().shrink(4.0),
-        ui.cursor().top(),
-        egui::Stroke::new(1.0, palette.outline),
-    );
-    ui.add_space(10.0);
+    ui.add_space(6.0);
     covers(app, ui, &page);
 }
 

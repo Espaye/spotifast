@@ -55,7 +55,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::same(theme::SIDE_PANEL_PADDING)),
+                .inner_margin(Margin { bottom: 0, ..Margin::same(theme::SIDE_PANEL_PADDING) }),
         );
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
@@ -132,17 +132,15 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
 /// The space between two tabs, and before the first one.
 const TAB_GAP: f32 = 4.0;
 
-/// The tabs of both right panels, in their order.
-fn tab_labels(locale: Locale) -> [(PanelTab, Cow<'static, str>); 4] {
+/// Queue and Recent share this header.
+fn tab_labels(locale: Locale) -> [(PanelTab, Cow<'static, str>); 2] {
     [
-        (PanelTab::Lyrics, gettext(locale, "Lyrics")),
-        (PanelTab::Info, gettext(locale, "Info")),
         (PanelTab::Queue, gettext(locale, "Queue")),
         (PanelTab::Recents, gettext(locale, "Recent")),
     ]
 }
 
-/// The top row of both right panels: the four tabs, with `current` selected,
+/// The two tabs with the current one selected,
 /// and at the right the `buttons` of the tab on show, added right to left.
 /// Tabs that do not fit beside the buttons wrap onto another row. Returns the
 /// tab chosen, `current` included: choosing it again asks for it afresh.
@@ -1120,7 +1118,7 @@ pub(super) fn queue_row(
         app,
         TrackRow {
             index,
-            number: Some(number),
+            number: (number != 0).then_some(number),
             item: &item,
             context: &context,
             show_cover: true,

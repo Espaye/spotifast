@@ -370,6 +370,10 @@ struct TrackIntent {
     confirmation: TrackConfirmation,
     /// The last remote song before an explicit play, which can still be reported while it starts.
     previous_remote: Option<(String, Option<u32>)>,
+    /// After songs picked in quick succession, every song the device may
+    /// still report on its way to this one, with the position it had if
+    /// known. Empty for a single pick.
+    passing: Vec<(String, Option<u32>)>,
     playlist_play: bool,
     /// Answers still to come before this song's own: one per command sent
     /// to the same waking Sonos for an earlier song, and one per extra Next
@@ -386,6 +390,29 @@ impl TrackIntent {
     /// Whether a waking Sonos has yet to take the command for this song.
     fn awaits_command(&self) -> bool {
         awaits_command(&self.confirmation)
+    }
+
+    /// The songs a device may still report once `uri` is picked while this
+    /// song is still on its way to it.
+    fn passing_to(&self, uri: &str) -> Vec<(String, Option<u32>)> {
+        let mut passing = self.passing.clone();
+        passing.extend(self.previous_remote.clone());
+        if self.uri != uri {
+            passing.push((self.uri.clone(), None));
+        }
+        passing
+    }
+
+    /// Whether a report naming this very song may be about an earlier play
+    /// of it: the song was already playing or picked before the picks in
+    /// between. Only a clock that went back tells the new play apart.
+    fn may_be_earlier_play(&self, position_ms: Option<u32>) -> bool {
+        self.passing.iter().any(|(uri, before)| {
+            *uri == self.uri
+                && position_ms
+                    .zip(*before)
+                    .is_none_or(|(now, before)| now.saturating_add(1_000) >= before)
+        })
     }
 }
 
@@ -3595,6 +3622,7 @@ impl App {
             at: Instant::now(),
             confirmation,
             previous_remote: None,
+            passing: Vec::new(),
             playlist_play: false,
             earlier_commands,
             next_from: None,
@@ -3728,6 +3756,13 @@ impl App {
                 .as_ref()
                 .and_then(remote_time_left)
                 .is_some_and(|left| left > PLAYBACK_HOLD);
+        let position_ms = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.progress_ms);
+        let earlier_play = self.intent_track.as_ref().is_some_and(|intent| {
+            intent.at.elapsed() < PLAYBACK_HOLD && intent.may_be_earlier_play(position_ms)
+        });
         if !moving
             && !self.transfer_unanswered()
             && let Some(intent) = &mut self.intent_track
@@ -3744,15 +3779,18 @@ impl App {
                 crate::dj::is_dj_line(&intent.uri) && crate::dj::line_for(uri) == intent.uri
             });
             arrived = !unanswered
-                && (reported == Some(intent.uri.as_str())
+                && ((reported == Some(intent.uri.as_str()) && !earlier_play)
                     || past_line
                     || alternate
                     || turn_arrived);
+            // Songs picked in quick succession play one after another on
+            // the device, so any of them may be reported before the last.
             let still_previous = intent.at.elapsed() < PLAYBACK_HOLD
                 && intent
                     .previous_remote
-                    .as_ref()
-                    .is_some_and(|(previous, _)| reported.is_none_or(|uri| uri == previous));
+                    .iter()
+                    .chain(&intent.passing)
+                    .any(|(previous, _)| reported.is_none_or(|uri| uri == previous));
             if arrived || turn_refuted || (*mismatches > 0 && !skipping && !still_previous) {
                 settled = true;
             } else {
@@ -3761,6 +3799,20 @@ impl App {
                     *mismatches = mismatches.saturating_add(1);
                 }
                 recheck = true;
+            }
+            // Play test build diagnostics
+            if !intent.passing.is_empty() {
+                log::info!(
+                    "Quick picks: {} asked {} ms ago, poll {poll} named {} at {position_ms:?} ms: {}",
+                    intent.uri,
+                    intent.at.elapsed().as_millis(),
+                    reported.unwrap_or("nothing"),
+                    match (settled, arrived) {
+                        (true, true) => "arrived",
+                        (true, false) => "given up",
+                        _ => "still on its way",
+                    }
+                );
             }
         }
         if settled {
@@ -18358,6 +18410,15 @@ impl App {
                 .as_ref()
                 .map(|intent| intent.uri.clone())
                 .filter(|earlier| *earlier != uri);
+            let passing = self
+                .intent_track
+                .as_ref()
+                .filter(|intent| {
+                    matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+                        && self.intent_held(intent)
+                })
+                .map(|intent| intent.passing_to(&uri))
+                .unwrap_or_default();
             self.expect_track_on(&target, uri, request.position_ms);
             if matches!(target, Target::Remote(_)) {
                 let previous = self
@@ -18369,6 +18430,7 @@ impl App {
                     .or(replaced.map(|earlier| (earlier, None)));
                 if let Some(intent) = &mut self.intent_track {
                     intent.previous_remote = previous;
+                    intent.passing = passing;
                 }
             }
         } else {
@@ -35081,6 +35143,7 @@ mod tests {
             at: Instant::now().checked_sub(PLAY_QUIET).unwrap(),
             confirmation: TrackConfirmation::Local,
             previous_remote: None,
+            passing: Vec::new(),
             playlist_play: false,
             earlier_commands: 0,
             next_from: None,
@@ -35206,6 +35269,7 @@ mod tests {
             at: Instant::now(),
             confirmation: TrackConfirmation::Local,
             previous_remote: None,
+            passing: Vec::new(),
             playlist_play: false,
             earlier_commands: 0,
             next_from: None,
@@ -35355,6 +35419,7 @@ mod tests {
             at: Instant::now(),
             confirmation: TrackConfirmation::Local,
             previous_remote: None,
+            passing: Vec::new(),
             playlist_play: false,
             earlier_commands: 0,
             next_from: None,
@@ -35523,6 +35588,7 @@ mod tests {
             at: Instant::now(),
             confirmation: TrackConfirmation::Local,
             previous_remote: None,
+            passing: Vec::new(),
             playlist_play: false,
             earlier_commands: 0,
             next_from: None,
@@ -38611,6 +38677,34 @@ mod tests {
                 assert_eq!(app.current_track_uri().as_deref(), Some(wanted), "{case}");
                 assert_eq!(app.intent_track.is_none(), index == last, "{case}");
             }
+            app.backend.shutdown();
+        }
+    }
+
+    /// With no clock to tell two plays of the picked song apart, its report
+    /// counts once the hold is over, and so does a song passed on the way
+    /// that the device stays on.
+    #[test]
+    fn quick_picks_follow_the_device_after_the_hold() {
+        for (reported, polls) in [("spotify:track:wanted", 1), ("spotify:track:passed", 2)] {
+            let mut app = headless_app();
+            app.selected_device = Some("sonos".into());
+            app.expect_track("spotify:track:wanted".into(), 0);
+            app.intent_track.as_mut().unwrap().passing = vec![
+                ("spotify:track:wanted".into(), None),
+                ("spotify:track:passed".into(), None),
+            ];
+            for _ in 0..3 {
+                app.remote_poll_seq += 1;
+                app.reconcile_remote_track_intent(app.remote_poll_seq, Some(reported));
+                assert!(app.intent_track.is_some(), "{reported} during the hold");
+            }
+            app.intent_track.as_mut().unwrap().at -= PLAYBACK_HOLD;
+            for _ in 0..polls {
+                app.remote_poll_seq += 1;
+                app.reconcile_remote_track_intent(app.remote_poll_seq, Some(reported));
+            }
+            assert!(app.intent_track.is_none(), "{reported} after the hold");
             app.backend.shutdown();
         }
     }

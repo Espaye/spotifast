@@ -8573,13 +8573,26 @@ async fn edit_connect_queue(
     manual: usize,
     target: crate::player::QueueEditTarget,
 ) -> ApiResult<crate::player::RemoteQueueView> {
+    let mut registration = engine.queue_at_registration(device).await;
     edit_published_queue(
         device,
         edit,
         expected,
         manual,
         target,
-        |newer_than| engine.queue_state(device, newer_than),
+        |newer_than| {
+            let initial = registration.take();
+            engine.queue_state(device, newer_than).or_else(|| {
+                let snapshot = initial?;
+                if engine.heard_since(snapshot.1)
+                    || engine.active_device().as_deref() != Some(device)
+                {
+                    return None;
+                }
+                log::info!("Queue edit on {device} uses the Connect registration queue");
+                Some(snapshot)
+            })
+        },
         |body| async move { crate::sonos::command(engine.session(), device, &body).await },
     )
     .await

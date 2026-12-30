@@ -1596,6 +1596,40 @@ impl RemoteQueue {
     }
 }
 
+/// Registration publishes a full player state through Spirc, but does not
+/// echo it to the dealer. After reconnect, the edit itself can be the first
+/// change that produces a push. Use registration only to start an edit,
+/// never as a new push confirming it or as a reason to send it again.
+async fn queue_at_registration(
+    queue: &Mutex<RemoteQueue>,
+    device: &str,
+    mut states: tokio::sync::watch::Receiver<Option<PlayerState>>,
+    active: impl Fn() -> Option<String>,
+) -> Option<QueueSnapshot> {
+    let pushed = || {
+        queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .published_at
+            .is_some()
+    };
+    if pushed() || active().is_some_and(|id| id != device) {
+        return None;
+    }
+    // A command held through a reconnect can beat registration itself.
+    let ready = states.wait_for(Option::is_some);
+    let state = tokio::time::timeout(Duration::from_secs(2), ready)
+        .await
+        .ok()?
+        .ok()?;
+    let state = state.as_ref()?;
+    let read_at = Instant::now();
+    if active().as_deref() != Some(device) || state.queue_revision.is_empty() || pushed() {
+        return None;
+    }
+    Some((state.clone(), read_at))
+}
+
 /// How far another device's song may be from where the push before put it
 /// before that counts as a seek. A seek lands further off than this; a
 /// device that reports whole seconds, or a short stall, does not.
@@ -2595,6 +2629,14 @@ impl Engine {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .row(device, uri, occurrence)
+    }
+
+    pub(crate) async fn queue_at_registration(&self, device: &str) -> Option<QueueSnapshot> {
+        if device == self.device_id() {
+            return None;
+        }
+        let states = self.spirc.watch_player_state();
+        queue_at_registration(&self.remote_queue, device, states, || self.active_device()).await
     }
 
     pub(crate) fn queue_state(
@@ -5352,6 +5394,68 @@ mod tests {
         assert_eq!(tracks[1].metadata["context_index"], "7");
         assert_eq!(tracks[2].metadata["context_index"], "8");
         assert!(tracks[1].metadata.contains_key(super::INSERTED_CONTEXT_ROW));
+    }
+
+    /// The Move has not pushed since reconnect. Moving the fourth row to
+    /// the manual queue must work before Skip or a second drag.
+    #[tokio::test(start_paused = true)]
+    async fn a_drag_can_use_the_queue_received_at_reconnect_before_any_push() {
+        let queue = Mutex::new(RemoteQueue::default());
+        let mut state = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("a", "1", "context"),
+                provided("b", "2", "context"),
+                provided("c", "3", "context"),
+                provided("d", "4", "context"),
+            ],
+        );
+        state.queue_revision = "fresh".into();
+        let (send, states) = tokio::sync::watch::channel(None);
+        let active = || Some("move".to_owned());
+        let waiting = queue_at_registration(&queue, "move", states.clone(), active);
+        let (snapshot, ()) = tokio::join!(waiting, async {
+            tokio::task::yield_now().await;
+            send.send_replace(Some(state));
+        });
+        let (registered, _) = snapshot.expect("no extra push needed");
+        let edit = QueueEdit {
+            playing: "now".into(),
+            before: ["a", "b", "c", "d"].map(String::from).to_vec(),
+            manual: 0,
+            operation: QueueEditOperation::Move {
+                from: 3,
+                to: 0,
+                into_manual: true,
+            },
+        };
+        let body = edit.command(&registered, QueueEditTarget::Sonos).unwrap();
+        let command = &body["command"];
+        assert_eq!(command["queue_revision"], "fresh");
+        assert_eq!(command["next_tracks"][0]["uri"], "d");
+        assert_eq!(command["next_tracks"][0]["provider"], "queue");
+        assert_eq!(command["next_tracks"].as_array().unwrap().len(), 4);
+        assert!(queue.lock().unwrap().published_at.is_none());
+        assert!(
+            queue_at_registration(&queue, "other", states.clone(), active)
+                .await
+                .is_none()
+        );
+        let mut missing = registered.clone();
+        missing.queue_revision.clear();
+        send.send_replace(Some(missing));
+        assert!(
+            queue_at_registration(&queue, "move", states.clone(), active)
+                .await
+                .is_none()
+        );
+        send.send_replace(Some(registered));
+        queue.lock().unwrap().show(cluster("move", "new", true, 10));
+        assert!(
+            queue_at_registration(&queue, "move", states, active)
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]

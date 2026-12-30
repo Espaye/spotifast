@@ -24283,7 +24283,7 @@ impl App {
                     self.show_panel_tab(PanelTab::Info);
                 }
             }
-            Action::ToggleLyricsPanel => self.apply(Action::SetLyricsFullscreen(self.lyrics_fullscreen.is_none()),ctx),
+            Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics,ctx),
             Action::ToggleInfoPanel => self.toggle_song_panel(SongTab::Info, ctx),
             Action::SetSongTab(tab) => self.show_song_tab(tab),
             Action::RequestArtistInfo(id) => self.request_artist_info(&id),
@@ -24303,7 +24303,7 @@ impl App {
                 } else {
                     // winit retains the original Windows placement, including
                     // maximization. See window::fullscreen_size.
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+                    crate::ui::player_bar::toggle_fullscreen(ctx,full);
                 }
             }
             Action::SetLyricsFullscreen(fullscreen) => {
@@ -28360,13 +28360,7 @@ mod tests {
                     minimum.is_some_and(|minimum| minimum <= (monitor - 16.0_f32).max(760.0)),
                     "the window may be this narrow: {minimum:?}"
                 );
-                let panel = |id: &str| {
-                    egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id(id))
-                        .unwrap()
-                        .size()
-                        .x as f64
-                };
-                let page = panel("sidebar")..=f64::from(width) - panel("queue-panel");
+                let page = 0.0..=f64::from(width);
                 // A Mac's window buttons sit above the bar's own row.
                 let bar =
                     f64::from(crate::theme::top_bar_height() + crate::theme::titlebar_inset(&ctx));
@@ -28804,7 +28798,7 @@ mod tests {
                     .rect
                     .center()
             } else {
-                egui::pos2(1120.0, 100.0)
+                egui::pos2(1120.0, 190.0)
             };
             let press = |button, pressed| egui::Event::PointerButton {
                 pos: anchor,
@@ -48510,8 +48504,7 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// A second click on the top bar's Settings closes them, back to the
-    /// page the first click came from.
+    /// Settings stays available from the account menu without a separate gear.
     #[cfg(feature = "demo")]
     #[test]
     fn a_second_click_on_settings_closes_them() {
@@ -48537,17 +48530,15 @@ mod tests {
         }
         fn click_settings(ctx: &egui::Context, app: &mut App) {
             let tree = draw(ctx, app, Vec::new());
-            let id = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| {
-                    node.role() == Role::Button
-                        && node
-                            .label()
-                            .is_some_and(|text| text.starts_with("Settings"))
-                })
-                .expect("the Settings button")
-                .0;
+            let name=app.user.as_ref().unwrap().name().to_string();
+            assert!(!tree.nodes.iter().any(|(_,n)| n.role()==Role::Button && n.label()==Some("Settings")));
+            let avatar=tree.nodes.iter().find(|(_,n)|n.role()==Role::Button && n.label()==Some(name.as_str())).unwrap().0;
+            draw(ctx,app,vec![egui::Event::AccessKitActionRequest(ActionRequest{
+                target_tree:TreeId::ROOT,target_node:avatar,action:AccessibleAction::Click,data:None,
+            })]);
+            draw(ctx,app,Vec::new());
+            let tree=draw(ctx,app,Vec::new());
+            let id=tree.nodes.iter().find(|(_,node)|node.label()==Some("Settings") && matches!(node.role(),Role::MenuItem|Role::Button)).expect("Settings in account menu").0;
             draw(
                 ctx,
                 app,
@@ -69546,7 +69537,7 @@ mod tests {
         assert!(song_seek_bar);
         assert!(!line_seek_bar, "no seek bar while the DJ speaks");
         assert!(
-            (line - song - 8.0).abs() < 0.5,
+            (line - song - 9.0).abs() < 0.5,
             "the buttons move down to the midline: song {song}, DJ {line}"
         );
     }

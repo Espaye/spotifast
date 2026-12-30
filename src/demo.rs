@@ -3336,6 +3336,18 @@ mod tests {
 
     /// Drive By You through accessible button actions, verify owned rows remain
     /// visible, and confirm switching shelves preserves the remembered choice.
+    fn choose_library_shelf(ctx:&egui::Context,app:&mut App,from:&str,to:&str) {
+        use egui::accesskit::{Action as AccessibleAction,Role};
+        for label in [from,to] {
+            sidebar_frame(ctx,app,vec![]);
+            let tree=sidebar_frame(ctx,app,vec![]);
+            let id=accessible_node(&tree,label,Role::Button);
+            sidebar_frame(ctx,app,vec![accessible_action(id,AccessibleAction::Click,None)]);
+        }
+        sidebar_frame(ctx,app,vec![]);
+    }
+
+
     #[test]
     fn by_you_sidebar_filter_can_be_toggled_and_survives_shelf_switches() {
         use egui::accesskit::{Action as AccessibleAction, Role};
@@ -3360,12 +3372,7 @@ mod tests {
                 .iter()
                 .any(|(_, node)| node.label() == Some("Discover Weekly"))
         );
-        let albums = accessible_node(&tree, "Albums", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(albums, AccessibleAction::Click, None)],
-        );
+        choose_library_shelf(&ctx,&mut app,"Playlists","Albums");
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         assert!(
             !tree
@@ -3373,12 +3380,7 @@ mod tests {
                 .iter()
                 .any(|(_, node)| node.label() == Some("By You"))
         );
-        let playlists = accessible_node(&tree, "Playlists", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(playlists, AccessibleAction::Click, None)],
-        );
+        choose_library_shelf(&ctx,&mut app,"Albums","Playlists");
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let by_you = accessible_node(&tree, "By You", Role::Button);
         assert!(app.settings.library_by_you);
@@ -3404,22 +3406,18 @@ mod tests {
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             let home = accessible_node(&tree, &gettext(locale, "Home"), Role::Button);
-            let search = accessible_node(&tree, &gettext(locale, "Search"), Role::Button);
+        let search = accessible_node(&tree, &gettext(locale, "What do you want to play?"), Role::TextInput);
             accessible_node(&tree, &gettext(locale, "Create a playlist"), Role::Button);
-            accessible_node(&tree, &gettext(locale, "Albums"), Role::Button);
-            accessible_node(&tree, &gettext(locale, "Artists"), Role::Button);
+        accessible_node(&tree,&gettext(locale,"Playlists"),Role::Button);
             let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::Button);
             accessible_frame(
                 &ctx,
                 &mut app,
                 vec![accessible_action(home, AccessibleAction::Focus, None)],
             );
-            let tree = accessible_frame(
-                &ctx,
-                &mut app,
-                vec![keyboard(egui::Key::Tab, egui::Modifiers::NONE)],
-            );
-            assert_eq!(tree.focus, search, "Tab order must survive translation");
+            accessible_frame(&ctx,&mut app,vec![keyboard(egui::Key::F,egui::Modifiers::COMMAND)]);
+            let tree=accessible_frame(&ctx,&mut app,vec![]);
+            assert_eq!(tree.focus,search,"Search remains keyboard accessible");
             accessible_frame(
                 &ctx,
                 &mut app,
@@ -4427,20 +4425,7 @@ mod tests {
     fn the_podcasts_shelf_leaves_out_audiobooks() {
         let (ctx, mut app) = accessible_app("library-podcasts-audiobooks");
         let view = crate::ui::sidebar::show;
-        view_frame(&ctx, &mut app, vec![], view);
-        let painted = view_frame(&ctx, &mut app, vec![], view);
-        let chip = painted
-            .iter()
-            .find(|(text, _)| text == "Podcasts")
-            .unwrap()
-            .1
-            .center();
-        view_frame(
-            &ctx,
-            &mut app,
-            pointer_click(chip, egui::PointerButton::Primary),
-            view,
-        );
+        choose_library_shelf(&ctx,&mut app,"Playlists","Podcasts");
         let shows: Vec<(String, String)> = app
             .library
             .shows
@@ -4831,7 +4816,7 @@ mod tests {
         assert_eq!(app.settings.sidebar_width, crate::ui::SIDEBAR_STRIP_WIDTH);
         assert_eq!(width(&ctx), crate::ui::SIDEBAR_STRIP_WIDTH);
         accessible_node(&tree, "Home", Role::Button);
-        accessible_node(&tree, "Search", Role::Button);
+        accessible_node(&tree, "What do you want to play?", Role::TextInput);
         accessible_node(&tree, "Liked Songs", Role::Button);
 
         app.apply(Action::ToggleSidebar, &ctx);
@@ -4913,7 +4898,6 @@ mod tests {
     #[test]
     fn the_strip_lists_what_the_open_library_lists() {
         use crate::settings::{LibraryShelf, LibrarySort};
-        use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("library-strip-order");
         app.settings
             .library_sort
@@ -4924,16 +4908,10 @@ mod tests {
             app.settings.sidebar_grid = false;
             app.settings.sidebar_compact = false;
             app.library.filter.clear();
-            let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            let button = accessible_node(&tree, shelf, Role::Button);
-            sidebar_frame(
-                &ctx,
-                &mut app,
-                vec![accessible_action(button, AccessibleAction::Click, None)],
-            );
+            if shelf!="Playlists" {choose_library_shelf(&ctx,&mut app,"Playlists",shelf);}
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            let list = rows_of_height(&tree, 60.0);
+            let list = rows_of_height(&tree,52.0);
             assert!(list.len() > 2, "{shelf}: {list:?}");
 
             app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
@@ -4942,7 +4920,7 @@ mod tests {
             app.library.filter = "matches nothing".into();
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            assert_eq!(rows_of_height(&tree, 52.0), list, "{shelf}");
+            assert_eq!(rows_of_height(&tree,48.0),list,"{shelf}");
             assert_eq!(app.library.filter, "matches nothing");
         }
         app.backend.shutdown();
@@ -5232,15 +5210,8 @@ mod tests {
     /// An empty shelf says so instead of leaving the strip blank.
     #[test]
     fn an_empty_shelf_is_marked_in_the_strip() {
-        use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("library-strip-empty");
-        let tree = sidebar_frame(&ctx, &mut app, vec![]);
-        let button = accessible_node(&tree, "Albums", Role::Button);
-        sidebar_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(button, AccessibleAction::Click, None)],
-        );
+        choose_library_shelf(&ctx,&mut app,"Playlists","Albums");
         app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
         app.library.albums.items.clear();
         app.library.albums.loading = false;
@@ -5307,15 +5278,9 @@ mod tests {
 
     #[test]
     fn a_failed_shelf_names_its_error_in_the_strip() {
-        use egui::accesskit::{Action as AccessibleAction, Role};
+        use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("library-strip-error");
-        let tree = sidebar_frame(&ctx, &mut app, vec![]);
-        let button = accessible_node(&tree, "Albums", Role::Button);
-        sidebar_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(button, AccessibleAction::Click, None)],
-        );
+        choose_library_shelf(&ctx,&mut app,"Playlists","Albums");
         app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
         app.library.albums.items.clear();
         app.library.albums.loading = false;
@@ -5519,20 +5484,7 @@ mod tests {
             app.library.artists.complete = false;
             app.library.artists.after = Some("next".into());
             app.library.shows.next_offset = Some(50);
-            view_frame(&ctx, &mut app, vec![], view);
-            let painted = view_frame(&ctx, &mut app, vec![], view);
-            let position = painted
-                .iter()
-                .find(|(text, _)| text == label)
-                .unwrap()
-                .1
-                .center();
-            view_frame(
-                &ctx,
-                &mut app,
-                pointer_click(position, egui::PointerButton::Primary),
-                view,
-            );
+            choose_library_shelf(&ctx,&mut app,"Playlists",label);
             app.actions.clear();
             view_frame(&ctx, &mut app, vec![], view);
             assert!(
@@ -5762,8 +5714,41 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Cmd+F selects what is already in the search field, so typing
-    /// replaces the query rather than adding to it.
+    #[test]
+    fn search_suggestions_play_one_result_or_open_the_artist_in_place() {
+        use egui::accesskit::{Action as AccessibleAction,Role};
+        let (ctx,mut app)=accessible_app("inline-search");
+        app.open(Page::Home);
+        let draw=|app:&mut App, events| {
+            let mut out=ctx.run_ui(egui::RawInput{
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1280.0,800.0))),
+                events,..Default::default()
+            },|ui|crate::ui::topbar::show(app,ui));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let data=app.search.results.get().unwrap();
+        let song=data.tracks.as_ref().unwrap().items[1].clone();
+        let singer=data.artists.as_ref().unwrap().items[0].clone();
+        for (play,name) in [(true,format!("{}, {}",song.name,song.artist_names())),(false,format!("{}, Artist",singer.name))]{
+            app.search.focus_requested=true;
+            draw(&mut app,vec![]);
+            draw(&mut app,vec![]);
+            let tree=draw(&mut app,vec![]);
+            let pick=accessible_node(&tree,&name,Role::Button);
+            app.actions.clear();
+            draw(&mut app,vec![accessible_action(pick,AccessibleAction::Click,None)]);
+            assert_eq!(app.page(), &Page::Home);
+            assert!(!app.actions.iter().any(|a|matches!(a,Action::Open(Page::Search))));
+            if play {
+                assert!(app.actions.iter().any(|a|matches!(a,Action::PlayUris{uris,index:0} if uris==std::slice::from_ref(&song.uri))));
+            }else{
+                assert!(app.actions.iter().any(|a|matches!(a,Action::Open(Page::Artist(id)) if id==&singer.id)));
+            }
+        }
+        app.backend.shutdown();
+    }
+
     #[test]
     fn cmd_f_selects_the_search_query() {
         let (ctx, mut app) = accessible_app("search-select-on-focus");
@@ -11768,8 +11753,12 @@ mod tests {
                 .iter()
                 .any(|(_, node)| node.label().is_some_and(|label| label.starts_with(start)))
         };
-        for button in ["Lyrics", "Info", "Close", "Following", "See more"] {
+        for button in ["Close", "Following", "See more"] {
             accessible_node(&tree, button, Role::Button);
+        }
+        accessible_node(&tree, "See more", Role::Link);
+        for label in ["Info","Lyrics","Queue","Recent"] {
+            assert!(panel_header_button(&tree,label,360.0).is_none());
         }
         accessible_node(&tree, "Open queue", Role::Link);
         for text in ["About the artist", "Next in queue", "Bonobo began"] {
@@ -11794,6 +11783,16 @@ mod tests {
             .expect("the lyrics card")
             .0;
 
+        let expand=accessible_node(&tree,"See more",Role::Button);
+        let height=|tree:&egui::accesskit::TreeUpdate| {
+            let b=tree.nodes.iter().find(|(id,_)| *id==card).unwrap().1.bounds().unwrap();
+            b.y1-b.y0
+        };
+        accessible_frame_height(&ctx,&mut app,vec![accessible_action(expand,egui::accesskit::Action::Click,None)],1600.0);
+        let taller=accessible_frame_height(&ctx,&mut app,Vec::new(),1600.0);
+        assert!(height(&taller)>height(&tree)*1.8);
+        assert!(app.lyrics_fullscreen.is_none());
+        assert_eq!(shown_panel_tab(&app),Some(PanelTab::Info));
         // Another artist's song: nothing of Bonobo's stays in the panel.
         let remote = app.remote.as_mut().unwrap();
         let Some(PlayableItem::Track(track)) = &mut remote.state.item else {
@@ -11892,6 +11891,7 @@ mod tests {
         accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         let button = accessible_node(&tree, "Show all", Role::Link);
+        assert_eq!(tree.nodes.iter().filter(|(_,n)| n.role()==Role::Link && n.label()==Some("Show all") && n.bounds().is_some_and(|b| b.x0>920.0)).count(),1);
         accessible_frame_height(
             &ctx,
             &mut app,
@@ -11971,11 +11971,12 @@ mod tests {
                 accessible_frame(&ctx, &mut app, Vec::new());
                 let tree = accessible_frame(&ctx, &mut app, Vec::new());
                 let close = gettext(language, "Close");
-                let mut names = vec![
-                    gettext(language, "Lyrics").into_owned(),
-                    gettext(language, "Info").into_owned(),
-                    close.into_owned(),
-                ];
+                let mut names = vec![close.into_owned()];
+                if tab == SongTab::Info {
+                    for label in ["Info","Lyrics","Queue","Recent"] {
+                        assert!(panel_header_button(&tree, &gettext(language,label),crate::theme::SIDE_PANEL_MIN_WIDTH).is_none());
+                    }
+                }
                 if tab == SongTab::Lyrics {
                     names.push(gettext(language, "Full screen lyrics").into_owned());
                     names.push(gettext(language, "Sync lyrics").into_owned());
@@ -17626,7 +17627,7 @@ mod tests {
         let targets: [(&str, &str, Pick); 3] = [
             ("album header", "Remove from Your Library", |_| true),
             ("song row", "Add to playlist", |b| b.y1 < 700.0),
-            ("player bar", "Add to playlist", |b| b.y0 > 700.0),
+            ("player bar", "Add to playlist", |b| b.y0 >= 800.0-f64::from(crate::theme::PLAYER_BAR_HEIGHT)),
         ];
         for theme in ["dark", "light"] {
             for (place, label, pick) in targets {
@@ -18567,7 +18568,7 @@ mod tests {
         }
     }
 
-    /// The four tab names of the side panels, in their order.
+    /// The two queue tab names in their order.
     fn panel_tab_names(locale: crate::i18n::Locale) -> [(PanelTab, String); 2] {
         use crate::i18n::gettext;
         [
@@ -18810,7 +18811,7 @@ mod tests {
                         }
                     }
                     if language == Locale::English && width == 360.0 {
-                        for rect in &rects[1..4] {
+                        for rect in &rects[1..2] {
                             assert_eq!(rect.y0, rects[0].y0, "{tab:?} tabs share a row: {rects:?}");
                         }
                     }

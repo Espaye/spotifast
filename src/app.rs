@@ -16219,10 +16219,20 @@ impl App {
                         }
                         self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
                         self.remote_command_at = Some(Instant::now());
-                        if matches!(
-                            action,
-                            RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
-                        ) {
+                        // Acknowledging a step past the known history does
+                        // not restart the clock of the last known preview.
+                        let keep_clock = action == RemoteAction::Previous
+                            && self.pending_remote_previous.is_some()
+                            && self
+                                .remote_started_at
+                                .zip(self.intent_track.as_ref())
+                                .is_some_and(|(started, intent)| started >= intent.at);
+                        if !keep_clock
+                            && matches!(
+                                action,
+                                RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
+                            )
+                        {
                             self.remote_started_at = Some(Instant::now());
                         }
                         if action == RemoteAction::Shuffle {
@@ -38441,10 +38451,16 @@ mod tests {
         app.apply(Action::Previous, &ctx);
         let started = Instant::now() - Duration::from_secs(2);
         app.intent_track.as_mut().unwrap().at = started;
+        app.remote_started_at = Some(started);
         app.apply(Action::Previous, &ctx);
         assert!(app.pending_remote_previous.is_some());
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Previous,
+            result: Ok(()),
+        });
         assert_eq!(app.intent_track.as_ref().unwrap().at, started);
         assert!(app.previous_position() >= 2_000);
+        assert!(app.now_playing().unwrap().position_ms >= 2_000);
     }
 
     /// A second quick Previous past the songs Spotify named keeps the song

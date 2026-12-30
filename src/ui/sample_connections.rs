@@ -175,36 +175,18 @@ fn footer(app: &mut App, ui: &mut egui::Ui, connections: &Connections, rect: Rec
             .max_rect(rect)
             .layout(Layout::right_to_left(Align::Center)),
     );
-    let link = theme::link(
-        &mut row,
-        gettext(locale, "View recording on MusicBrainz"),
-        theme::semibold(12.5),
-        palette.text,
-    );
-    if link.clicked() {
-        app.actions
-            .push(Action::OpenUrl(connections.recording.source_url()));
+    if let Some(uri) = &connections.recording.spotify
+        && theme::link(&mut row, gettext(locale, "Open in Spotify"), theme::semibold(12.5), palette.text).clicked()
+        && let Some(id) = uri.strip_prefix("spotify:track:")
+    {
+        app.actions.push(Action::OpenUrl(format!("https://open.spotify.com/track/{id}")));
     }
     let left = rect.left();
-    let room = link.rect.left() - 16.0 - left;
-    // A narrow window keeps the link and leaves the note out.
-    if room < 120.0 {
-        return;
-    }
-    let note = ellipsized(
-        ui,
-        &gettext(
-            locale,
-            "Community metadata from MusicBrainz. Coverage varies by recording.",
-        ),
-        theme::regular(12.5),
-        palette.secondary,
-        room,
-        1,
-    );
+    let note = ellipsized(ui, "Spotify · SongDNA", theme::regular(12.5), palette.secondary,
+        (rect.width() - 150.0).max(0.0), 1);
     let at = Rect::from_min_size(
         pos2(left, rect.center().y - note.size().y / 2.0),
-        vec2(room, note.size().y),
+        vec2((rect.width() - 150.0).max(0.0), note.size().y),
     );
     ui.painter()
         .galley(crate::bidi::galley_pos(at, &note), note, palette.secondary);
@@ -380,11 +362,14 @@ fn body(app: &mut App, ui: &mut egui::Ui, view: &View) {
             note(
                 ui,
                 &palette,
-                &gettext(locale, "No matching recording found on MusicBrainz."),
+                &gettext(locale, "No samples are listed for this song yet."),
             );
         }
         Loadable::Loaded(Found::Connections(connections)) => {
             samples(app, ui, view, connections);
+            if connections.incomplete && (connections.has_samples() || !connections.covers.is_empty()) {
+                unread(app, ui, view);
+            }
             contributors(app, ui, view, &connections.contributors);
         }
     }
@@ -399,7 +384,7 @@ fn unread(app: &mut App, ui: &mut egui::Ui, view: &View) {
         &palette,
         &gettext(
             locale,
-            "Couldn't load sample information. MusicBrainz may be busy. Please try again later.",
+            "Couldn't load sample information.",
         ),
     );
     ui.add_space(14.0);
@@ -412,7 +397,7 @@ fn unread(app: &mut App, ui: &mut egui::Ui, view: &View) {
 fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connections) {
     let palette = app.palette;
     let locale = app.locale;
-    if !connections.has_samples() {
+    if !connections.has_samples() && connections.covers.is_empty() {
         if connections.searching {
             skeletons(ui, &palette, 2, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
         } else if connections.incomplete {
@@ -435,6 +420,7 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
     for (heading, list) in [
         (gettext(locale, "Samples used"), &connections.samples_from),
         (gettext(locale, "Sampled by"), &connections.sampled_by),
+        (gettext(locale, "Covers"), &connections.covers),
     ] {
         // A direction with nothing in it says nothing: the header counts both.
         if list.is_empty() {
@@ -658,6 +644,9 @@ fn card(
         ui.set_max_width(320.0);
         let song = joined([Some(&*recording.title), Some(&*recording.artist)]);
         label(ui, &song, theme::semibold(13.0), palette.text);
+        if let Some(detail) = note {
+            label(ui, detail, theme::regular(12.5), palette.secondary);
+        }
         label(ui, &explore, theme::regular(12.5), palette.secondary);
         credit_line(ui, &palette, picture);
     });
@@ -726,7 +715,7 @@ fn tile(app: &mut App, ui: &mut egui::Ui, view: &View, credit: &Contributor, rec
     }
     let target = Target::Artist(credit.id.clone());
     let picture = view.pictures.get(&target).and_then(Option::as_ref);
-    if !view.pictures.contains_key(&target) {
+    if !credit.id.starts_with("spotify:") && !credit.id.starts_with("credit:") && !view.pictures.contains_key(&target) {
         app.actions.push(Action::SamplePicture {
             request: view.request,
             target,
@@ -766,7 +755,15 @@ fn tile(app: &mut App, ui: &mut egui::Ui, view: &View, credit: &Contributor, rec
     theme::focus_ring(ui, &response);
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
-        app.actions.push(Action::SampleArtist(credit.id.clone()));
+        if credit.id.starts_with("spotify:artist:") {
+            app.actions.push(Action::CloseDialog);
+            app.actions.push(Action::OpenLink(credit.id.clone()));
+        } else if credit.id.starts_with("credit:") {
+            app.actions.push(Action::CloseDialog);
+            app.actions.push(Action::Search(credit.name.clone()));
+        } else {
+            app.actions.push(Action::SampleArtist(credit.id.clone()));
+        }
     }
     // The tile cuts long names and roles short; the tooltip has them whole,
     // and credits the photo.

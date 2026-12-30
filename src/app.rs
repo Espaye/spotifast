@@ -5093,6 +5093,9 @@ impl App {
                     result,
                     done,
                 } => {
+                    if request != self.sample_request {
+                        continue;
+                    }
                     if done
                         && let Ok(found) = &result
                         && found.is_whole()
@@ -6146,6 +6149,7 @@ impl App {
             self.dialog = None;
         }
         self.backend.send(Command::CancelSampleConnections);
+        self.sample_request = self.sample_request.wrapping_add(1);
         self.sample_cache.clear();
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;

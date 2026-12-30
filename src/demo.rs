@@ -1456,6 +1456,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 )
                 .unwrap();
                 connections.detailed = true;
+                connections.recording.spotify = Some("spotify:track:sample-demo".into());
                 for recording in connections
                     .samples_from
                     .iter_mut()
@@ -2539,7 +2540,7 @@ mod tests {
                     .iter()
                     .find_map(|shape| match &shape.shape {
                         egui::Shape::Text(text)
-                            if text.galley.job.text == "View recording on MusicBrainz" =>
+                            if text.galley.job.text == "Open in Spotify" =>
                         {
                             let rect = text.galley.rect.translate(text.pos.to_vec2());
                             Some((rect, shape.clip_rect))

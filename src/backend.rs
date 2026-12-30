@@ -3386,26 +3386,16 @@ impl Worker {
                 }
                 Command::SampleConnections { request, query } => {
                     self.cancel_sample_connections();
-                    let provider = Arc::clone(&self.sample_connections);
+                    let engine = self.engine.clone();
                     let events = self.events.clone();
                     let waker = self.waker.clone();
                     self.sample_task = Some(tokio::spawn(async move {
-                        let stage = |connections: &crate::sample_connections::Connections| {
-                            let found = crate::sample_connections::Found::Connections(Box::new(
-                                connections.clone(),
-                            ));
-                            let _ = events.send(Event::SampleConnections {
-                                request,
-                                query: query.clone(),
-                                result: Ok(found),
-                                done: false,
-                            });
-                            waker.wake();
+                        let result = match engine {
+                            Some(engine) => crate::sample_connections::songdna::fetch(
+                                engine.session(), &query,
+                            ).await.map_err(|error| error.to_string()),
+                            None => Err("Playback session unavailable".to_owned()),
                         };
-                        let result = provider
-                            .fetch(&query, stage)
-                            .await
-                            .map_err(|error| format!("{error:#}"));
                         let _ = events.send(Event::SampleConnections {
                             request,
                             query,

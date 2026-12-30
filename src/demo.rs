@@ -2189,12 +2189,17 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     && let Some(query) = crate::sample_connections::Query::from_track(&track)
                 {
                     let mut data = crate::sample_connections::parse_connections(
-                        &serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap()
-                    ).unwrap();
+                        &serde_json::from_str(include_str!("testdata/samples/rockafeller.json"))
+                            .unwrap(),
+                    )
+                    .unwrap();
                     data.recording.title.clone_from(&track.name);
                     data.recording.artist = track.artist_names();
                     data.recording.spotify = Some(track.uri.clone());
-                    app.sample_cache.keep_found(query, crate::sample_connections::Found::Connections(Box::new(data)));
+                    app.sample_cache.keep_found(
+                        query,
+                        crate::sample_connections::Found::Connections(Box::new(data)),
+                    );
                 }
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
@@ -2551,9 +2556,7 @@ mod tests {
                     .shapes
                     .iter()
                     .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text)
-                            if text.galley.job.text == "Open in Spotify" =>
-                        {
+                        egui::Shape::Text(text) if text.galley.job.text == "Open in Spotify" => {
                             let rect = text.galley.rect.translate(text.pos.to_vec2());
                             Some((rect, shape.clip_rect))
                         }
@@ -7640,12 +7643,23 @@ mod tests {
         run(&ctx, &mut app, Vec::new());
         // The microphone is now the way back into lyrics.
         let tree = accessible_frame(&ctx, &mut app, Vec::new());
-        let mic = tree.nodes.iter().filter(|(_, node)| node.label() == Some("Lyrics"))
-            .filter_map(|(_, node)| node.bounds()).find(|r| r.y0 > 700.0).expect("player microphone");
-        let button = egui::pos2((mic.x0 + mic.x1) as f32 * 0.5, (mic.y0 + mic.y1) as f32 * 0.5);
+        let mic = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some("Lyrics"))
+            .filter_map(|(_, node)| node.bounds())
+            .find(|r| r.y0 > 700.0)
+            .expect("player microphone");
+        let button = egui::pos2(
+            (mic.x0 + mic.x1) as f32 * 0.5,
+            (mic.y0 + mic.y1) as f32 * 0.5,
+        );
         run(&ctx, &mut app, vec![egui::Event::PointerMoved(button)]);
         run(&ctx, &mut app, pointer_click(button, Primary));
-        assert!(app.lyrics_fullscreen.is_some(), "the microphone enters lyrics");
+        assert!(
+            app.lyrics_fullscreen.is_some(),
+            "the microphone enters lyrics"
+        );
         assert!(!app.settings.lyrics_milkdrop);
     }
 
@@ -11724,8 +11738,12 @@ mod tests {
             // The navigation row uses icons. The accessibility tests below
             // also check each button's bounds at this width in four locales.
             for label in ["Lyrics", "Info", "Queue", "Recent"] {
-                assert!(!placed.iter().any(|(text, rect)| text == label &&
-                    rect.left() > 990.0 && rect.top() < 76.0), "{placed:?}");
+                assert!(
+                    !placed.iter().any(|(text, rect)| text == label
+                        && rect.left() > 990.0
+                        && rect.top() < 76.0),
+                    "{placed:?}"
+                );
             }
             if lyrics {
                 assert!(at("Sync lyrics").top() > 32.0);
@@ -11823,10 +11841,23 @@ mod tests {
                 node.role() == egui::accesskit::Role::Button
                     && node.bounds().is_some_and(|rect| rect.y0 > 700.0)
             };
-            assert!(!tree.nodes.iter().any(|(_, node)| bar(node) && node.label() == Some("Info")));
-            let id = tree.nodes.iter().find(|(_, node)| bar(node) && node.label() == Some(label))
-                .unwrap_or_else(|| panic!("missing player button {label}")).0;
-            accessible_frame(&ctx, app, vec![accessible_action(id, egui::accesskit::Action::Click, None)]);
+            assert!(
+                !tree
+                    .nodes
+                    .iter()
+                    .any(|(_, node)| bar(node) && node.label() == Some("Info"))
+            );
+            let id = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| bar(node) && node.label() == Some(label))
+                .unwrap_or_else(|| panic!("missing player button {label}"))
+                .0;
+            accessible_frame(
+                &ctx,
+                app,
+                vec![accessible_action(id, egui::accesskit::Action::Click, None)],
+            );
         };
         click(&mut app, "Now playing");
         assert_eq!(shown_panel_tab(&app), Some(PanelTab::Info));
@@ -11848,24 +11879,42 @@ mod tests {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("now-playing-samples");
         app.apply(Action::ShowPanelTab(PanelTab::Info), &ctx);
-        let Some(PlayableItem::Track(track)) = app.now_playing_item() else { panic!("no track") };
+        let Some(PlayableItem::Track(track)) = app.now_playing_item() else {
+            panic!("no track")
+        };
         let query = Query::from_track(&track).unwrap();
         let data = crate::sample_connections::parse_connections(
-            &serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap()
-        ).unwrap();
-        app.sample_cache.keep_found(query.clone(), Found::Connections(Box::new(data)));
+            &serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap(),
+        )
+        .unwrap();
+        app.sample_cache
+            .keep_found(query.clone(), Found::Connections(Box::new(data)));
         accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         let button = accessible_node(&tree, "Show all", Role::Link);
-        accessible_frame_height(&ctx, &mut app, vec![accessible_action(
-            button, egui::accesskit::Action::Click, None)], 2000.0);
-        let Some(Dialog::SampleConnections(view)) = &app.dialog else { panic!("dialog missing") };
+        accessible_frame_height(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                button,
+                egui::accesskit::Action::Click,
+                None,
+            )],
+            2000.0,
+        );
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("dialog missing")
+        };
         assert!(view.query.is(&query));
         assert!(view.result.get().is_some());
         assert!(app.backend.take_sample_lookups().is_empty());
         let mut other = track;
         other.uri = "spotify:track:another".into();
-        assert!(app.sample_cache.found(&Query::from_track(&other).unwrap()).is_none());
+        assert!(
+            app.sample_cache
+                .found(&Query::from_track(&other).unwrap())
+                .is_none()
+        );
         app.backend.shutdown();
     }
 

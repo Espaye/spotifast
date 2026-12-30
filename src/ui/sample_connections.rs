@@ -176,14 +176,28 @@ fn footer(app: &mut App, ui: &mut egui::Ui, connections: &Connections, rect: Rec
             .layout(Layout::right_to_left(Align::Center)),
     );
     if let Some(uri) = &connections.recording.spotify
-        && theme::link(&mut row, gettext(locale, "Open in Spotify"), theme::semibold(12.5), palette.text).clicked()
+        && theme::link(
+            &mut row,
+            gettext(locale, "Open in Spotify"),
+            theme::semibold(12.5),
+            palette.text,
+        )
+        .clicked()
         && let Some(id) = uri.strip_prefix("spotify:track:")
     {
-        app.actions.push(Action::OpenUrl(format!("https://open.spotify.com/track/{id}")));
+        app.actions.push(Action::OpenUrl(format!(
+            "https://open.spotify.com/track/{id}"
+        )));
     }
     let left = rect.left();
-    let note = ellipsized(ui, "Spotify · SongDNA", theme::regular(12.5), palette.secondary,
-        (rect.width() - 150.0).max(0.0), 1);
+    let note = ellipsized(
+        ui,
+        "Spotify · SongDNA",
+        theme::regular(12.5),
+        palette.secondary,
+        (rect.width() - 150.0).max(0.0),
+        1,
+    );
     let at = Rect::from_min_size(
         pos2(left, rect.center().y - note.size().y / 2.0),
         vec2((rect.width() - 150.0).max(0.0), note.size().y),
@@ -367,7 +381,9 @@ fn body(app: &mut App, ui: &mut egui::Ui, view: &View) {
         }
         Loadable::Loaded(Found::Connections(connections)) => {
             samples(app, ui, view, connections);
-            if connections.incomplete && (connections.has_samples() || !connections.covers.is_empty()) {
+            if connections.incomplete
+                && (connections.has_samples() || !connections.covers.is_empty())
+            {
                 unread(app, ui, view);
             }
             contributors(app, ui, view, &connections.contributors);
@@ -382,10 +398,7 @@ fn unread(app: &mut App, ui: &mut egui::Ui, view: &View) {
     note(
         ui,
         &palette,
-        &gettext(
-            locale,
-            "Couldn't load sample information.",
-        ),
+        &gettext(locale, "Couldn't load sample information."),
     );
     ui.add_space(14.0);
     if theme::pill_button(ui, &palette, &gettext(locale, "Try again"), false).clicked() {
@@ -715,7 +728,10 @@ fn tile(app: &mut App, ui: &mut egui::Ui, view: &View, credit: &Contributor, rec
     }
     let target = Target::Artist(credit.id.clone());
     let picture = view.pictures.get(&target).and_then(Option::as_ref);
-    if !credit.id.starts_with("spotify:") && !credit.id.starts_with("credit:") && !view.pictures.contains_key(&target) {
+    if !credit.id.starts_with("spotify:")
+        && !credit.id.starts_with("credit:")
+        && !view.pictures.contains_key(&target)
+    {
         app.actions.push(Action::SamplePicture {
             request: view.request,
             target,

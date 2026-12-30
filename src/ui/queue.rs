@@ -184,8 +184,17 @@ pub(super) fn panel_tabs(
             PanelTab::Queue => Icon::ListVideo,
             PanelTab::Recents => Icon::Clock,
         };
-        let chip = theme::toggle_icon_button(&mut tabs, icon, 17.0,
-            if tab == current { palette.accent } else { palette.secondary }, &label);
+        let chip = theme::toggle_icon_button(
+            &mut tabs,
+            icon,
+            17.0,
+            if tab == current {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            &label,
+        );
         if tab == current && tabs.data(|data| data.get_temp::<PanelTab>(focus)) == Some(tab) {
             chip.request_focus();
             tabs.data_mut(|data| data.remove::<PanelTab>(focus));

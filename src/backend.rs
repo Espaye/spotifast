@@ -3391,9 +3391,11 @@ impl Worker {
                     let waker = self.waker.clone();
                     self.sample_task = Some(tokio::spawn(async move {
                         let result = match engine {
-                            Some(engine) => crate::sample_connections::songdna::fetch(
-                                engine.session(), &query,
-                            ).await.map_err(|error| error.to_string()),
+                            Some(engine) => {
+                                crate::sample_connections::songdna::fetch(engine.session(), &query)
+                                    .await
+                                    .map_err(|error| error.to_string())
+                            }
                             None => Err("Playback session unavailable".to_owned()),
                         };
                         let _ = events.send(Event::SampleConnections {

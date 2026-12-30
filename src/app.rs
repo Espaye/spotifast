@@ -146,6 +146,17 @@ const PLAYBACK_HOLD: Duration = Duration::from_secs(6);
 /// to wake: no poll can confirm or refute the song before the command is
 /// through.
 const AWAITING_COMMAND: u64 = u64::MAX;
+/// How long before the end of a song on another device playback is read
+/// once more, so the end is known to the moment.
+const SONG_END_CHECK: Duration = Duration::from_secs(5);
+/// How long before the end of a song on another device the queue is read
+/// when it does not name the song after it yet.
+const SONG_END_QUEUE: Duration = Duration::from_secs(10);
+/// How long after a song's end the song after it may still show by the
+/// clock. Past that, as after the computer slept, the device says what plays.
+const SONG_TURN_LATE: Duration = Duration::from_secs(5);
+/// How long the end of one song on another device turns to the next once.
+const SONG_TURN_AGAIN: Duration = Duration::from_secs(30);
 /// Delay before checking playback again after a command.
 const REMOTE_RECHECK: Duration = Duration::from_millis(1200);
 /// How long a move of playback to another device holds a song picked
@@ -220,6 +231,18 @@ const CONTAINS_BATCH: usize = 40;
 pub struct RemoteSnapshot {
     pub state: PlaybackState,
     pub received_at: Instant,
+}
+
+/// How much of the song was left when the poll was read. `None` for one
+/// already at its end: a device can stay stuck there.
+fn remote_time_left(remote: &RemoteSnapshot) -> Option<Duration> {
+    let left = remote
+        .state
+        .item
+        .as_ref()?
+        .duration_ms()
+        .checked_sub(remote.state.progress_ms?)?;
+    (left > 0).then(|| Duration::from_millis(left.into()))
 }
 
 /// Keep the chosen volume until a poll sent after its write completes can
@@ -365,6 +388,23 @@ impl TrackIntent {
         awaits_command(&self.confirmation)
     }
 }
+
+/// The song after one that ended on another device, shown by the clock or
+/// the device's own push before a playback poll names it. No command was
+/// sent for it, so the device decides whether it stays.
+struct SongTurn {
+    /// The song the last poll named, which stale polls go on naming.
+    from: String,
+    /// When its `TrackIntent` was made: the turn holds while that one does.
+    at: Instant,
+    /// Whether its row left the queue shown.
+    popped: bool,
+    /// Whether that row was queued by hand.
+    manual: bool,
+}
+
+/// A row of the DJ's list, as `TrackIntent::dj_row` keeps it.
+type DjRow = (Option<Instant>, usize);
 
 fn awaits_command(confirmation: &TrackConfirmation) -> bool {
     matches!(
@@ -1036,6 +1076,10 @@ pub struct App {
     /// When a poll last went out early for the end of a song on another
     /// device.
     remote_end_polled_at: Option<Instant>,
+    /// The last song shown as another one ended on another device.
+    song_turn: Option<SongTurn>,
+    /// The song for whose end the queue was last read.
+    song_end_queue: Option<String>,
     /// When another device last accepted a command or a switch from here.
     remote_command_at: Option<Instant>,
     /// When another device last accepted a song to play (Play, Next or
@@ -1315,7 +1359,10 @@ pub struct App {
     sample_request: u64,
     /// Sample connections answers kept so a view opens filled in.
     pub(crate) sample_cache: crate::sample_connections::Cache,
-    pub(crate) sample_preview: Option<(crate::sample_connections::Query, Loadable<crate::sample_connections::Found>)>,
+    pub(crate) sample_preview: Option<(
+        crate::sample_connections::Query,
+        Loadable<crate::sample_connections::Found>,
+    )>,
     cover_request: u64,
     cover_uploads: HashMap<String, u64>,
     /// Successful uploads stay visible while Spotify propagates the new image.
@@ -2207,6 +2254,8 @@ impl App {
             remote_poll_wanted: true,
             remote_poll_pending: false,
             remote_end_polled_at: None,
+            song_turn: None,
+            song_end_queue: None,
             remote_command_at: None,
             remote_started_at: None,
             shown_clock: None,
@@ -3669,6 +3718,16 @@ impl App {
         let moving = (self.queued_play.is_some() && self.transfer_unanswered())
             || self.held_queue_skip.is_some();
         let alternate = !skipping && !moving && self.confirmed_playlist_release(reported);
+        let turned = self.turned_from().map(str::to_owned);
+        let turn_arrived = turned.is_some() && self.turn_confirmed(reported);
+        // A song far from its end has not ended, whatever the clock said.
+        let turn_refuted = turned.is_some()
+            && turned.as_deref() == reported
+            && self
+                .remote
+                .as_ref()
+                .and_then(remote_time_left)
+                .is_some_and(|left| left > PLAYBACK_HOLD);
         if !moving
             && !self.transfer_unanswered()
             && let Some(intent) = &mut self.intent_track
@@ -3685,13 +3744,17 @@ impl App {
                 crate::dj::is_dj_line(&intent.uri) && crate::dj::line_for(uri) == intent.uri
             });
             arrived =
-                !unanswered && (reported == Some(intent.uri.as_str()) || past_line || alternate);
+                !unanswered
+                    && (reported == Some(intent.uri.as_str())
+                        || past_line
+                        || alternate
+                        || turn_arrived);
             let still_previous = intent.at.elapsed() < PLAYBACK_HOLD
                 && intent
                     .previous_remote
                     .as_ref()
                     .is_some_and(|(previous, _)| reported.is_none_or(|uri| uri == previous));
-            if arrived || (*mismatches > 0 && !skipping && !still_previous) {
+            if arrived || turn_refuted || (*mismatches > 0 && !skipping && !still_previous) {
                 settled = true;
             } else {
                 *after_poll = poll;
@@ -3716,6 +3779,9 @@ impl App {
                 && pressed <= asked.at
             {
                 self.optimistic_playing = None;
+            }
+            if turned.is_some() {
+                self.settle_song_turn(arrived, reported);
             }
         } else if recheck {
             self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
@@ -3938,7 +4004,8 @@ impl App {
                 position.min(u64::from(u32::MAX)) as u32
             };
         }
-        now.loading = true;
+        // A song that came up by itself waits for nothing.
+        now.loading = self.turned_from().is_none();
         now.resuming = false;
         if let Some(actual) = actual {
             now.device_name = actual.device_name;
@@ -6106,7 +6173,10 @@ impl App {
         query: crate::sample_connections::Query,
         history: Vec<crate::sample_connections::Query>,
     ) {
-        let shared = self.sample_preview.as_ref().is_some_and(|(q, state)| q.is(&query) && state.is_loading());
+        let shared = self
+            .sample_preview
+            .as_ref()
+            .is_some_and(|(q, state)| q.is(&query) && state.is_loading());
         if !shared {
             self.sample_preview = None;
             self.sample_request = self.sample_request.wrapping_add(1);
@@ -7746,6 +7816,7 @@ impl App {
 
         if self.is_connected() && !self.offline {
             self.retry_waking_device(ctx);
+            self.turn_ended_remote_song();
             self.poll_remote_if_due();
             if let Some(due) = self.remote_recheck_at
                 && Instant::now() >= due
@@ -12804,6 +12875,389 @@ impl App {
         if let Some(intent) = &mut self.intent_track {
             intent.next_from = next_from;
         }
+    }
+
+    /// The song the device played before the one shown for it since that
+    /// song ended, while a playback poll has yet to settle it.
+    fn turned_from(&self) -> Option<&str> {
+        let turn = self.song_turn.as_ref()?;
+        self.intent_track
+            .as_ref()
+            .is_some_and(|intent| intent.at == turn.at)
+            .then_some(turn.from.as_str())
+    }
+
+    /// Whether a poll naming `reported` confirms the song shown since the
+    /// one before it ended: the same recording under another release, or,
+    /// while the poll names no item, the DJ's line the device pushed.
+    fn turn_confirmed(&self, reported: Option<&str>) -> bool {
+        let Some(intent) = &self.intent_track else {
+            return false;
+        };
+        match reported {
+            Some(uri) => self.same_recording(uri, &intent.uri),
+            None => {
+                crate::dj::is_dj_line(&intent.uri)
+                    && self
+                        .remote_previous
+                        .as_ref()
+                        .is_some_and(|push| push.track == intent.uri)
+            }
+        }
+    }
+
+    /// Whether something the user asked for, or a move of playback, decides
+    /// what another device plays next.
+    fn remote_song_asked(&self) -> bool {
+        self.queue_skip_in_flight()
+            || self.held_queue_skip.is_some()
+            || self.queued_play.is_some()
+            || self.song_radio.is_some()
+            || self.dj_start.is_some()
+            || self.any_play_pending()
+            || self.transfer_unanswered()
+            || self.transfer_moving()
+            || self.local_transfer_in_flight()
+            || self
+                .pending_remote_previous
+                .as_ref()
+                .is_some_and(|pending| pending.at.elapsed() < PLAYBACK_HOLD)
+    }
+
+    /// The song playing on another device and when it ends by the last
+    /// poll. `None` while that cannot be told, or while the song shown is
+    /// not the one the poll named. This computer's own Soloist reports its
+    /// songs itself.
+    fn remote_song_ends_at(&self) -> Option<(String, Instant)> {
+        if !self.is_connected()
+            || self.offline
+            || !self.network_reachable
+            || self.targets_own_soloist()
+            || self.remote_song_asked()
+            || self
+                .intent_track
+                .as_ref()
+                .is_some_and(|intent| self.intent_held(intent))
+        {
+            return None;
+        }
+        let Target::Remote(target) = self.target() else {
+            return None;
+        };
+        let now = self.now_playing_live()?;
+        if now.local || !now.playing || !now.uri.starts_with("spotify:track:") {
+            return None;
+        }
+        let remote = self.remote_fresh()?;
+        let device = remote
+            .state
+            .device
+            .as_ref()
+            .and_then(|device| device.id.as_deref());
+        // A seek made since the poll moved the end.
+        if remote.state.item.as_ref().map(PlayableItem::uri) != Some(now.uri.as_str())
+            || target
+                .as_deref()
+                .zip(device)
+                .is_some_and(|(target, device)| target != device)
+            || self
+                .pending_remote_position
+                .is_some_and(|(_, sought)| sought >= remote.received_at)
+        {
+            return None;
+        }
+        Some((now.uri, remote.received_at + remote_time_left(remote)?))
+    }
+
+    /// When to read playback once more shortly before the song on another
+    /// device ends, counted from the last poll. A poll already that close
+    /// to the end will do.
+    fn remote_end_check(&self) -> Option<Duration> {
+        let left = remote_time_left(self.remote.as_ref()?)?;
+        if left <= SONG_END_CHECK * 2 {
+            return None;
+        }
+        let (_, end) = self.remote_song_ends_at()?;
+        end.checked_sub(SONG_END_CHECK)?
+            .checked_duration_since(self.remote_polled_at)
+    }
+
+    /// What another device plays after `playing`, where it is certain: the
+    /// next item of the DJ's own list, a spoken line included, or the head
+    /// of a queue read for this very song that the device's list agrees with.
+    fn remote_song_after(&mut self, playing: &str) -> Option<(String, Option<DjRow>)> {
+        if self.queue_edit_in_flight() || !self.pending_queue_adds.is_empty() {
+            return None;
+        }
+        let listed = self.remote_queue_seen();
+        let (next, row) = if self.dj_playing() {
+            let view = listed?;
+            let row = self.dj_row_after(view, playing, false)?;
+            let (uri, _) = view.rows.get(row)?;
+            (uri.clone(), Some((view.published_at, row)))
+        } else {
+            let queue = self.queue.get()?;
+            if queue.currently_playing.as_ref().map(PlayableItem::uri) != Some(playing) {
+                return None;
+            }
+            let item = queue.queue.get(self.next_queue_row(queue)?)?;
+            let differs = listed
+                .filter(|view| view.track == playing)
+                .and_then(|view| view.rows.first())
+                .is_some_and(|(uri, _)| {
+                    uri != item.uri() && !self.same_recording(uri, item.uri())
+                });
+            if differs || !self.row_playable(item) {
+                return None;
+            }
+            (item.uri().to_owned(), None)
+        };
+        (next != playing && self.can_show_song(&next)).then_some((next, row))
+    }
+
+    /// Whether `uri` is a line of the DJ's, or a song whose details are here
+    /// for the player bar to name it.
+    fn can_show_song(&mut self, uri: &str) -> bool {
+        crate::dj::is_dj_line(uri)
+            || (uri.starts_with("spotify:track:") && self.keep_queued_details(uri))
+    }
+
+    /// Goes on to the next song the moment the one on another device ends.
+    /// Everything it shows is here by then, while Spotify can name the song
+    /// seconds late (local issue 102). The polls after it confirm the song,
+    /// or put right what the device plays instead.
+    fn turn_ended_remote_song(&mut self) {
+        // The song is to pause at its end.
+        if matches!(self.sleep_timer, Some(SleepTimer::Track { .. })) {
+            return;
+        }
+        let Some((uri, end)) = self.remote_song_ends_at() else {
+            return;
+        };
+        let now = Instant::now();
+        let repeats = self
+            .now_playing_live()
+            .is_some_and(|now| now.repeat == RepeatMode::Track);
+        if now < end {
+            let named = self.queue.get().is_some_and(|queue| {
+                queue.currently_playing.as_ref().map(PlayableItem::uri) == Some(uri.as_str())
+            });
+            if end - now <= SONG_END_QUEUE
+                && !named
+                && !repeats
+                && !self.metered()
+                && !self.dj_playing()
+                && !self.queue.is_loading()
+                && self.song_end_queue.as_deref() != Some(uri.as_str())
+            {
+                self.song_end_queue = Some(uri);
+                self.refresh_queue(true);
+            }
+            return;
+        }
+        let over = now - end;
+        if over > SONG_TURN_LATE
+            || self
+                .song_turn
+                .as_ref()
+                .is_some_and(|turn| turn.from == uri && turn.at.elapsed() < SONG_TURN_AGAIN)
+        {
+            return;
+        }
+        if repeats {
+            // The same song from its start: only its clock goes back.
+            if let Some(remote) = &mut self.remote {
+                remote.state.progress_ms = Some(over.as_millis() as u32);
+                remote.received_at = now;
+            }
+            self.shown_clock = None;
+            self.pending_remote_position = None;
+            self.remote_recheck_at = Some(now + REMOTE_RECHECK);
+            return;
+        }
+        if self.current_track_uri().as_deref() != Some(uri.as_str()) {
+            return;
+        }
+        let Some((next, row)) = self.remote_song_after(&uri) else {
+            return;
+        };
+        log::info!(
+            "Song end elsewhere: {uri} to {next} by the clock, {} ms after the end",
+            over.as_millis()
+        );
+        self.turn_to_song(&uri, next, row, over);
+    }
+
+    /// Shows `next` as playing on another device, `over` into it, without
+    /// asking that device for anything.
+    fn turn_to_song(&mut self, from: &str, next: String, row: Option<DjRow>, over: Duration) {
+        let target = self.target();
+        let reported = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.item.as_ref())
+            .map_or(from, PlayableItem::uri)
+            .to_owned();
+        let popped = self.queue.get().is_some_and(|queue| {
+            queue.currently_playing.as_ref().map(PlayableItem::uri) == Some(from)
+                && self
+                    .next_queue_row(queue)
+                    .and_then(|row| queue.queue.get(row))
+                    .is_some_and(|item| item.uri() == next)
+        });
+        let manual = popped && self.manual_queue.first() == Some(&next);
+        if popped {
+            self.pop_queue_head(&target);
+        } else {
+            self.expect_track_on(&target, next.clone(), 0);
+        }
+        let after_poll = self.remote_poll_seq;
+        let Some(intent) = self
+            .intent_track
+            .as_mut()
+            .filter(|intent| intent.uri == next)
+        else {
+            return;
+        };
+        intent.position_ms = over.as_millis() as u32;
+        // No command is on its way, so any later poll counts, and one that
+        // names a third song is right at once.
+        intent.confirmation = TrackConfirmation::Remote {
+            after_poll,
+            mismatches: 1,
+        };
+        intent.earlier_commands = 0;
+        intent.previous_remote = Some((reported.clone(), None));
+        intent.next_from = from
+            .starts_with("spotify:track:")
+            .then(|| (target, from.to_owned()));
+        intent.dj_row = row;
+        let at = intent.at;
+        self.song_turn = Some(SongTurn {
+            from: reported,
+            at,
+            popped,
+            manual,
+        });
+        self.remote_started_at = Some(at);
+        self.pending_remote_position = None;
+        // This recheck takes the place of the poll for the song's end.
+        self.remote_recheck_at = Some(at + REMOTE_RECHECK);
+        self.remote_end_polled_at = Some(at);
+        self.refresh_frame_now();
+        if let Some(url) = self
+            .now_playing()
+            .and_then(|now| now.art_small.or(now.art_url))
+        {
+            self.tint_for(Some(&url));
+        }
+    }
+
+    /// Ends a turn a poll has confirmed or refuted. A row the queue gave up
+    /// for a song that did not come returns with the next queue read.
+    fn settle_song_turn(&mut self, arrived: bool, reported: Option<&str>) {
+        let Some(turn) = &mut self.song_turn else {
+            return;
+        };
+        let after = turn.at.elapsed().as_millis();
+        let popped = std::mem::take(&mut turn.popped);
+        let manual = std::mem::take(&mut turn.manual);
+        let stayed = reported == Some(turn.from.as_str());
+        if arrived {
+            log::info!("Song end elsewhere: a poll confirmed the song after {after} ms");
+            return;
+        }
+        log::info!(
+            "Song end elsewhere: a poll named {} instead after {after} ms",
+            reported.unwrap_or("nothing")
+        );
+        if !popped {
+            return;
+        }
+        self.queue_start_pending = None;
+        if manual
+            && stayed
+            && let Some(uri) = self.queue.get().and_then(|queue| {
+                queue
+                    .currently_playing
+                    .as_ref()
+                    .map(|item| item.uri().to_owned())
+            })
+        {
+            self.manual_queue.insert(0, uri);
+            self.session_dirty = true;
+        }
+        self.refresh_queue(true);
+    }
+
+    /// Shows the song another device's push says it went on to from the one
+    /// shown, before a poll names it. Any other change waits for the poll:
+    /// a push that comes late names a song from before.
+    fn show_pushed_song(&mut self) {
+        let Some(push) = &self.remote_previous else {
+            return;
+        };
+        let Target::Remote(target) = self.target() else {
+            return;
+        };
+        let turned = self.turned_from().map(str::to_owned);
+        let held = self
+            .intent_track
+            .as_ref()
+            .is_some_and(|intent| self.intent_held(intent));
+        if target.as_deref().is_some_and(|id| id != push.device)
+            || Some(push.device.as_str()) == self.local_device_id.as_deref()
+            || self.targets_own_soloist()
+            || self.remote_song_asked()
+            || (held && turned.is_none())
+        {
+            return;
+        }
+        let Some(live) = self
+            .now_playing_live()
+            .filter(|now| !now.local && now.playing)
+        else {
+            return;
+        };
+        let shown = match &self.intent_track {
+            Some(intent) if turned.is_some() => intent.uri.clone(),
+            _ => live.uri,
+        };
+        let track = push.track.clone();
+        if track == shown {
+            if turned.is_some()
+                && let Some(turn) = &self.song_turn
+            {
+                log::info!(
+                    "Song end elsewhere: a push named the song {} ms after it showed",
+                    turn.at.elapsed().as_millis()
+                );
+            }
+            return;
+        }
+        let before = push.previous.last().map(String::as_str);
+        // The line shown gave way to the song it introduced.
+        let past_line = turned.is_some()
+            && crate::dj::is_dj_line(&shown)
+            && crate::dj::line_for(&track) == shown;
+        // The song before went on to another song than the one shown.
+        let corrected = turned.is_some() && before == turned.as_deref();
+        if !(before == Some(shown.as_str()) || past_line || corrected)
+            || !self.can_show_song(&track)
+        {
+            return;
+        }
+        log::info!("Song end elsewhere: {shown} to {track} by a push");
+        let mut from = shown;
+        if corrected
+            && !past_line
+            && let Some(turned) = turned
+        {
+            self.intent_track = None;
+            self.settle_song_turn(false, Some(&track));
+            from = turned;
+        }
+        self.turn_to_song(&from, track, None, Duration::ZERO);
     }
 
     /// Consume one queued occurrence, retaining any later copy of this song.
@@ -19449,6 +19903,7 @@ impl App {
             stepped,
             first: false,
         });
+        self.show_pushed_song();
     }
 
     /// Show the receiver's first new track without waiting for the Web API.
@@ -22029,7 +22484,9 @@ impl App {
             }
             if let Some(panel) = self.lyrics_return_panel.take() {
                 self.show_lyrics_panel = !self.show_queue_panel && panel.is_some();
-                if let Some(tab) = panel { self.song_tab = tab; }
+                if let Some(tab) = panel {
+                    self.song_tab = tab;
+                }
             }
             self.lyrics_fullscreen_restoring = Some(was_fullscreen);
             self.lyrics_fullscreen_seen = false;
@@ -22048,14 +22505,17 @@ impl App {
     fn toggle_song_panel(&mut self, tab: SongTab, ctx: &egui::Context) {
         let was_fullscreen = self.lyrics_fullscreen.is_some();
         let leaving_lyrics = was_fullscreen && tab == SongTab::Lyrics;
-        let closing = !was_fullscreen && !self.show_devices && self.show_lyrics_panel && self.song_tab == tab;
+        let closing =
+            !was_fullscreen && !self.show_devices && self.show_lyrics_panel && self.song_tab == tab;
         self.show_devices = false;
         if tab == SongTab::Info {
             self.now_playing_open = !closing;
             self.session_dirty = true;
         }
         self.leave_lyrics_fullscreen(ctx);
-        if leaving_lyrics { return; }
+        if leaving_lyrics {
+            return;
+        }
         if closing {
             self.show_lyrics_panel = false;
             return;
@@ -22080,7 +22540,10 @@ impl App {
     /// a narrow window may be holding back.
     fn show_panel_tab(&mut self, tab: PanelTab) {
         self.show_devices = false;
-        if tab == PanelTab::Info { self.now_playing_open = true; self.session_dirty = true; }
+        if tab == PanelTab::Info {
+            self.now_playing_open = true;
+            self.session_dirty = true;
+        }
         let song = match tab {
             PanelTab::Lyrics => Some(SongTab::Lyrics),
             PanelTab::Info => Some(SongTab::Info),
@@ -23346,13 +23809,22 @@ impl App {
                 }
             }
             Action::PreviewSongDna(query) => {
-                if self.dialog.is_none() && self.is_connected() && self.network_reachable && self.local_ready
+                if self.dialog.is_none()
+                    && self.is_connected()
+                    && self.network_reachable
+                    && self.local_ready
                     && self.sample_cache.found(&query).is_none()
-                    && !self.sample_preview.as_ref().is_some_and(|(q, _)| q.is(&query))
+                    && !self
+                        .sample_preview
+                        .as_ref()
+                        .is_some_and(|(q, _)| q.is(&query))
                 {
                     self.sample_request = self.sample_request.wrapping_add(1);
                     self.sample_preview = Some((query.clone(), Loadable::Loading));
-                    self.backend.send(Command::SampleConnections { request: self.sample_request, query });
+                    self.backend.send(Command::SampleConnections {
+                        request: self.sample_request,
+                        query,
+                    });
                 }
             }
             Action::SampleConnections(query) => {
@@ -23761,7 +24233,12 @@ impl App {
                 }
             }
             Action::ToggleAppFullscreen => {
-                let (full, maximized) = ctx.input(|i| (i.viewport().fullscreen == Some(true), i.viewport().maximized == Some(true)));
+                let (full, maximized) = ctx.input(|i| {
+                    (
+                        i.viewport().fullscreen == Some(true),
+                        i.viewport().maximized == Some(true),
+                    )
+                });
                 if self.lyrics_fullscreen.is_some() {
                     self.leave_lyrics_fullscreen(ctx);
                 } else if full {
@@ -23780,8 +24257,11 @@ impl App {
             Action::SetLyricsFullscreen(fullscreen) => {
                 if fullscreen && self.lyrics_fullscreen.is_none() {
                     self.show_devices = false;
-                    self.lyrics_return_panel = Some(self.show_lyrics_panel.then_some(self.song_tab)
-                        .or(self.now_playing_open.then_some(SongTab::Info)));
+                    self.lyrics_return_panel = Some(
+                        self.show_lyrics_panel
+                            .then_some(self.song_tab)
+                            .or(self.now_playing_open.then_some(SongTab::Info)),
+                    );
                     self.lyrics_fullscreen =
                         Some(self.lyrics_fullscreen_restoring.take().unwrap_or_else(|| {
                             ctx.input(|input| input.viewport().fullscreen.unwrap_or(false))
@@ -23847,7 +24327,9 @@ impl App {
                         if self.show_queue_panel {
                             self.show_queue_panel = false;
                             self.session_dirty = true;
-                            if self.now_playing_open { self.show_panel_tab(PanelTab::Info); }
+                            if self.now_playing_open {
+                                self.show_panel_tab(PanelTab::Info);
+                            }
                             self.show_devices = true;
                         }
                     }
@@ -25403,6 +25885,11 @@ impl App {
         let pushed = self
             .remote_push_due()
             .map(|due| due.saturating_duration_since(Instant::now()));
+        // The next song shows as the one on another device ends.
+        let song_end = self
+            .remote_song_ends_at()
+            .and_then(|(_, end)| end.checked_duration_since(Instant::now()))
+            .filter(|left| !left.is_zero());
         // No wait while a list is on its way: its answer wakes the logic.
         let soloist = (self.soloist_device_retry_soon()
             && self.is_connected()
@@ -25425,10 +25912,12 @@ impl App {
             )),
             _ => None,
         };
-        [playing, pending, polling, timers, pushed, soloist, timer]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            playing, pending, polling, timers, pushed, soloist, timer, song_end,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// The earliest of the timers `tick` runs on its own, rather than on a
@@ -25773,12 +26262,15 @@ impl App {
     }
 
     /// How long after the last playback poll the next one is due, and
-    /// whether that is early for the end of a song on another device.
+    /// whether that is early because a song on another device should be over.
     fn remote_poll_interval(&self) -> (Duration, bool) {
         let interval = self.regular_poll_interval();
+        let next = self
+            .remote_end_check()
+            .map_or(interval, |check| check.min(interval));
         match self.remote_song_end() {
-            Some(end) if end < interval => (end, true),
-            _ => (interval, false),
+            Some(end) if end < next => (end, true),
+            _ => (next, false),
         }
     }
 
@@ -47570,7 +48062,11 @@ mod tests {
         app.apply(Action::ToggleQueuePanel, &ctx);
         assert_eq!(shown(&app), None);
         app.apply(Action::ToggleQueuePanel, &ctx);
-        assert_eq!(shown(&app), Some(SongTab::Info), "Queue returns to Now Playing");
+        assert_eq!(
+            shown(&app),
+            Some(SongTab::Info),
+            "Queue returns to Now Playing"
+        );
         app.lyrics_following = false;
         app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
         assert!(app.lyrics_following, "back on Lyrics it follows the song");
@@ -47601,7 +48097,9 @@ mod tests {
             app.apply(Action::SetLyricsFullscreen(true), &ctx);
             app.apply(Action::SetLyricsFullscreen(false), &ctx);
             assert_eq!(app.show_lyrics_panel, visible);
-            if visible { assert_eq!(app.song_tab, SongTab::Info); }
+            if visible {
+                assert_eq!(app.song_tab, SongTab::Info);
+            }
         }
         app.backend.shutdown();
     }
@@ -47614,19 +48112,29 @@ mod tests {
             app.apply(Action::ToggleAppFullscreen, ui.ctx());
         });
         output.textures_delta.clear();
-        assert!(output.viewport_output[&egui::ViewportId::ROOT].commands.contains(
-            &egui::ViewportCommand::Fullscreen(true)));
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Fullscreen(true))
+        );
         assert!(app.lyrics_fullscreen.is_none());
         let mut input = egui::RawInput::default();
-        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(true);
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .fullscreen = Some(true);
         let mut output = ctx.run_ui(input, |ui| {
             app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
             assert_eq!(app.lyrics_fullscreen, Some(true));
             app.apply(Action::SetLyricsFullscreen(false), ui.ctx());
         });
         output.textures_delta.clear();
-        assert!(!output.viewport_output[&egui::ViewportId::ROOT].commands.contains(
-            &egui::ViewportCommand::Fullscreen(false)));
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Fullscreen(false))
+        );
         app.backend.shutdown();
     }
 
@@ -51884,7 +52392,10 @@ mod tests {
                 app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
                 assert_eq!(app.lyrics_fullscreen, Some(was_fullscreen));
                 app.apply(Action::SetLyricsFullscreen(false), ui.ctx());
-                assert!(!app.show_lyrics_panel, "the previously hidden panel stays hidden");
+                assert!(
+                    !app.show_lyrics_panel,
+                    "the previously hidden panel stays hidden"
+                );
                 assert_eq!(app.lyrics_fullscreen, None);
             });
             output.textures_delta.clear();
@@ -54736,6 +55247,261 @@ mod tests {
         app.remote_end_polled_at = None;
         app.remote.as_mut().unwrap().state.is_playing = false;
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
+    }
+
+    fn song_on_sonos(uri: &str, progress_ms: u32) -> PlaybackState {
+        let mut state = sonos_playing(uri);
+        state.item = Some(named_song(uri));
+        state.progress_ms = Some(progress_ms);
+        state
+    }
+
+    fn named_song(uri: &str) -> PlayableItem {
+        PlayableItem::Track(crate::api::models::Track {
+            uri: uri.into(),
+            name: uri.into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        })
+    }
+
+    /// Song a on a Sonos, a tenth of a second past its end by the last poll,
+    /// with b and c after it.
+    fn song_over_on_sonos() -> App {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.network_reachable = true;
+        app.local_device_id = Some("this-computer".into());
+        app.remote = Some(RemoteSnapshot {
+            state: song_on_sonos("spotify:track:a", 179_000),
+            received_at: Instant::now() - Duration::from_millis(1_100),
+        });
+        app.queue = Loadable::Loaded(Queue {
+            manual_count: None,
+            currently_playing: Some(named_song("spotify:track:a")),
+            queue: vec![named_song("spotify:track:b"), named_song("spotify:track:c")],
+        });
+        app.refresh_frame_now();
+        assert_eq!(app.target(), Target::Remote(None));
+        app
+    }
+
+    fn answer_poll(app: &mut App, state: PlaybackState) {
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(state)),
+        });
+        app.refresh_frame_now();
+    }
+
+    fn shown_uri(app: &App) -> String {
+        app.now_playing().expect("a song shows").uri
+    }
+
+    /// The next song shows the moment the one on another device ends, no
+    /// command is sent for it, and a poll still naming the old song does not
+    /// bring that back (local issue 102).
+    #[test]
+    fn a_song_ending_on_another_device_gives_way_at_once() {
+        let mut app = song_over_on_sonos();
+        app.manual_queue = vec!["spotify:track:b".into()];
+
+        app.turn_ended_remote_song();
+
+        let now = app.now_playing().unwrap();
+        assert_eq!(now.uri, "spotify:track:b");
+        assert!(now.playing && !now.loading);
+        assert!(now.position_ms < 5_000, "{}", now.position_ms);
+        let after: (Option<String>, Vec<String>) =
+            (Some("spotify:track:b".into()), vec!["spotify:track:c".into()]);
+        assert_eq!(queue_uris(&app), after);
+        assert!(app.manual_queue.is_empty());
+        assert!(app.backend.take_remote_step_requests().is_empty());
+
+        answer_poll(&mut app, song_on_sonos("spotify:track:a", 179_900));
+        assert_eq!(shown_uri(&app), "spotify:track:b", "a stale poll");
+        assert!(app.remote_recheck_at.is_some(), "it is asked again");
+
+        answer_poll(&mut app, song_on_sonos("spotify:track:b", 2_000));
+        assert_eq!(shown_uri(&app), "spotify:track:b");
+        assert!(app.intent_track.is_none(), "confirmed");
+        assert_eq!(queue_uris(&app), after, "b leaves the queue once");
+        app.backend.shutdown();
+    }
+
+    /// The device has the last word: a song far from its end, or a third
+    /// song, shows with the first poll that names it.
+    #[test]
+    fn a_poll_corrects_a_song_shown_too_soon() {
+        for (reported, progress) in [("spotify:track:a", 60_000), ("spotify:track:z", 1_000)] {
+            let mut app = song_over_on_sonos();
+            app.manual_queue = vec!["spotify:track:b".into()];
+            app.turn_ended_remote_song();
+            assert_eq!(shown_uri(&app), "spotify:track:b");
+
+            answer_poll(&mut app, song_on_sonos(reported, progress));
+
+            assert_eq!(shown_uri(&app), reported);
+            assert!(app.queue_start_pending.is_none());
+            assert_eq!(
+                app.manual_queue.len(),
+                usize::from(reported == "spotify:track:a"),
+                "a song that did not start is still queued"
+            );
+            app.backend.shutdown();
+        }
+    }
+
+    /// Nothing is guessed before the end, long after it, while paused, at
+    /// the end of a sleep timer's song, or where the next song is not sure.
+    #[test]
+    fn a_song_on_another_device_stays_while_the_next_is_not_certain() {
+        let cases: [(&str, fn(&mut App)); 7] = [
+            ("before the end", |app| {
+                app.remote.as_mut().unwrap().state.progress_ms = Some(170_000);
+            }),
+            ("long after the end", |app| {
+                app.remote.as_mut().unwrap().received_at = Instant::now() - Duration::from_secs(20);
+            }),
+            ("paused", |app| {
+                app.remote.as_mut().unwrap().state.is_playing = false;
+            }),
+            ("sleep timer", |app| {
+                app.sleep_timer = Some(SleepTimer::Track {
+                    uri: "spotify:track:a".into(),
+                    sequence: None,
+                    end: None,
+                });
+            }),
+            ("a seek since the poll", |app| {
+                app.pending_remote_position = Some((10_000, Instant::now()));
+            }),
+            ("a queue read for another song", |app| {
+                app.queue = loaded_queue("spotify:track:z", &["spotify:track:b"]);
+            }),
+            ("the device lists another song", |app| {
+                app.remote_queue = Some(crate::player::RemoteQueueView {
+                    device: "sonos".into(),
+                    track: "spotify:track:a".into(),
+                    rows: vec![("spotify:track:x".into(), "x".into())],
+                    ..Default::default()
+                });
+            }),
+        ];
+        for (case, change) in cases {
+            let mut app = song_over_on_sonos();
+            change(&mut app);
+            app.refresh_frame_now();
+            app.turn_ended_remote_song();
+            assert!(app.intent_track.is_none(), "{case}");
+            assert_eq!(shown_uri(&app), "spotify:track:a", "{case}");
+            app.backend.shutdown();
+        }
+    }
+
+    /// Under Repeat One the same song goes on from its start.
+    #[test]
+    fn a_repeated_song_on_another_device_starts_again_at_its_end() {
+        let mut app = song_over_on_sonos();
+        app.remote.as_mut().unwrap().state.repeat_state = "track".into();
+        app.refresh_frame_now();
+
+        app.turn_ended_remote_song();
+        app.refresh_frame_now();
+
+        let now = app.now_playing().unwrap();
+        assert_eq!(now.uri, "spotify:track:a");
+        assert!(now.position_ms < 5_000, "{}", now.position_ms);
+        assert_eq!(queue_uris(&app).1.len(), 2);
+        app.backend.shutdown();
+    }
+
+    /// A device that goes on before its song's end by the clock says so in a
+    /// push, which shows at once. A push naming an earlier song does not.
+    #[test]
+    fn a_push_shows_the_next_song_before_a_poll_does() {
+        let mut app = song_over_on_sonos();
+        app.remote.as_mut().unwrap().state.progress_ms = Some(170_000);
+        app.refresh_frame_now();
+
+        app.note_remote_push(
+            "sonos".into(),
+            "spotify:track:c".into(),
+            vec!["spotify:track:x".into()],
+        );
+        assert_eq!(shown_uri(&app), "spotify:track:a");
+
+        app.note_remote_push(
+            "sonos".into(),
+            "spotify:track:b".into(),
+            vec!["spotify:track:a".into()],
+        );
+        assert_eq!(shown_uri(&app), "spotify:track:b");
+        assert!(app.remote_pushed_at.is_some(), "a poll still confirms it");
+
+        app.note_remote_push("sonos".into(), "spotify:track:a".into(), Vec::new());
+        assert_eq!(shown_uri(&app), "spotify:track:b");
+        app.backend.shutdown();
+    }
+
+    /// The DJ's own list says whether a song or a spoken line comes next.
+    /// The song after a line shows once the device's push names it.
+    #[test]
+    fn the_dj_goes_on_at_the_end_of_a_song_on_another_device() {
+        let line = "spotify:media:b";
+        for spoken in [false, true] {
+            let mut app = song_over_on_sonos();
+            know_the_dj(&mut app);
+            app.remote.as_mut().unwrap().state.context = Some(crate::api::models::Context {
+                uri: DJ_PLAYLIST.into(),
+                ..Default::default()
+            });
+            let mut rows = vec![("spotify:track:b".to_owned(), "b".to_owned())];
+            if spoken {
+                rows.insert(0, (line.into(), "DJ".into()));
+            }
+            app.remote_queue = Some(crate::player::RemoteQueueView {
+                device: "sonos".into(),
+                track: "spotify:track:a".into(),
+                rows,
+                ..Default::default()
+            });
+            app.refresh_frame_now();
+            assert!(app.dj_playing());
+
+            app.turn_ended_remote_song();
+            if spoken {
+                assert_eq!(shown_uri(&app), line);
+                app.note_remote_push(
+                    "sonos".into(),
+                    "spotify:track:b".into(),
+                    vec!["spotify:track:a".into()],
+                );
+            }
+            assert_eq!(shown_uri(&app), "spotify:track:b", "spoken: {spoken}");
+            app.backend.shutdown();
+        }
+    }
+
+    /// Playback is read once more five seconds before a song's end, so the
+    /// clock the turn goes by is a fresh one.
+    #[test]
+    fn the_end_of_a_song_on_another_device_is_checked_just_before_it() {
+        let mut app = song_over_on_sonos();
+        let now = Instant::now();
+        app.remote_polled_at = now;
+        app.remote = Some(RemoteSnapshot {
+            state: song_on_sonos("spotify:track:a", 150_000),
+            received_at: now,
+        });
+        assert_eq!(app.remote_poll_interval(), (Duration::from_secs(25), false));
+
+        app.remote.as_mut().unwrap().state.progress_ms = Some(175_000);
+        assert_eq!(app.remote_poll_interval(), (Duration::from_secs(6), true));
+        app.backend.shutdown();
     }
 
     /// Another device taking over stops this computer while the last poll

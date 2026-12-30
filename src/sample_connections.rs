@@ -191,7 +191,10 @@ impl Connections {
     }
 
     fn related(&self) -> impl Iterator<Item = &Recording> {
-        self.samples_from.iter().chain(&self.sampled_by).chain(&self.covers)
+        self.samples_from
+            .iter()
+            .chain(&self.sampled_by)
+            .chain(&self.covers)
     }
 
     pub fn related_recording(&self, id: &str) -> Option<&Recording> {

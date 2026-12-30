@@ -1261,6 +1261,21 @@ plays on cause no request. Polls caused by pushes are at least a second
 apart. The regular poll continues unchanged as a fallback, and without
 playback enabled there is no session and nothing is pushed.
 
+A song that ends by itself on another device gives way to the next one at
+once, without waiting for any of this. Spotifast reads playback once more
+about five seconds before the end, and the queue once if it has not been read
+for that song yet and the connection is not metered. At the end by its own
+clock it shows the next song from the queue, or the next song or spoken line
+from the DJ's own list, and sends no command. Under Repeat One the same song
+starts again. A push naming the song that followed the one shown does the
+same as soon as it arrives. The playback reads after that decide: one still
+naming the old song near its end is held off for up to six seconds and asked
+again, and one naming another song, or the old song far from its end, shows
+at once. Spotifast waits for Spotify when the next song is not certain, while
+playback is paused, when a sleep timer stops at the end of the song, and for
+the song after one of the DJ's lines, whose length Spotify does not give. Its
+own Soloist reports its songs itself.
+
 Local playback has one output on every platform, fastframe-audio: CoreAudio on
 macOS, WASAPI on Windows, and on Linux PipeWire when it is running, otherwise a
 PulseAudio server, otherwise ALSA directly. It talks only to the local sound

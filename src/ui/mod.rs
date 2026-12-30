@@ -248,7 +248,11 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
         } else {
             0.0
         },
-        panels && (app.show_devices || app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel),
+        panels
+            && (app.show_devices
+                || app.show_queue_panel
+                || app.show_lyrics_panel
+                || app.show_friends_panel),
         ctx.input(|input| input.viewport().monitor_size.map(|size| size.x)),
     )
     .round();

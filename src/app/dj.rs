@@ -452,7 +452,7 @@ impl App {
 
     /// Keeps the details the queue read has of the song `uri`, for the
     /// player bar to name it. Returns whether they are known now.
-    fn keep_queued_details(&mut self, uri: &str) -> bool {
+    pub(super) fn keep_queued_details(&mut self, uri: &str) -> bool {
         if self.has_details(uri) {
             return true;
         }

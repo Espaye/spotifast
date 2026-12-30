@@ -706,7 +706,7 @@ fn contributors(app: &mut App, ui: &mut egui::Ui, view: &View, credits: &[Contri
             let visible=ui.is_rect_visible(rect);
             if let Some(id)=credit.id.strip_prefix("spotify:artist:") && (visible || !app.metered()) {
                 let target=Target::Artist(credit.id.clone());
-                if let Some(url)=app.info_artist(id).and_then(|a|crate::api::models::pick_image(&a.images,160)){
+                if let Some(url)=view.pictures.get(&target).and_then(Option::as_ref).map(|p|p.url.as_str()).or_else(||app.info_artist(id).and_then(|a|crate::api::models::pick_image(&a.images,160))){
                     if !visible {app.backend.art().prefetch(ui.ctx(),url);}
                 }else if !view.pictures.contains_key(&target) {
                     app.actions.push(Action::SamplePicture{request:view.request,target});

@@ -16205,6 +16205,19 @@ impl App {
             }
             ApiResponse::Artist { id, result } => {
                 self.receive_info_artist(&id, &result);
+                // Resolve only the requested Spotify ID. Credits never create
+                // artist pages, follow lookups or biography requests.
+                if let Some(Dialog::SampleConnections(view))=&mut self.dialog
+                    && let Ok(artist)=&result && artist.id==id {
+                    let uri=format!("spotify:artist:{id}");
+                    let target=crate::sample_connections::images::Target::Artist(uri.clone());
+                    if view.unpictured_artist(view.request,&uri).is_some(){
+                        let _=view.receive_spotify_artist(view.request,&uri,false,Some(artist.clone()));
+                        if let Some(Some(photo))=view.pictures.get(&target) {
+                            self.sample_cache.keep_picture(target,photo.clone());
+                        }
+                    }
+                }
                 if let Ok(artist) = &result {
                     if let Some(image) = pick_image(&artist.images, 64) {
                         self.tint_for(Some(image));
@@ -22702,15 +22715,6 @@ impl App {
         let uri = format!("spotify:artist:{id}");
         // Monthly listeners and the biography, as the artist page reads them.
         self.request_play_counts(&uri);
-        if !self.info_artists.contains_key(id) {
-            self.request_contains(vec![uri]);
-        }
-        self.request_portrait(id);
-    }
-
-    /// SongDNA needs only the picture, without biography or follow state.
-    fn request_portrait(&mut self, id:&str) {
-        if !self.is_connected() || !self.network_reachable {return;}
         let page = self.artist_pages.get(id).map(|page| &page.artist);
         if self.info_artists.contains_key(id) || page.is_some_and(Loadable::is_loading) {
             return;
@@ -22720,6 +22724,7 @@ impl App {
             .or_else(|| self.known_artist(id))
             .filter(|artist| !artist.images.is_empty())
             .cloned();
+        self.request_contains(vec![uri]);
         let entry = match known {
             Some(artist) => Loadable::Loaded(artist),
             None => {
@@ -23924,7 +23929,10 @@ impl App {
                         // where MusicBrainz takes a second for each artist.
                         crate::sample_connections::images::Target::Artist(id) => {
                             if let Some(artist)=id.strip_prefix("spotify:artist:"){
-                                self.request_portrait(artist);
+                                if self.network_reachable && !self.info_artists.get(artist).is_some_and(Loadable::is_loading)
+                                    && !self.artist_pages.get(artist).is_some_and(|p|p.artist.is_loading()) {
+                                    self.backend.api(ApiRequest::Artist{id:artist.to_owned()});
+                                }
                             }else if let Some(name) = view.unpictured_artist(request, id) {
                                 self.backend.api(ApiRequest::SampleArtist {
                                     request,
@@ -70559,6 +70567,34 @@ mod tests {
         app.sync_liked_songs();
         assert_eq!(app.liked_song_count_for_artist("a9"), 1);
     }
+
+    #[test]
+    fn songdna_portraits_use_artist_ids_and_stay_out_of_follow_requests(){
+        use crate::sample_connections::{Found,Query,images};
+        let ctx=egui::Context::default();
+        let mut app=headless_app();
+        app.auth=AuthStatus::Connected{username:"listener".into()};
+        app.network_reachable=true;
+        let query=Query::from_track(&Track{id:Some("rock".into()),uri:"spotify:track:rock".into(),name:"Example".into(),..Default::default()}).unwrap();
+        let mut data=crate::sample_connections::parse_connections(&serde_json::from_str(include_str!("testdata/samples/rockafeller.json")).unwrap()).unwrap();
+        let uri="spotify:artist:1234567890123456789012";
+        data.contributors[0].id=uri.into();
+        app.sample_cache.keep_found(query.clone(),Found::Connections(Box::new(data)));
+        app.apply(Action::SampleConnections(query),&ctx);
+        let Some(Dialog::SampleConnections(view))=&app.dialog else{panic!("SongDNA")};
+        let request=view.request;
+        let target=images::Target::Artist(uri.into());
+        app.apply(Action::SamplePicture{request,target:target.clone()},&ctx);
+        let id=uri.strip_prefix("spotify:artist:").unwrap().to_string();
+        let photo="https://i.scdn.co/image/portrait";
+        app.handle_api(ApiResponse::Artist{id:id.clone(),result:Ok(Artist{id:id.clone(),images:vec![crate::api::models::Image{url:photo.into(),width:Some(160),height:Some(160)}],..Default::default()})});
+        let Some(Dialog::SampleConnections(view))=&app.dialog else{panic!("SongDNA closed")};
+        assert_eq!(view.pictures[&target].as_ref().unwrap().url,photo);
+        assert!(app.sample_cache.pictures().contains_key(&target));
+        assert!(!app.info_artists.contains_key(&id) && !app.saved_pending.contains(uri));
+        app.backend.shutdown();
+    }
+
 
     /// A song seen before opens filled in, pictures included, with no
     /// request at all. A failed retry never takes the shown answer away, and

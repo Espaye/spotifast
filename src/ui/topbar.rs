@@ -12,7 +12,7 @@ use crate::theme::{self, Icon, Palette};
 
 /// The gap the bar keeps between everything it lays out.
 const ITEM_SPACING: f32 = 8.0;
-/// The account avatar, and the icon in each of the three buttons beside it.
+/// The account avatar, and the icon in each of the buttons beside it.
 const AVATAR_SIZE: f32 = 36.0;
 const ICON_BUTTON_ICON: f32 = 19.0;
 /// `theme::icon_button` pads its icon by 12 px.
@@ -387,7 +387,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let offline_width = if app.network_reachable {
                 0.0
             } else {
-                ICON_BUTTON_SIZE + 4.0
+                ICON_BUTTON_SIZE + 4.0 + ITEM_SPACING
             };
             let controls = RIGHT_CONTROLS_WIDTH
                 - if !app.visualizers_available() {

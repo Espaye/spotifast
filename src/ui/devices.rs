@@ -402,7 +402,6 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let palette = app.palette;
-    let locale = app.locale;
     let button = ctx
         .data(|data| data.get_temp::<Rect>(egui::Id::unique(BUTTON_RECT_ID)))
         .unwrap_or_else(|| Rect::from_min_size(pos2(400.0, 400.0), vec2(0.0, 0.0)));
@@ -418,240 +417,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             super::widgets::menu_frame(&palette).show(ui, |ui| {
                 ui.set_width(width);
-                ui.horizontal(|ui| {
-                    ui.add_space(6.0);
-                    theme::text(
-                        ui,
-                        gettext(locale, "Connect to a device").as_ref(),
-                        theme::bold(16.0),
-                        palette.text,
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if app.devices_loading {
-                            theme::spinner(ui, 16.0, palette.accent);
-                        } else if theme::icon_button(
-                            ui,
-                            Icon::Refresh,
-                            15.0,
-                            palette.secondary,
-                            palette.text,
-                            &gettext(locale, "Refresh"),
-                        )
-                        .clicked()
-                        {
-                            app.actions.push(Action::RefreshDevices);
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-                let local_id = app.local_device_id.clone();
-                let soloist_id = app.soloist_device_id.clone();
-                // Offer one local destination once the managed player is
-                // ready. Keep an actually playing built-in engine visible;
-                // switching Soloist off in Settings restores its idle row.
-                let hide_builtin = soloist_id.is_some() && !app.local.is_active();
-                let mut devices: Vec<Device> = app.devices.clone();
-                if app.local_ready
-                    && let Some(local_id) = &local_id
-                    && !devices
-                        .iter()
-                        .any(|device| device.id.as_deref() == Some(local_id.as_str()))
-                {
-                    devices.insert(
-                        0,
-                        Device {
-                            id: Some(local_id.clone()),
-                            // Named without its suffix; the row below adds it.
-                            name: app.settings.device_name.clone(),
-                            is_active: app.local.is_active(),
-                            is_restricted: false,
-                            volume_percent: Some(crate::app::volume_to_percent(app.local.volume)),
-                            supports_volume: Some(true),
-                            kind: "computer".into(),
-                        },
-                    );
-                }
-                let active_id = match app.target() {
-                    crate::app::Target::Local => local_id.clone(),
-                    crate::app::Target::Remote(id) => id,
-                };
-                // Spotify leaves a Sonos out of its list; it is offered from
-                // the network instead and driven over Connect.
-                for receiver in &app.receivers {
-                    let listed = devices
-                        .iter()
-                        .any(|device| device.id.is_some() && device.id == receiver.device_id);
-                    if !listed
-                        && let Some(row) =
-                            crate::sonos::device_row(receiver, receiver.device_id == active_id)
-                    {
-                        devices.push(row);
-                    }
-                }
-                name_devices(&mut devices, &app.receivers);
-                let mut seen = std::collections::HashSet::new();
-                devices
-                    .retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
-
-                let active_id = match app.remote_output() {
-                    Some(output) if output.id == active_id && (soloist_id.is_some() || output.is_restricted) => {
-                        include_output(&mut devices, output)
-                    }
-                    _ => active_id,
-                };
-
-                // Receivers on the network that Spotify has not listed yet.
-                // They are real speakers the user can see in the official
-                // client, so offering them here is the whole point.
-                let waiting: Vec<crate::zeroconf::Receiver> = app
-                    .receivers
-                    .iter()
-                    .filter(|receiver| !receiver_is_listed(receiver, &devices))
-                    .cloned()
-                    .collect();
-
-                let mut rows: Vec<_> = devices
-                    .into_iter()
-                    .map(OutputRow::Device)
-                    .chain(waiting.into_iter().map(OutputRow::Receiver))
-                    .collect();
-                if hide_builtin {
-                    rows.retain(|row| {
-                        row.identity().is_none_or(|id| Some(id) != local_id.as_deref())
-                    });
-                }
-                rank_outputs(
-                    &mut rows,
-                    &app.device_history,
-                    app.user_id(),
-                    active_id.as_deref(),
-                );
-
-                let max_height = (position.y - ctx.content_rect().top() - 62.0).clamp(52.0, 416.0);
-                crate::autoscroll::show(
-                    ui,
-                    "connect-device-list",
-                    egui::ScrollArea::vertical()
-                        // Grow past the Area's remembered height when discovery
-                        // adds devices. Short lists still shrink to their contents.
-                        .min_scrolled_height(max_height)
-                        .max_height(max_height),
-                    egui::Vec2b::new(false, true),
-                    |ui| {
-                        if !app.local_ready && soloist_id.is_none() {
-                            enable_playback_row(app, ui);
-                        }
-                        if rows.is_empty() && app.local_ready {
-                            ui.add_space(8.0);
-                            theme::subtle(
-                                ui,
-                                &palette,
-                                &gettext(
-                                    locale,
-                                    "No devices found. Open Spotify on another device, then refresh.",
-                                ),
-                            );
-                            ui.add_space(8.0);
-                        }
-
-                        for row in &rows {
-                            ui.push_id(row.widget_key(), |ui| {
-                                let OutputRow::Device(device) = row else {
-                                    if let OutputRow::Receiver(receiver) = row {
-                                        receiver_row(app, ui, receiver);
-                                    }
-                                    return;
-                                };
-                                let is_local = device.id.is_some() && device.id == local_id;
-                                let is_soloist = device.id.is_some() && device.id == soloist_id;
-                                let active = device.id.is_some() && device.id == active_id;
-                                let name = if is_soloist {
-                                    gettext(locale, "This computer").into_owned()
-                                } else if is_local {
-                                    // Translators: {name} is the name this computer uses in Spotify Connect.
-                                    gettext(locale, "{name} (this computer)")
-                                        .replace("{name}", &device.name)
-                                } else {
-                                    device.name.clone()
-                                };
-                                let (rect, response) = ui.allocate_exact_size(
-                                    vec2(ui.available_width(), 52.0),
-                                    Sense::click(),
-                                );
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
-                                });
-                                if response.hovered() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        CornerRadius::same(6),
-                                        palette.surface_hover,
-                                    );
-                                }
-                                let color = if active && !is_soloist { palette.accent } else { palette.text };
-                                let icon_rect = Rect::from_center_size(
-                                    pos2(rect.left() + 24.0, rect.center().y),
-                                    egui::Vec2::splat(22.0),
-                                );
-                                (if is_soloist { Icon::Laptop } else { device_icon(&device.kind) })
-                                    .image(color, 22.0)
-                                    .paint_at(ui, icon_rect);
-                                let painter = ui.painter().with_clip_rect(rect);
-                                crate::bidi::paint_line(
-                                    &painter,
-                                    rect.left() + 48.0,
-                                    rect.right() - 12.0,
-                                    rect.center().y - 9.0,
-                                    &name,
-                                    theme::medium(14.0),
-                                    color,
-                                );
-                                let status = if is_soloist {
-                                    "Soloist".to_owned()
-                                } else if active {
-                                    gettext(locale, "Listening on this device").into_owned()
-                                } else if device.is_restricted {
-                                    gettext(locale, "Restricted").into_owned()
-                                } else if is_local {
-                                    gettext(locale, "Play here").into_owned()
-                                } else {
-                                    device.kind.replace('_', " ")
-                                };
-                                painter.text(
-                                    pos2(rect.left() + 48.0, rect.center().y + 10.0),
-                                    egui::Align2::LEFT_CENTER,
-                                    status,
-                                    theme::regular(12.0),
-                                    if active && !is_soloist {
-                                        palette.accent
-                                    } else {
-                                        palette.secondary
-                                    },
-                                );
-                                if active {
-                                    let dot = pos2(rect.right() - 16.0, rect.center().y);
-                                    if is_soloist {
-                                        Icon::Check.image(palette.secondary, 16.0).paint_at(ui,
-                                            Rect::from_center_size(dot, egui::Vec2::splat(16.0)));
-                                    } else {
-                                        ui.painter().circle_filled(dot, 4.0, palette.accent);
-                                    }
-                                }
-                                // While a speaker connects, this computer still
-                                // plays, and choosing it keeps playback here.
-                                if response.clicked()
-                                    && (!active || (is_local && app.leaving_this_computer()))
-                                    && let Some(id) = &device.id
-                                {
-                                    app.actions.push(Action::Transfer(id.clone()));
-                                }
-                            });
-                        }
-                    },
-                );
-                if app.local_ready && !hide_builtin {
-                    output_picker(app, ui);
-                }
+                contents(app, ui, (position.y - ctx.content_rect().top() - 18.0).clamp(96.0, 460.0));
             });
         });
     let popup_rect = area.response.rect;
@@ -664,6 +430,248 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
     });
     if clicked_outside {
         app.show_devices = false;
+    }
+}
+
+pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, height: f32) {
+    let palette = app.palette;
+    let locale = app.locale;
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        theme::text(
+            ui,
+            gettext(locale, "Connect to a device").as_ref(),
+            theme::bold(16.0),
+            palette.text,
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if theme::icon_button(ui, Icon::X, 18.0, palette.secondary, palette.text, &gettext(locale, "Close")).clicked() {
+                app.actions.push(Action::ToggleDevicesPopup);
+            }
+            if app.devices_loading {
+                theme::spinner(ui, 16.0, palette.accent);
+            } else if theme::icon_button(
+                ui,
+                Icon::Refresh,
+                15.0,
+                palette.secondary,
+                palette.text,
+                &gettext(locale, "Refresh"),
+            )
+            .clicked()
+            {
+                app.actions.push(Action::RefreshDevices);
+            }
+        });
+    });
+    ui.add_space(4.0);
+    let local_id = app.local_device_id.clone();
+    let soloist_id = app.soloist_device_id.clone();
+    // Offer one local destination once the managed player is
+    // ready. Keep an actually playing built-in engine visible;
+    // switching Soloist off in Settings restores its idle row.
+    let hide_builtin = soloist_id.is_some() && !app.local.is_active();
+    let mut devices: Vec<Device> = app.devices.clone();
+    if app.local_ready
+        && let Some(local_id) = &local_id
+        && !devices
+            .iter()
+            .any(|device| device.id.as_deref() == Some(local_id.as_str()))
+    {
+        devices.insert(
+            0,
+            Device {
+                id: Some(local_id.clone()),
+                // Named without its suffix; the row below adds it.
+                name: app.settings.device_name.clone(),
+                is_active: app.local.is_active(),
+                is_restricted: false,
+                volume_percent: Some(crate::app::volume_to_percent(app.local.volume)),
+                supports_volume: Some(true),
+                kind: "computer".into(),
+            },
+        );
+    }
+    let active_id = match app.target() {
+        crate::app::Target::Local => local_id.clone(),
+        crate::app::Target::Remote(id) => id,
+    };
+    // Spotify leaves a Sonos out of its list; it is offered from
+    // the network instead and driven over Connect.
+    for receiver in &app.receivers {
+        let listed = devices
+            .iter()
+            .any(|device| device.id.is_some() && device.id == receiver.device_id);
+        if !listed
+            && let Some(row) =
+                crate::sonos::device_row(receiver, receiver.device_id == active_id)
+        {
+            devices.push(row);
+        }
+    }
+    name_devices(&mut devices, &app.receivers);
+    let mut seen = std::collections::HashSet::new();
+    devices
+        .retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
+
+    let active_id = match app.remote_output() {
+        Some(output) if output.id == active_id && (soloist_id.is_some() || output.is_restricted) => {
+            include_output(&mut devices, output)
+        }
+        _ => active_id,
+    };
+
+    // Receivers on the network that Spotify has not listed yet.
+    // They are real speakers the user can see in the official
+    // client, so offering them here is the whole point.
+    let waiting: Vec<crate::zeroconf::Receiver> = app
+        .receivers
+        .iter()
+        .filter(|receiver| !receiver_is_listed(receiver, &devices))
+        .cloned()
+        .collect();
+
+    let mut rows: Vec<_> = devices
+        .into_iter()
+        .map(OutputRow::Device)
+        .chain(waiting.into_iter().map(OutputRow::Receiver))
+        .collect();
+    if hide_builtin {
+        rows.retain(|row| {
+            row.identity().is_none_or(|id| Some(id) != local_id.as_deref())
+        });
+    }
+    rank_outputs(
+        &mut rows,
+        &app.device_history,
+        app.user_id(),
+        active_id.as_deref(),
+    );
+
+    let max_height = (height - if app.local_ready && !hide_builtin { 112.0 } else { 44.0 }).max(52.0);
+    crate::autoscroll::show(
+        ui,
+        "connect-device-list",
+        egui::ScrollArea::vertical()
+            // Grow past the Area's remembered height when discovery
+            // adds devices. Short lists still shrink to their contents.
+            .min_scrolled_height(max_height)
+            .max_height(max_height),
+        egui::Vec2b::new(false, true),
+        |ui| {
+            if !app.local_ready && soloist_id.is_none() {
+                enable_playback_row(app, ui);
+            }
+            if rows.is_empty() && app.local_ready {
+                ui.add_space(8.0);
+                theme::subtle(
+                    ui,
+                    &palette,
+                    &gettext(
+                        locale,
+                        "No devices found. Open Spotify on another device, then refresh.",
+                    ),
+                );
+                ui.add_space(8.0);
+            }
+
+            for row in &rows {
+                ui.push_id(row.widget_key(), |ui| {
+                    let OutputRow::Device(device) = row else {
+                        if let OutputRow::Receiver(receiver) = row {
+                            receiver_row(app, ui, receiver);
+                        }
+                        return;
+                    };
+                    let is_local = device.id.is_some() && device.id == local_id;
+                    let is_soloist = device.id.is_some() && device.id == soloist_id;
+                    let active = device.id.is_some() && device.id == active_id;
+                    let name = if is_soloist {
+                        gettext(locale, "This computer").into_owned()
+                    } else if is_local {
+                        // Translators: {name} is the name this computer uses in Spotify Connect.
+                        gettext(locale, "{name} (this computer)")
+                            .replace("{name}", &device.name)
+                    } else {
+                        device.name.clone()
+                    };
+                    let (rect, response) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), 52.0),
+                        Sense::click(),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
+                    });
+                    if response.hovered() {
+                        ui.painter().rect_filled(
+                            rect,
+                            CornerRadius::same(6),
+                            palette.surface_hover,
+                        );
+                    }
+                    let color = if active && !is_soloist { palette.accent } else { palette.text };
+                    let icon_rect = Rect::from_center_size(
+                        pos2(rect.left() + 24.0, rect.center().y),
+                        egui::Vec2::splat(22.0),
+                    );
+                    (if is_soloist { Icon::Laptop } else { device_icon(&device.kind) })
+                        .image(color, 22.0)
+                        .paint_at(ui, icon_rect);
+                    let painter = ui.painter().with_clip_rect(rect);
+                    crate::bidi::paint_line(
+                        &painter,
+                        rect.left() + 48.0,
+                        rect.right() - 12.0,
+                        rect.center().y - 9.0,
+                        &name,
+                        theme::medium(14.0),
+                        color,
+                    );
+                    let status = if is_soloist {
+                        "Soloist".to_owned()
+                    } else if active {
+                        gettext(locale, "Listening on this device").into_owned()
+                    } else if device.is_restricted {
+                        gettext(locale, "Restricted").into_owned()
+                    } else if is_local {
+                        gettext(locale, "Play here").into_owned()
+                    } else {
+                        device.kind.replace('_', " ")
+                    };
+                    painter.text(
+                        pos2(rect.left() + 48.0, rect.center().y + 10.0),
+                        egui::Align2::LEFT_CENTER,
+                        status,
+                        theme::regular(12.0),
+                        if active && !is_soloist {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        },
+                    );
+                    if active {
+                        let dot = pos2(rect.right() - 16.0, rect.center().y);
+                        if is_soloist {
+                            Icon::Check.image(palette.secondary, 16.0).paint_at(ui,
+                                Rect::from_center_size(dot, egui::Vec2::splat(16.0)));
+                        } else {
+                            ui.painter().circle_filled(dot, 4.0, palette.accent);
+                        }
+                    }
+                    // While a speaker connects, this computer still
+                    // plays, and choosing it keeps playback here.
+                    if response.clicked()
+                        && (!active || (is_local && app.leaving_this_computer()))
+                        && let Some(id) = &device.id
+                    {
+                        app.actions.push(Action::Transfer(id.clone()));
+                    }
+                });
+            }
+        },
+    );
+    if app.local_ready && !hide_builtin {
+        output_picker(app, ui);
     }
 }
 

@@ -11703,23 +11703,14 @@ mod tests {
                     .unwrap_or_else(|| panic!("{label} was never drawn: {placed:?}"))
                     .1
             };
-            let tabs = ["Lyrics", "Info", "Queue", "Recent"].map(at);
-            assert!(
-                (tabs[2].center().y - tabs[3].center().y).abs() < 10.0,
-                "{tabs:?}"
-            );
-            for (index, tab) in tabs.iter().enumerate() {
-                for other in &tabs[index + 1..] {
-                    assert!(!tab.intersects(*other), "{placed:?}");
-                }
+            // The navigation row uses icons. The accessibility tests below
+            // also check each button's bounds at this width in four locales.
+            for label in ["Lyrics", "Info", "Queue", "Recent"] {
+                assert!(!placed.iter().any(|(text, rect)| text == label &&
+                    rect.left() > 990.0 && rect.top() < 76.0), "{placed:?}");
             }
             if lyrics {
-                // The local Sync lyrics button stays below the tabs.
-                assert!(
-                    tabs.iter()
-                        .all(|tab| at("Sync lyrics").top() >= tab.bottom()),
-                    "{placed:?}"
-                );
+                assert!(at("Sync lyrics").top() > 32.0);
             }
         }
         app.backend.shutdown();
@@ -11797,8 +11788,10 @@ mod tests {
             )],
             1600.0,
         );
+        assert!(app.lyrics_fullscreen.is_some());
+        app.apply(Action::SetLyricsFullscreen(false), &ctx);
         assert!(app.show_lyrics_panel);
-        assert_eq!(app.song_tab, SongTab::Lyrics);
+        assert_eq!(app.song_tab, SongTab::Info);
         app.backend.shutdown();
     }
 

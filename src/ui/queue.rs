@@ -60,11 +60,15 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
             ui.ctx(),
-            app.show_queue_panel,
-            app.show_lyrics_panel,
+            app.show_queue_panel || app.show_devices,
+            app.show_lyrics_panel && !app.show_devices,
             ui.available_width(),
         );
         ui.add_space(window_controls.queue_top);
+        if app.show_devices {
+            super::devices::contents(app, ui, ui.available_height());
+            return;
+        }
         let tab = app.queue_tab;
         let offer_save = tab == QueueTab::Queue && !app.queue_playlist_uris().is_empty();
         let mut close = false;
@@ -173,19 +177,15 @@ pub(super) fn panel_tabs(
     let focus = egui::Id::unique("panel-tab-focus");
     let mut picked = None;
     let labels = tab_labels(locale);
-    // Keep Queue and Recent together when both fit on a fresh row.
-    let pair = theme::soft_button_width(&tabs, &labels[2].1)
-        + TAB_GAP
-        + theme::soft_button_width(&tabs, &labels[3].1);
     for (tab, label) in labels {
-        if tab == PanelTab::Queue
-            && pair <= tabs.available_width()
-            && pair > tabs.available_rect_before_wrap().width()
-        {
-            tabs.end_row();
-            tabs.set_row_height(height);
-        }
-        let chip = theme::soft_button(&mut tabs, palette, None, &label, tab == current);
+        let icon = match tab {
+            PanelTab::Lyrics => Icon::MicVocal,
+            PanelTab::Info => Icon::Music,
+            PanelTab::Queue => Icon::ListVideo,
+            PanelTab::Recents => Icon::Clock,
+        };
+        let chip = theme::toggle_icon_button(&mut tabs, icon, 17.0,
+            if tab == current { palette.accent } else { palette.secondary }, &label);
         if tab == current && tabs.data(|data| data.get_temp::<PanelTab>(focus)) == Some(tab) {
             chip.request_focus();
             tabs.data_mut(|data| data.remove::<PanelTab>(focus));

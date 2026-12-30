@@ -1314,7 +1314,8 @@ pub struct App {
     duplicate_prompts: std::collections::VecDeque<Dialog>,
     sample_request: u64,
     /// Sample connections answers kept so a view opens filled in.
-    sample_cache: crate::sample_connections::Cache,
+    pub(crate) sample_cache: crate::sample_connections::Cache,
+    pub(crate) sample_preview: Option<(crate::sample_connections::Query, Loadable<crate::sample_connections::Found>)>,
     cover_request: u64,
     cover_uploads: HashMap<String, u64>,
     /// Successful uploads stay visible while Spotify propagates the new image.
@@ -1322,6 +1323,9 @@ pub struct App {
     /// A cover that failed to upload with no Edit details open, as New
     /// playlist's does, and why. The next Edit details offers it again.
     failed_covers: HashMap<String, (crate::playlist_cover::Cover, String)>,
+    now_playing_open: bool,
+    app_restore_maximized: bool,
+    lyrics_return_panel: Option<Option<SongTab>>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
     /// The tab of the panel `show_lyrics_panel` opens.
@@ -2362,6 +2366,7 @@ impl App {
             accent_failed: HashMap::new(),
             dialog: None,
             duplicate_prompts: Default::default(),
+            sample_preview: None,
             sample_request: 0,
             sample_cache: Default::default(),
             cover_request: 0,
@@ -2369,8 +2374,16 @@ impl App {
             uploaded_covers: Default::default(),
             failed_covers: HashMap::new(),
             show_queue_panel: session.queue_open.unwrap_or(false),
-            show_lyrics_panel: false,
-            song_tab: SongTab::default(),
+            now_playing_open: session.now_playing_open.unwrap_or(options.restore_sign_in),
+            app_restore_maximized: false,
+            lyrics_return_panel: None,
+            show_lyrics_panel: !session.queue_open.unwrap_or(false)
+                && session.now_playing_open.unwrap_or(options.restore_sign_in),
+            song_tab: if session.now_playing_open.unwrap_or(options.restore_sign_in) {
+                SongTab::Info
+            } else {
+                SongTab::default()
+            },
             info_artists: HashMap::new(),
             artist_biographies: HashMap::new(),
             show_friends_panel: false,
@@ -5096,6 +5109,14 @@ impl App {
                     if request != self.sample_request {
                         continue;
                     }
+                    if let Some((pending, answer)) = &mut self.sample_preview
+                        && pending.is(&query)
+                    {
+                        *answer = match &result {
+                            Ok(found) => Loadable::Loaded(found.clone()),
+                            Err(message) => Loadable::Failed(message.clone()),
+                        };
+                    }
                     if done
                         && let Ok(found) = &result
                         && found.is_whole()
@@ -6085,10 +6106,14 @@ impl App {
         query: crate::sample_connections::Query,
         history: Vec<crate::sample_connections::Query>,
     ) {
-        self.sample_request = self.sample_request.wrapping_add(1);
+        let shared = self.sample_preview.as_ref().is_some_and(|(q, state)| q.is(&query) && state.is_loading());
+        if !shared {
+            self.sample_preview = None;
+            self.sample_request = self.sample_request.wrapping_add(1);
+        }
         // A song seen before opens filled in with no request at all.
         let known = self.sample_cache.found(&query).cloned();
-        if known.is_none() {
+        if known.is_none() && !shared {
             self.backend.send(Command::SampleConnections {
                 request: self.sample_request,
                 query: query.clone(),
@@ -6150,6 +6175,7 @@ impl App {
         }
         self.backend.send(Command::CancelSampleConnections);
         self.sample_request = self.sample_request.wrapping_add(1);
+        self.sample_preview = None;
         self.sample_cache.clear();
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
@@ -22001,6 +22027,10 @@ impl App {
             if self.lyrics_restore_maximized {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             }
+            if let Some(panel) = self.lyrics_return_panel.take() {
+                self.show_lyrics_panel = !self.show_queue_panel && panel.is_some();
+                if let Some(tab) = panel { self.song_tab = tab; }
+            }
             self.lyrics_fullscreen_restoring = Some(was_fullscreen);
             self.lyrics_fullscreen_seen = false;
             self.lyrics_line_shown = None;
@@ -22016,9 +22046,17 @@ impl App {
     /// Closes the song panel when it is open on `tab`, and otherwise shows
     /// `tab` in it, in the place of the queue and friends panels.
     fn toggle_song_panel(&mut self, tab: SongTab, ctx: &egui::Context) {
-        let leaving_lyrics = self.lyrics_fullscreen.is_some() && tab == SongTab::Lyrics;
+        let was_fullscreen = self.lyrics_fullscreen.is_some();
+        let leaving_lyrics = was_fullscreen && tab == SongTab::Lyrics;
+        let closing = !was_fullscreen && !self.show_devices && self.show_lyrics_panel && self.song_tab == tab;
+        self.show_devices = false;
+        if tab == SongTab::Info {
+            self.now_playing_open = !closing;
+            self.session_dirty = true;
+        }
         self.leave_lyrics_fullscreen(ctx);
-        if leaving_lyrics || (self.show_lyrics_panel && self.song_tab == tab) {
+        if leaving_lyrics { return; }
+        if closing {
             self.show_lyrics_panel = false;
             return;
         }
@@ -22041,6 +22079,8 @@ impl App {
     /// other's limits. The chosen width is carried, never the drawn one, which
     /// a narrow window may be holding back.
     fn show_panel_tab(&mut self, tab: PanelTab) {
+        self.show_devices = false;
+        if tab == PanelTab::Info { self.now_playing_open = true; self.session_dirty = true; }
         let song = match tab {
             PanelTab::Lyrics => Some(SongTab::Lyrics),
             PanelTab::Info => Some(SongTab::Info),
@@ -23302,6 +23342,16 @@ impl App {
                     });
                 }
             }
+            Action::PreviewSongDna(query) => {
+                if self.dialog.is_none() && self.is_connected() && self.network_reachable
+                    && self.sample_cache.found(&query).is_none()
+                    && !self.sample_preview.as_ref().is_some_and(|(q, _)| q.is(&query))
+                {
+                    self.sample_request = self.sample_request.wrapping_add(1);
+                    self.sample_preview = Some((query.clone(), Loadable::Loading));
+                    self.backend.send(Command::SampleConnections { request: self.sample_request, query });
+                }
+            }
             Action::SampleConnections(query) => {
                 // Only the open view can ask for another recording: the song
                 // menu sits behind it. Trying again is no step.
@@ -23377,6 +23427,7 @@ impl App {
             }
             Action::CloseDialog => {
                 if matches!(self.dialog, Some(Dialog::SampleConnections(_))) {
+                    self.sample_preview = None;
                     self.backend.send(Command::CancelSampleConnections);
                 }
                 if matches!(self.dialog, Some(Dialog::PersonalAppIntro)) {
@@ -23678,11 +23729,15 @@ impl App {
             }
             Action::RememberSidebarWidth => self.remember_sidebar_width(),
             Action::ToggleQueuePanel => {
+                self.show_devices = false;
+                self.session_dirty = true;
                 self.show_queue_panel = !self.show_queue_panel;
                 if self.show_queue_panel {
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
                     self.open_queue_panel();
+                } else if self.now_playing_open && self.lyrics_fullscreen.is_none() {
+                    self.show_panel_tab(PanelTab::Info);
                 }
             }
             Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics, ctx),
@@ -23690,6 +23745,7 @@ impl App {
             Action::SetSongTab(tab) => self.show_song_tab(tab),
             Action::RequestArtistInfo(id) => self.request_artist_info(&id),
             Action::ToggleFriendsPanel => {
+                self.show_devices = false;
                 self.show_friends_panel = !self.show_friends_panel;
                 if self.show_friends_panel {
                     self.show_queue_panel = false;
@@ -23697,8 +23753,28 @@ impl App {
                     self.refresh_friends();
                 }
             }
+            Action::ToggleAppFullscreen => {
+                let (full, maximized) = ctx.input(|i| (i.viewport().fullscreen == Some(true), i.viewport().maximized == Some(true)));
+                if self.lyrics_fullscreen.is_some() {
+                    self.leave_lyrics_fullscreen(ctx);
+                } else if full {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                    if std::mem::take(&mut self.app_restore_maximized) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                    }
+                } else {
+                    self.app_restore_maximized = cfg!(windows) && maximized;
+                    if self.app_restore_maximized {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                }
+            }
             Action::SetLyricsFullscreen(fullscreen) => {
                 if fullscreen && self.lyrics_fullscreen.is_none() {
+                    self.show_devices = false;
+                    self.lyrics_return_panel = Some(self.show_lyrics_panel.then_some(self.song_tab)
+                        .or(self.now_playing_open.then_some(SongTab::Info)));
                     self.lyrics_fullscreen =
                         Some(self.lyrics_fullscreen_restoring.take().unwrap_or_else(|| {
                             ctx.input(|input| input.viewport().fullscreen.unwrap_or(false))
@@ -23756,6 +23832,15 @@ impl App {
             Action::ToggleDevicesPopup => {
                 self.show_devices = !self.show_devices;
                 if self.show_devices {
+                    if !self.settings.winamp_window {
+                        self.leave_lyrics_fullscreen(ctx);
+                        if self.show_queue_panel {
+                            self.show_queue_panel = false;
+                            self.session_dirty = true;
+                            if self.now_playing_open { self.show_panel_tab(PanelTab::Info); }
+                            self.show_devices = true;
+                        }
+                    }
                     // The open picker waits for a read a rest started.
                     self.devices_warm_pending = false;
                 }
@@ -25806,6 +25891,7 @@ impl App {
                 window_pos: self.window_geometry.position,
                 window_maximized: self.window_geometry.maximized,
                 queue_open: Some(self.show_queue_panel),
+                now_playing_open: Some(self.now_playing_open),
                 queue_tab: Some(self.queue_tab.encode().to_string()),
                 winamp_pos: self.winamp.geometry.position,
                 milkdrop_pos: self.milkdrop_pos,
@@ -47474,8 +47560,7 @@ mod tests {
         app.apply(Action::ToggleQueuePanel, &ctx);
         assert_eq!(shown(&app), None);
         app.apply(Action::ToggleQueuePanel, &ctx);
-
-        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Info), "Queue returns to Now Playing");
         app.lyrics_following = false;
         app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
         assert!(app.lyrics_following, "back on Lyrics it follows the song");
@@ -47487,6 +47572,51 @@ mod tests {
         app.apply(Action::ToggleInfoPanel, &ctx);
         assert!(app.lyrics_fullscreen.is_none());
         assert_eq!(shown(&app), Some(SongTab::Info));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn temporary_panels_return_to_the_chosen_now_playing_state() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("now-playing-return");
+        for visible in [true, false] {
+            app.apply(Action::ToggleInfoPanel, &ctx);
+            assert_eq!(app.show_lyrics_panel, visible);
+            app.apply(Action::ToggleQueuePanel, &ctx);
+            assert!(app.show_queue_panel && !app.show_lyrics_panel);
+            app.apply(Action::ToggleDevicesPopup, &ctx);
+            assert!(app.show_devices && !app.show_queue_panel);
+            app.apply(Action::ToggleDevicesPopup, &ctx);
+            assert_eq!(app.show_lyrics_panel, visible);
+            app.apply(Action::SetLyricsFullscreen(true), &ctx);
+            app.apply(Action::SetLyricsFullscreen(false), &ctx);
+            assert_eq!(app.show_lyrics_panel, visible);
+            if visible { assert_eq!(app.song_tab, SongTab::Info); }
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn app_fullscreen_and_the_lyrics_view_have_separate_lifetimes() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            app.apply(Action::ToggleAppFullscreen, ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert!(output.viewport_output[&egui::ViewportId::ROOT].commands.contains(
+            &egui::ViewportCommand::Fullscreen(true)));
+        assert!(app.lyrics_fullscreen.is_none());
+        let mut input = egui::RawInput::default();
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(true);
+        let mut output = ctx.run_ui(input, |ui| {
+            app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
+            assert_eq!(app.lyrics_fullscreen, Some(true));
+            app.apply(Action::SetLyricsFullscreen(false), ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert!(!output.viewport_output[&egui::ViewportId::ROOT].commands.contains(
+            &egui::ViewportCommand::Fullscreen(false)));
         app.backend.shutdown();
     }
 

@@ -775,7 +775,7 @@ fn tile(app: &mut App, ui: &mut egui::Ui, view: &View, credit: &Contributor, rec
     });
 }
 
-fn role_name(locale: Locale, role: &str) -> std::borrow::Cow<'static, str> {
+pub(super) fn role_name(locale: Locale, role: &str) -> std::borrow::Cow<'static, str> {
     match role {
         "main artist" => gettext(locale, "Main artist"),
         "producer" => gettext(locale, "Producer"),

@@ -1,6 +1,4 @@
-//! The Info tab beside Lyrics: the playing song, a few of its words, its
-//! first artist, and what comes next.
-
+//! Now Playing. Keep the current track visible above its lyrics and related music.
 use std::time::Duration;
 
 use egui::accesskit::Role;
@@ -10,7 +8,7 @@ use crate::api::models::pick_image;
 use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
 use crate::lyrics::Lyrics;
-use crate::model::{Action, Loadable, Page, PanelTab, SongTab};
+use crate::model::{Action, Loadable, Page, PanelTab};
 use crate::theme::{self, Icon};
 
 use super::artist::{follow_label, monthly_listeners_label};
@@ -20,8 +18,8 @@ use super::widgets;
 const PREVIEW_LINES: usize = 3;
 /// How many lines of a biography show before "See more".
 const BIOGRAPHY_LINES: usize = 4;
-const SECTION_GAP: f32 = 20.0;
-const PICTURE: f32 = 72.0;
+const SECTION_GAP: f32 = 14.0;
+const PICTURE: f32 = 56.0;
 
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -43,17 +41,16 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
             // Keep the cover and rows clear of the scroll bar.
             .content_margin(Margin {
                 left: 0,
-                right: 12,
+                right: 4,
                 top: 0,
                 bottom: 0,
             }),
         egui::Vec2b::new(false, true),
         |ui| {
             cover(app, ui, &now);
-            ui.add_space(12.0);
-            heading(app, ui, &now);
             if !now.is_episode {
                 lyrics_card(app, ui, &now);
+                song_dna(app, ui);
                 about_artist(app, ui, &now);
             }
             next_in_queue(app, ui);
@@ -86,46 +83,40 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         rect,
         10.0,
     );
-    let Some(page) = page else {
-        return;
-    };
-    let name = if now.album_name.is_empty() {
-        &now.subtitle
-    } else {
-        &now.album_name
-    };
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-    theme::focus_ring(ui, &response);
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
+    let shade = egui::Color32::from_black_alpha(235);
+    widgets::paint_vertical_gradient(ui,
+        Rect::from_min_max(pos2(rect.left(), rect.top() + side * 0.35), rect.max),
+        egui::Color32::TRANSPARENT, shade);
+    if let Some(page) = page {
+        let name = if now.album_name.is_empty() { &now.subtitle } else { &now.album_name };
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        theme::focus_ring(ui, &response);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            app.actions.push(Action::Open(page));
+        }
+    }
+
+    let white = egui::Color32::WHITE;
+    let left = rect.left() + 16.0;
+    let width = side - 32.0;
+    let text_width = width - if now.is_episode { 0.0 } else { 36.0 };
+    let title = widgets::ellipsized(ui, &now.title, theme::bold((side * 0.083).clamp(21.0, 27.0)),
+        white, text_width, 2);
+    let subtitle = widgets::ellipsized(ui, &now.subtitle, theme::semibold(14.0),
+        egui::Color32::from_gray(225), text_width, 1);
+    let height = title.size().y + subtitle.size().y + 3.0;
+    let top = pos2(left, rect.bottom() - height - 16.0);
+    let mut labels = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(top, vec2(text_width, height)))
+        .layout(Layout::top_down(Align::Min)));
+    labels.spacing_mut().item_spacing.y = 3.0;
+    labels.add(egui::Label::new(title).selectable(false)).on_hover_text(&now.title);
+    let artist = now.artists.first().and_then(|a| a.id.clone()).map(Page::Artist)
+        .or_else(|| now.show_id.clone().map(Page::Show));
+    if labels.add(egui::Label::new(subtitle).selectable(false).sense(Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&now.subtitle).clicked()
+        && let Some(page) = artist {
         app.actions.push(Action::Open(page));
     }
-}
-
-/// The title and artists, with the Like button at the right of the title.
-fn heading(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
-    let palette = app.palette;
-    let heart = if now.is_episode { 0.0 } else { 36.0 };
-    let top = ui.cursor().min;
-    let width = ui.available_width();
-    let mut text = ui.new_child(
-        UiBuilder::new()
-            .max_rect(Rect::from_min_size(top, vec2(width - heart, f32::INFINITY)))
-            .layout(Layout::top_down(Align::Min)),
-    );
-    text.spacing_mut().item_spacing.y = 4.0;
-    super::lyrics::clickable_track_text(
-        app,
-        &mut text,
-        now,
-        (theme::semibold(20.0), palette.text),
-        theme::regular(14.0),
-        palette.secondary,
-        Align::Min,
-    );
-    let used = text.min_rect();
     if !now.is_episode {
         let song = app.now_playing_item();
         let saved = song.as_ref().map_or_else(
@@ -136,12 +127,12 @@ fn heading(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         let mut cell = ui.new_child(
             UiBuilder::new()
                 .max_rect(Rect::from_min_size(
-                    pos2(top.x + width - 30.0, top.y),
+                    pos2(top.x + width - 30.0, top.y + (height - 30.0) * 0.5),
                     vec2(30.0, 30.0),
                 ))
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
-        let response = theme::icon_button(&mut cell, icon, 18.0, color, hover, &tooltip);
+        let response = theme::icon_button(&mut cell, icon, 18.0, if saved { color } else { white }, hover, &tooltip);
         if let Some(item) = &song {
             widgets::heart_menu(
                 ui,
@@ -153,10 +144,94 @@ fn heading(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             );
         }
     }
-    ui.advance_cursor_after_rect(Rect::from_min_size(
-        top,
-        vec2(width, used.height().max(30.0)),
-    ));
+}
+
+fn card(ui: &mut egui::Ui, fill: egui::Color32, body: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(SECTION_GAP);
+    egui::Frame::new().fill(fill).corner_radius(10).inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            body(ui);
+        });
+}
+
+/// Only resolve the visible track. The dialog shares the preview's request and cache.
+fn song_dna(app: &mut App, ui: &mut egui::Ui) {
+    use crate::sample_connections::{Found, Query};
+    let Some(crate::api::models::PlayableItem::Track(track)) = app.now_playing_item() else { return };
+    let Some(query) = Query::from_track(&track) else { return };
+    let palette = app.palette;
+    let locale = app.locale;
+    let preview = app.sample_preview.as_ref().filter(|(q, _)| q.is(&query));
+    let found = app.sample_cache.found(&query)
+        .or_else(|| preview.and_then(|(_, state)| state.get()));
+    let Some(Found::Connections(data)) = found else {
+        if preview.is_none() && !app.metered() && app.dialog.is_none() {
+            app.actions.push(Action::PreviewSongDna(query));
+        }
+        return;
+    };
+    let mut rows = Vec::new();
+    for (heading, songs) in [
+        (gettext(locale, "Samples used"), &data.samples_from),
+        (gettext(locale, "Sampled by"), &data.sampled_by),
+        (gettext(locale, "Covers"), &data.covers),
+    ] {
+        if let Some(song) = songs.first() {
+            rows.push((heading, songs.len(), song.clone()));
+        }
+    }
+    let people: Vec<_> = data.contributors.iter().take(3).cloned().collect();
+    let mut open = false;
+    if !rows.is_empty() {
+        card(ui, palette.surface, |ui| {
+            egui::Sides::new().shrink_left().show(ui, |ui| {
+                theme::text(ui, "SongDNA", theme::bold(16.0), palette.text);
+            }, |ui| {
+                open = theme::link(ui, gettext(locale, "Show all"), theme::semibold(13.0), palette.secondary).clicked();
+            });
+            for (label, count, song) in rows {
+                ui.add_space(10.0);
+                theme::text(ui, format!("{label} · {count}"), theme::semibold(13.0), palette.secondary);
+                ui.add_space(4.0);
+                let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+                hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &song.title));
+                widgets::paint_cover(ui, &palette, song.cover.as_ref().map(|p| p.url.as_str()),
+                    Rect::from_min_size(rect.min, vec2(44.0, 44.0)), 5.0, Icon::Music, Some(app.backend.art()));
+                for (line, offset, font, color) in [
+                    (&song.title, 3.0, theme::semibold(14.0), palette.text),
+                    (&song.artist, 23.0, theme::regular(13.0), palette.secondary),
+                ] {
+                    let text = widgets::ellipsized(ui, line, font, color, rect.width() - 54.0, 1);
+                    ui.painter().galley(rect.min + vec2(54.0, offset), text, color);
+                }
+                theme::focus_ring(ui, &hit);
+                open |= hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(&song.disambiguation).clicked();
+            }
+        });
+    }
+    if !people.is_empty() {
+        card(ui, palette.surface, |ui| {
+            egui::Sides::new().shrink_left().show(ui, |ui| {
+                theme::text(ui, gettext(locale, "Contributors"), theme::bold(15.0), palette.text);
+            }, |ui| {
+                open |= theme::link(ui, gettext(locale, "Show all"), theme::semibold(13.0), palette.secondary).clicked();
+            });
+            for person in people {
+                ui.add_space(8.0);
+                if theme::link(ui, person.name, theme::semibold(14.0), palette.text).clicked() {
+                    if person.id.starts_with("spotify:artist:") {
+                        app.actions.push(Action::OpenLink(person.id));
+                    } else { open = true; }
+                }
+                let roles = person.roles.iter().map(|role| super::sample_connections::role_name(locale, role))
+                    .collect::<Vec<_>>().join(" · ");
+                theme::text(ui, roles, theme::regular(13.0), palette.secondary);
+            }
+        });
+    }
+    if open { app.actions.push(Action::SampleConnections(query)); }
 }
 
 /// The words the preview shows at `position_ms`, each with whether it is
@@ -209,6 +284,7 @@ fn next_line_in(lyrics: &Lyrics, position_ms: u32) -> Option<Duration> {
 
 /// A few of the song's words; choosing the card shows them all.
 fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
+    let tint = app.tint_for(now.art_url.as_deref()).unwrap_or(app.palette.accent);
     // Only the playing song's words, never the last one's while they load.
     if app.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
         return;
@@ -220,7 +296,6 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     if lines.is_empty() {
         return;
     }
-    let palette = app.palette;
     let title = gettext(app.locale, "Lyrics");
     // Nobody to repaint for while paused or while the window is out of sight.
     if now.playing
@@ -230,7 +305,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         ui.ctx().request_repaint_after(wait);
     }
 
-    const PADDING: f32 = 14.0;
+    const PADDING: f32 = 16.0;
     const GAP: f32 = 6.0;
     ui.add_space(SECTION_GAP);
     let width = ui.available_width();
@@ -238,14 +313,14 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let mut galleys = vec![widgets::ellipsized(
         ui,
         &title,
-        theme::semibold(13.0),
-        palette.secondary,
+        theme::bold(14.0),
+        egui::Color32::WHITE,
         inner,
         1,
     )];
     galleys.extend(lines.iter().map(|(text, sung)| {
-        let color = if *sung { palette.accent } else { palette.text };
-        widgets::ellipsized(ui, text, theme::bold(16.0), color, inner, 2)
+        let color = if *sung || !lyrics.synced { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(155) };
+        widgets::ellipsized(ui, text, theme::bold(21.0), color, inner, 2)
     }));
     let height = galleys.iter().map(|galley| galley.size().y).sum::<f32>()
         + GAP * (galleys.len() - 1) as f32
@@ -256,11 +331,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         .join("\n");
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    let fill = if response.hovered() {
-        palette.surface_hover
-    } else {
-        palette.surface
-    };
+    let fill = egui::Color32::BLACK.lerp_to_gamma(tint, if response.hovered() { 0.46 } else { 0.40 });
     ui.painter().rect_filled(rect, 10.0, fill);
     theme::focus_ring(ui, &response);
     let mut y = rect.top() + PADDING;
@@ -279,7 +350,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
     {
-        app.actions.push(Action::SetSongTab(SongTab::Lyrics));
+        app.actions.push(Action::SetLyricsFullscreen(true));
     }
 }
 
@@ -306,7 +377,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let biography = app.artist_biographies.get(&uri).cloned();
     let following = app.is_saved(&uri).unwrap_or(false);
 
-    ui.add_space(SECTION_GAP);
+    card(ui, palette.surface, |ui| {
     theme::text(
         ui,
         gettext(locale, "About the artist"),
@@ -354,6 +425,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         ui.add_space(10.0);
         about_text(app, ui, &id, &biography);
     }
+    });
 }
 
 /// The biography's first lines, and the whole of it on request.
@@ -393,7 +465,7 @@ fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
     }
     let palette = app.palette;
     let locale = app.locale;
-    ui.add_space(SECTION_GAP);
+    card(ui, palette.surface, |ui| {
     let mut open = false;
     egui::Sides::new().shrink_left().show(
         ui,
@@ -420,6 +492,7 @@ fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.add_space(4.0);
     super::queue::queue_row(app, ui, super::queue::QueueRow::Queue(0), 1, true, 0.0);
+    });
 }
 
 #[cfg(test)]

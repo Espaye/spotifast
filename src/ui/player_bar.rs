@@ -530,12 +530,11 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         && app.settings.sidebar_visible
         && !super::sidebar_is_strip(app.settings.sidebar_width);
     let over_expand = offer_expand && ui.rect_contains_pointer(expand_rect);
+    cover_response.widget_info(|| egui::WidgetInfo::labeled(
+        egui::Role::Button, ui.is_enabled(), gettext(app.locale, "Now playing").as_ref(),
+    ));
     if cover_response.clicked() && !over_expand {
-        if let Some(id) = &now.album_id {
-            app.actions.push(Action::Open(Page::Album(id.clone())));
-        } else if let Some(id) = &now.show_id {
-            app.actions.push(Action::Open(Page::Show(id.clone())));
-        }
+        app.actions.push(Action::ToggleInfoPanel);
     }
     if offer_expand && (cover_response.hovered() || over_expand) {
         let expand = ui.interact(
@@ -1066,8 +1065,8 @@ const VOLUME_WIDTH: f32 = 92.0;
 const VOLUME_MIN_WIDTH: f32 = 40.0;
 
 /// What the right of the bar always holds, in points: the volume slider and
-/// its button, the devices, queue, lyrics and info buttons, and the gaps.
-const EXTRAS_WIDTH: f32 = VOLUME_WIDTH + 5.0 * (18.0 + theme::ICON_BUTTON_PAD) + 5.0 * 6.0 + 4.0;
+/// its button, the devices, queue and lyrics buttons, and the gaps.
+const EXTRAS_WIDTH: f32 = VOLUME_WIDTH + 4.0 * (18.0 + theme::ICON_BUTTON_PAD) + 4.0 * 6.0 + 4.0;
 
 /// A window button and the gap beside it.
 const WINDOW_BUTTON_WIDTH: f32 = 18.0 + theme::ICON_BUTTON_PAD + 6.0;
@@ -1114,14 +1113,14 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     let room = ui.max_rect().right() - transport_right - dj_width;
     let window_buttons = window_buttons_that_fit(room);
     if window_buttons > 0 {
-        let inside = app.lyrics_fullscreen.is_some();
+        let inside = app.lyrics_fullscreen.is_some() || ui.input(|i| i.viewport().fullscreen == Some(true));
         let (icon, tip) = if inside {
             (Icon::Shrink, gettext(app.locale, "Leave full screen (Esc)"))
         } else {
-            (Icon::Expand, gettext(app.locale, "Full screen lyrics"))
+            (Icon::Expand, gettext(app.locale, "Full screen"))
         };
         if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
-            app.actions.push(Action::SetLyricsFullscreen(!inside));
+            app.actions.push(Action::ToggleAppFullscreen);
         }
     }
     if window_buttons > 1
@@ -1207,7 +1206,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         ui,
         icon,
         18.0,
-        if remote {
+        if remote || app.show_devices {
             palette.accent
         } else {
             palette.secondary
@@ -1225,7 +1224,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     } else if super::widgets::rested_on(ui, &devices) {
         app.actions.push(Action::WarmDevices);
     }
-    let queue_open = app.show_queue_panel || matches!(app.page(), Page::Queue);
+    let queue_open = !app.show_devices && (app.show_queue_panel || matches!(app.page(), Page::Queue));
     let queue_button = theme::toggle_icon_button(
         ui,
         Icon::ListVideo,
@@ -1279,22 +1278,6 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             });
         }
     }
-    let info_open = app.show_lyrics_panel && app.song_tab == SongTab::Info;
-    if theme::toggle_icon_button(
-        ui,
-        Icon::Info,
-        18.0,
-        if info_open {
-            palette.accent
-        } else {
-            palette.secondary
-        },
-        &gettext(app.locale, "Info"),
-    )
-    .clicked()
-    {
-        app.actions.push(Action::ToggleInfoPanel);
-    }
     if theme::toggle_icon_button(
         ui,
         Icon::MicVocal,
@@ -1308,7 +1291,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     )
     .clicked()
     {
-        app.actions.push(Action::ToggleLyricsPanel);
+        app.actions.push(Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()));
     }
     if dj {
         dj_button(app, ui);
@@ -1598,7 +1581,8 @@ mod player_bar_tint_tests {
     #[test]
     fn the_window_buttons_go_one_at_a_time_when_the_bar_is_tight() {
         assert_eq!(window_buttons_that_fit(400.0), 2);
-        assert_eq!(window_buttons_that_fit(300.0), 1);
+        assert_eq!(window_buttons_that_fit(300.0), 2);
+        assert_eq!(window_buttons_that_fit(250.0), 1);
         assert_eq!(window_buttons_that_fit(200.0), 0);
         assert_eq!(volume_width(400.0), VOLUME_WIDTH);
         assert!(volume_width(270.0) < VOLUME_WIDTH);

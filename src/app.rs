@@ -1421,6 +1421,8 @@ pub struct App {
     friends_generation: u64,
     pub lyrics_fullscreen: Option<bool>,
     pub lyrics_fullscreen_seen: bool,
+    /// F can leave native fullscreen without dismissing the lyrics view.
+    lyrics_windowed: bool,
     lyrics_fullscreen_restoring: Option<bool>,
     lyrics_restore_maximized: bool,
     pub lyrics_backdrop: crate::images::LyricsBackdrop,
@@ -2468,6 +2470,7 @@ impl App {
             friends_generation: 0,
             lyrics_fullscreen: None,
             lyrics_fullscreen_seen: false,
+            lyrics_windowed: false,
             lyrics_fullscreen_restoring: None,
             lyrics_restore_maximized: false,
             lyrics_backdrop: Default::default(),
@@ -22556,9 +22559,7 @@ impl App {
         self.end_immersive();
         if let Some(was_fullscreen) = self.lyrics_fullscreen.take() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(was_fullscreen));
-            if self.lyrics_restore_maximized {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-            }
+            self.lyrics_windowed = false;
             if let Some(panel) = self.lyrics_return_panel.take() {
                 self.show_lyrics_panel = !self.show_queue_panel && panel.is_some();
                 if let Some(tab) = panel {
@@ -24324,7 +24325,12 @@ impl App {
             Action::ToggleAppFullscreen => {
                 let full = ctx.input(|i| i.viewport().fullscreen == Some(true));
                 if self.lyrics_fullscreen.is_some() {
-                    self.leave_lyrics_fullscreen(ctx);
+                    // F changes the host window, never the page. Remember an
+                    // intentional exit separately from a native Escape.
+                    self.lyrics_windowed = full;
+                    self.lyrics_fullscreen_seen = false;
+                    self.lyrics_fullscreen = Some(!full);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
                 } else {
                     // winit retains the original Windows placement, including
                     // maximization. See window::fullscreen_size.
@@ -24345,16 +24351,12 @@ impl App {
                         }));
                     #[cfg(windows)]
                     {
-                        // Winit's undecorated maximized Windows client area is
-                        // constrained to the work area, even in fullscreen.
-                        // Clear maximization before entering, then restore it
-                        // together with the original window mode on exit.
+                        // The same winit placement and WM_NCCALCSIZE handling as
+                        // app fullscreen avoids flashing the restored window.
                         self.lyrics_restore_maximized |= self.lyrics_fullscreen == Some(false)
                             && ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-                        if self.lyrics_restore_maximized {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
-                        }
                     }
+                    self.lyrics_windowed = false;
                     self.lyrics_fullscreen_seen = false;
                     // The queue flag is preserved: an open side panel becomes
                     // the fullscreen queue column instead of vanishing. The
@@ -26231,7 +26233,7 @@ impl App {
             self.lyrics_fullscreen_restoring = None;
             self.lyrics_restore_maximized = false;
         }
-        if self.lyrics_fullscreen.is_some() {
+        if self.lyrics_fullscreen.is_some() && !self.lyrics_windowed {
             if ctx.input(|input| input.viewport().fullscreen.unwrap_or(false)) {
                 self.lyrics_fullscreen_seen = true;
             } else if self.lyrics_fullscreen_seen {
@@ -48306,6 +48308,28 @@ mod tests {
     }
 
     #[test]
+    fn f_changes_the_window_without_dismissing_the_lyrics_view() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.lyrics_fullscreen = Some(false);
+        app.lyrics_fullscreen_seen = true;
+        for full in [true, false] {
+            let mut input = egui::RawInput::default();
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(full);
+            let mut output = ctx.run_ui(input, |ui| {
+                app.apply(Action::ToggleAppFullscreen, ui.ctx());
+            });
+            output.textures_delta.clear();
+            assert!(output.viewport_output[&egui::ViewportId::ROOT].commands
+                .contains(&egui::ViewportCommand::Fullscreen(!full)));
+            assert_eq!(app.lyrics_fullscreen, Some(!full));
+            assert_eq!(app.lyrics_windowed, full);
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn the_info_tab_asks_once_and_leaves_the_artist_page_to_load() {
         let ctx = egui::Context::default();
         let mut app = headless_app();
@@ -52755,7 +52779,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn lyrics_fullscreen_clears_and_restores_windows_maximization() {
+    fn lyrics_fullscreen_preserves_windows_maximization() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
@@ -52781,10 +52805,8 @@ mod tests {
                 .cloned()
                 .collect::<Vec<_>>(),
             vec![
-                egui::ViewportCommand::Maximized(false),
                 egui::ViewportCommand::Fullscreen(true),
                 egui::ViewportCommand::Fullscreen(false),
-                egui::ViewportCommand::Maximized(true),
             ]
         );
         app.window_geometry.size = Some([900.0, 650.0]);

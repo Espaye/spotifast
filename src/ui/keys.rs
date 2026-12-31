@@ -146,6 +146,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             key(Modifiers::COMMAND, Key::ArrowRight, Action::Next);
             key(Modifiers::COMMAND, Key::ArrowUp, Action::VolumeBy(5));
             key(Modifiers::COMMAND, Key::ArrowDown, Action::VolumeBy(-5));
+            key(Modifiers::NONE, Key::F, Action::ToggleAppFullscreen);
         }
         if !editing_text && app.dialog.is_none() {
             key(
@@ -172,15 +173,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()),
             );
             key(Modifiers::NONE, Key::Slash, Action::FocusSearch);
-            key(
-                Modifiers::NONE,
-                Key::F,
-                if app.milkdrop_framed() {
-                    Action::MilkdropFullscreen
-                } else {
-                    Action::ToggleAppFullscreen
-                },
-            );
             #[cfg(feature = "milkdrop")]
             if app.lyrics_fullscreen.is_some() {
                 key(Modifiers::NONE, Key::V, Action::ToggleLyricsMilkdrop);

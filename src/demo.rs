@@ -3514,7 +3514,7 @@ mod tests {
                 ("Mute", Role::Button),
                 ("Connect to a device", Role::Button),
                 ("Queue", Role::Button),
-                ("Lyrics", Role::Button),
+                ("Now playing", Role::Button),
             ];
             let ids: Vec<_> = controls
                 .iter()
@@ -5332,8 +5332,7 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// The enlarged artwork cannot fit a strip, so the player bar keeps its
-    /// cover and does not offer to dock it until the sidebar opens again.
+    /// The player cover has just one destination, in either Library layout.
     #[test]
     fn the_strip_offers_no_enlarged_artwork() {
         let (ctx, mut app) = accessible_app("library-strip-art");
@@ -5350,7 +5349,14 @@ mod tests {
             ctx.read_response(egui::Id::unique("now-playing-art-expand"))
                 .is_some()
         };
-        assert!(offered(&ctx, &mut app));
+        assert!(!offered(&ctx, &mut app));
+        let album = app.now_playing().unwrap().album_id.unwrap();
+        let cover = ctx.read_response(egui::Id::unique("now-playing-cover")).unwrap().rect;
+        let point = cover.right_top() + egui::vec2(-10.0, 10.0);
+        accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(point)]);
+        accessible_frame(&ctx, &mut app, pointer_click(point, egui::PointerButton::Primary));
+        assert_eq!(app.page(), &Page::Album(album));
+        assert!(!app.settings.art_expanded);
         app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
         for _ in 0..2 {
             accessible_frame(&ctx, &mut app, vec![]);
@@ -7684,15 +7690,15 @@ mod tests {
         assert!(!app.settings.lyrics_milkdrop);
         run(&ctx, &mut app, Vec::new());
         run(&ctx, &mut app, Vec::new());
-        // The microphone is now the way back into lyrics.
+        // Expand opens lyrics again.
         let tree = accessible_frame(&ctx, &mut app, Vec::new());
         let mic = tree
             .nodes
             .iter()
-            .filter(|(_, node)| node.label() == Some("Lyrics"))
+            .filter(|(_, node)| node.label() == Some("Full screen lyrics"))
             .filter_map(|(_, node)| node.bounds())
             .find(|r| r.y0 > 700.0)
-            .expect("player microphone");
+            .expect("player expand button");
         let button = egui::pos2(
             (mic.x0 + mic.x1) as f32 * 0.5,
             (mic.y0 + mic.y1) as f32 * 0.5,
@@ -7701,7 +7707,7 @@ mod tests {
         run(&ctx, &mut app, pointer_click(button, Primary));
         assert!(
             app.lyrics_fullscreen.is_some(),
-            "the microphone enters lyrics"
+            "Expand enters lyrics"
         );
         assert!(!app.settings.lyrics_milkdrop);
     }
@@ -11941,7 +11947,7 @@ mod tests {
         click(&mut app, "Connect to a device");
         assert!(!app.show_devices);
         assert_eq!(shown_panel_tab(&app), Some(PanelTab::Info));
-        click(&mut app, "Lyrics");
+        click(&mut app, "Full screen lyrics");
         assert!(app.lyrics_fullscreen.is_some());
         app.backend.shutdown();
     }

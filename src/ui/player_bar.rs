@@ -582,57 +582,14 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     } else {
         Sense::click()
     };
-    let cover_response = ui
-        .interact(
-            cover_rect,
-            egui::Id::unique("now-playing-cover"),
-            drag_sense,
-        )
-        .on_hover_cursor(if song.is_some() {
-            egui::CursorIcon::Grab
-        } else {
-            egui::CursorIcon::Default
-        });
-    // Hovering the cover offers to dock the art large at the sidebar's
-    // bottom, the way Spotify expands it. (#92)
-    let art_available = now.art_url.is_some() || now.art_small.is_some();
-    let expand_rect = Rect::from_center_size(
-        pos2(cover_rect.right() - 10.0, cover_rect.top() + 10.0),
-        Vec2::splat(18.0),
+    let cover_response = ui.interact(
+        cover_rect,
+        egui::Id::unique("now-playing-cover"),
+        drag_sense,
     );
-    // The strip is too narrow to dock it in.
-    let offer_expand = art_available
-        && !app.settings.art_expanded
-        && app.settings.sidebar_visible
-        && !super::sidebar_is_strip(app.settings.sidebar_width);
-    let over_expand = offer_expand && ui.rect_contains_pointer(expand_rect);
     cover_response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            ui.is_enabled(),
-            gettext(app.locale, "Now playing").as_ref(),
-        )
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &now.title)
     });
-    if cover_response.clicked() && !over_expand {
-        app.actions.push(Action::ToggleInfoPanel);
-    }
-    if offer_expand && (cover_response.hovered() || over_expand) {
-        let expand = ui.interact(
-            expand_rect,
-            egui::Id::unique("now-playing-art-expand"),
-            Sense::click(),
-        );
-        ui.painter()
-            .circle_filled(expand_rect.center(), 9.0, palette.panel.gamma_multiply(0.9));
-        Icon::ChevronUp.image(palette.text, 12.0).paint_at(
-            ui,
-            Rect::from_center_size(expand_rect.center(), Vec2::splat(12.0)),
-        );
-        if expand.clicked() {
-            app.settings.art_expanded = true;
-            app.actions.push(Action::SettingsChanged);
-        }
-    }
     let heart_width = if now.is_episode { 0.0 } else { 42.0 };
     let text_left = cover_rect.right() + 12.0;
     let text_width = (region.right() - text_left - heart_width).max(40.0);
@@ -692,7 +649,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
             .interact(drag_sense)
     };
-    if title_response.clicked() {
+    if !dj_line && (title_response.clicked() || cover_response.clicked()) {
         if let Some(id) = &now.album_id {
             app.actions.push(Action::Open(Page::Album(id.clone())));
         } else if let Some(id) = &now.show_id {
@@ -909,7 +866,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     let hidden = ui.opacity() == 0.0;
 
     if dj {
-        // No Shuffle while the DJ plays (its button stands beside Lyrics);
+        // No Shuffle while the DJ plays (its button stands beside Now Playing);
         // the id Shuffle takes stays taken, so the bar's later ids keep.
         ui.skip_ahead_auto_ids(1);
     } else {
@@ -1189,15 +1146,14 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     let room = ui.max_rect().right() - transport_right - dj_width;
     let window_buttons = window_buttons_that_fit(room);
     if window_buttons > 0 {
-        let inside =
-            app.lyrics_fullscreen.is_some() || ui.input(|i| i.viewport().fullscreen == Some(true));
+        let inside = lyrics_lit(app);
         let (icon, tip) = if inside {
             (Icon::Shrink, gettext(app.locale, "Leave full screen (Esc)"))
         } else {
-            (Icon::Expand, gettext(app.locale, "Full screen"))
+            (Icon::Expand, gettext(app.locale, "Full screen lyrics"))
         };
         if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
-            app.actions.push(Action::ToggleAppFullscreen);
+            app.actions.push(Action::SetLyricsFullscreen(!inside));
         }
     }
     if window_buttons > 1
@@ -1360,17 +1316,17 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         ui,
         Icon::MicVocal,
         18.0,
-        if lyrics_lit(app) {
+        if app.show_lyrics_panel && app.song_tab == SongTab::Info
+            && !app.show_devices && app.lyrics_fullscreen.is_none() {
             palette.accent
         } else {
             palette.secondary
         },
-        &gettext(app.locale, "Lyrics"),
+        &gettext(app.locale, "Now playing"),
     )
     .clicked()
     {
-        app.actions
-            .push(Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()));
+        app.actions.push(Action::ToggleInfoPanel);
     }
     if dj {
         dj_button(app, ui);
@@ -1436,7 +1392,7 @@ fn stream_detail(
     lines.join("\n")
 }
 
-/// Spotify's DJ button, left of Lyrics while the DJ plays, where Shuffle
+/// Spotify's DJ button, left of Now Playing while the DJ plays, where Shuffle
 /// and Repeat have given way: the DJ leaves the set it plays for its next,
 /// with a word about it. It lights up until the DJ answers. Spotify takes
 /// that only during a song, so while the DJ speaks the button is off and
@@ -1468,10 +1424,9 @@ fn dj_button(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Whether the lyrics button shows lyrics as open: in the side panel or in
-/// full screen, where the queue column can hold the side panel instead.
+/// Native fullscreen alone does not turn Expand into a lyrics exit button.
 pub(crate) fn lyrics_lit(app: &App) -> bool {
-    (app.show_lyrics_panel && app.song_tab == SongTab::Lyrics) || app.lyrics_fullscreen.is_some()
+    app.lyrics_fullscreen.is_some()
 }
 
 #[cfg(test)]

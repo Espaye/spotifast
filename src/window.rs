@@ -157,6 +157,18 @@ pub fn keep_frame_with_compositor(hwnd: isize) {
 #[cfg(any(windows, test))]
 type Edges = [i32; 4];
 
+/// Winit removes the caption before it sends the monitor bounds. In that
+/// first frame the outer rectangle still includes the invisible maximized
+/// borders. Keep the existing client until the window actually moves.
+#[cfg(any(windows, test))]
+fn fullscreen_client([asked, previous, client]: [Edges; 3]) -> Edges {
+    if asked == previous && client[2] > client[0] && client[3] > client[1] {
+        client
+    } else {
+        asked
+    }
+}
+
 /// What a window that asks for exactly `screen` gets instead: one pixel past
 /// the screen, on the first side (bottom, top, right, left) where no other
 /// screen would show that pixel. `shown` says whether a strip is on a screen.
@@ -245,7 +257,7 @@ pub fn keep_fullscreen_with_compositor(hwnd: isize) {
 
 #[cfg(windows)]
 mod fullscreen_size {
-    use super::{Edges, one_pixel_past};
+    use super::{Edges, fullscreen_client, one_pixel_past};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect,
@@ -306,15 +318,21 @@ mod fullscreen_size {
     ) -> LRESULT {
         // A maximized, undecorated winit window normally limits the client
         // area to rcWork. In borderless fullscreen winit drops WS_CAPTION.
-        // Let the client span the supplied rectangle then, so entering from
-        // maximized never has to pass through the restored window rectangle.
-        if message == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCCALCSIZE && wparam != 0 {
+        if message == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCCALCSIZE
+            && wparam != 0
+            && lparam != 0
+        {
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GWL_STYLE, GetWindowLongW, WS_CAPTION, WS_MAXIMIZE,
+                GWL_STYLE, GetWindowLongW, NCCALCSIZE_PARAMS, WS_CAPTION, WS_MAXIMIZE,
             };
             // SAFETY: hwnd belongs to this live subclass invocation.
             let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
             if style & (WS_CAPTION | WS_MAXIMIZE) == WS_MAXIMIZE {
+                // SAFETY: for WM_NCCALCSIZE with nonzero wparam, Windows
+                // supplies writable parameters valid throughout this call.
+                let params = unsafe { &mut *(lparam as *mut NCCALCSIZE_PARAMS) };
+                let bounds = params.rgrc.map(|r| [r.left, r.top, r.right, r.bottom]);
+                params.rgrc[0] = rect(fullscreen_client(bounds));
                 return 0;
             }
         }
@@ -641,6 +659,19 @@ mod tests {
         connection.destroy_window(window).unwrap();
         connection.flush().unwrap();
         assert_eq!(states, vec![above, skip]);
+    }
+
+    #[test]
+    fn fullscreen_keeps_the_client_origin_through_the_caption_change() {
+        for x in [0, -1920] {
+            let frame = [x - 8, -8, x + 1928, 1040];
+            let work = [x, 0, x + 1920, 1032];
+            let full = [x, 0, x + 1920, 1081];
+            assert_eq!(fullscreen_client([frame, frame, work]), work);
+            assert_eq!(fullscreen_client([full, frame, work]), full);
+            assert_eq!(fullscreen_client([full, full, full]), full);
+            assert_eq!(fullscreen_client([full, full, [0; 4]]), full);
+        }
     }
 
     /// A main window left far under its minimum, as Windows leaves one after

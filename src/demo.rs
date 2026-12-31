@@ -12037,6 +12037,28 @@ mod tests {
         let toggle = bounds(expand);
         assert!(((toggle.x0 + toggle.x1) - (card_rect.x0 + card_rect.x1)).abs() < 2.0);
         assert!((card_rect.y1 - toggle.y1).abs() < 1.0);
+        assert_eq!(toggle.y1 - toggle.y0, 30.0);
+        let check_words = |app: &mut App, card_height: f32| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 1600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let top = card_rect.y0 as f32;
+            assert!(output.shapes.iter().any(|shape| {
+                let clip = shape.clip_rect;
+                matches!(&shape.shape, egui::Shape::Text(_))
+                    && clip.left() > card_rect.x0 as f32
+                    && (clip.top() - top - 40.0).abs() < 1.0
+                    && (clip.bottom() - top - card_height + 18.0).abs() < 1.0
+            }));
+        };
         let height = |tree: &egui::accesskit::TreeUpdate| {
             let b = tree
                 .nodes
@@ -12048,6 +12070,7 @@ mod tests {
                 .unwrap();
             b.y1 - b.y0
         };
+        check_words(&mut app, height(&tree) as f32);
         accessible_frame_height(
             &ctx,
             &mut app,
@@ -12060,6 +12083,7 @@ mod tests {
         );
         let taller = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
         assert!(height(&taller) > height(&tree) * 1.8);
+        check_words(&mut app, height(&taller) as f32);
         assert!(app.lyrics_fullscreen.is_none());
         assert_eq!(shown_panel_tab(&app), Some(PanelTab::Info));
         // Another artist's song: nothing of Bonobo's stays in the panel.

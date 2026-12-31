@@ -1153,7 +1153,8 @@ The panel shows the following when available.
 
 - The cover and underlined title open the album or show. Select an underlined
   artist name to open their page. The Like button sits beside the song title.
-- The lyrics follow the song when they are timed. Choose them to see all the lyrics.
+- Timed lyrics follow the song. Use the small chevron at the bottom to expand
+  or collapse the preview. Click the words to open full-screen lyrics.
 - **About the artist** shows the first artist's picture, name, monthly listeners,
   **Follow** button and biography. Choose **See more** for the full biography.
 - **[Credits](#sample-connections)** shows contributors and related songs from

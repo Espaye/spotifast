@@ -1135,9 +1135,13 @@ both open the album or show. Drag the cover to add the song to a playlist.
 Queue and Devices take its place until you close them. If you hid Now
 Playing, it stays hidden when you close those panels and when you restart.
 
-In the Black theme, the player and top bar stay black. With **Colour from
-album art** off, the panels, lyrics backgrounds and SongDNA use neutral
-greys. Turn it on to bring back artwork colours.
+Black dividers separate the page from the open side panels. Drag an edge
+to resize a panel. Only the translucent handle of a scroll bar appears,
+even when the pointer is over it.
+
+In the Black theme, the player and top bar stay black against slightly
+lighter panes. With **Colour from album art** off, page headings use the
+theme's own tint. Turn it on to pick up colours from the artwork.
 
 The panel shows the following when available.
 

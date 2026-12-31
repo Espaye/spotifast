@@ -17937,6 +17937,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn black_dividers_only_border_visible_side_panels() {
+        let (ctx, mut app) = accessible_app("black-panel-dividers");
+        for (left, right) in [(true, true), (true, false), (false, true), (false, false)] {
+            app.settings.sidebar_visible = left;
+            app.show_lyrics_panel = right;
+            app.song_tab = SongTab::Info;
+            accessible_frame(&ctx, &mut app, vec![]);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let mut edges = Vec::new();
+            for shape in output.shapes {
+                if let egui::Shape::Rect(r) = shape.shape
+                    && r.fill == egui::Color32::BLACK
+                    && r.rect.width() <= 6.0
+                    && r.rect.height() > 500.0
+                {
+                    assert!(shape.clip_rect.contains_rect(r.rect));
+                    edges.push(r.rect);
+                }
+            }
+            let panel = |id| {
+                egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id(id))
+                    .unwrap()
+                    .outer_rect
+            };
+            assert_eq!(edges.len(), usize::from(left) + usize::from(right));
+            if left {
+                assert_eq!(edges[0].left(), panel("sidebar").right());
+            }
+            if right {
+                assert_eq!(edges.last().unwrap().right(), panel("lyrics-panel").left());
+            }
+        }
+        app.backend.shutdown();
+    }
+
     /// The Library's scroll bar touches the Library's edge, and the page's
     /// the window's.
     #[test]

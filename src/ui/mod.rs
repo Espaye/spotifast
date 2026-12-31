@@ -493,10 +493,29 @@ fn page_tint(app: &mut App) -> Option<Color32> {
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let tint = page_tint(app);
+    // Reserve the gaps on the page side of each resize handle. Nothing
+    // covers the Library's scrollbar or the page's own floating thumb.
+    let gap = if palette.dark { 6 } else { 2 };
+    let right = app.show_devices
+        || app.show_queue_panel
+        || app.show_lyrics_panel
+        || app.show_friends_panel;
+    let margin = Margin {
+        left: if app.settings.sidebar_visible { gap } else { 0 },
+        right: if right { gap } else { 0 },
+        ..Margin::ZERO
+    };
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(Frame::new().fill(palette.window).inner_margin(margin))
         .show(ui, |ui| {
             let rect = ui.max_rect();
+            let outer = rect + margin;
+            for strip in [outer.with_max_x(rect.left()), outer.with_min_x(rect.right())] {
+                if strip.is_positive() {
+                    ui.painter().rect_filled(strip, 0.0, Color32::BLACK);
+                }
+            }
+            ui.set_clip_rect(ui.clip_rect().intersect(rect));
             let page = app.page().clone();
             let overview = matches!(
                 page,

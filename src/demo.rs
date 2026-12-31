@@ -17739,12 +17739,23 @@ mod tests {
                             .and_then(|(_, node)| node.bounds())
                             .map(|bounds| bounds.x0 as f32)
                     };
-                    let field = ctx
+                    let input = ctx
                         .read_response(egui::Id::unique("global-search"))
                         .expect("the search field")
-                        .rect
-                        .right()
-                        + FIELD_RIGHT_INSET;
+                        .rect;
+                    let left = input.left() - 34.0;
+                    let field = input.right() + FIELD_RIGHT_INSET;
+                    assert!((left + field - width).abs() < 2.0, "centre at {width}");
+                    let home = tree
+                        .nodes
+                        .iter()
+                        .filter(|(_, node)| {
+                            node.role() == Role::Button && node.label() == Some("Home")
+                        })
+                        .filter_map(|(_, node)| node.bounds())
+                        .find(|rect| rect.y0 < 60.0)
+                        .expect("top bar Home");
+                    assert!((home.x1 as f32 + 8.0 - left).abs() < 1.0, "Home at {width}");
                     // Collapsed to an icon a badge keeps its label for a screen
                     // reader, so it is found at every width.
                     let device = badge("Playing on").expect("the device badge");

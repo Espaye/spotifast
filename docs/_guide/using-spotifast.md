@@ -311,7 +311,8 @@ stay until the new list arrives.
 
 ## Navigation and search
 
-Home and global search are in the top bar. Open Settings from the account
+Global search sits in the centre of the top bar with Home immediately to its
+left. Open Settings from the account
 menu. Type in the search field to see a scrollable list of results below it.
 The list can grow wider than the field while you keep your place on the page.
 Choose a song to play it or an artist to open their page. Use the arrow keys

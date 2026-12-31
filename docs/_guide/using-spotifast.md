@@ -267,9 +267,11 @@ songs that sample this one, covers and contributors when available.
 The time on the left marks the sample in the newer song. An arrow points
 back to the time in the original when Spotify supplies both.
 
-Use Play to hear a linked song, click its card to explore its connections
-and use the back arrow to return. A contributor opens their Spotify artist
-page or a search for their name. An empty list means Spotify lists no
+Choose a title to find the song on its album, or an artist or contributor
+to open their page. A missing link opens a search for the name. These links
+also work in Now Playing. Use Play to hear a linked song, click the artwork
+or the space around the text to explore its connections and use the back
+arrow to return. An empty list means Spotify lists no
 connections for this recording. Coverage varies.
 
 ## Viewing cover artwork

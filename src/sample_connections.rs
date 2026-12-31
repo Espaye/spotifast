@@ -45,10 +45,17 @@ const LONGEST_RETRY: Duration = Duration::from_secs(3);
 const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtistLink {
+    pub name: String,
+    pub uri: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recording {
     pub id: String,
     pub title: String,
     pub artist: String,
+    pub artists: Vec<ArtistLink>,
     pub disambiguation: String,
     pub duration_ms: Option<u32>,
     /// The year it first came out, its cover, and its `spotify:track:` URI,
@@ -79,6 +86,7 @@ pub enum Query {
         title: String,
         /// Every credited artist, as the song shows them.
         artist: String,
+        artists: Vec<ArtistLink>,
         /// The first credited artist, which is what a search can match: a
         /// joined "A, B" is rarely how MusicBrainz credits a collaboration.
         first_artist: String,
@@ -98,6 +106,20 @@ impl Query {
             uri: track.uri.clone(),
             title: track.name.clone(),
             artist: track.artist_names(),
+            artists: track
+                .artists
+                .iter()
+                .filter(|artist| !artist.name.is_empty())
+                .map(|artist| ArtistLink {
+                    name: artist.name.clone(),
+                    uri: artist
+                        .uri
+                        .as_ref()
+                        .filter(|uri| uri.starts_with("spotify:artist:"))
+                        .cloned()
+                        .or_else(|| artist.id.as_ref().map(|id| format!("spotify:artist:{id}"))),
+                })
+                .collect(),
             first_artist: track
                 .artists
                 .first()
@@ -131,6 +153,13 @@ impl Query {
         match self {
             Self::Song { artist, .. } => artist,
             Self::Recording(recording) => &recording.artist,
+        }
+    }
+
+    pub fn artists(&self) -> &[ArtistLink] {
+        match self {
+            Self::Song { artists, .. } => artists,
+            Self::Recording(recording) => &recording.artists,
         }
     }
 
@@ -1282,6 +1311,7 @@ fn parse_recording(value: &Value) -> Option<Recording> {
         id,
         title,
         artist,
+        artists: Vec::new(),
         disambiguation: value
             .get("disambiguation")
             .and_then(Value::as_str)
@@ -1787,6 +1817,7 @@ mod tests {
     fn song() -> Query {
         Query::Song {
             uri: String::new(),
+            artists: Vec::new(),
             title: "The Rockafeller Skank".into(),
             artist: "Fatboy Slim".into(),
             first_artist: "Fatboy Slim".into(),
@@ -1830,6 +1861,7 @@ mod tests {
         };
         Query::Song {
             uri: String::new(),
+            artists: Vec::new(),
             title,
             artist,
             first_artist,
@@ -1996,6 +2028,7 @@ mod tests {
         .await;
         let query = Query::Song {
             uri: String::new(),
+            artists: Vec::new(),
             title: "The Rockafeller Skank - Remastered 2015".into(),
             artist: "Fatboy Slim, Guest".into(),
             first_artist: "Fatboy Slim".into(),
@@ -2209,6 +2242,7 @@ mod tests {
     fn copies_of_a_song_are_told_from_its_covers_and_other_versions() {
         let query = |title: &str, artist: &str| Query::Song {
             uri: String::new(),
+            artists: Vec::new(),
             title: title.into(),
             artist: artist.into(),
             first_artist: artist.into(),
@@ -2521,6 +2555,7 @@ mod tests {
         ] {
             let query = Query::Song {
                 uri: String::new(),
+                artists: Vec::new(),
                 title: title.into(),
                 artist: artist.into(),
                 first_artist: artist.split(", ").next().unwrap().into(),

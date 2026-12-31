@@ -277,13 +277,15 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
                     Icon::Music,
                     Some(app.backend.art()),
                 );
-                for (line, offset, font, color) in [
-                    (&song.title, 3.0, theme::semibold(14.0), palette.text),
-                    (&song.artist, 23.0, theme::regular(13.0), palette.secondary),
-                ] {
-                    let text = widgets::ellipsized(ui, line, font, color, rect.width() - 54.0, 1);
-                    ui.painter()
-                        .galley(rect.min + vec2(54.0, offset), text, color);
+                if let Some(action) = super::sample_connections::recording_links(
+                    ui,
+                    hit.id,
+                    rect.with_min_x(rect.left() + 54.0),
+                    &palette,
+                    &song,
+                    "",
+                ) {
+                    app.actions.push(action);
                 }
                 theme::focus_ring(ui, &hit);
                 open |= hit

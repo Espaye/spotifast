@@ -2511,6 +2511,63 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[cfg(feature = "demo")]
+    #[test]
+    fn sample_text_opens_the_song_or_the_chosen_artist_without_exploring_the_card() {
+        use crate::sample_connections::{ArtistLink, Found};
+        use egui::accesskit::Role;
+        for (label, page) in [
+            ("Linked song", Page::Album("alb0".into())),
+            ("Second", Page::Artist("art1".into())),
+        ] {
+            let (ctx, mut app) = accessible_app(label);
+            apply_flags(&mut app, None, Some("sample-rockafeller"));
+            let Some(Dialog::SampleConnections(view)) = &mut app.dialog else {
+                panic!("sample dialog")
+            };
+            let Some(Found::Connections(data)) = view.result.get_mut() else {
+                panic!("sample data")
+            };
+            let song = &mut data.samples_from[0];
+            song.title = "Linked song".into();
+            song.spotify = Some("spotify:track:trk0".into());
+            song.artist = "First, Second".into();
+            song.artists = vec![
+                ArtistLink {
+                    name: "First".into(),
+                    uri: None,
+                },
+                ArtistLink {
+                    name: "Second".into(),
+                    uri: Some("spotify:artist:art1".into()),
+                },
+            ];
+            for _ in 0..3 {
+                accessible_frame(&ctx, &mut app, vec![]);
+            }
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let id = accessible_node(&tree, label, Role::Link);
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(key, _)| *key == id)
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
+            let at = egui::pos2(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+            accessible_frame(&ctx, &mut app, pointer_click(at, egui::PointerButton::Primary));
+            assert!(app.dialog.is_none());
+            assert_eq!(app.page(), &page);
+            assert!(app.backend.take_sample_lookups().is_empty());
+            app.backend.shutdown();
+        }
+    }
+
     /// The box is whole inside the window in the very frame its answer comes
     /// in, as no other frame may follow, and its last line is never cut.
     #[cfg(feature = "demo")]

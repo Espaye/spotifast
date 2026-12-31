@@ -9,7 +9,7 @@ use librespot_protocol::extended_metadata::{BatchedEntityRequest, EntityRequest,
 use librespot_protocol::playlist4_external::{Item, SelectedListContent};
 use protobuf::{CodedInputStream, EnumOrUnknown, Message as _};
 
-use super::{Connections, Contributor, Found, Query, Recording, images::Picture};
+use super::{ArtistLink, Connections, Contributor, Found, Query, Recording, images::Picture};
 
 const IDENTITY: i32 = 178;
 const VISUAL: i32 = 179;
@@ -99,10 +99,27 @@ fn recording(uri: &str, identity: &[u8], visual: &[u8]) -> Option<Recording> {
         .filter(|url| url.starts_with("https://i.scdn.co/image/"))
         .last()
         .map(|url| picture(url, &track));
+    // Keep each name paired with its own URI, even when a collaborator
+    // has no artist page. A comma can be part of an artist's name.
+    let artists: Vec<_> = fields(identity, &[5])
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| {
+            Some(ArtistLink {
+                name: strings(&entry, &[1]).next()?,
+                uri: strings(&entry, &[2]).find(|uri| id(uri, "spotify:artist:").is_some()),
+            })
+        })
+        .collect();
     Some(Recording {
         id: uri.to_owned(),
         title,
-        artist: strings(identity, &[5, 1]).collect::<Vec<_>>().join(", "),
+        artist: artists
+            .iter()
+            .map(|artist| artist.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        artists,
         disambiguation: String::new(),
         cover,
         spotify: Some(track),
@@ -260,6 +277,7 @@ async fn load(session: &Session, query: &Query) -> Result<Found> {
             id: uri.to_owned(),
             title: title.clone(),
             artist: artist.clone(),
+            artists: query.artists().to_vec(),
             duration_ms: Some(*duration_ms),
             spotify: Some(uri.to_owned()),
             cover: cover.clone().map(|url| picture(url, uri)),
@@ -293,7 +311,9 @@ mod tests {
     fn sample_identity_points_to_the_original_not_the_sample_uri() {
         let uri = "spotify:track:66TDFKCZpMRfLcgJpa15xq";
         let title = [field(1, b"Hier encore"), field(2, uri.as_bytes())].concat();
-        let data = [field(4, &title), field(5, &field(1, b"Charles Aznavour"))].concat();
+        let artist = "spotify:artist:2hgP9Ap2tc10R5jrQaEpMT";
+        let credit = [field(1, b"Charles Aznavour"), field(2, artist.as_bytes())].concat();
+        let data = [field(4, &title), field(5, &credit)].concat();
         let art = field(
             1,
             &field(1, &field(1, &field(1, b"https://i.scdn.co/image/cover"))),
@@ -301,9 +321,29 @@ mod tests {
         let song = recording("spotify:sample:0vhJPkxuZqBtEvQJuZ785P", &data, &art).unwrap();
         assert_eq!(song.title, "Hier encore");
         assert_eq!(song.artist, "Charles Aznavour");
+        assert_eq!(song.artists[0].uri.as_deref(), Some(artist));
         assert_eq!(song.spotify.as_deref(), Some(uri));
         assert!(song.cover.is_some());
         assert!(recording(uri, &data, &art).is_none());
+    }
+
+    #[test]
+    fn a_missing_artist_link_never_borrows_the_next_credit() {
+        let uri = "spotify:track:5ChkMS8OtdzJeqyybCc9R5";
+        let artist = "spotify:artist:3fMbdgg4jU18AjLCKBhRSm";
+        let identity = [
+            field(2, b"Song"),
+            field(5, &field(1, b"First, Jr.")),
+            field(5, &[field(1, b"Second"), field(2, artist.as_bytes())].concat()),
+            field(5, &[field(1, b"Last"), field(2, uri.as_bytes())].concat()),
+        ]
+        .concat();
+        let song = recording(uri, &identity, &[]).unwrap();
+        assert_eq!(song.artist, "First, Jr., Second, Last");
+        assert_eq!(song.artists.len(), 3);
+        assert!(song.artists[0].uri.is_none());
+        assert_eq!(song.artists[1].uri.as_deref(), Some(artist));
+        assert!(song.artists[2].uri.is_none());
     }
 
     #[test]

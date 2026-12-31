@@ -1445,14 +1445,22 @@ is not routed by Spotifast's proxy settings.
 
 A list of tracks started through the Web API has a temporary `spotify:webapi:`
 address. After a move to Sonos, that address can become `-` or an empty
-string. Soloist rejects all three as playlist links. When moving the list to
-Soloist, Spotifast takes the available tracks from the active device's
-Connect queue on the same account. The position accounts for the reported
+string. Soloist rejects these, and `spotify:unknown`, as playlist links. When
+moving a list without an address of its own to Soloist, Spotifast takes the
+available tracks from the active device's Connect queue on the same account.
+The position accounts for the reported
 playback speed. A paused song stays paused unless the switch requests a
 resume. Songs queued by hand follow in order. A failed queue write stops
 the additions and reports how many songs stayed behind. Named
 playlists, DJ sessions and a song playing from the manual queue still use
 Spotify's normal transfer.
+
+Soloist can accept a switch and still load nothing, or refuse it. Spotifast
+remembers the song and its position when the switch is asked for. The song
+starts on Soloist once, by a normal play, when Soloist refuses with a server
+error, or when three seconds after it accepted it reports no song or the
+other device still plays the same one. A song that was paused waits for Play,
+which starts the remembered song whenever Soloist holds none.
 
 On Linux with PipeWire as the audio server, the managed child is given a
 private input through `--pipewire-device`, and through `PULSE_SINK` for a

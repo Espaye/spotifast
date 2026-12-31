@@ -163,6 +163,9 @@ const REMOTE_RECHECK: Duration = Duration::from_millis(1200);
 /// meanwhile, and how long after its answer that song still goes to the
 /// new device while this computer has not stopped yet.
 const TRANSFER_HOLD: Duration = Duration::from_secs(10);
+/// How long Soloist gets to load what a switch gave it. One that reports no
+/// song after that has loaded nothing.
+const SOLOIST_LOAD_WAIT: Duration = Duration::from_secs(3);
 /// The most the shown clock of a song on another device runs faster or
 /// slower than real time while it eases onto the device's own clock.
 const CLOCK_EASE_MAX: f64 = 0.25;
@@ -1062,6 +1065,13 @@ pub struct App {
     /// The song Soloist is being handed back after a restart. Spotify can
     /// refuse that; the remembered song then starts there instead.
     soloist_handback: bool,
+    /// When a switch to Soloist that should keep playing was accepted,
+    /// until Soloist reports a song. Soloist can take the switch and load
+    /// nothing.
+    soloist_landing: Option<Instant>,
+    /// Soloist refused what it was asked to take over, so it holds no song
+    /// whatever the device before it reports.
+    soloist_refused: bool,
     /// Local playback is authorized and the engine is connected.
     pub local_ready: bool,
     /// Where in the engine's history a quick Previous has stepped back to. The
@@ -2255,6 +2265,8 @@ impl App {
             held_queue_skip: None,
             switch_retry: None,
             soloist_handback: false,
+            soloist_landing: None,
+            soloist_refused: false,
             local_ready: false,
             previous_step: None,
             local_playback: LocalPlayback::Unavailable,
@@ -3200,6 +3212,80 @@ impl App {
         } else {
             Target::Remote(None)
         }
+    }
+
+    /// Whether playback goes to our own Soloist while it holds no song, as
+    /// after a switch it accepted but could not load. A plain Play does
+    /// nothing there: it needs a song.
+    fn soloist_empty(&self) -> bool {
+        if !self.targets_own_soloist() {
+            return false;
+        }
+        let Some(remote) = self.remote_fresh() else {
+            return self.soloist_refused;
+        };
+        let state = &remote.state;
+        let device = state.device.as_ref().and_then(|device| device.id.as_ref());
+        if device != self.soloist_device_id.as_ref() {
+            return self.soloist_refused;
+        }
+        !state.is_playing && state.item.is_none() && self.dj_item_elsewhere(remote).is_none()
+    }
+
+    /// Where the song a switch should have moved to Soloist still plays on
+    /// the device it was to leave. Another song there is the listener's own
+    /// choice on that device.
+    fn left_behind_ms(&self) -> Option<u32> {
+        let state = &self.remote_elsewhere()?.state;
+        let device = state.device.as_ref().and_then(|device| device.id.as_ref())?;
+        let item = state.item.as_ref()?;
+        (state.is_playing
+            && Some(device) != self.soloist_device_id.as_ref()
+            && Some(item.uri()) == self.resume_track.as_deref())
+        .then_some(state.progress_ms.unwrap_or(0))
+    }
+
+    /// Soloist accepted a switch and still reports no song, or the device
+    /// before it never stopped: starts the song there, once. Anything the listener asked for since
+    /// clears `switch_retry` and stands instead.
+    fn recover_empty_soloist(&mut self) {
+        let Some(at) = self.soloist_landing else {
+            return;
+        };
+        let loaded = self.remote_fresh().is_some_and(|remote| {
+            let device = remote.state.device.as_ref().and_then(|d| d.id.as_ref());
+            device == self.soloist_device_id.as_ref() && remote.state.item.is_some()
+        });
+        if loaded
+            || self.switch_retry != Some(true)
+            || !self.targets_own_soloist()
+            || at.elapsed() > TRANSFER_HOLD * 2
+        {
+            self.soloist_landing = None;
+            return;
+        }
+        let left_behind = self.left_behind_ms();
+        if at.elapsed() < SOLOIST_LOAD_WAIT || (left_behind.is_none() && !self.soloist_empty()) {
+            return;
+        }
+        self.soloist_landing = None;
+        // The DJ can be silent between its songs, and a play of its
+        // playlist would start a new session.
+        let dj = self
+            .resume_context
+            .as_deref()
+            .is_some_and(crate::dj::is_dj_context);
+        if dj || self.any_play_pending() || self.queued_play.is_some() {
+            return;
+        }
+        if let Some(position_ms) = left_behind {
+            self.resume_position_ms = position_ms;
+        }
+        log::warn!(
+            "Soloist took the switch but loaded no song: starting it there (still playing elsewhere: {})",
+            left_behind.is_some()
+        );
+        self.resume_last();
     }
 
     /// Soloist's own local process still uses the remote command path and
@@ -14618,6 +14704,9 @@ impl App {
                             // click already took its rows out.
                             self.queue_start_pending = None;
                         }
+                        if fresh {
+                            self.recover_empty_soloist();
+                        }
                     }
                     Err(error) => log::debug!("playback state unavailable: {error}"),
                 }
@@ -16853,6 +16942,9 @@ impl App {
                 match result {
                     Ok(shortfall) => {
                         self.waking_device = None;
+                        self.soloist_landing = (moving
+                            && self.soloist_device_id.as_ref() == Some(&device_id))
+                        .then(Instant::now);
                         if let Some(away) = self.transfer_away.as_mut().filter(|_| moving) {
                             away.answered = true;
                             away.at = Instant::now();
@@ -16886,6 +16978,26 @@ impl App {
                     {
                         self.transfer_away = None;
                         if self.queued_play.is_none() {
+                            self.resume_last();
+                        }
+                    }
+                    // Nor can it take over a list it cannot open from
+                    // another device. The song playing there was remembered
+                    // when the switch was asked for: it starts now, or with
+                    // the next Play if it was paused.
+                    Err(error)
+                        if error.status().is_some_and(|status| status >= 500)
+                            && moving
+                            && self.selected_device == self.soloist_device_id
+                            && !self.local.is_active()
+                            && (self.queued_play.is_some() || self.resume_track.is_some()) =>
+                    {
+                        log::warn!("Soloist refused the switch: {error}");
+                        self.transfer_away = None;
+                        self.waking_device = None;
+                        self.show_devices = false;
+                        self.soloist_refused = true;
+                        if self.queued_play.is_none() && self.switch_retry == Some(true) {
                             self.resume_last();
                         }
                     }
@@ -19179,6 +19291,7 @@ impl App {
                         self.selected_device.is_none()
                             && self.remote_elsewhere().is_none()
                             && playing != Some(true)
+                            || playing != Some(true) && self.soloist_empty()
                     }
                 };
                 if !starting && nothing_loaded {
@@ -20300,6 +20413,8 @@ impl App {
     /// or reported by a poll sent before it, must not undo the choice.
     fn note_playback_choice(&mut self, device: Option<&str>) {
         self.cancel_transfer_pause();
+        self.soloist_landing = None;
+        self.soloist_refused = false;
         self.deferred_takeover = None;
         self.takeover_after_poll = Some(self.remote_poll_seq);
         if let Some(device) = device {
@@ -20470,6 +20585,11 @@ impl App {
         // Not a switch waiting for its device to wake: this may be its retry.
         self.drop_held_play();
         self.soloist_handback = false;
+        if self.soloist_device_id.as_ref() == Some(&device_id) {
+            // What to start there if Soloist cannot take playback over.
+            self.remember_resume_point();
+            log::info!("Switch to Soloist sent: play {play}");
+        }
         self.note_playback_choice(Some(&device_id));
         self.queue_seq += 1;
         self.queue_moved_at = Some(Instant::now());
@@ -26420,10 +26540,8 @@ impl App {
         self.save_session();
     }
 
-    /// Write the restorable session: page, recents, resume point, sorts.
-    fn save_session(&mut self) {
-        self.session_dirty = false;
-        self.last_session_save = Instant::now();
+    /// Remembers the song on show, what it plays from and its position.
+    fn remember_resume_point(&mut self) {
         if let Some(now) = self
             .now_playing()
             .filter(|now| !crate::dj::is_dj_line(&now.uri))
@@ -26437,6 +26555,13 @@ impl App {
             self.resume_track = Some(now.uri.clone());
             self.resume_position_ms = now.position_ms;
         }
+    }
+
+    /// Write the restorable session: page, recents, resume point, sorts.
+    fn save_session(&mut self) {
+        self.session_dirty = false;
+        self.last_session_save = Instant::now();
+        self.remember_resume_point();
         if !self.offline {
             let session = SessionState {
                 soloist_onboarding: self.soloist_onboarding,
@@ -46405,6 +46530,167 @@ mod tests {
             let transfers = app.backend.take_transfer_requests();
             assert!(transfers.is_empty(), "{transfers:?}");
             assert!(app.selected_device.is_none());
+            app.backend.shutdown();
+        }
+    }
+
+    /// A phone's list Soloist cannot open leaves it active without a song.
+    fn soloist_report(app: &mut App, item: Option<&str>) {
+        app.remote_poll_seq += 1;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(PlaybackState {
+                device: Some(Device {
+                    id: Some("own".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: item.is_some(),
+                item: item.map(queued_song),
+                ..Default::default()
+            })),
+        });
+    }
+
+    fn moving_from_phone_to_soloist(name: &str, playing: bool) -> App {
+        let (_ctx, mut app) = listening_on_soloist(name);
+        // With Autoplay on, a lone song first waits for its radio.
+        app.settings.autoplay = false;
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("phone".into()),
+                    ..Default::default()
+                }),
+                is_playing: playing,
+                progress_ms: Some(42_000),
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("a".into()),
+                    uri: "spotify:track:a".into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.selected_device = Some("phone".into());
+        app.refresh_frame_now();
+        app.backend.take_remote_play_requests();
+        app.transfer("own".into());
+        app
+    }
+
+    #[track_caller]
+    fn assert_started_on_soloist(app: &App) {
+        let plays = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(
+                plays.as_slice(),
+                [ApiRequest::Remote { device_id: Some(id), play: Some(play), .. }]
+                    if id == "own"
+                        && play.uris == ["spotify:track:a"]
+                        && play.position_ms >= 42_000
+            ),
+            "{plays:?}"
+        );
+    }
+
+    #[test]
+    fn a_switch_soloist_loads_nothing_from_starts_the_song_there_once() {
+        let mut app = moving_from_phone_to_soloist("soloist-empty-switch", true);
+        app.handle_api(switch_answer(app.transfer_seq, "own", None));
+        soloist_report(&mut app, None);
+        assert!(
+            app.backend.take_remote_play_requests().is_empty(),
+            "Soloist may still be loading"
+        );
+        app.soloist_landing = Some(Instant::now() - SOLOIST_LOAD_WAIT);
+        soloist_report(&mut app, None);
+        assert_started_on_soloist(&app);
+        app.clear_play_pending();
+        soloist_report(&mut app, None);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.backend.shutdown();
+    }
+
+    /// The phone played on, and the controls went back to it.
+    #[test]
+    fn a_switch_the_phone_plays_on_through_starts_the_song_on_soloist() {
+        for (song, starts) in [("spotify:track:a", true), ("spotify:track:other", false)] {
+            let mut app = moving_from_phone_to_soloist("soloist-phone-plays-on", true);
+            app.handle_api(switch_answer(app.transfer_seq, "own", None));
+            app.soloist_landing = Some(Instant::now() - SOLOIST_LOAD_WAIT);
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(Device {
+                        id: Some("phone".into()),
+                        is_active: true,
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    progress_ms: Some(46_000),
+                    item: Some(queued_song(song)),
+                    ..Default::default()
+                })),
+            });
+            if starts {
+                assert_eq!(app.resume_position_ms, 46_000);
+                assert_started_on_soloist(&app);
+                assert_eq!(app.selected_device.as_deref(), Some("own"));
+            } else {
+                assert!(app.backend.take_remote_play_requests().is_empty());
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_switch_that_lands_or_is_paused_is_not_started_again() {
+        for lands in [true, false] {
+            let mut app = moving_from_phone_to_soloist("soloist-landed-switch", true);
+            app.handle_api(switch_answer(app.transfer_seq, "own", None));
+            if lands {
+                soloist_report(&mut app, Some("spotify:track:a"));
+            } else {
+                app.toggle_play();
+            }
+            app.soloist_landing = app
+                .soloist_landing
+                .map(|_| Instant::now() - SOLOIST_LOAD_WAIT);
+            soloist_report(&mut app, None);
+            assert!(app.backend.take_remote_play_requests().is_empty());
+            app.backend.shutdown();
+        }
+    }
+
+    /// Play used to be sent bare, which an empty Soloist accepts and ignores.
+    #[test]
+    fn play_on_an_empty_soloist_starts_the_remembered_song() {
+        let mut app = moving_from_phone_to_soloist("soloist-empty-play", false);
+        app.handle_api(switch_answer(app.transfer_seq, "own", None));
+        soloist_report(&mut app, None);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.toggle_play();
+        assert_started_on_soloist(&app);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_switch_soloist_refuses_starts_the_song_there() {
+        for playing in [true, false] {
+            let mut app = moving_from_phone_to_soloist("soloist-refused-switch", playing);
+            app.toasts.clear();
+            app.handle_api(switch_answer(app.transfer_seq, "own", Some(500)));
+            assert_eq!(app.selected_device.as_deref(), Some("own"));
+            assert!(app.toasts.is_empty(), "nothing went wrong to hear of");
+            if !playing {
+                assert!(app.backend.take_remote_play_requests().is_empty());
+                app.toggle_play();
+            }
+            assert_started_on_soloist(&app);
             app.backend.shutdown();
         }
     }

@@ -39,6 +39,16 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// In Black, keep the player and navigation black and lift the panes
+    /// to the same neutral surface as the page.
+    pub fn pane(&self) -> Color32 {
+        if self.dark && self.panel == Color32::BLACK {
+            self.window
+        } else {
+            self.panel
+        }
+    }
+
     pub fn dark() -> Self {
         Self {
             dark: true,

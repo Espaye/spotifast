@@ -1,6 +1,6 @@
 //! The Spotify Connect device picker.
 
-use egui::{Align, CornerRadius, Layout, Rect, Sense, pos2, vec2};
+use egui::{CornerRadius, Rect, Sense, pos2, vec2};
 use fastframe_audio::DeviceInfo;
 
 use crate::api::models::Device;
@@ -445,15 +445,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32>) {
     let palette = app.palette;
     let locale = app.locale;
-    ui.horizontal(|ui| {
-        ui.add_space(6.0);
-        theme::text(
-            ui,
-            gettext(locale, "Connect to a device").as_ref(),
-            theme::bold(16.0),
-            palette.text,
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    super::widgets::panel_title(ui, &palette, &gettext(locale, "Connect to a device"), |ui| {
             if popup_limit.is_none()
                 && theme::icon_button(
                     ui,
@@ -472,7 +464,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
             } else if theme::icon_button(
                 ui,
                 Icon::Refresh,
-                15.0,
+                18.0,
                 palette.secondary,
                 palette.text,
                 &gettext(locale, "Refresh"),
@@ -482,8 +474,6 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                 app.actions.push(Action::RefreshDevices);
             }
         });
-    });
-    ui.add_space(4.0);
     let local_id = app.local_device_id.clone();
     let soloist_id = app.soloist_device_id.clone();
     // Offer one local destination once the managed player is

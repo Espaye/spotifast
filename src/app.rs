@@ -4735,6 +4735,10 @@ impl App {
             small.or(large)
         }
     }
+    pub fn neutral_black(&self) -> bool {
+        self.palette.dark && self.palette.panel == Color32::BLACK && !self.settings.accent_from_art
+    }
+
 
     /// The colour to tint the interface with, from the playing art.
     pub fn now_playing_tint(&self) -> Option<Color32> {
@@ -48304,6 +48308,21 @@ mod tests {
                 .commands
                 .contains(&egui::ViewportCommand::Fullscreen(false))
         );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn black_keeps_art_colours_opt_in_and_the_bars_darker_than_the_panes() {
+        let mut app = headless_app();
+        app.settings.accent_from_art = false;
+        app.palette = Palette::dark();
+        assert!(!app.neutral_black());
+        app.palette.panel = Color32::BLACK;
+        app.palette.window = Color32::from_gray(9);
+        assert!(app.neutral_black());
+        assert_eq!(app.palette.pane(), Color32::from_gray(9));
+        app.settings.accent_from_art = true;
+        assert!(!app.neutral_black());
         app.backend.shutdown();
     }
 

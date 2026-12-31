@@ -23,8 +23,20 @@ const PICTURE: f32 = 80.0;
 
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let corner = ui.available_rect_before_wrap().right_top() + vec2(-22.0, 22.0);
-    let Some(now) = app.now_playing() else {
+    let now = app.now_playing();
+    let title = now.as_ref().map_or_else(
+        || gettext(app.locale, "Now playing").into_owned(),
+        |now| app.playing_from()
+            .filter(|from| matches!(from.page, Some(Page::Playlist(_) | Page::LikedSongs)))
+            .map_or_else(|| now.title.clone(), |from| from.name),
+    );
+    widgets::panel_title(ui, &palette, &title, |ui| {
+        if theme::icon_button(ui, Icon::ChevronRight, 18.0, palette.secondary, palette.text,
+            &gettext(app.locale, "Close")).clicked() {
+            app.actions.push(Action::ToggleInfoPanel);
+        }
+    });
+    let Some(now) = now else {
         widgets::empty_state(
             ui,
             &palette,
@@ -32,7 +44,6 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
             &gettext(app.locale, "Nothing playing"),
             &gettext(app.locale, "Play something to see details about it."),
         );
-        collapse(app, ui, corner);
         return;
     };
     widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING).autoscroll(
@@ -41,7 +52,9 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]),
         egui::Vec2b::new(false, true),
         |ui| {
-            cover(app, ui, &now);
+            egui::Frame::new().inner_margin(Margin::symmetric(6, 0)).show(ui, |ui| {
+                cover(app, ui, &now);
+            });
             if !now.is_episode {
                 lyrics_card(app, ui, &now);
                 song_dna(app, ui);
@@ -50,32 +63,6 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
             next_in_queue(app, ui);
         },
     );
-    collapse(app, ui, corner);
-}
-
-fn collapse(app: &mut App, ui: &mut egui::Ui, center: egui::Pos2) {
-    let rect = Rect::from_center_size(center, vec2(30.0, 30.0));
-    let hit = ui.interact(
-        rect,
-        ui.scope_id().with("close-now-playing"),
-        Sense::click(),
-    );
-    let label = gettext(app.locale, "Close");
-    hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.as_ref()));
-    ui.painter().circle_filled(
-        center,
-        15.0,
-        egui::Color32::from_black_alpha(if hit.hovered() { 220 } else { 155 }),
-    );
-    theme::paint_icon(ui, Icon::X, rect, 16.0, egui::Color32::WHITE);
-    theme::focus_ring(ui, &hit);
-    if hit
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
-        .clicked()
-    {
-        app.actions.push(Action::ToggleInfoPanel);
-    }
 }
 
 /// The cover across the panel, which opens the album or show.
@@ -100,27 +87,8 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         "song-info",
         now.art_url.as_deref().or(now.art_small.as_deref()),
         rect,
-        10.0,
+        8.0,
     );
-    // Follow the same quarter circles as the artwork at the foot of the shade.
-    let mut mesh = egui::Mesh::default();
-    let top = rect.top() + side * 0.35;
-    for x in [rect.left(), rect.right()] {
-        mesh.colored_vertex(pos2(x, top), egui::Color32::TRANSPARENT);
-    }
-    for i in 0..=10_u32 {
-        let angle = i as f32 * std::f32::consts::FRAC_PI_2 / 10.0;
-        let inset = 10.0 * (1.0 - angle.cos());
-        let y = rect.bottom() - 10.0 + 10.0 * angle.sin();
-        let shade =
-            egui::Color32::from_black_alpha((235.0 * (y - top) / (rect.bottom() - top)) as u8);
-        mesh.colored_vertex(pos2(rect.left() + inset, y), shade);
-        mesh.colored_vertex(pos2(rect.right() - inset, y), shade);
-        let k = i * 2;
-        mesh.add_triangle(k, k + 1, k + 2);
-        mesh.add_triangle(k + 1, k + 3, k + 2);
-    }
-    ui.painter().add(egui::Shape::mesh(mesh));
     if let Some(page) = page {
         let name = if now.album_name.is_empty() {
             &now.subtitle
@@ -137,28 +105,27 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         }
     }
 
-    let white = egui::Color32::WHITE;
-    let left = rect.left() + 16.0;
-    let width = side - 32.0;
-    let text_width = width - if now.is_episode { 0.0 } else { 36.0 };
+    ui.add_space(6.0);
+    let text_width = (side - if now.is_episode { 0.0 } else { 40.0 }).max(1.0);
     let title = widgets::ellipsized(
         ui,
         &now.title,
-        theme::bold((side * 0.083).clamp(21.0, 27.0)),
-        white,
+        theme::bold((side * 0.069).clamp(18.0, 22.0)),
+        palette.text,
         text_width,
         2,
     );
     let subtitle = widgets::ellipsized(
         ui,
         &now.subtitle,
-        theme::semibold(14.0),
-        egui::Color32::from_gray(225),
+        theme::regular(14.0),
+        palette.secondary,
         text_width,
         1,
     );
     let height = title.size().y + subtitle.size().y + 3.0;
-    let top = pos2(left, rect.bottom() - height - 16.0);
+    let (meta, _) = ui.allocate_exact_size(vec2(side, height), Sense::hover());
+    let top = meta.min;
     let mut labels = ui.new_child(
         UiBuilder::new()
             .max_rect(Rect::from_min_size(top, vec2(text_width, height)))
@@ -196,17 +163,17 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         let (icon, color, hover, tooltip) = widgets::heart_look(app, saved);
         let mut cell = ui.new_child(
             UiBuilder::new()
-                .max_rect(Rect::from_min_size(
-                    pos2(top.x + width - 30.0, rect.bottom() - 48.0),
-                    vec2(30.0, 30.0),
+                .max_rect(Rect::from_center_size(
+                    pos2(meta.right() - 17.0, meta.center().y),
+                    vec2(34.0, 34.0),
                 ))
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
         let response = theme::icon_button(
             &mut cell,
             icon,
-            18.0,
-            if saved { color } else { white },
+            20.0,
+            color,
             hover,
             &tooltip,
         );
@@ -227,8 +194,8 @@ fn card(ui: &mut egui::Ui, fill: egui::Color32, body: impl FnOnce(&mut egui::Ui)
     ui.add_space(SECTION_GAP);
     egui::Frame::new()
         .fill(fill)
-        .corner_radius(10)
-        .inner_margin(Margin::same(11))
+        .corner_radius(8)
+        .inner_margin(Margin::same(14))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             body(ui);
@@ -274,7 +241,7 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
             egui::Sides::new().shrink_left().show(
                 ui,
                 |ui| {
-                    theme::text(ui, "SongDNA", theme::bold(16.0), palette.text);
+                    theme::text(ui, "SongDNA", theme::bold(15.0), palette.text);
                 },
                 |ui| {
                     open = theme::link(
@@ -408,9 +375,11 @@ fn lyric_top(height: f32, line: f32, expanded: bool) -> f32 {
 
 /// A few of the song's words; choosing the card shows them all.
 fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
-    let tint = app
-        .tint_for(now.art_url.as_deref())
-        .unwrap_or(app.palette.accent);
+    let tint = if app.neutral_black() {
+        None
+    } else {
+        Some(app.tint_for(now.art_url.as_deref()).unwrap_or(app.palette.accent))
+    };
     // Only the playing song's words, never the last one's while they load.
     if app.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
         return;
@@ -504,9 +473,11 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         .collect::<Vec<_>>()
         .join("\n");
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    let fill =
-        egui::Color32::BLACK.lerp_to_gamma(tint, if response.hovered() { 0.46 } else { 0.40 });
-    ui.painter().rect_filled(rect, 10.0, fill);
+    let fill = tint.map_or_else(
+        || if response.hovered() { app.palette.outline } else { app.palette.surface_hover },
+        |tint| egui::Color32::BLACK.lerp_to_gamma(tint, if response.hovered() { 0.46 } else { 0.40 }),
+    );
+    ui.painter().rect_filled(rect, 8.0, fill);
     theme::focus_ring(ui, &response);
     ui.painter().galley(rect.min + vec2(PAD, PAD), head, white);
     let toggle = Rect::from_center_size(rect.right_top() + vec2(-20.0, 17.0), vec2(32.0, 30.0));
@@ -595,7 +566,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         theme::text(
             ui,
             gettext(locale, "About the artist"),
-            theme::semibold(14.0),
+            theme::bold(15.0),
             palette.text,
         );
         ui.add_space(8.0);
@@ -615,7 +586,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             }
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                if theme::link(ui, &name, theme::semibold(16.0), palette.text).clicked() {
+                if theme::link(ui, &name, theme::semibold(15.0), palette.text).clicked() {
                     app.actions.push(Action::Open(Page::Artist(id.clone())));
                 }
                 if let Some(listeners) = listeners {
@@ -623,7 +594,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(text)
-                                .font(theme::regular(12.5))
+                                .font(theme::regular(13.0))
                                 .color(palette.secondary),
                         )
                         .wrap(),
@@ -633,11 +604,12 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
                 if ui
                     .add(
                         egui::Button::new(
-                            egui::RichText::new(label.as_ref()).font(theme::semibold(12.0)),
-                        )
-                        .fill(palette.surface_hover)
-                        .corner_radius(12)
-                        .min_size(vec2(64.0, 24.0)),
+                        egui::RichText::new(label.as_ref()).font(theme::semibold(13.0)).color(palette.text),
+                    )
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, palette.dim))
+                    .corner_radius(14)
+                    .min_size(vec2(72.0, 28.0)),
                     )
                     .clicked()
                 {
@@ -697,7 +669,7 @@ fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
                 theme::text(
                     ui,
                     gettext(locale, "Next in queue"),
-                    theme::semibold(14.0),
+                    theme::bold(15.0),
                     palette.text,
                 );
             },
@@ -705,7 +677,7 @@ fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
                 open = theme::link(
                     ui,
                     gettext(locale, "Open queue"),
-                    theme::semibold(12.5),
+                    theme::semibold(13.0),
                     palette.secondary,
                 )
                 .clicked();

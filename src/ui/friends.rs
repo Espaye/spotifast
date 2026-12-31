@@ -33,7 +33,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.queue_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
+        .frame(Frame::new().fill(palette.pane()).inner_margin(Margin {
             bottom: 0,
             ..Margin::same(theme::SIDE_PANEL_PADDING)
         }));

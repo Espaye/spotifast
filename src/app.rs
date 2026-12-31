@@ -4739,7 +4739,6 @@ impl App {
         self.palette.dark && self.palette.panel == Color32::BLACK && !self.settings.accent_from_art
     }
 
-
     /// The colour to tint the interface with, from the playing art.
     pub fn now_playing_tint(&self) -> Option<Color32> {
         if !self.settings.accent_from_art {
@@ -48335,13 +48334,20 @@ mod tests {
         app.lyrics_fullscreen_seen = true;
         for full in [true, false] {
             let mut input = egui::RawInput::default();
-            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(full);
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .fullscreen = Some(full);
             let mut output = ctx.run_ui(input, |ui| {
                 app.apply(Action::ToggleAppFullscreen, ui.ctx());
             });
             output.textures_delta.clear();
-            assert!(output.viewport_output[&egui::ViewportId::ROOT].commands
-                .contains(&egui::ViewportCommand::Fullscreen(!full)));
+            assert!(
+                output.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::Fullscreen(!full))
+            );
             assert_eq!(app.lyrics_fullscreen, Some(!full));
             assert_eq!(app.lyrics_windowed, full);
         }

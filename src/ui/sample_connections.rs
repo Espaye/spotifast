@@ -229,7 +229,8 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
     let tint = if app.neutral_black() {
         palette.surface_active
     } else {
-        app.tint_for(art.as_deref()).unwrap_or(palette.surface_active)
+        app.tint_for(art.as_deref())
+            .unwrap_or(palette.surface_active)
     };
     let strength = if palette.dark { 0.75 } else { 0.45 };
     let top = palette.overlay.lerp_to_gamma(tint, strength);

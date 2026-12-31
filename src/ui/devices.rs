@@ -445,7 +445,11 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32>) {
     let palette = app.palette;
     let locale = app.locale;
-    super::widgets::panel_title(ui, &palette, &gettext(locale, "Connect to a device"), |ui| {
+    super::widgets::panel_title(
+        ui,
+        &palette,
+        &gettext(locale, "Connect to a device"),
+        |ui| {
             if popup_limit.is_none()
                 && theme::icon_button(
                     ui,
@@ -473,7 +477,8 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
             {
                 app.actions.push(Action::RefreshDevices);
             }
-        });
+        },
+    );
     let local_id = app.local_device_id.clone();
     let soloist_id = app.soloist_device_id.clone();
     // Offer one local destination once the managed player is

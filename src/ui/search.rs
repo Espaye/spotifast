@@ -150,11 +150,16 @@ pub(super) fn suggestions(
     let mut pos = field.rect.left_bottom() + vec2(-34.0, 8.0);
     // Size the results independently of the field and the Area’s previous
     // (often just a spinner) size. Leave the transport and page accessible.
-    let width = width.max((room.width() * 0.52).clamp(580.0, 760.0))
+    let width = width
+        .max((room.width() * 0.52).clamp(580.0, 760.0))
         .min((room.width() - 38.0).max(1.0));
-    pos.x = pos.x.min(room.right() - width - 26.0).max(room.left() + 12.0);
+    pos.x = pos
+        .x
+        .min(room.right() - width - 26.0)
+        .max(room.left() + 12.0);
     let height = (room.bottom() - pos.y - theme::PLAYER_BAR_HEIGHT - 26.0)
-        .clamp(50.0, 640.0).min(items.len() as f32 * 60.0);
+        .clamp(50.0, 640.0)
+        .min(items.len() as f32 * 60.0);
     let area = egui::Area::new(key)
         .order(egui::Order::Foreground)
         .fixed_pos(pos)

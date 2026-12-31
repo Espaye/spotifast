@@ -1,6 +1,6 @@
 //! The Spotify Connect device picker.
 
-use egui::{CornerRadius, Rect, Sense, pos2, vec2};
+use egui::{Align, CornerRadius, Layout, Rect, Sense, pos2, vec2};
 use fastframe_audio::DeviceInfo;
 
 use crate::api::models::Device;
@@ -445,35 +445,47 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32>) {
     let palette = app.palette;
     let locale = app.locale;
-    super::widgets::panel_title(ui, &palette, &gettext(locale, "Connect to a device"), |ui| {
-            if popup_limit.is_none()
-                && theme::icon_button(
-                    ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(locale, "Close"),
-                )
-                .clicked()
-            {
-                app.actions.push(Action::ToggleDevicesPopup);
-            }
-            if app.devices_loading {
-                theme::spinner(ui, 16.0, palette.accent);
-            } else if theme::icon_button(
+    let title = gettext(locale, "Connect to a device");
+    let controls = |ui: &mut egui::Ui| {
+        if popup_limit.is_none()
+            && theme::icon_button(
                 ui,
-                Icon::Refresh,
+                Icon::X,
                 18.0,
                 palette.secondary,
                 palette.text,
-                &gettext(locale, "Refresh"),
+                &gettext(locale, "Close"),
             )
             .clicked()
-            {
-                app.actions.push(Action::RefreshDevices);
-            }
+        {
+            app.actions.push(Action::ToggleDevicesPopup);
+        }
+        if app.devices_loading {
+            theme::spinner(ui, 16.0, palette.accent);
+        } else if theme::icon_button(
+            ui,
+            Icon::Refresh,
+            if popup_limit.is_some() { 15.0 } else { 18.0 },
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Refresh"),
+        )
+        .clicked()
+        {
+            app.actions.push(Action::RefreshDevices);
+        }
+    };
+    if popup_limit.is_some() {
+        // The floating picker must shrink back around a single device.
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            theme::text(ui, title.as_ref(), theme::bold(16.0), palette.text);
+            ui.with_layout(Layout::right_to_left(Align::Center), controls);
         });
+        ui.add_space(4.0);
+    } else {
+        super::widgets::panel_title(ui, &palette, &title, controls);
+    }
     let local_id = app.local_device_id.clone();
     let soloist_id = app.soloist_device_id.clone();
     // Offer one local destination once the managed player is

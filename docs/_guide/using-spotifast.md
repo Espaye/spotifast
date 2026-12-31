@@ -310,9 +310,10 @@ stay until the new list arrives.
 ## Navigation and search
 
 Home and global search are in the top bar. Open Settings from the account
-menu. Type in the search field to see results underneath it while keeping
-your place on the current page. Choose a song to play it or an artist to
-open their page. Use the arrow keys and Enter to choose, or Esc to dismiss.
+menu. Type in the search field to see a scrollable list of results below it.
+The list can grow wider than the field while you keep your place on the page.
+Choose a song to play it or an artist to open their page. Use the arrow keys
+and Enter to choose, or Esc to dismiss.
 
 In the Library, choose the current category to switch between Playlists,
 Albums, Artists and Podcasts. The magnifying glass in the Library filters
@@ -1051,11 +1052,14 @@ use your own Client ID, authorize it again in Settings as well.
 
 ## Lyrics
 
-Press **L**, choose the microphone in the player bar or click the words in
-[Now Playing](#song-info) to open full-screen lyrics. The chevron in the
-lyrics card doubles its height without leaving Now Playing. Select it again
+Press **L**, choose Expand at the far right of the player bar or click the words in
+[Now Playing](#song-info) to open full-screen lyrics. The chevron at the
+bottom of the lyrics card doubles its height without leaving Now Playing. Select it again
 to collapse the card. The sung line stays centred in the small preview and
-about a third of the way down in the expanded one. The icons above the queue switch between Queue and
+about a third of the way down in the expanded one. Scroll over the card to
+read earlier or later lines without moving the panel. Timed lyrics resume
+following playback after five seconds without scrolling. Scroll outside the
+card to move the panel. The icons above the queue switch between Queue and
 [Recent](#recent).
 
 A local file from a playlist shows the words in a `.lrc` file of the same name
@@ -1074,9 +1078,9 @@ Untimed lyrics stop with only a small margin below the last line.
 Where Spotify's synced lyrics mark a stretch without singing, a music note
 stands in for it and lights up while the band plays on.
 
-Press **F** or choose Expand in the player bar to switch the entire app
-in and out of full screen. The button hides in narrow windows. **Esc** leaves
-lyrics first and then leaves app full screen if it was already on.
+Press **F** to toggle full screen without changing the current view, including
+the lyrics view. **Esc** leaves lyrics first and then leaves app full screen
+if it was already on. Where the window is too narrow for Expand, use **L**.
 Full-screen lyrics
 scroll smoothly and highlight the playing line automatically. Scrolling by
 hand pauses following; choose **Sync lyrics** to resume. Lyrics without
@@ -1124,16 +1128,21 @@ the next launch stuck in full screen: the window returns to its previous size.
 
 ## Song info
 
-Now Playing opens on the right by default. Click the small cover in the
-player bar to hide or reopen it. The title still opens the album or show.
+Now Playing opens on the right by default. Click the microphone in the
+player bar to hide or reopen it. The arrow beside the playlist or song
+title collapses the panel. The small player cover and the song title
+both open the album or show. Drag the cover to add the song to a playlist.
 Queue and Devices take its place until you close them. If you hid Now
 Playing, it stays hidden when you close those panels and when you restart.
+
+In the Black theme, the player and top bar stay black. With **Colour from
+album art** off, the panels, lyrics backgrounds and SongDNA use neutral
+greys. Turn it on to bring back artwork colours.
 
 The panel shows the following when available.
 
 - one [SongDNA](#sample-connections) card with samples and contributors on unmetered connections. Choose **Show all** for the full list. The window loads available artist portraits and prepares nearby artwork as you scroll.
-- the cover, which opens the album or show, with the title, the artists and the
-  Like button;
+- the cover, which opens the album or show, with the title, artists and Like button below it.
 - a few lines of the lyrics, following the song when they are timed. Choose
   them to see all the lyrics;
 - **About the artist**, for the first artist of the song: their picture, name,

@@ -587,9 +587,8 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         egui::Id::unique("now-playing-cover"),
         drag_sense,
     );
-    cover_response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &now.title)
-    });
+    cover_response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &now.title));
     let heart_width = if now.is_episode { 0.0 } else { 42.0 };
     let text_left = cover_rect.right() + 12.0;
     let text_width = (region.right() - text_left - heart_width).max(40.0);
@@ -1316,8 +1315,11 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         ui,
         Icon::MicVocal,
         18.0,
-        if app.show_lyrics_panel && app.song_tab == SongTab::Info
-            && !app.show_devices && app.lyrics_fullscreen.is_none() {
+        if app.show_lyrics_panel
+            && app.song_tab == SongTab::Info
+            && !app.show_devices
+            && app.lyrics_fullscreen.is_none()
+        {
             palette.accent
         } else {
             palette.secondary

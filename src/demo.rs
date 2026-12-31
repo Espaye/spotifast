@@ -4945,7 +4945,7 @@ mod tests {
             }
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            let list = rows_of_height(&tree, 52.0);
+            let list = rows_of_height(&tree, 56.0);
             assert!(list.len() > 2, "{shelf}: {list:?}");
 
             app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
@@ -4954,7 +4954,7 @@ mod tests {
             app.library.filter = "matches nothing".into();
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            assert_eq!(rows_of_height(&tree, 48.0), list, "{shelf}");
+            assert_eq!(rows_of_height(&tree, 52.0), list, "{shelf}");
             assert_eq!(app.library.filter, "matches nothing");
         }
         app.backend.shutdown();
@@ -5351,10 +5351,17 @@ mod tests {
         };
         assert!(!offered(&ctx, &mut app));
         let album = app.now_playing().unwrap().album_id.unwrap();
-        let cover = ctx.read_response(egui::Id::unique("now-playing-cover")).unwrap().rect;
+        let cover = ctx
+            .read_response(egui::Id::unique("now-playing-cover"))
+            .unwrap()
+            .rect;
         let point = cover.right_top() + egui::vec2(-10.0, 10.0);
         accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(point)]);
-        accessible_frame(&ctx, &mut app, pointer_click(point, egui::PointerButton::Primary));
+        accessible_frame(
+            &ctx,
+            &mut app,
+            pointer_click(point, egui::PointerButton::Primary),
+        );
         assert_eq!(app.page(), &Page::Album(album));
         assert!(!app.settings.art_expanded);
         app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
@@ -5782,11 +5789,26 @@ mod tests {
             (false, format!("{}, Artist", singer.name)),
         ] {
             app.search.focus_requested = true;
+            // The first pass is just a spinner. Its remembered size must
+            // not limit the list when Spotify answers.
+            let query = std::mem::take(&mut app.search.committed);
             draw(&mut app, vec![]);
+            draw(&mut app, vec![]);
+            app.search.committed = query;
             draw(&mut app, vec![]);
             let tree = draw(&mut app, vec![]);
+            let results = egui::Id::unique("global-search").with("results");
+            let popup = egui::AreaState::load(&ctx, results).unwrap().rect();
+            assert!(popup.height() >= 360.0 && popup.bottom() <= 728.0, "{popup:?}");
             let pick = accessible_node(&tree, &name, Role::Button);
-            let bounds = tree.nodes.iter().find(|(id, _)| *id == pick).unwrap().1.bounds().unwrap();
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == pick)
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
             assert!(bounds.x1 - bounds.x0 >= 600.0);
             assert!(bounds.y1 - bounds.y0 >= 59.0);
             app.actions.clear();
@@ -7705,10 +7727,7 @@ mod tests {
         );
         run(&ctx, &mut app, vec![egui::Event::PointerMoved(button)]);
         run(&ctx, &mut app, pointer_click(button, Primary));
-        assert!(
-            app.lyrics_fullscreen.is_some(),
-            "Expand enters lyrics"
-        );
+        assert!(app.lyrics_fullscreen.is_some(), "Expand enters lyrics");
         assert!(!app.settings.lyrics_milkdrop);
     }
 
@@ -11848,7 +11867,15 @@ mod tests {
             .0;
 
         let expand = accessible_node(&tree, "See more", Role::Button);
-        let bounds = |id| tree.nodes.iter().find(|(key,_)| *key == id).unwrap().1.bounds().unwrap();
+        let bounds = |id| {
+            tree.nodes
+                .iter()
+                .find(|(key, _)| *key == id)
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap()
+        };
         let card_rect = bounds(card);
         let toggle = bounds(expand);
         assert!(((toggle.x0 + toggle.x1) - (card_rect.x0 + card_rect.x1)).abs() < 2.0);
@@ -11920,23 +11947,37 @@ mod tests {
         let (ctx, mut app) = accessible_app("preview-wheel");
         apply_flags(&mut app, None, Some("info"));
         let rect = |tree: &egui::accesskit::TreeUpdate| {
-            tree.nodes.iter().find(|(_, node)| node.label().is_some_and(|s| s.starts_with("Lyrics\n"))).unwrap().1.bounds().unwrap()
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.label().is_some_and(|s| s.starts_with("Lyrics\n")))
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap()
         };
         accessible_frame(&ctx, &mut app, vec![]);
         let before = rect(&accessible_frame(&ctx, &mut app, vec![]));
         let at = egui::pos2((before.x0 + 50.0) as f32, (before.y0 + 45.0) as f32);
         accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
-        let id = egui::Id::unique("now-playing-lyrics-expanded").with(("scroll", &app.now_playing().unwrap().uri, false));
+        let id = egui::Id::unique("now-playing-lyrics-expanded").with((
+            "scroll",
+            &app.now_playing().unwrap().uri,
+            false,
+        ));
         let scroll = || ctx.data(|d| d.get_temp::<(usize, f32, f64)>(id));
         assert!(scroll().is_none());
         for _ in 0..3 {
-            accessible_frame(&ctx, &mut app, vec![egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -32.0),
-                modifiers: egui::Modifiers::NONE,
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-            }]);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -32.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                }],
+            );
         }
         let after = rect(&accessible_frame(&ctx, &mut app, vec![]));
         assert!(scroll().is_some());

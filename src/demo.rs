@@ -5799,7 +5799,10 @@ mod tests {
             let tree = draw(&mut app, vec![]);
             let results = egui::Id::unique("global-search").with("results");
             let popup = egui::AreaState::load(&ctx, results).unwrap().rect();
-            assert!(popup.height() >= 360.0 && popup.bottom() <= 728.0, "{popup:?}");
+            assert!(
+                popup.height() >= 360.0 && popup.bottom() <= 728.0,
+                "{popup:?}"
+            );
             let pick = accessible_node(&tree, &name, Role::Button);
             let bounds = tree
                 .nodes

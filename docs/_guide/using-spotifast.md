@@ -1092,11 +1092,10 @@ the middle of the screen. The song's title, above the lyrics or under the
 large cover, opens its album, and each artist their page, as in the player
 bar. A local file Spotify has no page for shows them as plain text.
 When the song changes, the
-new cover, its backdrop, the title and the words fade in, the cover and the
-title from the right, or from the left after Previous. The cover keeps its
-place until the next song's lyrics are known. When the system asks for less
-motion, all of it changes at once, as a backdrop with see-through parts always
-does.
+new cover, its backdrop, the title and the words fade in, the title from the
+right, or from the left after Previous. The cover keeps its place until the
+next song's lyrics are known. When the system asks for less motion, all of it
+changes at once, as a backdrop with see-through parts always does.
 
 The player bar slides away after three seconds without input and comes back
 over the lyrics when you move the mouse, scroll, click or press a key. Media

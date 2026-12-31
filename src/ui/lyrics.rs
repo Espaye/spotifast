@@ -1057,12 +1057,12 @@ const WORDS_FADE: f32 = 0.4;
 const TITLE_FADE: f32 = 0.4;
 const COVER_GLIDE: f32 = 0.5;
 
-/// How far a new song's cover and title drift to their place, in points:
-/// the large cover's, and the small one's in the narrow heading.
+/// How far a new song's title drifts to its place, in points: under the
+/// large cover, and beside the small one in the narrow heading.
 const DRIFT: f32 = 24.0;
 const HEADING_DRIFT: f32 = 6.0;
 
-/// How far to the right a new song sets out, of `points`: from the left,
+/// How far to the right a new song's title sets out, of `points`: from the left,
 /// so negative, when Previous brought it.
 fn drift(app: &App, points: f32) -> f32 {
     if app.travel.back { -points } else { points }
@@ -1290,8 +1290,8 @@ fn with_cover(
     widgets::settle_playing_cover(ui, app.backend.art(), url.as_deref(), stands_in);
     if beside {
         let mut content = ui.new_child(UiBuilder::new().max_rect(lyrics));
-        // The words wait until the cover, drift and all, has left their
-        // place, and are whole once it is in its own.
+        // The words wait until the cover and its drifting title have left
+        // their place, and are whole once both are in their own.
         let clear = egui::remap_clamp(
             lyrics.left() - column.right(),
             DRIFT..=lyrics.left() - beside_words.right(),
@@ -1411,7 +1411,6 @@ fn big_cover(
             rect: cover,
             resting: vec2(resting, resting),
             radius,
-            drift,
         },
     );
     let words = Rect::from_min_max(pos2(column.left(), cover.bottom() + 18.0), column.max);
@@ -1901,7 +1900,6 @@ fn track_heading(app: &mut App, ui: &mut egui::Ui) {
                     rect,
                     resting: rect.size(),
                     radius: 4.0,
-                    drift,
                 },
             );
             let (shown, offset) = title_fade(ui, "heading", &now, drift);

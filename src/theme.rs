@@ -258,8 +258,8 @@ fn status_detail(status: Option<fastframe_theme::Status>, locale: Locale) -> Cow
 pub const MENU_PADDING: i8 = 6;
 pub const RADIUS: u8 = 8;
 pub const RADIUS_SMALL: u8 = 4;
-pub const ROW_HEIGHT: f32 = 48.0;
-pub const COMPACT_ROW_HEIGHT: f32 = 44.0;
+pub const ROW_HEIGHT: f32 = 52.0;
+pub const COMPACT_ROW_HEIGHT: f32 = 46.0;
 /// The compact track list: one line, no cover.
 pub const THIN_ROW_HEIGHT: f32 = 36.0;
 pub const PLAYER_BAR_HEIGHT: f32 = 72.0;
@@ -269,6 +269,7 @@ pub const PLAYER_BAR_HEIGHT: f32 = 72.0;
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 280.0;
 /// The padding inside each right-hand panel's edges.
 pub const SIDE_PANEL_PADDING: i8 = 8;
+pub const NAV_ICON: f32 = 20.0;
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 48.0;
 

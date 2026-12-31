@@ -5780,6 +5780,9 @@ mod tests {
             draw(&mut app, vec![]);
             let tree = draw(&mut app, vec![]);
             let pick = accessible_node(&tree, &name, Role::Button);
+            let bounds = tree.nodes.iter().find(|(id, _)| *id == pick).unwrap().1.bounds().unwrap();
+            assert!(bounds.x1 - bounds.x0 >= 600.0);
+            assert!(bounds.y1 - bounds.y0 >= 59.0);
             app.actions.clear();
             draw(
                 &mut app,

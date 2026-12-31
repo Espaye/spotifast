@@ -11,7 +11,7 @@ use crate::model::{
 use crate::settings::{LIKED_SONGS_KEY, LibraryShelf as Filter, LibrarySort};
 use crate::theme::{self, Icon, Palette};
 
-const DEFAULT_ROW_HEIGHT: f32 = 52.0;
+const DEFAULT_ROW_HEIGHT: f32 = 56.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
 /// The padding inside the sidebar's right edge.
 const RIGHT_PADDING: i8 = 8;
@@ -1445,7 +1445,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             if theme::icon_button(
                 ui,
                 Icon::PanelLeft,
-                16.0,
+                theme::NAV_ICON,
                 palette.secondary,
                 palette.text,
                 &gettext(locale, "Collapse Library"),
@@ -1867,7 +1867,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 }
 
 const EXPANDED_ART_GAP: f32 = 10.0;
-const LIBRARY_ITEM_PADDING: f32 = 5.0;
+const LIBRARY_ITEM_PADDING: f32 = 7.0;
 /// The cover of a list row.
 pub(super) const ROW_ART: f32 = 44.0;
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;

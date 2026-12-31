@@ -54,7 +54,7 @@ pub(super) fn suggestions(
     let current = app.search.committed == query;
     let mut items = Vec::new();
     if current && let Some(data) = app.search.results.get() {
-        let size = app.art_px(36.0);
+        let size = app.art_px(44.0);
         // Keep the first songs and artists in view together. Scrolling
         // reaches the other matches from the same Spotify result.
         for group in 0..2 {
@@ -146,17 +146,21 @@ pub(super) fn suggestions(
         });
     }
     let mut pick = None;
-    let pos = field.rect.left_bottom() + vec2(-34.0, 8.0);
     let room = ctx.content_rect();
-    let width = width.max(320.0).min(room.width() - 28.0);
+    let mut pos = field.rect.left_bottom() + vec2(-34.0, 8.0);
+    // Size the results independently of the field and the Area’s previous
+    // (often just a spinner) size. Leave the transport and page accessible.
+    let width = width.max((room.width() * 0.52).clamp(580.0, 760.0))
+        .min((room.width() - 38.0).max(1.0));
+    pos.x = pos.x.min(room.right() - width - 26.0).max(room.left() + 12.0);
+    let height = (room.bottom() - pos.y - theme::PLAYER_BAR_HEIGHT - 26.0)
+        .clamp(50.0, 640.0).min(items.len() as f32 * 60.0);
     let area = egui::Area::new(key)
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
             widgets::menu_frame(&palette).show(ui, |ui| {
                 ui.set_width(width);
-                let height =
-                    (room.bottom() - pos.y - theme::PLAYER_BAR_HEIGHT - 26.0).clamp(50.0, 396.0);
                 if items.is_empty() {
                     ui.add_space(6.0);
                     if current && let Some(error) = &app.search.error {
@@ -175,6 +179,7 @@ pub(super) fn suggestions(
                     ui.add_space(6.0);
                     return;
                 }
+                ui.set_height(height);
                 egui::ScrollArea::vertical()
                     .id_salt(query)
                     .max_height(height)
@@ -184,7 +189,7 @@ pub(super) fn suggestions(
                             items.into_iter().enumerate()
                         {
                             let (rect, hit) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), 48.0),
+                                vec2(ui.available_width(), 60.0),
                                 Sense::click(),
                             );
                             hit.widget_info(|| {
@@ -203,24 +208,24 @@ pub(super) fn suggestions(
                                     ui.painter().rect_filled(rect, 6.0, palette.surface_hover);
                                 }
                                 let art = Rect::from_min_size(
-                                    rect.min + vec2(6.0, 6.0),
-                                    Vec2::splat(36.0),
+                                    rect.min + vec2(8.0, 8.0),
+                                    Vec2::splat(44.0),
                                 );
                                 widgets::paint_cover(
                                     ui,
                                     &palette,
                                     url,
                                     art,
-                                    if round { 18.0 } else { 4.0 },
+                                    if round { 22.0 } else { 5.0 },
                                     if round { Icon::User } else { Icon::Music },
                                     Some(app.backend.art()),
                                 );
                                 for (s, y, font, col) in [
-                                    (title.as_str(), 6.0, theme::semibold(14.0), palette.text),
+                                    (title.as_str(), 8.0, theme::semibold(16.0), palette.text),
                                     (
                                         byline.as_str(),
-                                        25.0,
-                                        theme::regular(12.5),
+                                        31.0,
+                                        theme::regular(14.0),
                                         palette.secondary,
                                     ),
                                 ] {
@@ -229,13 +234,13 @@ pub(super) fn suggestions(
                                         s,
                                         font,
                                         col,
-                                        rect.width() - 64.0,
+                                        rect.width() - 78.0,
                                         1,
                                     );
                                     let x = if text.job.halign == Align::RIGHT {
                                         rect.right() - 8.0
                                     } else {
-                                        rect.left() + 52.0
+                                        rect.left() + 64.0
                                     };
                                     ui.painter().galley(pos2(x, rect.top() + y), text, col);
                                 }

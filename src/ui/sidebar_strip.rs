@@ -13,10 +13,9 @@ use crate::settings::LibraryShelf;
 use crate::theme::{self, Icon, Palette};
 
 /// A row holds one cover and the space around it.
-const ROW_HEIGHT: f32 = ROW_ART + 4.0;
+const ROW_HEIGHT: f32 = ROW_ART + 8.0;
 
-/// Draw the way back to the full sidebar, the two destinations, and the
-/// covers of the shelf the open Library shows, in the same order. The
+/// Draw the way back to the full Library and the current shelf's covers.
 /// Library's search text, grid and compact list wait for it to open again.
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -54,8 +53,7 @@ fn icon_row(
         } else {
             palette.secondary
         };
-        icon.image(color, 22.0)
-            .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(22.0)));
+        theme::paint_icon(ui, icon, rect, theme::NAV_ICON, color);
     }
     response.widget_info(|| match selected {
         Some(selected) => {

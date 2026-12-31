@@ -243,7 +243,7 @@ fn nav_button(
         } else {
             palette.secondary
         };
-        theme::paint_icon(ui, icon, rect, 20.0, color);
+        theme::paint_icon(ui, icon, rect, theme::NAV_ICON, color);
     }
     theme::focus_ring(ui, &response);
     if enabled {

@@ -11922,6 +11922,66 @@ mod tests {
     /// artist's words.
     #[cfg(feature = "demo")]
     #[test]
+    fn now_playing_underlines_and_opens_the_title_and_artist() {
+        use egui::accesskit::Role;
+        for artist in [false, true] {
+            let (ctx, mut app) = accessible_app("info-links");
+            apply_flags(&mut app, None, Some("info"));
+            accessible_frame(&ctx, &mut app, vec![]);
+            let now = app.now_playing().unwrap();
+            let (label, page) = if artist {
+                let first = &now.artists[0];
+                (&first.name, Page::Artist(first.id.clone().unwrap()))
+            } else {
+                (&now.title, Page::Album(now.album_id.clone().unwrap()))
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let bounds = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| {
+                    node.role() == Role::Link && node.label() == Some(label.as_str())
+                })
+                .filter_map(|(_, node)| node.bounds())
+                .filter(|rect| rect.x0 > 920.0 && rect.y0 > 200.0)
+                .min_by(|a, b| a.y0.total_cmp(&b.y0))
+                .expect("link under the cover");
+            let underlined = output.shapes.iter().any(|shape| {
+                let egui::Shape::LineSegment { points, .. } = &shape.shape else {
+                    return false;
+                };
+                (points[0].x - bounds.x0 as f32).abs() < 1.0
+                    && (points[1].x - bounds.x1 as f32).abs() < 1.0
+                    && (points[0].y - bounds.y1 as f32 + 1.0).abs() < 1.0
+            });
+            assert!(underlined, "{label}");
+            let at = egui::pos2(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                pointer_click(at, egui::PointerButton::Primary),
+            );
+            assert_eq!(app.page(), &page);
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
     fn the_info_tab_shows_the_playing_song_and_its_artist() {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("song-info");

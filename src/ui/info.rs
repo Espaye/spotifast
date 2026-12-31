@@ -178,12 +178,18 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             .layout(Layout::top_down(Align::Min)),
     );
     labels.spacing_mut().item_spacing.y = 3.0;
-    let title = labels
-        .add(egui::Label::new(title).selectable(false).sense(sense))
+    let response = labels
+        .add(egui::Label::new(title.clone()).selectable(false).sense(sense))
         .on_hover_text(&now.title);
     if let Some(page) = page {
-        theme::focus_ring(&labels, &title);
-        if title
+        response.widget_info(|| WidgetInfo::labeled(Role::Link, true, &now.title));
+        theme::focus_ring(&labels, &response);
+        let origin = crate::bidi::galley_pos(response.rect, &title).to_vec2();
+        for row in &title.rows {
+            let bounds = row.rect().translate(origin);
+            super::line::underline(&labels, &response, bounds, palette.text);
+        }
+        if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -213,6 +219,7 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         labels.set_clip_rect(labels.clip_rect().intersect(row));
         let mut line =
             super::line::Line::new(&mut labels, ui.scope_id().with("info-artists"), row, 0.0);
+        line.underline_links();
         widgets::artist_links(
             &mut line,
             app,

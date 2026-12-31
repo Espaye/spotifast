@@ -1150,7 +1150,8 @@ artwork.
 
 The panel shows the following when available.
 
-- The cover and title open the album or show. The artists and Like button sit below the cover.
+- The cover and underlined title open the album or show. Select an underlined
+  artist name to open their page. The Like button sits beside the song title.
 - The lyrics follow the song when they are timed. Choose them to see all the lyrics.
 - **About the artist** shows the first artist's picture, name, monthly listeners,
   **Follow** button and biography. Choose **See more** for the full biography.

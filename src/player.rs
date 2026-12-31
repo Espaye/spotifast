@@ -633,12 +633,18 @@ impl Carried {
         self
     }
 
-    // Soloist tries to open a transferred list as a playlist. After a move
-    // to Sonos the temporary Web API URI can come back as "-" or empty.
-    // Send the rows the device now plays in all three cases.
+    // Soloist opens a transferred list by its address. A plain list has
+    // none: devices call it `spotify:webapi:...`, `spotify:unknown`, "-" or
+    // nothing. Send the rows the device now plays for every name that is
+    // not known to open.
     fn for_soloist(state: &PlayerState, now_ms: i64) -> Option<Self> {
         let uri = state.context_uri.as_str();
-        if !matches!(uri, "-" | "") && !uri.starts_with("spotify:webapi:") {
+        if found_anywhere(uri)
+            || matches!(
+                crate::util::uri_kind(uri),
+                Some("track" | "episode" | "station")
+            )
+        {
             return None;
         }
         let paused = state.is_paused || !state.is_playing;
@@ -2974,7 +2980,19 @@ impl Engine {
             return None;
         }
         let (state, _) = self.queue_state(&source, None)?;
-        Carried::for_soloist(&state, self.spotify_now_ms())
+        let list = Carried::for_soloist(&state, self.spotify_now_ms());
+        // Soloist's own log stops at its size limit, so note here what it
+        // was given: a switch it cannot open leaves it without a song.
+        log::info!(
+            "Switch to Soloist: the source plays from {:?} ({} rows ahead), sent as {}",
+            state.context_uri,
+            state.next_tracks.len(),
+            match &list {
+                Some(list) => format!("{} songs", list.play.uris.len()),
+                None => "Spotify's own transfer".to_owned(),
+            }
+        );
+        list
     }
 
     fn spotify_now_ms(&self) -> i64 {
@@ -4727,11 +4745,11 @@ mod tests {
     #[test]
     fn soloist_receives_web_api_rows_instead_of_a_temporary_playlist_link() {
         check_list_to_soloist("spotify:webapi:temporary");
-        let state = carried_state(
-            "spotify:playlist:real",
-            provided("spotify:track:now", "", "context"),
-        );
-        assert!(super::Carried::for_soloist(&state, 11_000).is_none());
+        check_list_to_soloist("spotify:unknown");
+        for named in ["spotify:playlist:real", "spotify:station:track:a"] {
+            let state = carried_state(named, provided("spotify:track:now", "", "context"));
+            assert!(super::Carried::for_soloist(&state, 11_000).is_none());
+        }
     }
 
     #[test]

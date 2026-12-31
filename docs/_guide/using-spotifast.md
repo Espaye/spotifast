@@ -311,8 +311,10 @@ stay until the new list arrives.
 
 ## Navigation and search
 
-Home and global search are in the top bar. Open Settings from the account
-menu. Type in the search field to see a scrollable list of results below it.
+Global search sits in the centre of the top bar with Home immediately to its
+left. Icon buttons grow slightly on hover without moving their neighbours.
+Open Settings from the account menu. Type in the search field to see a
+scrollable list of results below it.
 The list can grow wider than the field while you keep your place on the page.
 Choose a song to play it or an artist to open their page. Use the arrow keys
 and Enter to choose, or Esc to dismiss.
@@ -1057,7 +1059,7 @@ use your own Client ID, authorize it again in Settings as well.
 
 Press **L**, choose Expand at the far right of the player bar or click the words in
 [Now Playing](#song-info) to open full-screen lyrics. The chevron at the
-bottom of the lyrics card doubles its height without leaving Now Playing. Select it again
+bottom of the lyrics card expands it in Now Playing. Select it again
 to collapse the card. The first words start at the top. As the song plays,
 the sung line settles in the middle of the small preview or a third of the
 way down the expanded one. Scrolling over either preview moves the whole
@@ -1138,7 +1140,7 @@ both open the album or show. Drag the cover to add the song to a playlist.
 Queue and Devices take its place until you close them. If you hid Now
 Playing, it stays hidden when you close those panels and when you restart.
 
-Black dividers separate the page from the open side panels. Drag an edge
+Black dividers meet the rounded corners of the page and side panels. Drag an edge
 to resize a panel. Only the translucent handle of a scroll bar appears,
 even when the pointer is over it.
 
@@ -1149,8 +1151,10 @@ artwork.
 
 The panel shows the following when available.
 
-- The cover and title open the album or show. The artists and Like button sit below the cover.
-- The lyrics follow the song when they are timed. Choose them to see all the lyrics.
+- The cover and underlined title open the album or show. Select an underlined
+  artist name to open their page. The Like button sits beside the song title.
+- Timed lyrics follow the song. Use the small chevron at the bottom to expand
+  or collapse the preview. Click the words to open full-screen lyrics.
 - **About the artist** shows the first artist's picture, name, monthly listeners,
   **Follow** button and biography. Choose **See more** for the full biography.
 - **[Credits](#sample-connections)** shows contributors and related songs from

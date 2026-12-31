@@ -111,21 +111,13 @@ fn cover_play_button(
             Icon::PlayFilled
         };
         let icon_size = (cover_rect.width() * 0.24).clamp(18.0, 26.0);
-        icon.image(
-            if play_hover {
-                app.palette.accent
-            } else {
-                egui::Color32::WHITE
-            },
-            icon_size,
-        )
-        .paint_at(
-            ui,
-            Rect::from_center_size(
-                cover_rect.center() + theme::play_glyph_offset(icon, icon_size),
-                Vec2::splat(icon_size),
-            ),
-        );
+        let color = if play_hover {
+            app.palette.accent
+        } else {
+            egui::Color32::WHITE
+        };
+        let size = theme::hover_size(icon_size, play_hover);
+        theme::paint_icon(ui, icon, cover_rect, size, color);
     }
     if !play.clicked() {
         return false;
@@ -209,14 +201,8 @@ fn grid_play_button(
         } else {
             Icon::PlayFilled
         };
-        let icon_size = size * 0.42;
-        icon.image(app.palette.on_accent, icon_size).paint_at(
-            ui,
-            Rect::from_center_size(
-                rect.center() + theme::play_glyph_offset(icon, icon_size),
-                Vec2::splat(icon_size),
-            ),
-        );
+        let icon_size = theme::hover_size(size * 0.42, button.hovered());
+        theme::paint_icon(ui, icon, rect, icon_size, app.palette.on_accent);
     }
     if !button.clicked() {
         return false;
@@ -781,10 +767,8 @@ fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
             10.0,
             palette.panel.gamma_multiply(0.9),
         );
-        Icon::ChevronDown.image(palette.text, 14.0).paint_at(
-            ui,
-            Rect::from_center_size(chevron_rect.center(), Vec2::splat(14.0)),
-        );
+        let size = theme::hover_size(14.0, chevron.hovered());
+        theme::paint_icon(ui, Icon::ChevronDown, chevron_rect, size, palette.text);
         if chevron.clicked() {
             app.settings.art_expanded = false;
             app.actions.push(Action::SettingsChanged);
@@ -1717,20 +1701,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             Icon::ChevronDown
                         };
                         let left = rect.left() + LIBRARY_ITEM_PADDING + indent;
-                        chevron.image(palette.secondary, 16.0).paint_at(
-                            ui,
-                            Rect::from_center_size(
-                                pos2(left + 8.0, rect.center().y),
-                                Vec2::splat(16.0),
-                            ),
-                        );
-                        Icon::Library.image(palette.secondary, 20.0).paint_at(
-                            ui,
-                            Rect::from_center_size(
-                                pos2(left + 30.0, rect.center().y),
-                                Vec2::splat(20.0),
-                            ),
-                        );
+                        let folder_icon = |icon: Icon, x, size| {
+                            let center = pos2(left + x, rect.center().y);
+                            let size = theme::hover_size(size, response.hovered());
+                            let bounds = Rect::from_center_size(center, Vec2::splat(size));
+                            theme::paint_icon(ui, icon, bounds, size, palette.secondary);
+                        };
+                        folder_icon(chevron, 8.0, 16.0);
+                        folder_icon(Icon::Library, 30.0, 20.0);
                         let text_left = left + 46.0;
                         let text_right = rect.right() - LIBRARY_ITEM_PADDING;
                         let painter = ui.painter().with_clip_rect(Rect::from_min_max(
@@ -2032,15 +2010,14 @@ fn library_grid(
                                     CornerRadius::same(6),
                                     palette.surface,
                                 );
-                                Icon::Library
-                                    .image(palette.secondary, layout.card_width * 0.3)
-                                    .paint_at(
-                                        ui,
-                                        Rect::from_center_size(
-                                            cover_rect.center(),
-                                            Vec2::splat(layout.card_width * 0.3),
-                                        ),
-                                    );
+                                let size = layout.card_width * 0.3;
+                                theme::paint_icon(
+                                    ui,
+                                    Icon::Library,
+                                    cover_rect,
+                                    theme::hover_size(size, response.hovered()),
+                                    palette.secondary,
+                                );
                             } else {
                                 super::widgets::paint_cover(
                                     ui,

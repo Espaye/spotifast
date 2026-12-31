@@ -11922,6 +11922,66 @@ mod tests {
     /// artist's words.
     #[cfg(feature = "demo")]
     #[test]
+    fn now_playing_underlines_and_opens_the_title_and_artist() {
+        use egui::accesskit::Role;
+        for artist in [false, true] {
+            let (ctx, mut app) = accessible_app("info-links");
+            apply_flags(&mut app, None, Some("info"));
+            accessible_frame(&ctx, &mut app, vec![]);
+            let now = app.now_playing().unwrap();
+            let (label, page) = if artist {
+                let first = &now.artists[0];
+                (&first.name, Page::Artist(first.id.clone().unwrap()))
+            } else {
+                (&now.title, Page::Album(now.album_id.clone().unwrap()))
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let bounds = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| {
+                    node.role() == Role::Link && node.label() == Some(label.as_str())
+                })
+                .filter_map(|(_, node)| node.bounds())
+                .filter(|rect| rect.x0 > 920.0 && rect.y0 > 200.0)
+                .min_by(|a, b| a.y0.total_cmp(&b.y0))
+                .expect("link under the cover");
+            let underlined = output.shapes.iter().any(|shape| {
+                let egui::Shape::LineSegment { points, .. } = &shape.shape else {
+                    return false;
+                };
+                (points[0].x - bounds.x0 as f32).abs() < 1.0
+                    && (points[1].x - bounds.x1 as f32).abs() < 1.0
+                    && (points[0].y - bounds.y1 as f32 + 1.0).abs() < 1.0
+            });
+            assert!(underlined, "{label}");
+            let at = egui::pos2(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                pointer_click(at, egui::PointerButton::Primary),
+            );
+            assert_eq!(app.page(), &page);
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
     fn the_info_tab_shows_the_playing_song_and_its_artist() {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("song-info");
@@ -11977,6 +12037,28 @@ mod tests {
         let toggle = bounds(expand);
         assert!(((toggle.x0 + toggle.x1) - (card_rect.x0 + card_rect.x1)).abs() < 2.0);
         assert!((card_rect.y1 - toggle.y1).abs() < 1.0);
+        assert_eq!(toggle.y1 - toggle.y0, 30.0);
+        let check_words = |app: &mut App, card_height: f32| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 1600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let top = card_rect.y0 as f32;
+            assert!(output.shapes.iter().any(|shape| {
+                let clip = shape.clip_rect;
+                matches!(&shape.shape, egui::Shape::Text(_))
+                    && clip.left() > card_rect.x0 as f32
+                    && (clip.top() - top - 40.0).abs() < 1.0
+                    && (clip.bottom() - top - card_height + 18.0).abs() < 1.0
+            }));
+        };
         let height = |tree: &egui::accesskit::TreeUpdate| {
             let b = tree
                 .nodes
@@ -11988,6 +12070,7 @@ mod tests {
                 .unwrap();
             b.y1 - b.y0
         };
+        check_words(&mut app, height(&tree) as f32);
         accessible_frame_height(
             &ctx,
             &mut app,
@@ -12000,6 +12083,7 @@ mod tests {
         );
         let taller = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
         assert!(height(&taller) > height(&tree) * 1.8);
+        check_words(&mut app, height(&taller) as f32);
         assert!(app.lyrics_fullscreen.is_none());
         assert_eq!(shown_panel_tab(&app), Some(PanelTab::Info));
         // Another artist's song: nothing of Bonobo's stays in the panel.
@@ -17739,12 +17823,23 @@ mod tests {
                             .and_then(|(_, node)| node.bounds())
                             .map(|bounds| bounds.x0 as f32)
                     };
-                    let field = ctx
+                    let input = ctx
                         .read_response(egui::Id::unique("global-search"))
                         .expect("the search field")
-                        .rect
-                        .right()
-                        + FIELD_RIGHT_INSET;
+                        .rect;
+                    let left = input.left() - 34.0;
+                    let field = input.right() + FIELD_RIGHT_INSET;
+                    assert!((left + field - width).abs() < 2.0, "centre at {width}");
+                    let home = tree
+                        .nodes
+                        .iter()
+                        .filter(|(_, node)| {
+                            node.role() == Role::Button && node.label() == Some("Home")
+                        })
+                        .filter_map(|(_, node)| node.bounds())
+                        .find(|rect| rect.y0 < 60.0)
+                        .expect("top bar Home");
+                    assert!((home.x1 as f32 + 8.0 - left).abs() < 1.0, "Home at {width}");
                     // Collapsed to an icon a badge keeps its label for a screen
                     // reader, so it is found at every width.
                     let device = badge("Playing on").expect("the device badge");
@@ -18082,8 +18177,19 @@ mod tests {
             );
             output.textures_delta.clear();
             let mut edges = Vec::new();
-            for shape in output.shapes {
-                if let egui::Shape::Rect(r) = shape.shape
+            let mut rounded = Vec::new();
+            for shape in &output.shapes {
+                if let egui::Shape::Rect(r) = &shape.shape
+                    && r.rect.height() > 500.0
+                    && r.stroke_kind == egui::StrokeKind::Outside
+                    && r.corner_radius == egui::CornerRadius::same(8)
+                {
+                    assert!(r.rect.contains_rect(shape.clip_rect));
+                    if !rounded.contains(&r.rect) {
+                        rounded.push(r.rect);
+                    }
+                }
+                if let egui::Shape::Rect(r) = &shape.shape
                     && r.fill == egui::Color32::BLACK
                     && r.rect.width() <= 6.0
                     && r.rect.height() > 500.0
@@ -18098,6 +18204,14 @@ mod tests {
                     .outer_rect
             };
             assert_eq!(edges.len(), usize::from(left) + usize::from(right));
+            assert_eq!(rounded.len(), edges.len() + 1);
+            for (edge, panes) in edges.iter().zip(rounded.windows(2)) {
+                assert_eq!(panes[0].right(), edge.left());
+                assert_eq!(panes[1].left(), edge.right());
+                for pane in panes {
+                    assert_eq!(pane.y_range(), edge.y_range());
+                }
+            }
             if left {
                 assert_eq!(edges[0].left(), panel("sidebar").right());
             }

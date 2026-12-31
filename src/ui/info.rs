@@ -178,12 +178,22 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             .layout(Layout::top_down(Align::Min)),
     );
     labels.spacing_mut().item_spacing.y = 3.0;
-    let title = labels
-        .add(egui::Label::new(title).selectable(false).sense(sense))
+    let response = labels
+        .add(
+            egui::Label::new(title.clone())
+                .selectable(false)
+                .sense(sense),
+        )
         .on_hover_text(&now.title);
     if let Some(page) = page {
-        theme::focus_ring(&labels, &title);
-        if title
+        response.widget_info(|| WidgetInfo::labeled(Role::Link, true, &now.title));
+        theme::focus_ring(&labels, &response);
+        let origin = crate::bidi::galley_pos(response.rect, &title).to_vec2();
+        for row in &title.rows {
+            let bounds = row.rect().translate(origin);
+            super::line::underline(&labels, &response, bounds, palette.text);
+        }
+        if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -213,6 +223,7 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         labels.set_clip_rect(labels.clip_rect().intersect(row));
         let mut line =
             super::line::Line::new(&mut labels, ui.scope_id().with("info-artists"), row, 0.0);
+        line.underline_links();
         widgets::artist_links(
             &mut line,
             app,
@@ -480,7 +491,10 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
     const GAP: f32 = 8.0;
     const FADE: f32 = 20.0;
     const TOP: f32 = 40.0;
-    const FOOT: f32 = 30.0;
+    // Give the words the space above the chevron, but keep the click
+    // target as tall as before, extending into the bottom fade.
+    const FOOT: f32 = 18.0;
+    const HIT: f32 = 30.0;
     ui.add_space(SECTION_GAP);
     let width = ui.available_width();
     let inner = width - 2.0 * PAD;
@@ -527,7 +541,8 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
     let height = |i: usize| wrap(lines[i].0, white).size().y;
     let head = widgets::ellipsized(ui, &title, theme::bold(14.0), white, inner, 1);
     let current = height(index);
-    let body = (if expanded { 326.0_f32 } else { 142.0_f32 }).max(current + FADE * 2.0);
+    let card_height = if expanded { 396.0_f32 } else { 212.0_f32 };
+    let body = (card_height - TOP - FOOT).max(current + FADE * 2.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, TOP + body + FOOT), Sense::click());
     let name = std::iter::once(title.as_ref())
         .chain(
@@ -553,11 +568,9 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
     ui.painter().rect_filled(rect, RADIUS, fill);
     theme::focus_ring(ui, &response);
     ui.painter().galley(rect.min + vec2(PAD, PAD), head, white);
-    let toggle = Rect::from_center_size(
-        pos2(rect.center().x, rect.bottom()) - vec2(0.0, FOOT / 2.0),
-        vec2(54.0, FOOT),
-    );
-    let button = ui.interact(toggle, key, Sense::click());
+    let center = rect.center_bottom() - vec2(0.0, HIT / 2.0);
+    let hit = Rect::from_center_size(center, vec2(54.0, HIT));
+    let button = ui.interact(hit, key, Sense::click());
     let label = if expanded {
         gettext(app.locale, "Show less")
     } else {
@@ -571,8 +584,8 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
         } else {
             Icon::ChevronDown
         },
-        toggle,
-        17.0,
+        hit.with_min_y(rect.bottom() - FOOT),
+        theme::hover_size(16.0, button.hovered()),
         white,
     );
     theme::focus_ring(ui, &button);
@@ -861,7 +874,7 @@ mod tests {
     #[test]
     fn the_first_words_stay_at_the_top_until_there_is_room_for_history() {
         for expanded in [false, true] {
-            let anchor = lyric_top(if expanded { 326.0 } else { 142.0 }, 24.0, expanded);
+            let anchor = lyric_top(if expanded { 338.0 } else { 154.0 }, 24.0, expanded);
             assert_eq!(preview_start(0, anchor, |_| 32.0), (0, 0.0));
             assert_eq!(preview_start(1, anchor, |_| 32.0), (0, 0.0));
             let (first, top) = preview_start(8, anchor, |_| 32.0);

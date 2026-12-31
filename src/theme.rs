@@ -665,6 +665,11 @@ pub fn icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> Respons
     ui.add(icon.image(color, size))
 }
 
+/// Enlarge only the painted glyph, keeping the hit box and its neighbours fixed.
+pub fn hover_size(size: f32, hovered: bool) -> f32 {
+    if hovered { size * 1.1 } else { size }
+}
+
 /// Paints an icon centred in `rect` without allocating space.
 pub fn paint_icon(ui: &egui::Ui, icon: Icon, rect: egui::Rect, size: f32, color: Color32) {
     let icon_rect = egui::Rect::from_center_size(
@@ -695,10 +700,7 @@ pub fn focus_ring(ui: &egui::Ui, response: &Response) {
 /// centered layout to the box's top edge and the glyph lands off-center.
 pub const ICON_BUTTON_PAD: f32 = 12.0;
 
-/// A frameless icon control whose colour lifts on hover: a fastframe-ui
-/// icon-only button drawn with fastframe-ui's `FramelessIcon` (or
-/// [`crate::look::PlayIconStyle`] for a play triangle), at the control size
-/// nearest `size + ICON_BUTTON_PAD`.
+/// A frameless icon control that grows and brightens under the pointer.
 pub fn icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -710,8 +712,7 @@ pub fn icon_button(
     icon_button_in_ui(ui, icon, size, color, Some(hover), tooltip)
 }
 
-/// A toggle keeps its state colour under the pointer and grows a little
-/// instead of lifting to a hover colour ([`crate::look::ToggleIconStyle`]).
+/// Toggles grow on hover while keeping their state colour.
 pub fn toggle_icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -814,8 +815,7 @@ pub fn toggle_icon_button_in_cell(
 }
 
 /// Builds an icon button and hands it to `show`. `hover` is its colour
-/// under the pointer; without one it is a toggle, which keeps `color` and
-/// grows instead.
+/// under the pointer. Toggles grow with the other buttons but keep `color`.
 fn show_icon_button(
     ctx: &egui::Context,
     icon: Icon,
@@ -834,24 +834,16 @@ fn show_icon_button(
         .size(control)
         .height(height)
         .icon_size(size);
-    let frameless = play_glyph_offset(icon, size) == Vec2::ZERO;
-    if frameless && hidden {
-        // Hidden, it would paint nothing anyway: skip loading its icon,
-        // which every row would pay every frame.
+    if hidden {
+        // Keep the hit box and accessible name without loading hidden icons.
         show(button.style(&Unpainted))
-    } else if let Some(hover) = hover.filter(|_| frameless) {
-        let style = fastframe_ui::button_styles::FramelessIcon { color, hover };
-        show(button.style(&style))
-    } else if let Some(hover) = hover {
-        let style = crate::look::PlayIconStyle {
+    } else {
+        let style = crate::look::IconStyle {
             icon,
             size,
             color,
             hover,
         };
-        show(button.style(&style))
-    } else {
-        let style = crate::look::ToggleIconStyle { icon, size, color };
         show(button.style(&style))
     }
 }
@@ -879,7 +871,7 @@ pub fn icon_button_side(ctx: &egui::Context, size: f32) -> f32 {
 }
 
 /// The style of an icon button drawn at zero opacity, which would paint
-/// nothing: it lays out as `FramelessIcon` does.
+/// nothing: it lays out as `IconStyle` does.
 struct Unpainted;
 
 impl fastframe_ui::ButtonStyle for Unpainted {
@@ -1005,11 +997,8 @@ fn paint_circle_button(
         let radius = diameter / 2.0 * grow;
         let fill = if hovered { fill_hover } else { fill };
         ui.painter().circle_filled(rect.center(), radius, fill);
-        let icon_size = diameter * 0.46;
-        let offset = play_glyph_offset(icon, icon_size);
-        let icon_rect =
-            egui::Rect::from_center_size(rect.center() + offset, Vec2::splat(icon_size));
-        icon.image(icon_color, icon_size).paint_at(ui, icon_rect);
+        let icon_size = hover_size(diameter * 0.46, hovered);
+        paint_icon(ui, icon, rect, icon_size, icon_color);
     }
     focus_ring(ui, &response);
     if tooltip.is_empty() {
@@ -1180,7 +1169,7 @@ fn soft_button_inner(
             } else {
                 icon
             };
-            icon.image(color, icon_size).paint_at(ui, icon_rect);
+            paint_icon(ui, icon, icon_rect, hover_size(icon_size, hovered), color);
             x += icon_width;
         }
         let pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
@@ -1406,6 +1395,46 @@ pub(crate) mod tests {
             assert!(scroll.active_handle_opacity > 0.0);
             assert!(scroll.interact_handle_opacity > scroll.active_handle_opacity);
             assert!(scroll.interact_handle_opacity < 0.8);
+        }
+    }
+
+    #[test]
+    fn icons_grow_on_hover_without_moving_their_hit_boxes() {
+        let white = Color32::WHITE;
+        let grey = Color32::GRAY;
+        for kind in ["button", "toggle", "play", "disc"] {
+            let ctx = egui::Context::default();
+            install(&ctx);
+            let frame = |pointer| {
+                let input = egui::RawInput {
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                };
+                let mut hit = egui::Rect::NOTHING;
+                let mut output = ctx.run_ui(input, |ui| {
+                    let response = match kind {
+                        "toggle" => toggle_icon_button(ui, Icon::Shuffle, 20.0, grey, ""),
+                        "play" => icon_button(ui, Icon::PlayFilled, 20.0, grey, white, ""),
+                        "disc" => circle_button(ui, Icon::PlayFilled, 44.0, grey, white, grey, ""),
+                        _ => icon_button(ui, Icon::Heart, 20.0, grey, white, ""),
+                    };
+                    hit = response.rect;
+                });
+                output.textures_delta.clear();
+                let glyph = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r) if r.brush.is_some() => Some(r.rect),
+                    egui::Shape::Mesh(_) => Some(shape.shape.visual_bounding_rect()),
+                    _ => None,
+                });
+                (hit, glyph.expect("painted icon"))
+            };
+            let away = egui::pos2(300.0, 300.0);
+            let (hit, rest) = frame(away);
+            let (target, large) = frame(hit.center());
+            assert_eq!(hit, target, "{kind}");
+            assert!((large.width() - rest.width() * 1.1).abs() < 0.6, "{kind}");
+            assert!(large.center().distance(rest.center()) < 1.0, "{kind}");
+            assert_eq!(frame(away), (hit, rest), "{kind}");
         }
     }
 

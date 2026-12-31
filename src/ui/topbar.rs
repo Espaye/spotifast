@@ -12,6 +12,7 @@ use crate::theme::{self, Icon, Palette};
 
 /// The gap the bar keeps between everything it lays out.
 const ITEM_SPACING: f32 = 8.0;
+const NAV_SIZE: f32 = 32.0;
 /// The account avatar, and the icon in each of the buttons beside it.
 const AVATAR_SIZE: f32 = 36.0;
 const ICON_BUTTON_ICON: f32 = 19.0;
@@ -39,8 +40,8 @@ const RIGHT_CONTROLS_WIDTH: f32 =
     super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + 2.0 * ICON_BUTTON_SIZE + 2.0 * ITEM_SPACING;
 
 /// What precedes the field until the bar has drawn once: the page padding,
-/// the back and forward buttons and the gaps after them.
-const LEAD_GUESS: f32 = super::widgets::PAGE_PADDING + 3.0 * 32.0 + 4.0 * ITEM_SPACING + 8.0;
+/// the back, forward and Home buttons and their gaps.
+const LEAD_GUESS: f32 = super::widgets::PAGE_PADDING + 3.0 * NAV_SIZE + 4.0 * ITEM_SPACING + 8.0;
 /// A badge collapsed to its icon: a square as tall as its 12.5 pt label.
 const BADGE_CHIP: f32 = 15.0 + BADGE_PADDING_Y;
 
@@ -196,10 +197,9 @@ fn badge(
     } else {
         rect.center()
     };
-    icon.image(palette.accent, 13.0).paint_at(
-        ui,
-        egui::Rect::from_center_size(icon_center, Vec2::splat(13.0)),
-    );
+    let size = theme::hover_size(13.0, response.hovered());
+    let bounds = egui::Rect::from_center_size(icon_center, Vec2::splat(size));
+    theme::paint_icon(ui, icon, bounds, size, palette.accent);
     if labels {
         ui.painter().galley(
             pos2(
@@ -221,7 +221,7 @@ fn nav_button(
     tooltip: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::splat(32.0),
+        Vec2::splat(NAV_SIZE),
         if enabled {
             Sense::click()
         } else {
@@ -235,7 +235,8 @@ fn nav_button(
         } else {
             egui::Color32::from_black_alpha(20)
         };
-        ui.painter().circle_filled(rect.center(), 16.0, fill);
+        ui.painter()
+            .circle_filled(rect.center(), NAV_SIZE / 2.0, fill);
         let color = if !enabled {
             palette.dim
         } else if response.hovered() || response.has_focus() {
@@ -243,7 +244,8 @@ fn nav_button(
         } else {
             palette.secondary
         };
-        theme::paint_icon(ui, icon, rect, theme::NAV_ICON, color);
+        let size = theme::hover_size(theme::NAV_ICON, enabled && response.hovered());
+        theme::paint_icon(ui, icon, rect, size, color);
     }
     theme::focus_ring(ui, &response);
     if enabled {
@@ -312,9 +314,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::ToggleSidebar);
                 }
                 ui.add_space(2.0);
-            }
-            if nav_button(ui, &palette, Icon::House, true, &gettext(locale, "Home")).clicked() {
-                app.actions.push(Action::Open(Page::Home));
             }
             if nav_button(
                 ui,
@@ -401,11 +400,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     0.0
                 };
 
-            let search_room = (ui.available_width() - window_controls.topbar_width).max(0.0);
-            // What sits before the field: the page padding, the navigation
-            // buttons, and any window buttons. The panels beside the page
-            // keep room for it (`least_width`).
-            let lead = width - ui.available_width() + window_controls.topbar_width;
+            // Reserve Home before measuring. Only the fixed controls count
+            // towards least_width, never the gap that centres the field.
+            let left = width - ui.available_width() + NAV_SIZE + ITEM_SPACING;
+            let lead = left + window_controls.topbar_width;
+            let search_room = (width - lead).max(0.0);
             ui.ctx().data_mut(|data| data.insert_temp(lead_id(), lead));
             let button = ICON_BUTTON_SIZE + ITEM_SPACING;
             let widths = YIELDING.map(|control| match control {
@@ -421,12 +420,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let dropped = controls_to_drop(search_room, controls + icons + SEARCH_MIN, widths);
             let shows = |control: Yielding| !YIELDING[..dropped].contains(&control);
             let fit = if dropped == 0 {
-                topbar_fit(
-                    search_room,
-                    controls,
-                    device_width(true) + update_width(true),
-                    icons,
-                )
+                // Balance against the wider end. Collapse long badge labels
+                // first, then fall back to the full available space only
+                // when a centred field would be too small to use.
+                let centered = |badges: f32| {
+                    let right = window_controls.topbar_width + controls + badges + ITEM_SPACING;
+                    width - 2.0 * left.max(right)
+                };
+                let labelled = device_width(true) + update_width(true);
+                let labels = centered(labelled) >= SEARCH_IDEAL;
+                let room = centered(if labels { labelled } else { icons });
+                if room >= SEARCH_MIN {
+                    let search = room.min(SEARCH_MAX);
+                    ui.add_space(((width - search) * 0.5 - left).max(0.0));
+                    TopbarFit { search, labels }
+                } else {
+                    topbar_fit(search_room, controls, labelled, icons)
+                }
             } else {
                 let freed: f32 = widths[..dropped].iter().sum();
                 TopbarFit {
@@ -434,6 +444,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     labels: false,
                 }
             };
+            if nav_button(ui, &palette, Icon::House, true, &gettext(locale, "Home")).clicked() {
+                app.actions.push(Action::Open(Page::Home));
+            }
             let search_width = fit.search;
             let id = egui::Id::unique("global-search");
             let before = app.search.query.clone();
@@ -509,15 +522,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         palette.surface
                     };
-                    ui.painter().circle_filled(rect.center(), 18.0, fill);
-                    let inner = egui::Rect::from_center_size(rect.center(), Vec2::splat(28.0));
+                    let scale = theme::hover_size(1.0, response.hovered());
+                    ui.painter()
+                        .circle_filled(rect.center(), 18.0 * scale, fill);
+                    let size = Vec2::splat(28.0 * scale);
+                    let inner = egui::Rect::from_center_size(rect.center(), size);
                     match avatar.as_deref() {
                         Some(url) => super::widgets::paint_cover(
                             ui,
                             &palette,
                             Some(url),
                             inner,
-                            14.0,
+                            inner.width() / 2.0,
                             Icon::User,
                             Some(app.backend.art()),
                         ),
@@ -528,8 +544,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .unwrap_or('?')
                                 .to_uppercase()
                                 .to_string();
-                            ui.painter()
-                                .circle_filled(inner.center(), 14.0, palette.accent);
+                            ui.painter().circle_filled(
+                                inner.center(),
+                                14.0 * scale,
+                                palette.accent,
+                            );
                             ui.painter().text(
                                 inner.center(),
                                 egui::Align2::CENTER_CENTER,
@@ -637,7 +656,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             Icon::WifiOff,
                             rect,
-                            ICON_BUTTON_ICON,
+                            theme::hover_size(ICON_BUTTON_ICON, response.hovered()),
                             egui::Color32::WHITE,
                         );
                     }

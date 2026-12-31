@@ -1184,15 +1184,13 @@ fn menu_item_response(
         if let Some(icon) = icon {
             let icon_rect =
                 Rect::from_center_size(pos2(x + 8.0, rect.center().y), Vec2::splat(16.0));
-            icon.image(
-                if enabled {
-                    palette.secondary
-                } else {
-                    palette.dim
-                },
-                16.0,
-            )
-            .paint_at(ui, icon_rect);
+            let tint = if enabled {
+                palette.secondary
+            } else {
+                palette.dim
+            };
+            let size = theme::hover_size(16.0, enabled && response.hovered());
+            theme::paint_icon(ui, icon, icon_rect, size, tint);
             x += 26.0;
         }
         // A playlist can be named a paragraph; the label ends at the menu's
@@ -3497,7 +3495,8 @@ pub(crate) fn number_cell(
         } else {
             Icon::PlayFilled
         };
-        theme::paint_icon(ui, icon, cell, 14.0, palette.text);
+        let size = theme::hover_size(14.0, ui.rect_contains_pointer(cell));
+        theme::paint_icon(ui, icon, cell, size, palette.text);
     } else if look.playing {
         playing_bars(ui, cell, 16.0, palette.accent, app.budget);
     } else {
@@ -3571,7 +3570,8 @@ pub(crate) fn cover_cell(
             } else {
                 Icon::PlayFilled
             };
-            theme::paint_icon(ui, icon, cover_rect, 16.0, Color32::WHITE);
+            let size = theme::hover_size(16.0, ui.rect_contains_pointer(cover_rect));
+            theme::paint_icon(ui, icon, cover_rect, size, Color32::WHITE);
         } else if look.playing {
             scrim(110);
             playing_bars(ui, cover_rect, 16.0, palette.accent, app.budget);
@@ -5441,9 +5441,8 @@ pub fn search_field(
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
-    Icon::Search
-        .image(palette.secondary, 16.0)
-        .paint_at(ui, icon_rect);
+    let size = theme::hover_size(16.0, ui.rect_contains_pointer(icon_rect));
+    theme::paint_icon(ui, Icon::Search, icon_rect, size, palette.secondary);
     let field_rect = Rect::from_min_max(
         pos2(rect.left() + 34.0, rect.top() + 1.0),
         pos2(rect.right() - 30.0, rect.bottom() - 1.0),

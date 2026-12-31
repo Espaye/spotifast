@@ -1765,7 +1765,8 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 } else {
                     palette.secondary
                 };
-                Icon::Clock.image(color, 15.0).paint_at(ui, clock);
+                let size = theme::hover_size(15.0, ui.rect_contains_pointer(clock));
+                theme::paint_icon(ui, Icon::Clock, clock, size, color);
                 if let Some(sort) = active {
                     sort_arrow(
                         ui.painter(),

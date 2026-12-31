@@ -7,7 +7,7 @@
 //! or the album-art tint reach the components the same way they reach
 //! Spotifast's own views.
 
-use egui::{Color32, Rect, StrokeKind, Vec2};
+use egui::{Color32, StrokeKind};
 use fastframe_ui::{
     BaseColors, ButtonConfiguration, ButtonStyle, Colors, ControlSizes, Elevation, Look, PerSize,
     ShadowColors, ShadowShape, Size, Theme, Tokens,
@@ -115,68 +115,35 @@ pub fn size_for(edge: f32) -> Size {
     [Size::XSmall, Size::Small, Size::Medium, Size::Large][index]
 }
 
-/// A play triangle's frameless icon: fastframe-ui's
-/// [`FramelessIcon`](fastframe_ui::button_styles::FramelessIcon), moved by
-/// the triangle's optical offset ([`crate::theme::play_glyph_offset`]),
-/// which fastframe-ui's style has no room for. Every other icon button
-/// but a toggle ([`ToggleIconStyle`]) draws with fastframe-ui's own.
-pub struct PlayIconStyle {
+/// Use one hover scale for every icon. Toggles keep their state colour.
+pub struct IconStyle {
     pub icon: Icon,
     pub size: f32,
     pub color: Color32,
-    pub hover: Color32,
+    pub hover: Option<Color32>,
 }
 
-impl ButtonStyle for PlayIconStyle {
+impl ButtonStyle for IconStyle {
     fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
         let state = button.state;
         let tint = if !state.enabled {
             self.color.gamma_multiply(0.5)
         } else if state.hovered || state.focused {
-            self.hover
+            self.hover.unwrap_or(self.color)
         } else {
             self.color
         };
         let size = if state.pressed {
             self.size * 0.92
         } else {
-            self.size
+            crate::theme::hover_size(self.size, state.enabled && state.hovered)
         };
-        let icon_rect = Rect::from_center_size(
-            button.rect.center() + crate::theme::play_glyph_offset(self.icon, size),
-            Vec2::splat(size),
-        );
-        self.icon.image(tint, size).paint_at(ui, icon_rect);
+        crate::theme::paint_icon(ui, self.icon, button.rect, size, tint);
         focus_ring(ui, button);
     }
-}
 
-/// A toggle's frameless icon: it keeps its state colour under the pointer
-/// and grows a little instead, so an active toggle never looks off.
-pub struct ToggleIconStyle {
-    pub icon: Icon,
-    pub size: f32,
-    pub color: Color32,
-}
-
-impl ButtonStyle for ToggleIconStyle {
-    fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
-        let state = button.state;
-        let tint = if state.enabled {
-            self.color
-        } else {
-            self.color.gamma_multiply(0.5)
-        };
-        let size = if state.pressed {
-            self.size * 0.92
-        } else if state.enabled && state.hovered {
-            self.size * 1.1
-        } else {
-            self.size
-        };
-        let icon_rect = Rect::from_center_size(button.rect.center(), Vec2::splat(size));
-        self.icon.image(tint, size).paint_at(ui, icon_rect);
-        focus_ring(ui, button);
+    fn fits_icon(&self) -> bool {
+        true
     }
 }
 

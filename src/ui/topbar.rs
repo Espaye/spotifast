@@ -197,10 +197,9 @@ fn badge(
     } else {
         rect.center()
     };
-    icon.image(palette.accent, 13.0).paint_at(
-        ui,
-        egui::Rect::from_center_size(icon_center, Vec2::splat(13.0)),
-    );
+    let size = theme::hover_size(13.0, response.hovered());
+    let bounds = egui::Rect::from_center_size(icon_center, Vec2::splat(size));
+    theme::paint_icon(ui, icon, bounds, size, palette.accent);
     if labels {
         ui.painter().galley(
             pos2(
@@ -244,7 +243,8 @@ fn nav_button(
         } else {
             palette.secondary
         };
-        theme::paint_icon(ui, icon, rect, theme::NAV_ICON, color);
+        let size = theme::hover_size(theme::NAV_ICON, enabled && response.hovered());
+        theme::paint_icon(ui, icon, rect, size, color);
     }
     theme::focus_ring(ui, &response);
     if enabled {
@@ -521,15 +521,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         palette.surface
                     };
-                    ui.painter().circle_filled(rect.center(), 18.0, fill);
-                    let inner = egui::Rect::from_center_size(rect.center(), Vec2::splat(28.0));
+                    let scale = theme::hover_size(1.0, response.hovered());
+                    ui.painter().circle_filled(rect.center(), 18.0 * scale, fill);
+                    let size = Vec2::splat(28.0 * scale);
+                    let inner = egui::Rect::from_center_size(rect.center(), size);
                     match avatar.as_deref() {
                         Some(url) => super::widgets::paint_cover(
                             ui,
                             &palette,
                             Some(url),
                             inner,
-                            14.0,
+                            inner.width() / 2.0,
                             Icon::User,
                             Some(app.backend.art()),
                         ),
@@ -541,7 +543,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .to_uppercase()
                                 .to_string();
                             ui.painter()
-                                .circle_filled(inner.center(), 14.0, palette.accent);
+                                .circle_filled(inner.center(), 14.0 * scale, palette.accent);
                             ui.painter().text(
                                 inner.center(),
                                 egui::Align2::CENTER_CENTER,
@@ -649,7 +651,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             Icon::WifiOff,
                             rect,
-                            ICON_BUTTON_ICON,
+                            theme::hover_size(ICON_BUTTON_ICON, response.hovered()),
                             egui::Color32::WHITE,
                         );
                     }

@@ -579,7 +579,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
             Icon::ChevronDown
         },
         toggle,
-        17.0,
+        theme::hover_size(17.0, button.hovered()),
         white,
     );
     theme::focus_ring(ui, &button);

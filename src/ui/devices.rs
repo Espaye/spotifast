@@ -148,9 +148,8 @@ fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
-    Icon::Laptop
-        .image(palette.text, 22.0)
-        .paint_at(ui, icon_rect);
+    let size = theme::hover_size(22.0, response.hovered() && !authorizing);
+    theme::paint_icon(ui, Icon::Laptop, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     painter.text(
         pos2(rect.left() + 48.0, rect.center().y - 9.0),
@@ -214,7 +213,8 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     } else {
         Icon::Speaker
     };
-    icon.image(palette.text, 22.0).paint_at(ui, icon_rect);
+    let size = theme::hover_size(22.0, response.hovered() && !activating);
+    theme::paint_icon(ui, icon, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     crate::bidi::paint_line(
         &painter,
@@ -291,13 +291,13 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
     }
-    Icon::Volume2.image(palette.secondary, 18.0).paint_at(
-        ui,
-        Rect::from_center_size(
-            pos2(rect.left() + 24.0, rect.center().y),
-            egui::Vec2::splat(18.0),
-        ),
-    );
+    let paint = |icon, x, size| {
+        let size = theme::hover_size(size, response.hovered());
+        let center = pos2(x, rect.center().y);
+        let bounds = Rect::from_center_size(center, egui::Vec2::splat(size));
+        theme::paint_icon(ui, icon, bounds, size, palette.secondary);
+    };
+    paint(Icon::Volume2, rect.left() + 24.0, 18.0);
     let painter = ui.painter().with_clip_rect(rect);
     painter.text(
         pos2(rect.left() + 48.0, rect.center().y - 8.0),
@@ -315,19 +315,12 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
         theme::regular(12.0),
         palette.secondary,
     );
-    if open {
+    let chevron = if open {
         Icon::ChevronUp
     } else {
         Icon::ChevronDown
-    }
-    .image(palette.secondary, 16.0)
-    .paint_at(
-        ui,
-        Rect::from_center_size(
-            pos2(rect.right() - 18.0, rect.center().y),
-            egui::Vec2::splat(16.0),
-        ),
-    );
+    };
+    paint(chevron, rect.right() - 18.0, 16.0);
     if response.clicked() {
         open = !open;
         if open {
@@ -646,13 +639,13 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                         pos2(rect.left() + 24.0, rect.center().y),
                         egui::Vec2::splat(22.0),
                     );
-                    (if is_soloist {
+                    let icon = if is_soloist {
                         Icon::Laptop
                     } else {
                         device_icon(&device.kind)
-                    })
-                    .image(color, 22.0)
-                    .paint_at(ui, icon_rect);
+                    };
+                    let size = theme::hover_size(22.0, response.hovered());
+                    theme::paint_icon(ui, icon, icon_rect, size, color);
                     let painter = ui.painter().with_clip_rect(rect);
                     crate::bidi::paint_line(
                         &painter,

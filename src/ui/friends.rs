@@ -196,7 +196,8 @@ fn row(
                 } else {
                     Icon::PlayFilled
                 };
-                theme::paint_icon(ui, icon, rect, 16.0, egui::Color32::WHITE);
+                let size = theme::hover_size(16.0, true);
+                theme::paint_icon(ui, icon, rect, size, egui::Color32::WHITE);
             }
             if friend.playing {
                 // Inside the avatar's box, so the list's edge never cuts it.

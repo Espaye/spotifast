@@ -55,7 +55,8 @@ fn icon_row(
         } else {
             palette.secondary
         };
-        theme::paint_icon(ui, icon, rect, theme::NAV_ICON, color);
+        let size = theme::hover_size(theme::NAV_ICON, response.hovered());
+        theme::paint_icon(ui, icon, rect, size, color);
     }
     response.widget_info(|| match selected {
         Some(selected) => {
@@ -191,10 +192,8 @@ fn paint_row(
     if entry.folder.is_some() {
         ui.painter()
             .rect_filled(cover, CornerRadius::same(6), palette.surface);
-        Icon::Library.image(palette.secondary, 22.0).paint_at(
-            ui,
-            Rect::from_center_size(cover.center(), Vec2::splat(22.0)),
-        );
+        let size = theme::hover_size(22.0, response.hovered());
+        theme::paint_icon(ui, Icon::Library, cover, size, palette.secondary);
     } else if entry.liked {
         liked_cover(ui, cover, radius);
     } else {

@@ -1139,7 +1139,7 @@ both open the album or show. Drag the cover to add the song to a playlist.
 Queue and Devices take its place until you close them. If you hid Now
 Playing, it stays hidden when you close those panels and when you restart.
 
-Black dividers separate the page from the open side panels. Drag an edge
+Black dividers meet the rounded corners of the page and side panels. Drag an edge
 to resize a panel. Only the translucent handle of a scroll bar appears,
 even when the pointer is over it.
 

@@ -18153,8 +18153,19 @@ mod tests {
             );
             output.textures_delta.clear();
             let mut edges = Vec::new();
-            for shape in output.shapes {
-                if let egui::Shape::Rect(r) = shape.shape
+            let mut rounded = Vec::new();
+            for shape in &output.shapes {
+                if let egui::Shape::Rect(r) = &shape.shape
+                    && r.rect.height() > 500.0
+                    && r.stroke_kind == egui::StrokeKind::Outside
+                    && r.corner_radius == egui::CornerRadius::same(8)
+                {
+                    assert!(r.rect.contains_rect(shape.clip_rect));
+                    if !rounded.contains(&r.rect) {
+                        rounded.push(r.rect);
+                    }
+                }
+                if let egui::Shape::Rect(r) = &shape.shape
                     && r.fill == egui::Color32::BLACK
                     && r.rect.width() <= 6.0
                     && r.rect.height() > 500.0
@@ -18169,6 +18180,14 @@ mod tests {
                     .outer_rect
             };
             assert_eq!(edges.len(), usize::from(left) + usize::from(right));
+            assert_eq!(rounded.len(), edges.len() + 1);
+            for (edge, panes) in edges.iter().zip(rounded.windows(2)) {
+                assert_eq!(panes[0].right(), edge.left());
+                assert_eq!(panes[1].left(), edge.right());
+                for pane in panes {
+                    assert_eq!(pane.y_range(), edge.y_range());
+                }
+            }
             if left {
                 assert_eq!(edges[0].left(), panel("sidebar").right());
             }

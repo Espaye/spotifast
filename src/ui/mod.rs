@@ -126,6 +126,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 topbar::show(app, ui);
             });
+        let panels = ui.available_rect_before_wrap();
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
         }
@@ -136,7 +137,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         } else if app.show_friends_panel {
             friends::side_panel(app, ui);
         }
-        central(app, ui);
+        central(app, ui, panels);
         if app.settings.sidebar_visible && resize_over_page(ui, "sidebar") {
             // The page grip takes the first press before handing it to the
             // panel. Remember the resting width on this path as well.
@@ -490,7 +491,29 @@ fn page_tint(app: &mut App) -> Option<Color32> {
     }
 }
 
-fn central(app: &mut App, ui: &mut egui::Ui) {
+/// Clip an outside stroke back to the pane. Only the four curved corners
+/// survive, even over scrolling artwork, with no border or extra hit area.
+fn round_pane(ui: &egui::Ui, pane: Rect, left: Color32, right: Color32) {
+    if !pane.is_positive() {
+        return;
+    }
+    let paint = |clip, color| {
+        ui.painter().with_clip_rect(clip).rect_stroke(
+            pane,
+            theme::RADIUS,
+            Stroke::new(5.0, color),
+            egui::StrokeKind::Outside,
+        );
+    };
+    if left == right {
+        paint(pane, left);
+    } else {
+        paint(pane.with_max_x(pane.center().x), left);
+        paint(pane.with_min_x(pane.center().x), right);
+    }
+}
+
+fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
     let palette = app.palette;
     let tint = page_tint(app);
     // Reserve the gaps on the page side of each resize handle. Nothing
@@ -503,7 +526,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
         right: if right { gap } else { 0 },
         ..Margin::ZERO
     };
-    egui::CentralPanel::default()
+    let page = egui::CentralPanel::default()
         .frame(Frame::new().fill(palette.window).inner_margin(margin))
         .show(ui, |ui| {
             let rect = ui.max_rect();
@@ -609,7 +632,29 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 scroll.state.clamped_offset().y,
                 palette.dark,
             );
-        });
+            rect
+        })
+        .inner;
+
+    // Meet the black gutters on both sides, and the bar colour at the
+    // window edges. Use the root painter so the page clip cannot cut off
+    // the neighbouring corners.
+    let bar = palette.panel;
+    let black = Color32::BLACK;
+    let outer = page + margin;
+    let left = app.settings.sidebar_visible;
+    if left {
+        round_pane(ui, panels.with_max_x(outer.left()), bar, black);
+    }
+    round_pane(
+        ui,
+        page,
+        if left { black } else { bar },
+        if right { black } else { bar },
+    );
+    if right {
+        round_pane(ui, panels.with_min_x(outer.right()), black, bar);
+    }
 }
 
 /// Where the "Why?" link of the slow-app banner leads.

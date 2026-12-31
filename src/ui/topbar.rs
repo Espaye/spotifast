@@ -235,7 +235,8 @@ fn nav_button(
         } else {
             egui::Color32::from_black_alpha(20)
         };
-        ui.painter().circle_filled(rect.center(), NAV_SIZE / 2.0, fill);
+        ui.painter()
+            .circle_filled(rect.center(), NAV_SIZE / 2.0, fill);
         let color = if !enabled {
             palette.dim
         } else if response.hovered() || response.has_focus() {
@@ -522,7 +523,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         palette.surface
                     };
                     let scale = theme::hover_size(1.0, response.hovered());
-                    ui.painter().circle_filled(rect.center(), 18.0 * scale, fill);
+                    ui.painter()
+                        .circle_filled(rect.center(), 18.0 * scale, fill);
                     let size = Vec2::splat(28.0 * scale);
                     let inner = egui::Rect::from_center_size(rect.center(), size);
                     match avatar.as_deref() {
@@ -542,8 +544,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .unwrap_or('?')
                                 .to_uppercase()
                                 .to_string();
-                            ui.painter()
-                                .circle_filled(inner.center(), 14.0 * scale, palette.accent);
+                            ui.painter().circle_filled(
+                                inner.center(),
+                                14.0 * scale,
+                                palette.accent,
+                            );
                             ui.painter().text(
                                 inner.center(),
                                 egui::Align2::CENTER_CENTER,

@@ -1059,7 +1059,7 @@ use your own Client ID, authorize it again in Settings as well.
 
 Press **L**, choose Expand at the far right of the player bar or click the words in
 [Now Playing](#song-info) to open full-screen lyrics. The chevron at the
-bottom of the lyrics card doubles its height without leaving Now Playing. Select it again
+bottom of the lyrics card expands it in Now Playing. Select it again
 to collapse the card. The first words start at the top. As the song plays,
 the sung line settles in the middle of the small preview or a third of the
 way down the expanded one. Scrolling over either preview moves the whole

@@ -179,7 +179,11 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     );
     labels.spacing_mut().item_spacing.y = 3.0;
     let response = labels
-        .add(egui::Label::new(title.clone()).selectable(false).sense(sense))
+        .add(
+            egui::Label::new(title.clone())
+                .selectable(false)
+                .sense(sense),
+        )
         .on_hover_text(&now.title);
     if let Some(page) = page {
         response.widget_info(|| WidgetInfo::labeled(Role::Link, true, &now.title));

@@ -183,14 +183,22 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         .on_hover_text(&now.title);
     if let Some(page) = page {
         theme::focus_ring(&labels, &title);
-        if title.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        if title
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             app.actions.push(Action::Open(page));
         }
     }
     if now.artists.is_empty() {
         if let Some(show) = &now.show_id {
-            if theme::link(&mut labels, &now.subtitle, theme::regular(15.0), palette.secondary)
-                .clicked()
+            if theme::link(
+                &mut labels,
+                &now.subtitle,
+                theme::regular(15.0),
+                palette.secondary,
+            )
+            .clicked()
             {
                 app.actions.push(Action::Open(Page::Show(show.clone())));
             }
@@ -203,8 +211,15 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             vec2(text_width, subtitle.size().y),
         );
         labels.set_clip_rect(labels.clip_rect().intersect(row));
-        let mut line = super::line::Line::new(&mut labels, ui.scope_id().with("info-artists"), row, 0.0);
-        widgets::artist_links(&mut line, app, &now.artists, theme::regular(15.0), palette.secondary);
+        let mut line =
+            super::line::Line::new(&mut labels, ui.scope_id().with("info-artists"), row, 0.0);
+        widgets::artist_links(
+            &mut line,
+            app,
+            &now.artists,
+            theme::regular(15.0),
+            palette.secondary,
+        );
     }
     if !now.is_episode {
         let song = app.now_playing_item();
@@ -287,7 +302,12 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
             egui::Sides::new().shrink_left().show(
                 ui,
                 |ui| {
-                    theme::text(ui, gettext(locale, "Credits"), theme::bold(16.0), palette.text);
+                    theme::text(
+                        ui,
+                        gettext(locale, "Credits"),
+                        theme::bold(16.0),
+                        palette.text,
+                    );
                 },
                 |ui| {
                     open = theme::link(
@@ -415,11 +435,7 @@ fn lyric_top(height: f32, line: f32, expanded: bool) -> f32 {
 
 /// Walk back only as far as the visible history. At the start of the
 /// song, pin the first line to the top until enough words have gone by.
-fn preview_start(
-    mut first: usize,
-    mut y: f32,
-    stride: impl Fn(usize) -> f32,
-) -> (usize, f32) {
+fn preview_start(mut first: usize, mut y: f32, stride: impl Fn(usize) -> f32) -> (usize, f32) {
     while first > 0 && y > 0.0 {
         first -= 1;
         y -= stride(first);
@@ -532,9 +548,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
                 app.palette.surface_hover
             }
         },
-        |tint| {
-            Color32::BLACK.lerp_to_gamma(tint, if response.hovered() { 0.52 } else { 0.46 })
-        },
+        |tint| Color32::BLACK.lerp_to_gamma(tint, if response.hovered() { 0.52 } else { 0.46 }),
     );
     ui.painter().rect_filled(rect, RADIUS, fill);
     theme::focus_ring(ui, &response);
@@ -695,7 +709,9 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             let mut caption = ui.new_child(UiBuilder::new().max_rect(space));
             theme::text(&mut caption, heading, theme::bold(16.0), Color32::WHITE);
             theme::focus_ring(ui, &hit);
-            open = hit.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+            open = hit
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked();
         } else {
             theme::text(ui, heading, theme::bold(16.0), palette.text);
         }

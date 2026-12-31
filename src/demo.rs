@@ -2560,7 +2560,11 @@ mod tests {
                 ((bounds.y0 + bounds.y1) / 2.0) as f32,
             );
             accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
-            accessible_frame(&ctx, &mut app, pointer_click(at, egui::PointerButton::Primary));
+            accessible_frame(
+                &ctx,
+                &mut app,
+                pointer_click(at, egui::PointerButton::Primary),
+            );
             assert!(app.dialog.is_none());
             assert_eq!(app.page(), &page);
             assert!(app.backend.take_sample_lookups().is_empty());
@@ -12037,10 +12041,23 @@ mod tests {
 
     #[test]
     fn wheel_over_either_lyrics_preview_scrolls_the_now_playing_panel() {
-        for expanded in [false, true] {
-            let (ctx, mut app) = accessible_app("preview-wheel");
-            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("now-playing-lyrics-expanded"), expanded));
+        use crate::settings::ThemeChoice;
+        for (width, theme, expanded) in [
+            (crate::theme::SIDE_PANEL_MIN_WIDTH, ThemeChoice::Light, true),
+            (329.0, ThemeChoice::Dark, false),
+        ] {
+            let (ctx, mut app) = accessible_app(&format!("preview-wheel-{width}"));
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::unique("now-playing-lyrics-expanded"), expanded);
+            });
             apply_flags(&mut app, None, Some("info"));
+            app.settings.lyrics_width = width;
+            app.settings.theme = theme;
+            app.actions.push(Action::SettingsChanged);
+            let item = &mut app.remote.as_mut().unwrap().state.item;
+            if let Some(PlayableItem::Track(track)) = item {
+                track.name = "A long song title with a subtitle and remix credits ".repeat(3);
+            }
             let rect = |tree: &egui::accesskit::TreeUpdate| {
                 tree.nodes
                     .iter()
@@ -12070,6 +12087,59 @@ mod tests {
             let after = rect(&accessible_frame(&ctx, &mut app, vec![]));
             assert!(after.y0 < before.y0 - 8.0, "expanded = {expanded}");
             assert!(app.lyrics_fullscreen.is_none());
+
+            // Reach the end and measure the last card against the panel,
+            // including the padding that clears the player bar.
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -4096.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                }],
+            );
+            for _ in 0..4 {
+                accessible_frame(&ctx, &mut app, vec![]);
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let panel = egui::containers::panel::PanelState::load(
+                &ctx,
+                crate::ui::root_panel_id("lyrics-panel"),
+            )
+            .unwrap()
+            .outer_rect;
+            let last = output
+                .shapes
+                .iter()
+                .filter_map(|s| {
+                    let egui::Shape::Rect(r) = &s.shape else {
+                        return None;
+                    };
+                    (r.fill == app.palette.surface
+                        && r.rect.left() >= panel.left()
+                        && r.rect.width() > width - 40.0)
+                        .then_some(r.rect)
+                })
+                .max_by(|a, b| a.bottom().total_cmp(&b.bottom()))
+                .expect("Next in queue card");
+            assert!((panel.width() - width).abs() < 1.0);
+            assert!((f64::from(last.left()) - before.x0).abs() < 1.0);
+            assert!((f64::from(last.right()) - before.x1).abs() < 1.0);
+            let gap = panel.bottom() - last.bottom();
+            assert!((16.0..=20.0).contains(&gap), "gap {gap} at {width}");
             app.backend.shutdown();
         }
     }

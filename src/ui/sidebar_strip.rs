@@ -3,14 +3,16 @@
 use egui::{CornerRadius, Rect, Sense, Vec2, pos2, vec2};
 
 use super::sidebar::{
-    Entry, ROW_ART, RowDrag, finish_entry_interaction, library_listing, liked_cover, load_shelf,
-    row_id, row_label, selected_sort, shelf_filter,
+    Entry, RowDrag, finish_entry_interaction, library_listing, liked_cover, load_shelf, row_id,
+    row_label, selected_sort, shelf_filter,
 };
 use crate::app::App;
 use crate::i18n::gettext;
 use crate::model::{Action, DragAlbum, DragEntry, DragTrack, Page};
 use crate::settings::LibraryShelf;
 use crate::theme::{self, Icon, Palette};
+
+pub(super) const ROW_ART: f32 = 56.0;
 
 /// A row holds one cover and the space around it.
 const ROW_HEIGHT: f32 = ROW_ART + 8.0;

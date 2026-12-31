@@ -1051,7 +1051,11 @@ struct EntryArt {
 impl EntryArt {
     fn of(app: &App) -> Self {
         Self {
-            row: app.art_px(ROW_ART),
+            row: app.art_px(if super::sidebar_is_strip(app.settings.sidebar_width) {
+                super::sidebar_strip::ROW_ART
+            } else {
+                ROW_ART
+            }),
             grid: app.art_px(super::widgets::CARD_ART),
         }
     }
@@ -1869,7 +1873,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 const EXPANDED_ART_GAP: f32 = 10.0;
 const LIBRARY_ITEM_PADDING: f32 = 7.0;
 /// The cover of a list row.
-pub(super) const ROW_ART: f32 = 44.0;
+const ROW_ART: f32 = 44.0;
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;
 const GRID_MAX_COLUMNS: usize = 4;
 const GRID_TEXT_HEIGHT: f32 = 44.0;

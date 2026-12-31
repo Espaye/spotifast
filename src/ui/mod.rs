@@ -191,7 +191,7 @@ fn main_min_width(page: f32, sidebar: f32, right_panel: bool, monitor: Option<f3
 pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 const SIDEBAR_MAX_WIDTH: f32 = 600.0;
 /// The collapsed sidebar: one cover and its margins.
-pub(crate) const SIDEBAR_STRIP_WIDTH: f32 = 68.0;
+pub(crate) const SIDEBAR_STRIP_WIDTH: f32 = 88.0;
 /// Dragged narrower than this, the sidebar collapses to the strip.
 const SIDEBAR_SNAP_WIDTH: f32 = 140.0;
 /// The strip opens only past this, so a pointer resting on the line does

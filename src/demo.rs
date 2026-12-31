@@ -4945,7 +4945,7 @@ mod tests {
             }
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            let list = rows_of_height(&tree, 52.0);
+            let list = rows_of_height(&tree, 56.0);
             assert!(list.len() > 2, "{shelf}: {list:?}");
 
             app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
@@ -4954,7 +4954,7 @@ mod tests {
             app.library.filter = "matches nothing".into();
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            assert_eq!(rows_of_height(&tree, 48.0), list, "{shelf}");
+            assert_eq!(rows_of_height(&tree, 52.0), list, "{shelf}");
             assert_eq!(app.library.filter, "matches nothing");
         }
         app.backend.shutdown();
@@ -5789,9 +5789,17 @@ mod tests {
             (false, format!("{}, Artist", singer.name)),
         ] {
             app.search.focus_requested = true;
+            // The first pass is just a spinner. Its remembered size must
+            // not limit the list when Spotify answers.
+            let query = std::mem::take(&mut app.search.committed);
             draw(&mut app, vec![]);
+            draw(&mut app, vec![]);
+            app.search.committed = query;
             draw(&mut app, vec![]);
             let tree = draw(&mut app, vec![]);
+            let results = egui::Id::unique("global-search").with("results");
+            let popup = egui::AreaState::load(&ctx, results).unwrap().rect();
+            assert!(popup.height() >= 360.0 && popup.bottom() <= 728.0, "{popup:?}");
             let pick = accessible_node(&tree, &name, Role::Button);
             let bounds = tree
                 .nodes

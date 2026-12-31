@@ -642,6 +642,11 @@ mod tests {
         }
         app.dialog = Some(Dialog::Shortcuts);
         assert_eq!(
+            frame(&mut app, &mut text, press(Key::F, Modifiers::NONE)),
+            format!("{:?}", [Action::ToggleAppFullscreen]),
+            "the dialog can stay open while the window changes"
+        );
+        assert_eq!(
             frame(&mut app, &mut text, press(Key::Q, Modifiers::NONE)),
             "[]",
             "an open dialog blocks plain single-key shortcuts"

@@ -48554,26 +48554,26 @@ mod tests {
                 })
             };
             let repeat = button("Repeat").expect("Repeat");
-            let lyrics = button("Lyrics").expect("Lyrics");
+            let mic = button("Now playing").expect("Now playing");
             assert!(button("Info").is_none(), "no dedicated Info control");
             let queue = button("Queue").expect("Queue");
-            assert!(lyrics.x1 <= queue.x0, "Queue beside Lyrics at {width}");
-            assert!(lyrics.x0 - repeat.x1 >= 8.0, "clear of Repeat at {width}");
+            assert!(mic.x1 <= queue.x0, "Queue beside Now playing at {width}");
+            assert!(mic.x0 - repeat.x1 >= 8.0, "clear of Repeat at {width}");
             // The full screen button is the last on the right, keeps clear
             // of Repeat, and outlasts the mini player's as it narrows.
-            if let Some(full) = button("Full screen") {
+            if let Some(full) = button("Full screen lyrics") {
                 button_at.get_or_insert(width);
                 assert!(full.x1 <= f64::from(width), "inside the bar at {width}");
-                assert!(lyrics.x1 < full.x0, "right of the rest at {width}");
-                assert!(lyrics.x0 - repeat.x1 >= 10.0, "clear of Repeat at {width}");
+                assert!(mic.x1 < full.x0, "right of the rest at {width}");
+                assert!(mic.x0 - repeat.x1 >= 10.0, "clear of Repeat at {width}");
             } else {
                 assert!(button_at.is_none(), "it stays once shown, gone at {width}");
             }
             if let Some(mini) = button("Mini player") {
                 shown_at.get_or_insert(width);
                 assert!(mini.y0 > 700.0, "in the player bar at {width}");
-                assert!(lyrics.x1 < mini.x0, "right of the rest at {width}");
-                let full = button("Full screen").expect("full screen outlasts it");
+                assert!(mic.x1 < mini.x0, "right of the rest at {width}");
+                let full = button("Full screen lyrics").expect("full screen outlasts it");
                 assert!(mini.x1 <= full.x0, "before full screen at {width}");
             } else {
                 assert!(shown_at.is_none(), "it stays once shown, gone at {width}");
@@ -69652,7 +69652,7 @@ mod tests {
     /// during a song, so while the DJ speaks the button is off and a press
     /// asks nothing; it comes on with the song.
     #[test]
-    fn the_dj_button_stands_beside_lyrics_and_waits_while_the_dj_speaks() {
+    fn the_dj_button_stands_beside_now_playing_and_waits_while_the_dj_speaks() {
         struct Bar {
             /// Each named control: its left and right edges, and whether
             /// it is enabled.
@@ -69734,15 +69734,12 @@ mod tests {
         // #given the DJ plays a song
         let song = bar(DJ_PLAYLIST, queued_song("spotify:track:song"));
         // #then neither Shuffle nor Repeat shows, and the DJ's button
-        // stands left of Lyrics, on, and asks DJ to switch
+        // stands left of Now playing, on, and asks DJ to switch
         assert!(song.get("Shuffle").is_none(), "no Shuffle during DJ");
         assert!(!song.repeat(), "no Repeat during DJ");
         let dj = song.get(DJ).expect("the DJ's button");
-        let lyrics = song.get("Lyrics").expect("the Lyrics button");
-        assert!(
-            dj.2 <= lyrics.1 && lyrics.1 - dj.2 < 12.0,
-            "{dj:?} {lyrics:?}"
-        );
+        let mic = song.get("Now playing").expect("the Now playing button");
+        assert!(dj.2 <= mic.1 && mic.1 - dj.2 < 12.0, "{dj:?} {mic:?}");
         assert!(dj.3, "on during a song");
         assert!(song.asked);
 

@@ -4641,9 +4641,9 @@ msgstr "在 Spotify 中查找"
 msgid "No contributor information found."
 msgstr "未找到参与人员信息。"
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
-msgstr "参与人员"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
+msgstr "制作人员"
 
 #: src/ui/sample_connections.rs:783
 msgid "Main artist"

@@ -4589,8 +4589,8 @@ msgstr ""
 msgid "No contributor information found."
 msgstr ""
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
 msgstr ""
 
 #: src/ui/sample_connections.rs:783

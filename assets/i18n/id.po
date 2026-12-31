@@ -4755,9 +4755,9 @@ msgstr "Cari di Spotify"
 msgid "No contributor information found."
 msgstr "Informasi kontributor tidak ditemukan."
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
-msgstr "Kontributor"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
+msgstr "Kredit"
 
 #: src/ui/sample_connections.rs:783
 msgid "Main artist"

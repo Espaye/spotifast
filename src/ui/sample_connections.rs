@@ -847,7 +847,7 @@ fn contributors(app: &mut App, ui: &mut egui::Ui, view: &View, credits: &[Contri
     section(
         ui,
         &palette,
-        &gettext(locale, "Contributors"),
+        &gettext(locale, "Credits"),
         credits.len(),
     );
     grid(

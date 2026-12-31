@@ -4799,9 +4799,9 @@ msgstr "Spotify で検索"
 msgid "No contributor information found."
 msgstr "参加者の情報が見つかりませんでした。"
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
-msgstr "参加アーティスト・制作陣"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
+msgstr "クレジット"
 
 #: src/ui/sample_connections.rs:783
 msgid "Main artist"

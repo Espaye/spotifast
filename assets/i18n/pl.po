@@ -4846,9 +4846,9 @@ msgstr "Znajdź w Spotify"
 msgid "No contributor information found."
 msgstr "Nie znaleziono informacji o współtwórcach."
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
-msgstr "Współtwórcy"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
+msgstr "Twórcy"
 
 #: src/ui/sample_connections.rs:783
 msgid "Main artist"

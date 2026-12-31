@@ -1058,11 +1058,12 @@ use your own Client ID, authorize it again in Settings as well.
 Press **L**, choose Expand at the far right of the player bar or click the words in
 [Now Playing](#song-info) to open full-screen lyrics. The chevron at the
 bottom of the lyrics card doubles its height without leaving Now Playing. Select it again
-to collapse the card. The sung line stays centred in the small preview and
-about a third of the way down in the expanded one. Scroll over the card to
-read earlier or later lines without moving the panel. Timed lyrics resume
-following playback after five seconds without scrolling. Scroll outside the
-card to move the panel. The icons above the queue switch between Queue and
+to collapse the card. The first words start at the top. As the song plays,
+the sung line settles in the middle of the small preview or a third of the
+way down the expanded one. Scrolling over either preview moves the whole
+Now Playing panel. Open full-screen lyrics to read ahead.
+
+The icons above the queue switch between Queue and
 [Recent](#recent).
 
 A local file from a playlist shows the words in a `.lrc` file of the same name
@@ -1142,19 +1143,20 @@ to resize a panel. Only the translucent handle of a scroll bar appears,
 even when the pointer is over it.
 
 In the Black theme, the player and top bar stay black against slightly
-lighter panes. With **Colour from album art** off, page headings use the
-theme's own tint. Turn it on to pick up colours from the artwork.
+lighter panes. With **Colour from album art** off, page headings and Now
+Playing use the theme's own tint. Turn it on to pick up colours from the
+artwork.
 
 The panel shows the following when available.
 
-- one [SongDNA](#sample-connections) card with samples and contributors on unmetered connections. Choose **Show all** for the full list. The window loads available artist portraits and prepares nearby artwork as you scroll.
-- the cover, which opens the album or show, with the title, artists and Like button below it.
-- a few lines of the lyrics, following the song when they are timed. Choose
-  them to see all the lyrics;
-- **About the artist**, for the first artist of the song: their picture, name,
-  monthly listeners, a **Follow** button and their biography, with **See more**
-  for a long one;
-- **Next in queue**, the song that plays next, with **Open queue**.
+- The cover and title open the album or show. The artists and Like button sit below the cover.
+- The lyrics follow the song when they are timed. Choose them to see all the lyrics.
+- **About the artist** shows the first artist's picture, name, monthly listeners,
+  **Follow** button and biography. Choose **See more** for the full biography.
+- **[Credits](#sample-connections)** shows contributors and related songs from
+  Spotify SongDNA. It loads automatically on unmetered connections. Choose
+  **Show all** for the full list in Sample connections.
+- **Next in queue** shows the next song and a link to **Open queue**.
 
 Anything Spotify does not give is left out. Monthly listeners and the biography
 need the same connection as [play counts](#play-counts). A podcast episode

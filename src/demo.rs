@@ -12036,47 +12036,42 @@ mod tests {
     }
 
     #[test]
-    fn wheel_over_the_preview_moves_only_its_words() {
-        let (ctx, mut app) = accessible_app("preview-wheel");
-        apply_flags(&mut app, None, Some("info"));
-        let rect = |tree: &egui::accesskit::TreeUpdate| {
-            tree.nodes
-                .iter()
-                .find(|(_, node)| node.label().is_some_and(|s| s.starts_with("Lyrics\n")))
-                .unwrap()
-                .1
-                .bounds()
-                .unwrap()
-        };
-        accessible_frame(&ctx, &mut app, vec![]);
-        let before = rect(&accessible_frame(&ctx, &mut app, vec![]));
-        let at = egui::pos2((before.x0 + 50.0) as f32, (before.y0 + 45.0) as f32);
-        accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
-        let id = egui::Id::unique("now-playing-lyrics-expanded").with((
-            "scroll",
-            &app.now_playing().unwrap().uri,
-            false,
-        ));
-        let scroll = || ctx.data(|d| d.get_temp::<(usize, f32, f64)>(id));
-        assert!(scroll().is_none());
-        for _ in 0..3 {
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0.0, -32.0),
-                    modifiers: egui::Modifiers::NONE,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                }],
-            );
+    fn wheel_over_either_lyrics_preview_scrolls_the_now_playing_panel() {
+        for expanded in [false, true] {
+            let (ctx, mut app) = accessible_app("preview-wheel");
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("now-playing-lyrics-expanded"), expanded));
+            apply_flags(&mut app, None, Some("info"));
+            let rect = |tree: &egui::accesskit::TreeUpdate| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, node)| node.label().is_some_and(|s| s.starts_with("Lyrics\n")))
+                    .unwrap()
+                    .1
+                    .bounds()
+                    .unwrap()
+            };
+            accessible_frame(&ctx, &mut app, vec![]);
+            let before = rect(&accessible_frame(&ctx, &mut app, vec![]));
+            let at = egui::pos2((before.x0 + 50.0) as f32, (before.y0 + 45.0) as f32);
+            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+            for _ in 0..3 {
+                accessible_frame(
+                    &ctx,
+                    &mut app,
+                    vec![egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -32.0),
+                        modifiers: egui::Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                    }],
+                );
+            }
+            let after = rect(&accessible_frame(&ctx, &mut app, vec![]));
+            assert!(after.y0 < before.y0 - 8.0, "expanded = {expanded}");
+            assert!(app.lyrics_fullscreen.is_none());
+            app.backend.shutdown();
         }
-        let after = rect(&accessible_frame(&ctx, &mut app, vec![]));
-        assert!(scroll().is_some());
-        assert!((before.y0 - after.y0).abs() < 1.0);
-        assert!(app.lyrics_fullscreen.is_none());
-        app.backend.shutdown();
     }
 
     #[test]
@@ -12139,6 +12134,9 @@ mod tests {
             .keep_found(query.clone(), Found::Connections(Box::new(data)));
         accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.label() == Some("Credits") || node.value() == Some("Credits")
+        }));
         let button = accessible_node(&tree, "Show all", Role::Link);
         assert_eq!(
             tree.nodes

@@ -11,7 +11,7 @@ use crate::model::{
 use crate::settings::{LIKED_SONGS_KEY, LibraryShelf as Filter, LibrarySort};
 use crate::theme::{self, Icon, Palette};
 
-const DEFAULT_ROW_HEIGHT: f32 = 52.0;
+const DEFAULT_ROW_HEIGHT: f32 = 56.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
 /// The padding inside the sidebar's right edge.
 const RIGHT_PADDING: i8 = 8;
@@ -634,7 +634,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.sidebar_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
+        .frame(Frame::new().fill(palette.pane()).inner_margin(Margin {
             left: if strip { 8 } else { 12 },
             right: RIGHT_PADDING,
             top,
@@ -1445,7 +1445,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             if theme::icon_button(
                 ui,
                 Icon::PanelLeft,
-                16.0,
+                theme::NAV_ICON,
                 palette.secondary,
                 palette.text,
                 &gettext(locale, "Collapse Library"),
@@ -1528,13 +1528,21 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         let label = &shelves.iter().find(|(kind, _)| *kind == filter).unwrap().1;
-        let button = ui.add(egui::Button::image_and_text(
-            Icon::ChevronDown.image(palette.text, 14.0),
-            egui::RichText::new(label.as_ref()).font(theme::semibold(13.0)),
-        ).fill(palette.surface).corner_radius(12).min_size(vec2(0.0, 28.0)));
+        let button = ui.add(
+            egui::Button::image_and_text(
+                Icon::ChevronDown.image(palette.text, 14.0),
+                egui::RichText::new(label.as_ref()).font(theme::semibold(13.0)),
+            )
+            .fill(palette.surface)
+            .corner_radius(12)
+            .min_size(vec2(0.0, 28.0)),
+        );
         fastframe_ui::Menu::new().show(&button, |ui| {
             for (kind, label) in &shelves {
-                if ui.add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*kind == filter)).clicked() {
+                if ui
+                    .add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*kind == filter))
+                    .clicked()
+                {
                     filter = *kind;
                 }
             }
@@ -1859,7 +1867,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 }
 
 const EXPANDED_ART_GAP: f32 = 10.0;
-const LIBRARY_ITEM_PADDING: f32 = 5.0;
+const LIBRARY_ITEM_PADDING: f32 = 7.0;
 /// The cover of a list row.
 pub(super) const ROW_ART: f32 = 44.0;
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;

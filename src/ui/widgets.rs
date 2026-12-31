@@ -22,6 +22,26 @@ pub const CARD_WIDTH: f32 = CARD_ART + 2.0 * CARD_PAD;
 pub const CARD_GAP: f32 = 8.0;
 pub const PAGE_PADDING: f32 = 16.0;
 
+/// Queue tabs and side-panel titles reserve the same row above the list.
+pub(super) fn panel_header(ui: &Ui) -> Rect {
+    let height = theme::icon_button_side(ui.ctx(), 18.0).max(36.0);
+    Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height))
+}
+
+pub(super) fn panel_title(ui: &mut Ui, palette: &Palette, title: &str, buttons: impl FnOnce(&mut Ui)) {
+    let row = panel_header(ui);
+    let mut end = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
+    buttons(&mut end);
+    let width = (end.min_rect().left() - row.left() - 12.0).max(1.0);
+    let text = ellipsized(ui, title, theme::bold(15.0), palette.text, width, 1);
+    let label = Rect::from_min_size(pos2(row.left() + 6.0, row.center().y - text.size().y / 2.0), vec2(width, text.size().y));
+    let mut start = ui.new_child(UiBuilder::new().max_rect(label).layout(Layout::top_down(Align::Min)));
+    start.add(egui::Label::new(text).selectable(false)).on_hover_text(title);
+    ui.advance_cursor_after_rect(row);
+    ui.add_space(8.0);
+}
+
+
 /// Draws an image (or a placeholder) in a square.
 pub fn cover(
     ui: &mut Ui,
@@ -3122,7 +3142,16 @@ fn track_row_contents(
         ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
     }
     // The compact Next in queue preview shares its heading's left edge.
-    let mut x = rect.left() + if row.compact && row.number.is_none() && queue_menu && matches!(row.context, RowContext::Queue) { -2.0 } else { 8.0 };
+    let mut x = rect.left()
+        + if row.compact
+            && row.number.is_none()
+            && queue_menu
+            && matches!(row.context, RowContext::Queue)
+        {
+            -2.0
+        } else {
+            8.0
+        };
 
     // Number / play.
     if cols.number > 0.0 {

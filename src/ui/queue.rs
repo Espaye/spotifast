@@ -52,11 +52,10 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.queue_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin { bottom: 0, ..Margin::same(theme::SIDE_PANEL_PADDING) }),
-        );
+        .frame(Frame::new().fill(palette.pane()).inner_margin(Margin {
+            bottom: 0,
+            ..Margin::same(theme::SIDE_PANEL_PADDING)
+        }));
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
             ui.ctx(),
@@ -151,8 +150,8 @@ pub(super) fn panel_tabs(
     current: PanelTab,
     buttons: impl FnOnce(&mut egui::Ui),
 ) -> Option<PanelTab> {
-    let height = theme::icon_button_side(ui.ctx(), 18.0);
-    let row = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+    let row = widgets::panel_header(ui);
+    let height = row.height();
     // The buttons are measured first, so the tabs take what is left.
     let mut end = ui.new_child(
         UiBuilder::new()
@@ -185,7 +184,7 @@ pub(super) fn panel_tabs(
         let chip = theme::toggle_icon_button(
             &mut tabs,
             icon,
-            17.0,
+            18.0,
             if tab == current {
                 palette.accent
             } else {
@@ -205,7 +204,7 @@ pub(super) fn panel_tabs(
         }
     }
     let used = buttons.union(tabs.min_rect());
-    ui.advance_cursor_after_rect(Rect::from_min_max(row.min, used.max));
+    ui.advance_cursor_after_rect(row.union(used));
     picked
 }
 

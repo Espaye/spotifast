@@ -146,6 +146,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             key(Modifiers::COMMAND, Key::ArrowRight, Action::Next);
             key(Modifiers::COMMAND, Key::ArrowUp, Action::VolumeBy(5));
             key(Modifiers::COMMAND, Key::ArrowDown, Action::VolumeBy(-5));
+            key(Modifiers::NONE, Key::F, Action::ToggleAppFullscreen);
         }
         if !editing_text && app.dialog.is_none() {
             key(
@@ -166,17 +167,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             if !queue_key_is_the_lists {
                 key(Modifiers::NONE, Key::Q, Action::ToggleQueuePanel);
             }
-            key(Modifiers::NONE,Key::L,Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()));
-            key(Modifiers::NONE, Key::Slash, Action::FocusSearch);
             key(
                 Modifiers::NONE,
-                Key::F,
-                if app.milkdrop_framed() {
-                    Action::MilkdropFullscreen
-                } else {
-                    Action::ToggleAppFullscreen
-                },
+                Key::L,
+                Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()),
             );
+            key(Modifiers::NONE, Key::Slash, Action::FocusSearch);
             #[cfg(feature = "milkdrop")]
             if app.lyrics_fullscreen.is_some() {
                 key(Modifiers::NONE, Key::V, Action::ToggleLyricsMilkdrop);
@@ -230,7 +226,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if forward {
         app.actions.push(Action::Forward);
     }
-    if ctx.input(|input| input.key_pressed(Key::Escape)) && !ctx.memory(|m|m.has_focus(egui::Id::unique("global-search"))) {
+    if ctx.input(|input| input.key_pressed(Key::Escape))
+        && !ctx.memory(|m| m.has_focus(egui::Id::unique("global-search")))
+    {
         if app.dialog.is_some() {
             app.actions.push(Action::CloseDialog);
         } else if app.show_devices {

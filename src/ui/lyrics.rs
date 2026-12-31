@@ -549,11 +549,10 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.lyrics_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin { bottom: 0, ..Margin::same(theme::SIDE_PANEL_PADDING) }),
-        );
+        .frame(Frame::new().fill(palette.pane()).inner_margin(Margin {
+            bottom: 0,
+            ..Margin::same(theme::SIDE_PANEL_PADDING)
+        }));
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
             ui.ctx(),
@@ -1652,6 +1651,11 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) -> Option<Behind> {
     #[cfg(feature = "milkdrop")]
     if milkdrop_backdrop(app, ui, rect) {
         app.lyrics_backdrop.end_fade();
+        return None;
+    }
+    if app.neutral_black() {
+        app.lyrics_backdrop.end_fade();
+        widgets::paint_vertical_gradient(ui, rect, app.palette.surface_active, app.palette.window);
         return None;
     }
     let art = app

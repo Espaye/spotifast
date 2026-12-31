@@ -457,6 +457,13 @@ struct TransferAway {
     pause: Option<TransferPause>,
 }
 
+/// A switch Soloist accepted and has not reported a song for yet.
+struct SoloistLanding {
+    at: Instant,
+    /// The song the switch was made with.
+    song: Option<String>,
+}
+
 struct TransferPause {
     source: Option<String>,
     uri: String,
@@ -1068,7 +1075,7 @@ pub struct App {
     /// When a switch to Soloist that should keep playing was accepted,
     /// until Soloist reports a song. Soloist can take the switch and load
     /// nothing.
-    soloist_landing: Option<Instant>,
+    soloist_landing: Option<SoloistLanding>,
     /// Soloist refused what it was asked to take over, so it holds no song
     /// whatever the device before it reports.
     soloist_refused: bool,
@@ -3236,12 +3243,16 @@ impl App {
     /// the device it was to leave. Another song there is the listener's own
     /// choice on that device.
     fn left_behind_ms(&self) -> Option<u32> {
+        let song = self.soloist_landing.as_ref()?.song.as_deref()?;
         let state = &self.remote_elsewhere()?.state;
-        let device = state.device.as_ref().and_then(|device| device.id.as_ref())?;
+        let device = state
+            .device
+            .as_ref()
+            .and_then(|device| device.id.as_ref())?;
         let item = state.item.as_ref()?;
         (state.is_playing
             && Some(device) != self.soloist_device_id.as_ref()
-            && Some(item.uri()) == self.resume_track.as_deref())
+            && item.uri() == song)
         .then_some(state.progress_ms.unwrap_or(0))
     }
 
@@ -3249,7 +3260,7 @@ impl App {
     /// before it never stopped: starts the song there, once. Anything the listener asked for since
     /// clears `switch_retry` and stands instead.
     fn recover_empty_soloist(&mut self) {
-        let Some(at) = self.soloist_landing else {
+        let Some(at) = self.soloist_landing.as_ref().map(|landing| landing.at) else {
             return;
         };
         let loaded = self.remote_fresh().is_some_and(|remote| {
@@ -16944,7 +16955,10 @@ impl App {
                         self.waking_device = None;
                         self.soloist_landing = (moving
                             && self.soloist_device_id.as_ref() == Some(&device_id))
-                        .then(Instant::now);
+                        .then(|| SoloistLanding {
+                            at: Instant::now(),
+                            song: self.resume_track.clone(),
+                        });
                         if let Some(away) = self.transfer_away.as_mut().filter(|_| moving) {
                             away.answered = true;
                             away.at = Instant::now();
@@ -46552,6 +46566,12 @@ mod tests {
         });
     }
 
+    fn wait_for_soloist_to_load(app: &mut App) {
+        if let Some(landing) = &mut app.soloist_landing {
+            landing.at = Instant::now() - SOLOIST_LOAD_WAIT;
+        }
+    }
+
     fn moving_from_phone_to_soloist(name: &str, playing: bool) -> App {
         let (_ctx, mut app) = listening_on_soloist(name);
         // With Autoplay on, a lone song first waits for its radio.
@@ -46605,7 +46625,7 @@ mod tests {
             app.backend.take_remote_play_requests().is_empty(),
             "Soloist may still be loading"
         );
-        app.soloist_landing = Some(Instant::now() - SOLOIST_LOAD_WAIT);
+        wait_for_soloist_to_load(&mut app);
         soloist_report(&mut app, None);
         assert_started_on_soloist(&app);
         app.clear_play_pending();
@@ -46620,7 +46640,7 @@ mod tests {
         for (song, starts) in [("spotify:track:a", true), ("spotify:track:other", false)] {
             let mut app = moving_from_phone_to_soloist("soloist-phone-plays-on", true);
             app.handle_api(switch_answer(app.transfer_seq, "own", None));
-            app.soloist_landing = Some(Instant::now() - SOLOIST_LOAD_WAIT);
+            wait_for_soloist_to_load(&mut app);
             app.remote_poll_seq += 1;
             app.handle_api(ApiResponse::PlaybackState {
                 seq: app.remote_poll_seq,
@@ -46657,9 +46677,7 @@ mod tests {
             } else {
                 app.toggle_play();
             }
-            app.soloist_landing = app
-                .soloist_landing
-                .map(|_| Instant::now() - SOLOIST_LOAD_WAIT);
+            wait_for_soloist_to_load(&mut app);
             soloist_report(&mut app, None);
             assert!(app.backend.take_remote_play_requests().is_empty());
             app.backend.shutdown();

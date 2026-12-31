@@ -4867,9 +4867,13 @@ mod tests {
         assert_eq!(app.settings.sidebar_width, 320.0);
         assert_eq!(width(&ctx), 320.0);
 
-        // After a restart nothing remembers the width, so the default serves.
-        app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+        // A saved 68-point strip opens at the new width before the first drag.
+        app.settings.sidebar_width = 68.0;
         app.sidebar_full_width = None;
+        accessible_frame(&ctx, &mut app, vec![]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(width(&ctx), 88.0);
+        // After a restart nothing remembers the expanded width, so the default serves.
         press(&ctx, &mut app, "Expand Library");
         assert_eq!(
             app.settings.sidebar_width,
@@ -4954,7 +4958,7 @@ mod tests {
             app.library.filter = "matches nothing".into();
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            assert_eq!(rows_of_height(&tree, 52.0), list, "{shelf}");
+            assert_eq!(rows_of_height(&tree, 64.0), list, "{shelf}");
             assert_eq!(app.library.filter, "matches nothing");
         }
         app.backend.shutdown();

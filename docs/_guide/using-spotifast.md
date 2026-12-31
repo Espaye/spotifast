@@ -322,7 +322,8 @@ only that category.
 ## Collapsing the Library
 
 The button at the right of the Library heading collapses the sidebar to a
-narrow strip of covers. Point at a cover, or hold a drag over it, to see its name. The strip lists what
+strip with larger covers than the Library list. Point at a cover, or hold
+a drag over it, to see its name. The strip lists what
 the open Library would, with the same section, By You, sort and pins, and its
 covers open, play, take dropped songs and albums, and drag to reorder as the
 rows do. Click a folder to open or close it; a

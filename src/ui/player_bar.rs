@@ -163,7 +163,6 @@ pub fn overlay(app: &mut App, ui: &mut egui::Ui, hidden: f32) {
 
 /// Everything in the bar, laid out across `ui`'s rect.
 fn contents(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
     let rect = ui.max_rect();
     let now = app.now_playing();
     // The whole bar, margins included, behind everything else.
@@ -184,11 +183,6 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     if empty.as_ref().is_some_and(egui::Response::clicked) {
         app.actions.push(Action::CyclePlayerBarVis);
     }
-    ui.painter().hline(
-        rect.x_range(),
-        rect.top() + 0.5,
-        egui::Stroke::new(1.0, palette.outline),
-    );
     let width = rect.width();
     let side = (width * 0.3).clamp(200.0, 420.0);
     let cy = rect.center().y;

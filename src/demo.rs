@@ -9211,6 +9211,35 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[test]
+    fn player_bar_has_no_rule_across_its_top_edge() {
+        let (ctx, mut app) = accessible_app("player-bar-edge");
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Off;
+        let size = egui::vec2(1280.0, 800.0);
+        let top = size.y - crate::theme::PLAYER_BAR_HEIGHT;
+        for overlay in [false, true] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                if overlay {
+                    crate::ui::player_bar::overlay(&mut app, ui, 0.0);
+                } else {
+                    crate::ui::player_bar::show(&mut app, ui);
+                }
+            });
+            output.textures_delta.clear();
+            for shape in output.shapes {
+                let rect = shape.shape.visual_bounding_rect();
+                if rect.width() > size.x * 0.9 && (rect.center().y - top).abs() < 2.0 {
+                    assert!(rect.height() > 2.0, "divider over the bar: {rect:?}");
+                }
+            }
+        }
+        app.backend.shutdown();
+    }
+
     /// The player bar's visualizer draws only when chosen and while the
     /// song plays on this computer, and asks for frames only then.
     #[cfg(feature = "demo")]

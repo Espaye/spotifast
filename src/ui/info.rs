@@ -14,8 +14,6 @@ use crate::theme::{self, Icon};
 use super::artist::{follow_label, monthly_listeners_label};
 use super::widgets;
 
-/// Bound text layout to the visible neighbourhood, including the previous lines.
-const HISTORY: usize = 5;
 /// How many lines of a biography show before "See more".
 const BIOGRAPHY_LINES: usize = 4;
 const SECTION_GAP: f32 = 5.0;
@@ -321,7 +319,8 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Include enough history for either size, even at the end of the song.
+/// Collect references, not galleys. A wheel gesture can reach any line,
+/// but only the words in and around the viewport need shaping.
 fn preview_lines(lyrics: &Lyrics, position_ms: u32, count: usize) -> Vec<(&str, bool)> {
     if lyrics.instrumental {
         return Vec::new();
@@ -332,7 +331,6 @@ fn preview_lines(lyrics: &Lyrics, position_ms: u32, count: usize) -> Vec<(&str, 
             .lines
             .iter()
             .enumerate()
-            .skip(active.unwrap_or(0).saturating_sub(HISTORY))
             .take(count)
             .map(|(index, line)| {
                 // A timed line with no words is the band playing on.
@@ -389,7 +387,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     };
     let key = egui::Id::unique("now-playing-lyrics-expanded");
     let expanded = ui.data(|d| d.get_temp::<bool>(key).unwrap_or_default());
-    let lines = preview_lines(lyrics, now.position_ms, if expanded { 17 } else { 10 });
+    let lines = preview_lines(lyrics, now.position_ms, usize::MAX);
     if lines.is_empty() {
         return;
     }
@@ -401,16 +399,19 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     {
         ui.ctx().request_repaint_after(wait);
     }
-    const PAD: f32 = 11.0;
-    const GAP: f32 = 5.0;
+    const PAD: f32 = 14.0;
+    const GAP: f32 = 8.0;
+    const FADE: f32 = 20.0;
+    const TOP: f32 = 36.0;
+    const FOOT: f32 = 30.0;
     ui.add_space(SECTION_GAP);
     let width = ui.available_width();
     let inner = width - 2.0 * PAD;
     let white = egui::Color32::WHITE;
-    let quiet = egui::Color32::from_white_alpha(122);
+    let font_painter = ui.painter().clone();
     let wrap = |text: &str, color| {
         crate::bidi::layout(
-            ui.painter(),
+            &font_painter,
             text,
             theme::bold(21.0),
             color,
@@ -423,7 +424,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     // change of song positions the new line immediately.
     let index = lines.iter().position(|(_, active)| *active).unwrap_or(0);
     let motion = egui::Id::unique("now-playing-lyrics-motion");
-    let active = lyrics.active_line(now.position_ms);
+    let active = lyrics.synced.then(|| lyrics.active_line(now.position_ms)).flatten();
     let time = ui.input(|i| i.time);
     let previous = ui.data(|d| d.get_temp::<(String, Option<usize>, f64)>(motion));
     let start = match previous {
@@ -443,25 +444,11 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     } else {
         1.0
     };
-    let words: Vec<_> = lines
-        .iter()
-        .enumerate()
-        .map(|(i, (text, sung))| {
-            let weight = if !lyrics.synced {
-                1.0
-            } else if *sung {
-                progress
-            } else if i + 1 == index {
-                1.0 - progress
-            } else {
-                0.0
-            };
-            wrap(text, quiet.lerp_to_gamma(white, weight))
-        })
-        .collect();
-    let head = widgets::ellipsized(ui, &title, theme::semibold(12.0), white, inner - 30.0, 1);
-    let body = (if expanded { 326.0_f32 } else { 146.0_f32 }).max(words[index].size().y);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, body + 44.0), Sense::click());
+    let height = |i: usize| wrap(lines[i].0, white).size().y;
+    let head = widgets::ellipsized(ui, &title, theme::semibold(13.0), white, inner, 1);
+    let current = height(index);
+    let body = (if expanded { 326.0_f32 } else { 142.0_f32 }).max(current + FADE * 2.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TOP + body + FOOT), Sense::click());
     let name = std::iter::once(title.as_ref())
         .chain(
             lines
@@ -480,7 +467,9 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     ui.painter().rect_filled(rect, 8.0, fill);
     theme::focus_ring(ui, &response);
     ui.painter().galley(rect.min + vec2(PAD, PAD), head, white);
-    let toggle = Rect::from_center_size(rect.right_top() + vec2(-20.0, 17.0), vec2(32.0, 30.0));
+    let toggle = Rect::from_center_size(
+        pos2(rect.center().x, rect.bottom()) - vec2(0.0, FOOT / 2.0), vec2(54.0, FOOT),
+    );
     let button = ui.interact(toggle, key, Sense::click());
     let label = if expanded {
         gettext(app.locale, "Show less")
@@ -500,30 +489,93 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         white,
     );
     theme::focus_ring(ui, &button);
-    let clip = Rect::from_min_max(rect.min + vec2(PAD, 33.0), rect.max - vec2(PAD, PAD));
+    let clip = Rect::from_min_max(rect.min + vec2(PAD, TOP), rect.max - vec2(PAD, FOOT));
     let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
-    let mut y = clip.top();
-    if active.is_some() {
-        let target = lyric_top(body, words[index].size().y, expanded);
-        y += target - words[..index].iter().map(|w| w.size().y + GAP).sum::<f32>();
+    let manual = key.with(("scroll", &now.uri, expanded));
+    let mut offset = ui.data(|d| d.get_temp::<(usize, f32, f64)>(manual))
+        .filter(|&(i, _, until)| i < lines.len() && (!lyrics.synced || !now.playing || time < until));
+    // Take even the last wheel tick at an edge, before the enclosing
+    // ScrollArea gets it. Moving off the card scrolls the panel normally.
+    let wheel = if response.contains_pointer() && ui.is_enabled() {
+        ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y))
+    } else {
+        0.0
+    };
+    let mut first = index;
+    let mut y = if active.is_some() {
+        let target = lyric_top(body, current, expanded).max(FADE);
         if shifting {
-            let last = words[index - 1].size().y;
-            let travel = lyric_top(body, last, expanded) + last + GAP - target;
-            y += (1.0 - progress) * travel;
+            let last = height(index - 1);
+            let travel = lyric_top(body, last, expanded).max(FADE) + last + GAP - target;
+            target + (1.0 - progress) * travel
+        } else {
+            target
         }
+    } else {
+        0.0
+    };
+    if let Some((line, top, _)) = offset {
+        first = line;
+        y = top;
     }
-    for line in words {
-        if y >= clip.bottom() {
+    y += wheel;
+    while first + 1 < lines.len() && y + height(first) + GAP <= 0.0 {
+        y += height(first) + GAP;
+        first += 1;
+    }
+    // Leave room to read the final line, including a wrapped last verse.
+    if first + 1 == lines.len() {
+        y = y.max((body - height(first) - FADE).min(FADE));
+    }
+    while first > 0 && y > 0.0 {
+        first -= 1;
+        y -= height(first) + GAP;
+    }
+    if first == 0 && (offset.is_some() || wheel != 0.0) {
+        y = y.min(if active.is_some() { lyric_top(body, height(0), expanded) } else { 0.0 });
+    }
+    if wheel != 0.0 {
+        offset = Some((first, y, time + 5.0));
+    }
+    if let Some((_, _, until)) = offset {
+        ui.data_mut(|d| d.insert_temp(manual, (first, y, until)));
+        if lyrics.synced && now.playing {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(until - time));
+        }
+    } else {
+        ui.data_mut(|d| d.remove::<(usize, f32, f64)>(manual));
+    }
+    let top_fade = first > 0 || y < 0.0;
+    let quiet = fill.lerp_to_gamma(white, 0.48);
+    let mut bottom_fade = false;
+    for (i, &(text, sung)) in lines.iter().enumerate().skip(first) {
+        if y >= body {
+            bottom_fade = true;
             break;
         }
-        let x = if line.job.halign == Align::RIGHT {
-            clip.right()
+        let weight = if !lyrics.synced {
+            1.0
+        } else if sung {
+            progress
+        } else if i + 1 == index {
+            1.0 - progress
         } else {
-            clip.left()
+            0.0
         };
+        let color = quiet.lerp_to_gamma(white, weight);
+        let line = wrap(text, color);
         let h = line.size().y;
-        painter.galley(pos2(x, y), line, white);
+        let bounds = Rect::from_min_size(clip.min + vec2(0.0, y), vec2(inner, h));
+        painter.galley(crate::bidi::galley_pos(bounds, &line), line, color);
+        bottom_fade = y + h > body;
         y += h + GAP;
+    }
+    let clear = egui::Color32::TRANSPARENT;
+    if top_fade {
+        painter.add(widgets::vertical_gradient(clip.with_max_y(clip.top() + FADE), fill, clear));
+    }
+    if bottom_fade {
+        painter.add(widgets::vertical_gradient(clip.with_min_y(clip.bottom() - FADE), clear, fill));
     }
     if button
         .on_hover_cursor(egui::CursorIcon::PointingHand)

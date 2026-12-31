@@ -11848,6 +11848,11 @@ mod tests {
             .0;
 
         let expand = accessible_node(&tree, "See more", Role::Button);
+        let bounds = |id| tree.nodes.iter().find(|(key,_)| *key == id).unwrap().1.bounds().unwrap();
+        let card_rect = bounds(card);
+        let toggle = bounds(expand);
+        assert!(((toggle.x0 + toggle.x1) - (card_rect.x0 + card_rect.x1)).abs() < 2.0);
+        assert!((card_rect.y1 - toggle.y1).abs() < 1.0);
         let height = |tree: &egui::accesskit::TreeUpdate| {
             let b = tree
                 .nodes
@@ -11907,6 +11912,36 @@ mod tests {
         app.apply(Action::SetLyricsFullscreen(false), &ctx);
         assert!(app.show_lyrics_panel);
         assert_eq!(app.song_tab, SongTab::Info);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn wheel_over_the_preview_moves_only_its_words() {
+        let (ctx, mut app) = accessible_app("preview-wheel");
+        apply_flags(&mut app, None, Some("info"));
+        let rect = |tree: &egui::accesskit::TreeUpdate| {
+            tree.nodes.iter().find(|(_, node)| node.label().is_some_and(|s| s.starts_with("Lyrics\n"))).unwrap().1.bounds().unwrap()
+        };
+        accessible_frame(&ctx, &mut app, vec![]);
+        let before = rect(&accessible_frame(&ctx, &mut app, vec![]));
+        let at = egui::pos2((before.x0 + 50.0) as f32, (before.y0 + 45.0) as f32);
+        accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+        let id = egui::Id::unique("now-playing-lyrics-expanded").with(("scroll", &app.now_playing().unwrap().uri, false));
+        let scroll = || ctx.data(|d| d.get_temp::<(usize, f32, f64)>(id));
+        assert!(scroll().is_none());
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -32.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            }]);
+        }
+        let after = rect(&accessible_frame(&ctx, &mut app, vec![]));
+        assert!(scroll().is_some());
+        assert!((before.y0 - after.y0).abs() < 1.0);
+        assert!(app.lyrics_fullscreen.is_none());
         app.backend.shutdown();
     }
 

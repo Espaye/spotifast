@@ -334,7 +334,10 @@ mod tests {
         let identity = [
             field(2, b"Song"),
             field(5, &field(1, b"First, Jr.")),
-            field(5, &[field(1, b"Second"), field(2, artist.as_bytes())].concat()),
+            field(
+                5,
+                &[field(1, b"Second"), field(2, artist.as_bytes())].concat(),
+            ),
             field(5, &[field(1, b"Last"), field(2, uri.as_bytes())].concat()),
         ]
         .concat();

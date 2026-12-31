@@ -2560,7 +2560,11 @@ mod tests {
                 ((bounds.y0 + bounds.y1) / 2.0) as f32,
             );
             accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
-            accessible_frame(&ctx, &mut app, pointer_click(at, egui::PointerButton::Primary));
+            accessible_frame(
+                &ctx,
+                &mut app,
+                pointer_click(at, egui::PointerButton::Primary),
+            );
             assert!(app.dialog.is_none());
             assert_eq!(app.page(), &page);
             assert!(app.backend.take_sample_lookups().is_empty());

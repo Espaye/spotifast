@@ -9,7 +9,9 @@ use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::{Action, Loadable};
 use crate::sample_connections::images::{Picture, Target};
-use crate::sample_connections::{ArtistLink, Connections, Contributor, Found, Query, Recording, View};
+use crate::sample_connections::{
+    ArtistLink, Connections, Contributor, Found, Query, Recording, View,
+};
 use crate::theme::{self, Icon, Palette};
 
 const WIDTH: f32 = 760.0;
@@ -332,8 +334,11 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
         vec2(room - indent, status.size().y),
     );
     let centre = at.center().y;
-    ui.painter()
-        .galley(crate::bidi::galley_pos(at, &status), status, palette.secondary);
+    ui.painter().galley(
+        crate::bidi::galley_pos(at, &status),
+        status,
+        palette.secondary,
+    );
     if pending {
         let at = Rect::from_center_size(pos2(left + 7.0, centre), Vec2::splat(14.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(at));
@@ -584,12 +589,18 @@ fn title_link(
     }
     theme::focus_ring(ui, &hit);
     if hit.hovered() {
-        ui.painter()
-            .hline(bounds.x_range(), bounds.bottom() - 1.0, Stroke::new(1.0, color));
+        ui.painter().hline(
+            bounds.x_range(),
+            bounds.bottom() - 1.0,
+            Stroke::new(1.0, color),
+        );
     }
     let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
     let action = hit.clicked().then(|| {
-        uri.map_or_else(|| Action::Search(name.clone()), |uri| Action::OpenLink(uri.into()))
+        uri.map_or_else(
+            || Action::Search(name.clone()),
+            |uri| Action::OpenLink(uri.into()),
+        )
     });
     if title.elided {
         hit.on_hover_text(name);
@@ -661,13 +672,21 @@ pub(super) fn recording_links(
     );
     let artist = !recording.artist.is_empty();
     let detail = (!detail.is_empty()).then(|| {
-        ellipsized(ui, detail, theme::regular(12.0), palette.dim, rect.width(), 1)
+        ellipsized(
+            ui,
+            detail,
+            theme::regular(12.0),
+            palette.dim,
+            rect.width(),
+            1,
+        )
     });
     let height = title.size().y
         + if artist { 18.0 } else { 0.0 }
         + detail.as_ref().map_or(0.0, |line| line.size().y + 1.0);
     let top = rect.center().y - height / 2.0;
-    let title_rect = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), title.size().y));
+    let title_rect =
+        Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), title.size().y));
     let track = title_link(
         ui,
         id,
@@ -844,12 +863,7 @@ fn contributors(app: &mut App, ui: &mut egui::Ui, view: &View, credits: &[Contri
         );
         return;
     }
-    section(
-        ui,
-        &palette,
-        &gettext(locale, "Credits"),
-        credits.len(),
-    );
+    section(ui, &palette, &gettext(locale, "Credits"), credits.len());
     grid(
         ui,
         credits,

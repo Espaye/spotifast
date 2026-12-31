@@ -4786,8 +4786,8 @@ msgstr "Hitta på Spotify"
 msgid "No contributor information found."
 msgstr "Ingen information om medverkande hittades."
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
 msgstr "Medverkande"
 
 #: src/ui/sample_connections.rs:783

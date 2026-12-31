@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use egui::accesskit::Role;
-use egui::{Align, Layout, Margin, Rect, Sense, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Align, Color32, Layout, Margin, Rect, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::{App, NowPlaying};
@@ -16,12 +16,35 @@ use super::widgets;
 
 /// How many lines of a biography show before "See more".
 const BIOGRAPHY_LINES: usize = 4;
-const SECTION_GAP: f32 = 5.0;
-const PICTURE: f32 = 80.0;
+const SECTION_GAP: f32 = 14.0;
+const CARD_PAD: i8 = 14;
+const RADIUS: u8 = 8;
 
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let now = app.now_playing();
+    // The top of the panel picks up the cover colour. Honour the same
+    // palette tint as the page when artwork colours are switched off.
+    let art = if app.settings.accent_from_art {
+        now.as_ref()
+            .and_then(|now| app.tint_for(now.art_small.as_deref().or(now.art_url.as_deref())))
+    } else {
+        None
+    };
+    let wash = art.map_or(palette.tint, |color| {
+        color.gamma_multiply(if palette.dark { 0.55 } else { 0.24 })
+    });
+    if now.is_some() && wash.a() > 0 {
+        let bounds = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
+        let height = (bounds.width() + 70.0).min(bounds.height());
+        widgets::paint_vertical_gradient(
+            ui,
+            bounds.with_max_y(bounds.top() + height),
+            wash,
+            Color32::TRANSPARENT,
+        );
+        ui.spacing_mut().scroll.fade.strength = 0.0;
+    }
     let title = now.as_ref().map_or_else(
         || gettext(app.locale, "Now playing").into_owned(),
         |now| {
@@ -61,16 +84,22 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
         egui::Vec2b::new(false, true),
         |ui| {
             egui::Frame::new()
-                .inner_margin(Margin::symmetric(6, 0))
+                .inner_margin(Margin {
+                    left: 6,
+                    right: 6,
+                    top: 0,
+                    bottom: 18,
+                })
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     cover(app, ui, &now);
+                    if !now.is_episode {
+                        lyrics_card(app, ui, &now, art);
+                        about_artist(app, ui, &now);
+                        song_dna(app, ui);
+                    }
+                    next_in_queue(app, ui);
                 });
-            if !now.is_episode {
-                lyrics_card(app, ui, &now);
-                song_dna(app, ui);
-                about_artist(app, ui, &now);
-            }
-            next_in_queue(app, ui);
         },
     );
 }
@@ -99,7 +128,7 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         rect,
         8.0,
     );
-    if let Some(page) = page {
+    if let Some(page) = &page {
         let name = if now.album_name.is_empty() {
             &now.subtitle
         } else {
@@ -111,16 +140,23 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            app.actions.push(Action::Open(page));
+            app.actions.push(Action::Open(page.clone()));
         }
     }
 
-    ui.add_space(6.0);
+    ui.add_space(12.0);
     let text_width = (side - if now.is_episode { 0.0 } else { 40.0 }).max(1.0);
+    let size = if side < 280.0 {
+        20.0
+    } else if side < 360.0 {
+        22.0
+    } else {
+        24.0
+    };
     let title = widgets::ellipsized(
         ui,
         &now.title,
-        theme::bold((side * 0.069).clamp(18.0, 22.0)),
+        theme::bold(size),
         palette.text,
         text_width,
         2,
@@ -128,7 +164,7 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let subtitle = widgets::ellipsized(
         ui,
         &now.subtitle,
-        theme::regular(14.0),
+        theme::regular(15.0),
         palette.secondary,
         text_width,
         1,
@@ -142,27 +178,33 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             .layout(Layout::top_down(Align::Min)),
     );
     labels.spacing_mut().item_spacing.y = 3.0;
-    labels
-        .add(egui::Label::new(title).selectable(false))
+    let title = labels
+        .add(egui::Label::new(title).selectable(false).sense(sense))
         .on_hover_text(&now.title);
-    let artist = now
-        .artists
-        .first()
-        .and_then(|a| a.id.clone())
-        .map(Page::Artist)
-        .or_else(|| now.show_id.clone().map(Page::Show));
-    if labels
-        .add(
-            egui::Label::new(subtitle)
-                .selectable(false)
-                .sense(Sense::click()),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(&now.subtitle)
-        .clicked()
-        && let Some(page) = artist
-    {
-        app.actions.push(Action::Open(page));
+    if let Some(page) = page {
+        theme::focus_ring(&labels, &title);
+        if title.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            app.actions.push(Action::Open(page));
+        }
+    }
+    if now.artists.is_empty() {
+        if let Some(show) = &now.show_id {
+            if theme::link(&mut labels, &now.subtitle, theme::regular(15.0), palette.secondary)
+                .clicked()
+            {
+                app.actions.push(Action::Open(Page::Show(show.clone())));
+            }
+        } else {
+            labels.add(egui::Label::new(subtitle).selectable(false));
+        }
+    } else {
+        let row = Rect::from_min_size(
+            pos2(meta.left(), meta.bottom() - subtitle.size().y),
+            vec2(text_width, subtitle.size().y),
+        );
+        labels.set_clip_rect(labels.clip_rect().intersect(row));
+        let mut line = super::line::Line::new(&mut labels, ui.scope_id().with("info-artists"), row, 0.0);
+        widgets::artist_links(&mut line, app, &now.artists, theme::regular(15.0), palette.secondary);
     }
     if !now.is_episode {
         let song = app.now_playing_item();
@@ -197,10 +239,11 @@ fn card(ui: &mut egui::Ui, fill: egui::Color32, body: impl FnOnce(&mut egui::Ui)
     ui.add_space(SECTION_GAP);
     egui::Frame::new()
         .fill(fill)
-        .corner_radius(8)
-        .inner_margin(Margin::same(14))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::same(CARD_PAD))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
             body(ui);
         });
 }
@@ -244,7 +287,7 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
             egui::Sides::new().shrink_left().show(
                 ui,
                 |ui| {
-                    theme::text(ui, "SongDNA", theme::bold(15.0), palette.text);
+                    theme::text(ui, gettext(locale, "Credits"), theme::bold(16.0), palette.text);
                 },
                 |ui| {
                     open = theme::link(
@@ -256,6 +299,25 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
                     .clicked();
                 },
             );
+            for person in people {
+                ui.add_space(8.0);
+                if theme::link(ui, &person.name, theme::semibold(15.0), palette.text).clicked() {
+                    if person.id.starts_with("spotify:artist:") {
+                        app.actions.push(Action::OpenLink(person.id));
+                    } else {
+                        app.actions.push(Action::Search(person.name));
+                    }
+                }
+                if !person.roles.is_empty() {
+                    let roles = person
+                        .roles
+                        .iter()
+                        .map(|role| super::sample_connections::role_name(locale, role))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    theme::text(ui, roles, theme::regular(13.0), palette.secondary);
+                }
+            }
             for (label, count, song) in rows {
                 ui.add_space(10.0);
                 theme::text(
@@ -277,45 +339,21 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
                     Icon::Music,
                     Some(app.backend.art()),
                 );
-                for (line, offset, font, color) in [
-                    (&song.title, 3.0, theme::semibold(14.0), palette.text),
-                    (&song.artist, 23.0, theme::regular(13.0), palette.secondary),
-                ] {
-                    let text = widgets::ellipsized(ui, line, font, color, rect.width() - 54.0, 1);
-                    ui.painter()
-                        .galley(rect.min + vec2(54.0, offset), text, color);
+                if let Some(action) = super::sample_connections::recording_links(
+                    ui,
+                    hit.id,
+                    rect.with_min_x(rect.left() + 54.0),
+                    &palette,
+                    &song,
+                    "",
+                ) {
+                    app.actions.push(action);
                 }
                 theme::focus_ring(ui, &hit);
                 open |= hit
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(&song.disambiguation)
                     .clicked();
-            }
-            if !people.is_empty() {
-                ui.add_space(6.0);
-                theme::text(
-                    ui,
-                    gettext(locale, "Contributors"),
-                    theme::semibold(14.0),
-                    palette.text,
-                );
-            }
-            for person in people {
-                ui.add_space(3.0);
-                if theme::link(ui, person.name, theme::semibold(14.0), palette.text).clicked() {
-                    if person.id.starts_with("spotify:artist:") {
-                        app.actions.push(Action::OpenLink(person.id));
-                    } else {
-                        open = true;
-                    }
-                }
-                let roles = person
-                    .roles
-                    .iter()
-                    .map(|role| super::sample_connections::role_name(locale, role))
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                theme::text(ui, roles, theme::regular(13.0), palette.secondary);
             }
         });
     }
@@ -324,8 +362,7 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Collect references, not galleys. A wheel gesture can reach any line,
-/// but only the words in and around the viewport need shaping.
+/// Only the words in and around the preview need shaping.
 fn preview_lines(lyrics: &Lyrics, position_ms: u32, count: usize) -> Vec<(&str, bool)> {
     if lyrics.instrumental {
         return Vec::new();
@@ -376,16 +413,32 @@ fn lyric_top(height: f32, line: f32, expanded: bool) -> f32 {
     (anchor - line / 2.0).clamp(0.0, (height - line).max(0.0))
 }
 
-/// A few of the song's words; choosing the card shows them all.
-fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
-    let tint = if app.neutral_black() {
-        None
-    } else {
-        Some(
-            app.tint_for(now.art_url.as_deref())
-                .unwrap_or(app.palette.accent),
-        )
-    };
+/// Walk back only as far as the visible history. At the start of the
+/// song, pin the first line to the top until enough words have gone by.
+fn preview_start(
+    mut first: usize,
+    mut y: f32,
+    stride: impl Fn(usize) -> f32,
+) -> (usize, f32) {
+    while first > 0 && y > 0.0 {
+        first -= 1;
+        y -= stride(first);
+    }
+    (first, y.min(0.0))
+}
+
+/// A few of the song's words. Choosing the card shows them all.
+fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<Color32>) {
+    let tint = art.or_else(|| {
+        let [r, g, b, alpha] = app.palette.tint.to_srgba_unmultiplied();
+        if alpha > 0 {
+            Some(Color32::from_rgb(r, g, b))
+        } else if app.neutral_black() {
+            None
+        } else {
+            Some(app.palette.accent)
+        }
+    });
     // Only the playing song's words, never the last one's while they load.
     if app.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
         return;
@@ -407,10 +460,10 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     {
         ui.ctx().request_repaint_after(wait);
     }
-    const PAD: f32 = 14.0;
+    const PAD: f32 = CARD_PAD as f32;
     const GAP: f32 = 8.0;
     const FADE: f32 = 20.0;
-    const TOP: f32 = 36.0;
+    const TOP: f32 = 40.0;
     const FOOT: f32 = 30.0;
     ui.add_space(SECTION_GAP);
     let width = ui.available_width();
@@ -456,7 +509,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         1.0
     };
     let height = |i: usize| wrap(lines[i].0, white).size().y;
-    let head = widgets::ellipsized(ui, &title, theme::semibold(13.0), white, inner, 1);
+    let head = widgets::ellipsized(ui, &title, theme::bold(14.0), white, inner, 1);
     let current = height(index);
     let body = (if expanded { 326.0_f32 } else { 142.0_f32 }).max(current + FADE * 2.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, TOP + body + FOOT), Sense::click());
@@ -480,10 +533,10 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             }
         },
         |tint| {
-            egui::Color32::BLACK.lerp_to_gamma(tint, if response.hovered() { 0.46 } else { 0.40 })
+            Color32::BLACK.lerp_to_gamma(tint, if response.hovered() { 0.52 } else { 0.46 })
         },
     );
-    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_filled(rect, RADIUS, fill);
     theme::focus_ring(ui, &response);
     ui.painter().galley(rect.min + vec2(PAD, PAD), head, white);
     let toggle = Rect::from_center_size(
@@ -511,21 +564,8 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     theme::focus_ring(ui, &button);
     let clip = Rect::from_min_max(rect.min + vec2(PAD, TOP), rect.max - vec2(PAD, FOOT));
     let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
-    let manual = key.with(("scroll", &now.uri, expanded));
-    let mut offset =
-        ui.data(|d| d.get_temp::<(usize, f32, f64)>(manual))
-            .filter(|&(i, _, until)| {
-                i < lines.len() && (!lyrics.synced || !now.playing || time < until)
-            });
-    // Take even the last wheel tick at an edge, before the enclosing
-    // ScrollArea gets it. Moving off the card scrolls the panel normally.
-    let wheel = if response.contains_pointer() && ui.is_enabled() {
-        ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y))
-    } else {
-        0.0
-    };
-    let mut first = index;
-    let mut y = if active.is_some() {
+    // Leave the wheel to the enclosing Now Playing scroll area in both sizes.
+    let y = if active.is_some() {
         let target = lyric_top(body, current, expanded).max(FADE);
         if shifting {
             let last = height(index - 1);
@@ -537,42 +577,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     } else {
         0.0
     };
-    if let Some((line, top, _)) = offset {
-        first = line;
-        y = top;
-    }
-    y += wheel;
-    while first + 1 < lines.len() && y + height(first) + GAP <= 0.0 {
-        y += height(first) + GAP;
-        first += 1;
-    }
-    // Leave room to read the final line, including a wrapped last verse.
-    if first + 1 == lines.len() {
-        y = y.max((body - height(first) - FADE).min(FADE));
-    }
-    while first > 0 && y > 0.0 {
-        first -= 1;
-        y -= height(first) + GAP;
-    }
-    if first == 0 && (offset.is_some() || wheel != 0.0) {
-        y = y.min(if active.is_some() {
-            lyric_top(body, height(0), expanded)
-        } else {
-            0.0
-        });
-    }
-    if wheel != 0.0 {
-        offset = Some((first, y, time + 5.0));
-    }
-    if let Some((_, _, until)) = offset {
-        ui.data_mut(|d| d.insert_temp(manual, (first, y, until)));
-        if lyrics.synced && now.playing {
-            ui.ctx()
-                .request_repaint_after(Duration::from_secs_f64(until - time));
-        }
-    } else {
-        ui.data_mut(|d| d.remove::<(usize, f32, f64)>(manual));
-    }
+    let (first, mut y) = preview_start(index, y, |i| height(i) + GAP);
     let top_fade = first > 0 || y < 0.0;
     let quiet = fill.lerp_to_gamma(white, 0.48);
     let mut bottom_fade = false;
@@ -642,52 +647,67 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     // Everything below is looked up by this song's artist, so the last
     // song's picture or words can never show under this one.
     let uri = format!("spotify:artist:{id}");
+    let pixels = (ui.available_width() * ui.ctx().pixels_per_point()).ceil() as u32;
     let picture = app
         .info_artist(&id)
-        .and_then(|artist| pick_image(&artist.images, 160))
+        .and_then(|artist| pick_image(&artist.images, pixels))
         .map(str::to_string);
     let listeners = app.play_counts.get(&uri).copied();
     let biography = app.artist_biographies.get(&uri).cloned();
     let following = app.is_saved(&uri).unwrap_or(false);
 
     card(ui, palette.surface, |ui| {
-        theme::text(
+        let heading = gettext(locale, "About the artist");
+        let mut open = false;
+        if let Some(url) = &picture {
+            let pad = f32::from(CARD_PAD);
+            let width = ui.available_width();
+            let height = ((width + 2.0 * pad) * 0.58).clamp(128.0, 212.0);
+            let (space, _) = ui.allocate_exact_size(vec2(width, height - pad), Sense::hover());
+            let photo = space.expand2(vec2(pad, 0.0)).with_min_y(space.top() - pad);
+            let hit = ui.interact(photo, ui.scope_id().with("portrait"), Sense::click());
+            hit.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
+            widgets::paint_cover(
+                ui,
+                &palette,
+                Some(url),
+                photo,
+                f32::from(RADIUS),
+                Icon::User,
+                Some(app.backend.art()),
+            );
+            // Keep the caption readable even over a very light photograph.
+            let shade = Color32::from_black_alpha(190);
+            let (cap, rest) = photo.split_top_bottom_at_y(photo.top() + f32::from(RADIUS));
+            let corners = egui::CornerRadius {
+                nw: RADIUS,
+                ne: RADIUS,
+                sw: 0,
+                se: 0,
+            };
+            ui.painter().rect_filled(cap, corners, shade);
+            widgets::paint_vertical_gradient(
+                ui,
+                rest.with_max_y(photo.top() + 94.0),
+                shade,
+                Color32::TRANSPARENT,
+            );
+            let mut caption = ui.new_child(UiBuilder::new().max_rect(space));
+            theme::text(&mut caption, heading, theme::bold(16.0), Color32::WHITE);
+            theme::focus_ring(ui, &hit);
+            open = hit.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        } else {
+            theme::text(ui, heading, theme::bold(16.0), palette.text);
+        }
+        ui.add_space(6.0);
+        egui::Sides::new().shrink_left().show(
             ui,
-            gettext(locale, "About the artist"),
-            theme::bold(15.0),
-            palette.text,
-        );
-        ui.add_space(8.0);
-        ui.horizontal_top(|ui| {
-            if let Some(url) = &picture {
-                let (rect, _) = ui.allocate_exact_size(vec2(PICTURE, PICTURE), Sense::hover());
-                widgets::paint_cover(
-                    ui,
-                    &palette,
-                    Some(url),
-                    rect,
-                    PICTURE / 2.0,
-                    Icon::User,
-                    Some(app.backend.art()),
-                );
-                ui.add_space(4.0);
-            }
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                if theme::link(ui, &name, theme::semibold(15.0), palette.text).clicked() {
-                    app.actions.push(Action::Open(Page::Artist(id.clone())));
-                }
-                if let Some(listeners) = listeners {
-                    let text = monthly_listeners_label(locale, listeners);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(text)
-                                .font(theme::regular(13.0))
-                                .color(palette.secondary),
-                        )
-                        .wrap(),
-                    );
-                }
+            |ui| {
+                open |= theme::link(ui, &name, theme::semibold(16.0), palette.text)
+                    .on_hover_text(&name)
+                    .clicked();
+            },
+            |ui| {
                 let label = follow_label(locale, following);
                 if ui
                     .add(
@@ -696,7 +716,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
                                 .font(theme::semibold(13.0))
                                 .color(palette.text),
                         )
-                        .fill(egui::Color32::TRANSPARENT)
+                        .fill(Color32::TRANSPARENT)
                         .stroke(egui::Stroke::new(1.0, palette.dim))
                         .corner_radius(14)
                         .min_size(vec2(72.0, 28.0)),
@@ -705,8 +725,22 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
                 {
                     app.actions.push(Action::ToggleSaved(uri.clone()));
                 }
-            });
-        });
+            },
+        );
+        if open {
+            app.actions.push(Action::Open(Page::Artist(id.clone())));
+        }
+        if let Some(listeners) = listeners {
+            let text = monthly_listeners_label(locale, listeners);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text)
+                        .font(theme::regular(14.0))
+                        .color(palette.secondary),
+                )
+                .wrap(),
+            );
+        }
         if let Some(biography) = biography {
             ui.add_space(4.0);
             about_text(app, ui, &id, &biography);
@@ -727,7 +761,7 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
     let galley = widgets::ellipsized(
         ui,
         biography,
-        theme::regular(13.0),
+        theme::regular(14.0),
         palette.secondary,
         ui.available_width(),
         rows,
@@ -759,7 +793,7 @@ fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
                 theme::text(
                     ui,
                     gettext(locale, "Next in queue"),
-                    theme::bold(15.0),
+                    theme::bold(16.0),
                     palette.text,
                 );
             },
@@ -807,6 +841,19 @@ mod tests {
         (3_000, "three"),
         (4_000, "four"),
     ];
+
+    #[test]
+    fn the_first_words_stay_at_the_top_until_there_is_room_for_history() {
+        for expanded in [false, true] {
+            let anchor = lyric_top(if expanded { 326.0 } else { 142.0 }, 24.0, expanded);
+            assert_eq!(preview_start(0, anchor, |_| 32.0), (0, 0.0));
+            assert_eq!(preview_start(1, anchor, |_| 32.0), (0, 0.0));
+            let (first, top) = preview_start(8, anchor, |_| 32.0);
+            assert!(first > 0 && top <= 0.0);
+            assert!((top + (8 - first) as f32 * 32.0 - anchor).abs() < 0.01);
+        }
+        assert_eq!(preview_start(1, 48.0, |_| 72.0), (0, -24.0));
+    }
 
     #[test]
     fn lyric_preview_centres_the_sung_line_and_leaves_history_above_it() {

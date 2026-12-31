@@ -4750,8 +4750,8 @@ msgstr "Tìm trên Spotify"
 msgid "No contributor information found."
 msgstr "Không tìm thấy thông tin về người đóng góp."
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
 msgstr "Người đóng góp"
 
 #: src/ui/sample_connections.rs:783

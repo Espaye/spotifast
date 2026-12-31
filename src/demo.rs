@@ -2511,6 +2511,63 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[cfg(feature = "demo")]
+    #[test]
+    fn sample_text_opens_the_song_or_the_chosen_artist_without_exploring_the_card() {
+        use crate::sample_connections::{ArtistLink, Found};
+        use egui::accesskit::Role;
+        for (label, page) in [
+            ("Linked song", Page::Album("alb0".into())),
+            ("Second", Page::Artist("art1".into())),
+        ] {
+            let (ctx, mut app) = accessible_app(label);
+            apply_flags(&mut app, None, Some("sample-rockafeller"));
+            let Some(Dialog::SampleConnections(view)) = &mut app.dialog else {
+                panic!("sample dialog")
+            };
+            let Some(Found::Connections(data)) = view.result.get_mut() else {
+                panic!("sample data")
+            };
+            let song = &mut data.samples_from[0];
+            song.title = "Linked song".into();
+            song.spotify = Some("spotify:track:trk0".into());
+            song.artist = "First, Second".into();
+            song.artists = vec![
+                ArtistLink {
+                    name: "First".into(),
+                    uri: None,
+                },
+                ArtistLink {
+                    name: "Second".into(),
+                    uri: Some("spotify:artist:art1".into()),
+                },
+            ];
+            for _ in 0..3 {
+                accessible_frame(&ctx, &mut app, vec![]);
+            }
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let id = accessible_node(&tree, label, Role::Link);
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(key, _)| *key == id)
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
+            let at = egui::pos2(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+            accessible_frame(&ctx, &mut app, pointer_click(at, egui::PointerButton::Primary));
+            assert!(app.dialog.is_none());
+            assert_eq!(app.page(), &page);
+            assert!(app.backend.take_sample_lookups().is_empty());
+            app.backend.shutdown();
+        }
+    }
+
     /// The box is whole inside the window in the very frame its answer comes
     /// in, as no other frame may follow, and its last line is never cut.
     #[cfg(feature = "demo")]
@@ -11979,47 +12036,42 @@ mod tests {
     }
 
     #[test]
-    fn wheel_over_the_preview_moves_only_its_words() {
-        let (ctx, mut app) = accessible_app("preview-wheel");
-        apply_flags(&mut app, None, Some("info"));
-        let rect = |tree: &egui::accesskit::TreeUpdate| {
-            tree.nodes
-                .iter()
-                .find(|(_, node)| node.label().is_some_and(|s| s.starts_with("Lyrics\n")))
-                .unwrap()
-                .1
-                .bounds()
-                .unwrap()
-        };
-        accessible_frame(&ctx, &mut app, vec![]);
-        let before = rect(&accessible_frame(&ctx, &mut app, vec![]));
-        let at = egui::pos2((before.x0 + 50.0) as f32, (before.y0 + 45.0) as f32);
-        accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
-        let id = egui::Id::unique("now-playing-lyrics-expanded").with((
-            "scroll",
-            &app.now_playing().unwrap().uri,
-            false,
-        ));
-        let scroll = || ctx.data(|d| d.get_temp::<(usize, f32, f64)>(id));
-        assert!(scroll().is_none());
-        for _ in 0..3 {
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0.0, -32.0),
-                    modifiers: egui::Modifiers::NONE,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                }],
-            );
+    fn wheel_over_either_lyrics_preview_scrolls_the_now_playing_panel() {
+        for expanded in [false, true] {
+            let (ctx, mut app) = accessible_app("preview-wheel");
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("now-playing-lyrics-expanded"), expanded));
+            apply_flags(&mut app, None, Some("info"));
+            let rect = |tree: &egui::accesskit::TreeUpdate| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, node)| node.label().is_some_and(|s| s.starts_with("Lyrics\n")))
+                    .unwrap()
+                    .1
+                    .bounds()
+                    .unwrap()
+            };
+            accessible_frame(&ctx, &mut app, vec![]);
+            let before = rect(&accessible_frame(&ctx, &mut app, vec![]));
+            let at = egui::pos2((before.x0 + 50.0) as f32, (before.y0 + 45.0) as f32);
+            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+            for _ in 0..3 {
+                accessible_frame(
+                    &ctx,
+                    &mut app,
+                    vec![egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -32.0),
+                        modifiers: egui::Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                    }],
+                );
+            }
+            let after = rect(&accessible_frame(&ctx, &mut app, vec![]));
+            assert!(after.y0 < before.y0 - 8.0, "expanded = {expanded}");
+            assert!(app.lyrics_fullscreen.is_none());
+            app.backend.shutdown();
         }
-        let after = rect(&accessible_frame(&ctx, &mut app, vec![]));
-        assert!(scroll().is_some());
-        assert!((before.y0 - after.y0).abs() < 1.0);
-        assert!(app.lyrics_fullscreen.is_none());
-        app.backend.shutdown();
     }
 
     #[test]
@@ -12082,6 +12134,9 @@ mod tests {
             .keep_found(query.clone(), Found::Connections(Box::new(data)));
         accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.label() == Some("Credits") || node.value() == Some("Credits")
+        }));
         let button = accessible_node(&tree, "Show all", Role::Link);
         assert_eq!(
             tree.nodes
@@ -17935,6 +17990,52 @@ mod tests {
                 app.backend.shutdown();
             }
         }
+    }
+
+    #[test]
+    fn black_dividers_only_border_visible_side_panels() {
+        let (ctx, mut app) = accessible_app("black-panel-dividers");
+        for (left, right) in [(true, true), (true, false), (false, true), (false, false)] {
+            app.settings.sidebar_visible = left;
+            app.show_lyrics_panel = right;
+            app.song_tab = SongTab::Info;
+            accessible_frame(&ctx, &mut app, vec![]);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let mut edges = Vec::new();
+            for shape in output.shapes {
+                if let egui::Shape::Rect(r) = shape.shape
+                    && r.fill == egui::Color32::BLACK
+                    && r.rect.width() <= 6.0
+                    && r.rect.height() > 500.0
+                {
+                    assert!(shape.clip_rect.contains_rect(r.rect));
+                    edges.push(r.rect);
+                }
+            }
+            let panel = |id| {
+                egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id(id))
+                    .unwrap()
+                    .outer_rect
+            };
+            assert_eq!(edges.len(), usize::from(left) + usize::from(right));
+            if left {
+                assert_eq!(edges[0].left(), panel("sidebar").right());
+            }
+            if right {
+                assert_eq!(edges.last().unwrap().right(), panel("lyrics-panel").left());
+            }
+        }
+        app.backend.shutdown();
     }
 
     /// The Library's scroll bar touches the Library's edge, and the page's

@@ -3,12 +3,13 @@
 
 use egui::{Align, CornerRadius, Layout, Rect, Sense, Stroke, UiBuilder, Vec2, pos2, vec2};
 
+use super::line::Line;
 use super::widgets::ellipsized;
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::{Action, Loadable};
 use crate::sample_connections::images::{Picture, Target};
-use crate::sample_connections::{Connections, Contributor, Found, Query, Recording, View};
+use crate::sample_connections::{ArtistLink, Connections, Contributor, Found, Query, Recording, View};
 use crate::theme::{self, Icon, Palette};
 
 const WIDTH: f32 = 760.0;
@@ -305,22 +306,34 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
         1,
     );
     let words = title.size().y + 4.0 + artist.size().y + 8.0 + status.size().y;
-    let mut line = Rect::from_min_size(
-        pos2(left, cover_rect.center().y - words / 2.0),
-        vec2(room, 0.0),
+    let top = cover_rect.center().y - words / 2.0;
+    let id = ui.scope_id().with(("sample-heading", view.request));
+    let title_rect = Rect::from_min_size(pos2(left, top), vec2(room, title.size().y));
+    let artist_rect = Rect::from_min_size(
+        pos2(left, title_rect.bottom() + 4.0),
+        vec2(room, artist.size().y),
     );
-    let mut paint = |galley: std::sync::Arc<egui::Galley>, indent: f32, gap: f32| {
-        let mut at = line;
-        at.min.x += indent;
-        let height = galley.size().y;
-        ui.painter()
-            .galley(crate::bidi::galley_pos(at, &galley), galley, palette.text);
-        line = line.translate(vec2(0.0, height + gap));
-        at.top() + height / 2.0
-    };
-    paint(title, 0.0, 4.0);
-    paint(artist, 0.0, 8.0);
-    let centre = paint(status, indent, 0.0);
+    let track = title_link(ui, id, title_rect, title, palette.text, view.query.uri());
+    let artist = artist_links(
+        ui,
+        id,
+        artist_rect,
+        view.query.artists(),
+        view.query.artist(),
+        (theme::regular(14.0), palette.text),
+        year,
+    );
+    if let Some(action) = track.or(artist) {
+        app.actions.push(Action::CloseDialog);
+        app.actions.push(action);
+    }
+    let at = Rect::from_min_size(
+        pos2(left + indent, artist_rect.bottom() + 8.0),
+        vec2(room - indent, status.size().y),
+    );
+    let centre = at.center().y;
+    ui.painter()
+        .galley(crate::bidi::galley_pos(at, &status), status, palette.secondary);
     if pending {
         let at = Rect::from_center_size(pos2(left + 7.0, centre), Vec2::splat(14.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(at));
@@ -452,7 +465,8 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
                 }
                 return;
             }
-            card(app, ui, view, recording, rect, &playing);
+            let id = ui.scope_id().with(("sample-card", &heading, &recording.id));
+            card(app, ui, view, recording, id, rect, &playing);
         });
         ui.add_space(28.0);
     }
@@ -550,19 +564,151 @@ fn skeletons(
     });
 }
 
-/// A related recording. The card explores its own samples; the button plays
-/// the track MusicBrainz links, or searches Spotify for it without one.
+/// Only the text is a link. The cover and spare room still explore the
+/// recording's connections, and the play button stays independent.
+fn title_link(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    rect: Rect,
+    title: std::sync::Arc<egui::Galley>,
+    color: egui::Color32,
+    uri: Option<&str>,
+) -> Option<Action> {
+    let pos = crate::bidi::galley_pos(rect, &title);
+    let bounds = title.rect.translate(pos.to_vec2());
+    let hit = ui.interact(bounds, id.with("title"), Sense::click());
+    let name = &title.job.text;
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), name));
+    if hit.gained_focus() {
+        hit.scroll_to_me(None);
+    }
+    theme::focus_ring(ui, &hit);
+    if hit.hovered() {
+        ui.painter()
+            .hline(bounds.x_range(), bounds.bottom() - 1.0, Stroke::new(1.0, color));
+    }
+    let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let action = hit.clicked().then(|| {
+        uri.map_or_else(|| Action::Search(name.clone()), |uri| Action::OpenLink(uri.into()))
+    });
+    if title.elided {
+        hit.on_hover_text(name);
+    }
+    ui.painter().galley(pos, title, color);
+    action
+}
+
+fn artist_links(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    rect: Rect,
+    artists: &[ArtistLink],
+    fallback: &str,
+    (font, color): (egui::FontId, egui::Color32),
+    year: Option<&str>,
+) -> Option<Action> {
+    let mut line = Line::new(ui, id.with("artists"), rect, 0.0);
+    let mut action = None;
+    let mut link = |line: &mut Line<'_>, name: &str, uri: Option<&str>| {
+        let response = line.link(name, font.clone(), color);
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        if response.clicked() {
+            action = Some(uri.map_or_else(
+                || Action::Search(name.to_owned()),
+                |uri| Action::OpenLink(uri.into()),
+            ));
+        }
+    };
+    if artists.is_empty() && !fallback.is_empty() {
+        link(&mut line, fallback, None);
+    }
+    for (index, artist) in artists.iter().enumerate() {
+        if index > 0 {
+            if line.available_width() < font.size * 2.0 {
+                break;
+            }
+            line.text(", ", font.clone(), color);
+        }
+        link(&mut line, &artist.name, artist.uri.as_deref());
+    }
+    if let Some(year) = year
+        && line.available_width() > font.size * 4.0
+    {
+        line.text(&format!(" · {year}"), font, color);
+    }
+    action
+}
+
+/// Shared by the Now Playing preview and the full dialog. The caller
+/// decides whether navigation also needs to dismiss a dialog.
+pub(super) fn recording_links(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    rect: Rect,
+    palette: &Palette,
+    recording: &Recording,
+    detail: &str,
+) -> Option<Action> {
+    let title = ellipsized(
+        ui,
+        &recording.title,
+        theme::semibold(14.0),
+        palette.text,
+        rect.width(),
+        1,
+    );
+    let artist = !recording.artist.is_empty();
+    let detail = (!detail.is_empty()).then(|| {
+        ellipsized(ui, detail, theme::regular(12.0), palette.dim, rect.width(), 1)
+    });
+    let height = title.size().y
+        + if artist { 18.0 } else { 0.0 }
+        + detail.as_ref().map_or(0.0, |line| line.size().y + 1.0);
+    let top = rect.center().y - height / 2.0;
+    let title_rect = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), title.size().y));
+    let track = title_link(
+        ui,
+        id,
+        title_rect,
+        title,
+        palette.text,
+        recording.spotify.as_deref(),
+    );
+    let artist = if artist {
+        artist_links(
+            ui,
+            id,
+            Rect::from_min_size(title_rect.left_bottom() + Vec2::Y, vec2(rect.width(), 17.0)),
+            &recording.artists,
+            &recording.artist,
+            (theme::regular(13.0), palette.secondary),
+            None,
+        )
+    } else {
+        None
+    };
+    if let Some(line) = detail {
+        let at = rect.with_min_y(top + height - line.size().y);
+        ui.painter()
+            .galley(crate::bidi::galley_pos(at, &line), line, palette.dim);
+    }
+    track.or(artist)
+}
+
+/// A related recording and its separate play or search button.
 fn card(
     app: &mut App,
     ui: &mut egui::Ui,
     view: &View,
     recording: &Recording,
+    id: egui::Id,
     rect: Rect,
     playing: &(String, bool),
 ) {
     let palette = app.palette;
     let locale = app.locale;
-    let id = ui.scope_id().with(("sample-card", &recording.id));
     let response = ui.interact(rect, id, Sense::click());
     let explore = gettext(locale, "Explore samples");
     response.widget_info(|| {
@@ -599,22 +745,21 @@ fn card(
     );
     let duration = recording.duration_ms.map(crate::util::format_duration_ms);
     let note = (!recording.disambiguation.is_empty()).then_some(&*recording.disambiguation);
-    words(
+    let link = recording_links(
         ui,
+        id,
         Rect::from_min_max(
             pos2(cover.right() + 12.0, rect.top()),
             pos2(button.left() - 6.0, rect.bottom()),
         ),
-        [
-            (&recording.title, theme::semibold(14.0), palette.text),
-            (&recording.artist, theme::regular(13.0), palette.secondary),
-            (
-                &joined([recording.year.as_deref(), duration.as_deref(), note]),
-                theme::regular(12.0),
-                palette.dim,
-            ),
-        ],
+        &palette,
+        recording,
+        &joined([recording.year.as_deref(), duration.as_deref(), note]),
     );
+    if let Some(action) = link {
+        app.actions.push(Action::CloseDialog);
+        app.actions.push(action);
+    }
     theme::focus_ring(ui, &response);
 
     let button_id = id.with("spotify");
@@ -702,7 +847,7 @@ fn contributors(app: &mut App, ui: &mut egui::Ui, view: &View, credits: &[Contri
     section(
         ui,
         &palette,
-        &gettext(locale, "Contributors"),
+        &gettext(locale, "Credits"),
         credits.len(),
     );
     grid(

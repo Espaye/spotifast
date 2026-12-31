@@ -4852,8 +4852,8 @@ msgstr "Auf Spotify suchen"
 msgid "No contributor information found."
 msgstr "Keine Informationen zu Mitwirkenden gefunden."
 
-#: src/ui/sample_connections.rs:685
-msgid "Contributors"
+#: src/ui/info.rs:290 src/ui/sample_connections.rs:850
+msgid "Credits"
 msgstr "Mitwirkende"
 
 #: src/ui/sample_connections.rs:783

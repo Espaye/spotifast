@@ -3250,10 +3250,8 @@ impl App {
             .as_ref()
             .and_then(|device| device.id.as_ref())?;
         let item = state.item.as_ref()?;
-        (state.is_playing
-            && Some(device) != self.soloist_device_id.as_ref()
-            && item.uri() == song)
-        .then_some(state.progress_ms.unwrap_or(0))
+        (state.is_playing && Some(device) != self.soloist_device_id.as_ref() && item.uri() == song)
+            .then_some(state.progress_ms.unwrap_or(0))
     }
 
     /// Soloist accepted a switch and still reports no song, or the device

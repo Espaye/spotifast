@@ -529,8 +529,9 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,
-        active_handle_opacity: 0.55,
-        interact_handle_opacity: 0.85,
+        active_handle_opacity: 0.38,
+        interact_background_opacity: 0.0,
+        interact_handle_opacity: 0.62,
         foreground_color: true,
         ..egui::style::ScrollStyle::floating()
     };
@@ -1391,6 +1392,22 @@ pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn floating_scroll_bars_show_only_the_translucent_handle() {
+        for palette in [Palette::dark(), Palette::light()] {
+            let mut style = egui::Style::default();
+            apply_to_style(&mut style, &palette);
+            let scroll = style.spacing.scroll;
+            assert!(scroll.floating);
+            assert_eq!(scroll.dormant_background_opacity, 0.0);
+            assert_eq!(scroll.active_background_opacity, 0.0);
+            assert_eq!(scroll.interact_background_opacity, 0.0);
+            assert!(scroll.active_handle_opacity > 0.0);
+            assert!(scroll.interact_handle_opacity > scroll.active_handle_opacity);
+            assert!(scroll.interact_handle_opacity < 0.8);
+        }
+    }
 
     /// The play disc's hover follows the palette's text (#1426): the
     /// built-in dark theme's is white as it always was, a custom theme's

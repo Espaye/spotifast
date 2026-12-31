@@ -267,9 +267,11 @@ songs that sample this one, covers and contributors when available.
 The time on the left marks the sample in the newer song. An arrow points
 back to the time in the original when Spotify supplies both.
 
-Use Play to hear a linked song, click its card to explore its connections
-and use the back arrow to return. A contributor opens their Spotify artist
-page or a search for their name. An empty list means Spotify lists no
+Choose a title to find the song on its album, or an artist or contributor
+to open their page. A missing link opens a search for the name. These links
+also work in Now Playing. Use Play to hear a linked song, click the artwork
+or the space around the text to explore its connections and use the back
+arrow to return. An empty list means Spotify lists no
 connections for this recording. Coverage varies.
 
 ## Viewing cover artwork
@@ -1056,11 +1058,12 @@ use your own Client ID, authorize it again in Settings as well.
 Press **L**, choose Expand at the far right of the player bar or click the words in
 [Now Playing](#song-info) to open full-screen lyrics. The chevron at the
 bottom of the lyrics card doubles its height without leaving Now Playing. Select it again
-to collapse the card. The sung line stays centred in the small preview and
-about a third of the way down in the expanded one. Scroll over the card to
-read earlier or later lines without moving the panel. Timed lyrics resume
-following playback after five seconds without scrolling. Scroll outside the
-card to move the panel. The icons above the queue switch between Queue and
+to collapse the card. The first words start at the top. As the song plays,
+the sung line settles in the middle of the small preview or a third of the
+way down the expanded one. Scrolling over either preview moves the whole
+Now Playing panel. Open full-screen lyrics to read ahead.
+
+The icons above the queue switch between Queue and
 [Recent](#recent).
 
 A local file from a playlist shows the words in a `.lrc` file of the same name
@@ -1135,20 +1138,25 @@ both open the album or show. Drag the cover to add the song to a playlist.
 Queue and Devices take its place until you close them. If you hid Now
 Playing, it stays hidden when you close those panels and when you restart.
 
-In the Black theme, the player and top bar stay black. With **Colour from
-album art** off, the panels, lyrics backgrounds and SongDNA use neutral
-greys. Turn it on to bring back artwork colours.
+Black dividers separate the page from the open side panels. Drag an edge
+to resize a panel. Only the translucent handle of a scroll bar appears,
+even when the pointer is over it.
+
+In the Black theme, the player and top bar stay black against slightly
+lighter panes. With **Colour from album art** off, page headings and Now
+Playing use the theme's own tint. Turn it on to pick up colours from the
+artwork.
 
 The panel shows the following when available.
 
-- one [SongDNA](#sample-connections) card with samples and contributors on unmetered connections. Choose **Show all** for the full list. The window loads available artist portraits and prepares nearby artwork as you scroll.
-- the cover, which opens the album or show, with the title, artists and Like button below it.
-- a few lines of the lyrics, following the song when they are timed. Choose
-  them to see all the lyrics;
-- **About the artist**, for the first artist of the song: their picture, name,
-  monthly listeners, a **Follow** button and their biography, with **See more**
-  for a long one;
-- **Next in queue**, the song that plays next, with **Open queue**.
+- The cover and title open the album or show. The artists and Like button sit below the cover.
+- The lyrics follow the song when they are timed. Choose them to see all the lyrics.
+- **About the artist** shows the first artist's picture, name, monthly listeners,
+  **Follow** button and biography. Choose **See more** for the full biography.
+- **[Credits](#sample-connections)** shows contributors and related songs from
+  Spotify SongDNA. It loads automatically on unmetered connections. Choose
+  **Show all** for the full list in Sample connections.
+- **Next in queue** shows the next song and a link to **Open queue**.
 
 Anything Spotify does not give is left out. Monthly listeners and the biography
 need the same connection as [play counts](#play-counts). A podcast episode

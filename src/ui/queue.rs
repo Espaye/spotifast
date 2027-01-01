@@ -143,7 +143,7 @@ pub(super) fn panel_tabs(
 ) -> (Option<PanelTab>, bool) {
     let full = widgets::panel_header(ui);
     let mut row = full;
-    let closed = widgets::panel_collapse(ui, palette, locale, &mut row);
+    let closed = widgets::panel_collapse(ui, palette, locale, widgets::PanelSide::Right, &mut row);
     let height = row.height();
     // The buttons are measured first, so the tabs take what is left.
     let mut end = ui.new_child(

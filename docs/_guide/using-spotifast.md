@@ -325,7 +325,7 @@ only that category.
 
 ## Collapsing the Library
 
-The button at the right of the Library heading collapses the sidebar to a
+Point at the Library heading for the button that collapses the sidebar to a
 strip with larger covers than the Library list. Point at a cover, or hold
 a drag over it, to see its name. The strip lists what
 the open Library would, with the same section, By You, sort and pins, and its

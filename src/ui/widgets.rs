@@ -37,7 +37,7 @@ pub(super) fn panel_title(
 ) -> bool {
     let mut row = panel_header(ui);
     let full = row;
-    let closed = panel_collapse(ui, palette, locale, &mut row);
+    let closed = panel_collapse(ui, palette, locale, PanelSide::Right, &mut row);
     let mut end = ui.new_child(
         UiBuilder::new()
             .max_rect(row)
@@ -63,16 +63,28 @@ pub(super) fn panel_title(
     closed
 }
 
-/// The button that closes a side panel, at the left of its header. It slides
-/// in while the pointer or the keyboard is in the panel and takes its room
-/// from `row`; true when it was pressed.
+/// The side of the window a panel stands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PanelSide {
+    Left,
+    Right,
+}
+
+/// How much of its header's row [`panel_collapse`] takes once it shows.
+pub(super) const PANEL_COLLAPSE_WIDTH: f32 = 30.0;
+
+/// The button that closes a side panel, or collapses the Library, at the end
+/// of its header nearest the page. It slides in while the pointer or the
+/// keyboard is in the panel and takes its room from `row`; true when it was
+/// pressed.
 pub(super) fn panel_collapse(
     ui: &mut Ui,
     palette: &Palette,
     locale: Locale,
+    side: PanelSide,
     row: &mut Rect,
 ) -> bool {
-    const WIDTH: f32 = 30.0;
+    const WIDTH: f32 = PANEL_COLLAPSE_WIDTH;
     let id = ui.scope_id().with("panel-collapse");
     let panel = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
     let shown = ui.rect_contains_pointer(panel) || ui.memory(|memory| memory.has_focus(id));
@@ -83,21 +95,36 @@ pub(super) fn panel_collapse(
     );
     let t = egui::emath::easing::cubic_out(t);
     let cell = Rect::from_center_size(
-        pos2(row.left() + WIDTH / 2.0, row.center().y),
+        pos2(
+            match side {
+                PanelSide::Left => row.right() - WIDTH / 2.0,
+                PanelSide::Right => row.left() + WIDTH / 2.0,
+            },
+            row.center().y,
+        ),
         Vec2::splat(WIDTH),
     );
-    row.min.x += WIDTH * t;
+    let (icon, label) = match side {
+        PanelSide::Left => {
+            row.max.x -= WIDTH * t;
+            (Icon::PanelLeftClose, gettext(locale, "Collapse Library"))
+        }
+        PanelSide::Right => {
+            row.min.x += WIDTH * t;
+            (Icon::PanelRightClose, gettext(locale, "Close"))
+        }
+    };
     let color = |color: Color32| color.gamma_multiply(t);
     theme::icon_button_in_cell(
         ui,
         id,
         cell,
-        Icon::PanelRightClose,
+        icon,
         18.0,
         color(palette.secondary),
         color(palette.text),
         t <= 0.0,
-        &gettext(locale, "Close"),
+        &label,
     )
     .clicked()
 }

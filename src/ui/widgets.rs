@@ -5056,7 +5056,7 @@ pub(super) fn note_page_wash(ctx: &egui::Context, washes: Vec<(Rect, Color32, Co
 }
 
 /// The page's colour at the height `y`, its washes included.
-fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color32 {
+pub(super) fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color32 {
     let washes = ctx.data(|data| data.get_temp::<PageWashes>(egui::Id::unique("page-wash")));
     let Some((rect, top, bottom)) = washes.as_deref().and_then(|washes| {
         washes
@@ -5078,6 +5078,25 @@ pub(super) fn rounded_gradient(
     radius: f32,
     along: Vec2,
     from: Color32,
+/// How tall the soft edge is that a scrolled page or panel slides under.
+pub(super) const TOP_FADE: f32 = 16.0;
+
+/// Softens the top edge of scrolled content: it fades into `fill`, the
+/// colour behind it, over the first points below `area`'s top. Nothing at
+/// the top of the page, and whole after a few points of scrolling.
+pub(super) fn top_fade(ui: &Ui, area: Rect, scrolled: f32, fill: Color32) {
+    let depth = (scrolled / 24.0).clamp(0.0, 1.0);
+    if depth <= 0.0 {
+        return;
+    }
+    paint_vertical_gradient(
+        ui,
+        area.with_max_y(area.top() + TOP_FADE.min(area.height())),
+        fill.gamma_multiply(depth),
+        Color32::TRANSPARENT,
+    );
+}
+
     to: Color32,
 ) -> egui::Shape {
     const STEPS: usize = 8;

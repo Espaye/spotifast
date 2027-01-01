@@ -31,12 +31,12 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     } else {
         None
     };
+    let bounds = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
+    let height = (bounds.width() + 70.0).min(bounds.height());
     let wash = art.map_or(palette.tint, |color| {
         color.gamma_multiply(if palette.dark { 0.55 } else { 0.24 })
     });
     if now.is_some() && wash.a() > 0 {
-        let bounds = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
-        let height = (bounds.width() + 70.0).min(bounds.height());
         widgets::paint_vertical_gradient(
             ui,
             bounds.with_max_y(bounds.top() + height),
@@ -66,7 +66,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     };
-    widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING).autoscroll(
+    let scroll = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING).autoscroll(
         ui,
         "info-scroll",
         egui::ScrollArea::vertical().auto_shrink([false, false]),
@@ -88,6 +88,15 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
                         song_dna(app, ui);
                     }
                     next_in_queue(app, ui);
+    // What slides under the heading fades into the panel's colour there. The
+    // scroll bar runs beside it, outside the panel's padding.
+    let area = scroll
+        .inner_rect
+        .intersect(Rect::everything_right_of(ui.max_rect().left()))
+        .intersect(Rect::everything_left_of(ui.max_rect().right()));
+    let down = ((area.top() - bounds.top()) / height.max(1.0)).clamp(0.0, 1.0);
+    let fill = palette.pane().blend(wash.gamma_multiply(1.0 - down));
+    widgets::top_fade(ui, area, scroll.state.clamped_offset().y, fill);
                 });
         },
     );
@@ -177,6 +186,12 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         let t = crate::motion::hover(labels.ctx(), response.id, over);
         theme::link_color_at(&labels, palette.text, t)
     } else {
+    if page.is_some() {
+        for row in &title.rows {
+            let row = row.rect().translate(at.to_vec2());
+            theme::underline(&labels, &response, row, color);
+        }
+    }
         palette.text
     };
     let at = crate::bidi::galley_pos(title_rect, &title);
@@ -186,12 +201,6 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let response = response.on_hover_text(&now.title);
     if let Some(page) = page {
         response.widget_info(|| WidgetInfo::labeled(Role::Link, true, &now.title));
-    if page.is_some() {
-        for row in &title.rows {
-            let row = row.rect().translate(at.to_vec2());
-            theme::underline(&labels, &response, row, color);
-        }
-    }
         theme::focus_ring(&labels, &response);
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -823,32 +832,32 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
         } else {
             Icon::ChevronDown
         },
-        hit,
-        18.0 * (1.0 + 0.1 * t),
-        crate::motion::blend(palette.secondary, palette.text, t),
-    );
-    theme::focus_ring(ui, &button);
-    if button
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
-        .clicked()
     let top = words.rect.top();
     let pressed = words
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked();
-    {
-        ui.data_mut(|data| data.insert_temp(key, !expanded));
-    }
-}
+        hit,
+        18.0 * (1.0 + 0.1 * t),
+        crate::motion::blend(palette.secondary, palette.text, t),
+    );
         || pressed
-
-/// The song that plays next, as the queue shows it.
+    theme::focus_ring(ui, &button);
+    if button
         if expanded {
             // The words above the chevron go: keep the name and first lines
             // in view rather than whatever moves up in their place.
             let keep = Rect::from_x_y_ranges(rect.x_range(), top - 60.0..=top + 90.0);
             ui.scroll_to_rect(keep, None);
         }
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+        .clicked()
+    {
+        ui.data_mut(|data| data.insert_temp(key, !expanded));
+    }
+}
+
+/// The song that plays next, as the queue shows it.
 fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
     if app.queue.get().is_none_or(|queue| queue.queue.is_empty()) {
         return;

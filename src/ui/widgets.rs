@@ -1123,6 +1123,9 @@ impl EdgeList {
 
     fn place<R>(self, ui: &mut Ui, list: impl FnOnce(&mut Ui) -> R) -> R {
         let mut child = ui.new_child(UiBuilder::new().max_rect(self.room));
+        // egui puts the bar past the widest row, but never outside the clip:
+        // a row wider than the room cannot push the bar out of the panel.
+        child.shrink_clip_rect(Rect::everything_left_of(self.room.max.x));
         let shown = list(&mut child);
         let used = child.min_rect();
         let padding = self.room.max.x - f32::from(self.reach);
@@ -6809,6 +6812,54 @@ mod tests {
             (field - clear).abs() < 0.6,
             "the clear button must sit on the search pill's midline: got {clear}, expected {field}"
         );
+    }
+
+    /// A row wider than the dialog, such as a long shortcut description,
+    /// leaves the scroll bar at the dialog's edge.
+    #[test]
+    fn a_wide_row_cannot_push_an_edge_lists_bar_out_of_its_panel() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::apply(&ctx, &Palette::dark());
+        let edge = std::cell::Cell::new(0.0);
+        let mut output = egui::FullOutput::default();
+        for frame in 0..8 {
+            output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 300.0))),
+                    time: Some(f64::from(frame) * 0.25),
+                    events: vec![egui::Event::PointerMoved(pos2(150.0, 60.0))],
+                    ..Default::default()
+                },
+                |ui| {
+                    let panel = Rect::from_min_size(pos2(20.0, 20.0), vec2(300.0, 200.0));
+                    let mut panel = ui.new_child(UiBuilder::new().max_rect(panel));
+                    let list = EdgeList::new(&panel, 24).height(150.0);
+                    edge.set(list.room().right());
+                    let area = egui::ScrollArea::vertical().max_height(150.0);
+                    list.show(&mut panel, area, |ui| {
+                        ui.allocate_space(vec2(360.0, 900.0));
+                    });
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let bars: Vec<Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape) if shape.rect.height() > 10.0 => Some(shape.rect),
+                _ => None,
+            })
+            .collect();
+        assert!(!bars.is_empty(), "the list draws its scroll bar");
+        for bar in bars {
+            assert!(
+                bar.right() <= edge.get() + 0.1 && bar.right() > edge.get() - 12.0,
+                "the bar {bar:?} must end at the panel's edge {}",
+                edge.get()
+            );
+        }
     }
 
     /// A side panel's list reaches across the panel's padding: its scroll

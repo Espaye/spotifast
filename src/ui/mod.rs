@@ -526,7 +526,12 @@ fn round_pane(ui: &egui::Ui, pane: Rect) {
 
 fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
     let palette = app.palette;
-    let tint = page_tint(app);
+    let at_home = *app.page() == Page::Home && app.network_reachable;
+    let tint = if at_home {
+        home::tint(app, ui.ctx())
+    } else {
+        page_tint(app)
+    };
     // Reserve the gaps on the page side of each resize handle. Nothing
     // covers the Library's scrollbar or the page's own floating thumb.
     let gap = pane_gap(&palette) as i8;
@@ -568,9 +573,22 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                 if app.album_pages.get(id).is_some_and(|page| page.prerelease.is_some()));
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
-            if !countdown && let Some((top, bottom)) = header_wash(&palette, overview, tint) {
-                widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
+            let wash = if countdown {
+                None
+            } else if at_home && let Some(art) = tint {
+                // Home's is deeper and longer: it runs on behind the tiles.
+                let strength = if palette.dark { 0.62 } else { 0.38 };
+                let mut wash = header_rect(rect, scrolled);
+                wash.max.y = wash.top() + 420.0;
+                Some((wash, blend(palette.window, art, strength), palette.window))
+            } else {
+                header_wash(&palette, overview, tint)
+                    .map(|(top, bottom)| (header_rect(rect, scrolled), top, bottom))
+            };
+            if let Some((rect, top, bottom)) = wash {
+                widgets::paint_vertical_gradient(ui, rect, top, bottom);
             }
+            widgets::note_page_wash(ui.ctx(), wash);
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             // egui fades a scrolled page's edge into the panel's plain
             // colour, which shows as a pale band over a cover's tint; the
@@ -586,6 +604,16 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                 } else if app.slow_banner {
                     slow_banner(app, ui);
                 }
+            }
+            if at_home {
+                Frame::new()
+                    .inner_margin(Margin {
+                        left: widgets::PAGE_PADDING as i8,
+                        right: widgets::PAGE_PADDING as i8,
+                        top: 4,
+                        bottom: 4,
+                    })
+                    .show(ui, |ui| home::filters(app, ui));
             }
             let page_key = page.encode();
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);

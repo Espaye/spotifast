@@ -3267,6 +3267,34 @@ msgstr "{owner}"
 msgid "Your podcasts"
 msgstr "내 팟캐스트"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "음악"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "새 발매"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "이어서 듣기"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "다시 듣기"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "추천 라디오"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "추천 에피소드"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "좋아하는 앨범"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

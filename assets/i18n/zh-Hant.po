@@ -3192,6 +3192,34 @@ msgstr "建立者：{owner}"
 msgid "Your podcasts"
 msgstr "你的 Podcast"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "音樂"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "最新發行"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "繼續收聽"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "再次收聽"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "推薦電台"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "為你推薦的單集"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "你喜愛的專輯"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

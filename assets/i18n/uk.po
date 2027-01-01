@@ -3353,6 +3353,34 @@ msgstr "Автор: {owner}"
 msgid "Your podcasts"
 msgstr "Ваші подкасти"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "Музика"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "Новий реліз:"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "Продовжити слухати"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "Повернутися до прослуховування"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "Рекомендоване радіо"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "Випуски для вас"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "Улюблені альбоми"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

@@ -4278,8 +4278,9 @@ mod tests {
     fn the_home_podcast_shelf_shows_saved_podcasts_only() {
         let (ctx, mut app) = accessible_app("home-podcasts");
         let view = crate::ui::home::show;
-        view_frame(&ctx, &mut app, vec![], view);
-        let painted = view_frame(&ctx, &mut app, vec![], view);
+        let size = egui::vec2(1280.0, 5200.0);
+        view_frame_sized(&ctx, &mut app, vec![], view, size);
+        let painted = view_frame_sized(&ctx, &mut app, vec![], view, size);
         let has = |painted: &[(String, egui::Rect)], wanted: &str| {
             painted.iter().any(|(text, _)| text == wanted)
         };
@@ -4292,13 +4293,13 @@ mod tests {
         app.audiobook_shows.insert(rework);
         let exploder = app.home.podcasts[1].0.uri.clone();
         app.saved.insert(exploder, false);
-        let painted = view_frame(&ctx, &mut app, vec![], view);
+        let painted = view_frame_sized(&ctx, &mut app, vec![], view, size);
         assert!(!has(&painted, "20 min left • Rework"));
         assert!(!has(&painted, "Subscribers only • Song Exploder"));
         assert!(has(&painted, "43 min left • Darknet Diaries"));
 
         app.home.podcasts.clear();
-        let painted = view_frame(&ctx, &mut app, vec![], view);
+        let painted = view_frame_sized(&ctx, &mut app, vec![], view, size);
         assert!(!has(&painted, "Your podcasts"));
         assert!(has(&painted, "Your top artists"));
         app.backend.shutdown();
@@ -10718,14 +10719,22 @@ mod tests {
         uri: &str,
         labels: &[&str],
     ) {
+        // Tall enough for every shelf of a page.
+        let view_frame = |ctx: &egui::Context, app: &mut App, events, view| {
+            view_frame_sized(ctx, app, events, view, egui::vec2(1280.0, 5200.0))
+        };
         view_frame(ctx, app, vec![], view);
         let text = view_frame(ctx, app, vec![], view);
-        let below = text
-            .iter()
-            .find(|(text, _)| text == section)
-            .unwrap()
-            .1
-            .bottom();
+        // No section: the first one on the page.
+        let below = if section.is_empty() {
+            0.0
+        } else {
+            text.iter()
+                .find(|(text, _)| text == section)
+                .unwrap()
+                .1
+                .bottom()
+        };
         let pos = text
             .iter()
             .find(|(text, rect)| text == title && rect.top() >= below)
@@ -10952,7 +10961,7 @@ mod tests {
             app.settings.home = serde_json::from_str(&format!(
                 r#"{{"made_for_you":{{"visible":{made_for_you}}},"recommendations":{{"visible":{recommendations}}}}}"#
             )).unwrap();
-            let size = egui::vec2(1280.0, 3200.0);
+            let size = egui::vec2(1280.0, 5200.0);
             view_frame_sized(&ctx, &mut app, vec![], view, size);
             let text = view_frame_sized(&ctx, &mut app, vec![], view, size);
             for (label, expected) in [
@@ -11007,31 +11016,31 @@ mod tests {
     fn home_cards_open_item_menus() {
         for (section, title, uri, labels) in [
             (
-                crate::util::greeting(crate::i18n::Locale::English),
+                "",
                 playlist(1).name,
                 playlist(1).uri,
                 vec!["Edit details", "Delete"],
             ),
             (
-                crate::util::greeting(crate::i18n::Locale::English),
+                "",
                 playlist(0).name,
                 playlist(0).uri,
                 vec!["Remove from Your Library"],
             ),
             (
-                "Made for you".into(),
+                "Made for you",
                 playlist(0).name,
                 playlist(0).uri,
                 vec!["Remove from Your Library"],
             ),
             (
-                "Recently played".into(),
+                "Recently played",
                 track(5).name,
                 track(5).uri,
                 vec!["Add to queue", "Add to playlist", "Go to song radio"],
             ),
             (
-                "Your top artists".into(),
+                "Your top artists",
                 artist(1).name,
                 artist(1).uri,
                 vec!["Follow"],
@@ -11042,7 +11051,7 @@ mod tests {
                 &mut app,
                 &ctx,
                 crate::ui::home::show,
-                &section,
+                section,
                 &title,
                 &uri,
                 &labels,

@@ -3186,6 +3186,34 @@ msgstr "创建者：{owner}"
 msgid "Your podcasts"
 msgstr "你的播客"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "音乐"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "最新发行"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "继续收听"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "再次收听"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "推荐电台"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "为你推荐的单集"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "你喜爱的专辑"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

@@ -1068,6 +1068,13 @@ impl EdgeList {
         }
     }
 
+    /// The list takes this much height, for one in a menu or dialog, which
+    /// is only as tall as what it holds. Its bar ends with it.
+    pub fn height(mut self, height: f32) -> Self {
+        self.room.max.y = self.room.min.y + height;
+        self
+    }
+
     /// Where the list goes, its scroll bar included.
     pub fn room(&self) -> Rect {
         self.room
@@ -2025,7 +2032,8 @@ pub(crate) fn playlist_picker(
         list = list.vertical_scroll_offset(0.0);
     }
     // Both menus that hold the picker leave this padding on its right.
-    EdgeList::new(ui, theme::MENU_PADDING).autoscroll(
+    let edge = EdgeList::new(ui, theme::MENU_PADDING).height(list_height);
+    edge.autoscroll(
         ui,
         "filtered-playlists",
         list,
@@ -5070,14 +5078,6 @@ pub(super) fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color
     palette.window.blend(crate::motion::blend(top, bottom, t))
 }
 
-/// A rounded rectangle filled by a straight gradient from `from` to `to`,
-/// along `along` (from the rect's start to its end in that direction), with
-/// its edge softened over a point.
-pub(super) fn rounded_gradient(
-    rect: Rect,
-    radius: f32,
-    along: Vec2,
-    from: Color32,
 /// How tall the soft edge is that a scrolled page or panel slides under.
 pub(super) const TOP_FADE: f32 = 16.0;
 
@@ -5097,6 +5097,14 @@ pub(super) fn top_fade(ui: &Ui, area: Rect, scrolled: f32, fill: Color32) {
     );
 }
 
+/// A rounded rectangle filled by a straight gradient from `from` to `to`,
+/// along `along` (from the rect's start to its end in that direction), with
+/// its edge softened over a point.
+pub(super) fn rounded_gradient(
+    rect: Rect,
+    radius: f32,
+    along: Vec2,
+    from: Color32,
     to: Color32,
 ) -> egui::Shape {
     const STEPS: usize = 8;

@@ -264,6 +264,14 @@ fn status_detail(status: Option<fastframe_theme::Status>, locale: Locale) -> Cow
     }
 }
 
+/// The style of a drop-down whose scroll bar runs along the menu's edge, not
+/// inside the room the menu leaves around its rows.
+pub fn edge_bar_menu() -> egui::style::StyleModifier {
+    egui::style::StyleModifier::new(|style: &mut egui::Style| {
+        style.spacing.scroll.bar_outer_margin = -f32::from(MENU_PADDING);
+    })
+}
+
 /// The room a menu leaves around its rows.
 pub const MENU_PADDING: i8 = 4;
 pub const RADIUS: u8 = 8;
@@ -981,14 +989,6 @@ pub fn circle_button_in_cell(
     )
 }
 
-/// Names and paints a circle button at `rect`, sensed by `response`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "circle_button's own arguments and where it landed"
-)]
-fn paint_circle_button(
-    ui: &egui::Ui,
-    rect: Rect,
 /// The icon of a circle button. Play and Pause change into each other with a
 /// short cross-fade instead of a jump.
 fn paint_glyph(ui: &egui::Ui, id: egui::Id, icon: Icon, rect: Rect, size: f32, color: Color32) {
@@ -1014,6 +1014,14 @@ fn paint_glyph(ui: &egui::Ui, id: egui::Id, icon: Icon, rect: Rect, size: f32, c
     }
 }
 
+/// Names and paints a circle button at `rect`, sensed by `response`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "circle_button's own arguments and where it landed"
+)]
+fn paint_circle_button(
+    ui: &egui::Ui,
+    rect: Rect,
     response: Response,
     icon: Icon,
     diameter: f32,
@@ -1363,14 +1371,6 @@ pub fn link_color(ui: &egui::Ui, id: egui::Id, color: Color32) -> Color32 {
     link_color_at(ui, color, crate::motion::hover(ui.ctx(), id, over))
 }
 
-/// [`link_color`] for a link `t` of the way to its state under the pointer.
-pub fn link_color_at(ui: &egui::Ui, color: Color32, t: f32) -> Color32 {
-    let [r, g, b, _] = color.to_array();
-    let (low, high) = (r.min(g).min(b), r.max(g).max(b));
-    let dark = ui.visuals().dark_mode;
-    let bright = if dark { Color32::WHITE } else { Color32::BLACK };
-    if high - low > 60 {
-        return crate::motion::blend(color, color.lerp_to_gamma(bright, 0.35), t);
 /// The line under a link's text, in `rect`, which fades in under the pointer.
 /// egui underlines a label with keyboard focus itself.
 pub fn underline(ui: &egui::Ui, response: &Response, rect: Rect, color: Color32) {
@@ -1385,6 +1385,14 @@ pub fn underline(ui: &egui::Ui, response: &Response, rect: Rect, color: Color32)
     }
 }
 
+/// [`link_color`] for a link `t` of the way to its state under the pointer.
+pub fn link_color_at(ui: &egui::Ui, color: Color32, t: f32) -> Color32 {
+    let [r, g, b, _] = color.to_array();
+    let (low, high) = (r.min(g).min(b), r.max(g).max(b));
+    let dark = ui.visuals().dark_mode;
+    let bright = if dark { Color32::WHITE } else { Color32::BLACK };
+    if high - low > 60 {
+        return crate::motion::blend(color, color.lerp_to_gamma(bright, 0.35), t);
     }
     let full = if dark { low > 232 } else { high < 56 };
     let rest = if full {
@@ -1444,6 +1452,7 @@ fn link_with_sense(
         )
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &text));
+    underline(ui, &response, response.rect, color);
     focus_ring(ui, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1452,7 +1461,6 @@ pub fn section_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Respo
     text(ui, label, bold(17.0), palette.text)
 }
 
-    underline(ui, &response, response.rect, color);
 pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
     text(ui, label, regular(13.0), palette.secondary)
 }

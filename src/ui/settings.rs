@@ -842,19 +842,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let width = ui.available_width();
         widgets::search_field(ui, &palette, locale, field_id, &mut filter, &hint, width);
         ui.add_space(12.0);
-        egui::ScrollArea::vertical()
+        let sections_area = egui::ScrollArea::vertical()
             .id_salt("settings-section-list")
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (section, label) in &sections {
-                    let on = filter.trim().is_empty() && *section == chosen;
-                    if section_button(ui, &palette, section.icon(), label, on).clicked() {
-                        clicked = Some(*section);
-                    }
+            .auto_shrink([false, true]);
+        // Its bar runs along the line beside it, 12 points from the rows.
+        widgets::EdgeList::new(ui, 12).show(ui, sections_area, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (section, label) in &sections {
+                let on = filter.trim().is_empty() && *section == chosen;
+                if section_button(ui, &palette, section.icon(), label, on).clicked() {
+                    clicked = Some(*section);
                 }
-                ui.add_space(12.0);
-            });
+            }
+            ui.add_space(12.0);
+        });
         let left = full.left() + SECTIONS_WIDTH + 16.0;
         Rect::from_min_max(pos2(left, full.top() + 22.0), full.max)
     } else {
@@ -1781,6 +1782,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                         .map(|filename| fastframe_theme::display_name(filename).into())
                         .unwrap_or_else(|| app.settings.theme.label(locale));
                     let response = egui::ComboBox::from_id_salt("appearance_theme")
+                        .popup_style(theme::edge_bar_menu())
                         .selected_text(selected.as_ref())
                         .width(200.0_f32.min(ui.available_width()))
                         .show_ui(ui, |ui| {
@@ -3556,6 +3558,7 @@ fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, na
         fastframe_theme::Base::Dark => "appearance_dark_theme",
     };
     let response = egui::ComboBox::from_id_salt(salt)
+        .popup_style(theme::edge_bar_menu())
         .selected_text(selected.as_ref())
         .width(200.0_f32.min(ui.available_width()))
         .show_ui(ui, |ui| {
@@ -3600,6 +3603,7 @@ fn language_picker(app: &mut App, ui: &mut egui::Ui) {
         LanguageChoice::Locale(chosen) => chosen.native_name().into(),
     };
     let response = egui::ComboBox::from_id_salt("interface_language")
+        .popup_style(theme::edge_bar_menu())
         .selected_text(selected.as_ref())
         .width(200.0_f32.min(ui.available_width()))
         // As many languages as a menu holds before it scrolls, not five.

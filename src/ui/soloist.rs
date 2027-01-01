@@ -1018,6 +1018,7 @@ fn quality_picker(app: &mut App, ui: &mut egui::Ui) {
         .find(|(level, _)| *level == current)
         .map_or_else(|| choices[0].1.clone(), |(_, label)| label.clone());
     let response = egui::ComboBox::from_id_salt("soloist_quality")
+        .popup_style(theme::edge_bar_menu())
         .selected_text(selected.as_ref())
         .width(160.0_f32.min(ui.available_width()))
         .show_ui(ui, |ui| {

@@ -250,6 +250,7 @@ fn source_picker(
     let selected = label(current);
     let mut chosen = None;
     let response = egui::ComboBox::from_id_salt("theme_maker_source")
+        .popup_style(theme::edge_bar_menu())
         .selected_text(&selected)
         .width(200.0_f32.min(ui.available_width()))
         .show_ui(ui, |ui| {

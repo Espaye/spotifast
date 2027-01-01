@@ -319,6 +319,15 @@ fn saved_output_name<'a>(saved: &'a str, devices: &'a [DeviceInfo]) -> &'a str {
 /// shown by name and saved by its id in `audio_device` (#963). Choosing one
 /// restarts local playback on it. Listed only when asked, so the popup
 /// opens at once; a saved device lists them once, for its name.
+/// The room between the lists and the edge of the panel or menu they are in.
+fn edge_padding(docked: bool) -> i8 {
+    if docked {
+        theme::SIDE_PANEL_PADDING
+    } else {
+        theme::MENU_PADDING
+    }
+}
+
 fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
     let palette = app.palette;
     let locale = app.locale;
@@ -411,23 +420,24 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
             } else {
                 height
             };
-            egui::ScrollArea::vertical()
+            let outputs = egui::ScrollArea::vertical()
                 .id_salt("audio-outputs")
                 .max_height(height)
-                .min_scrolled_height(height)
-                .show(ui, |ui| {
-                    for (choice, name, selected) in choices {
-                        if super::widgets::picker_item(
-                            ui,
-                            &palette,
-                            Some(if selected { Icon::Check } else { Icon::Speaker }),
-                            &name,
-                        ) && !selected
-                        {
-                            app.actions.push(Action::SetAudioDevice(choice));
-                        }
+                .min_scrolled_height(height);
+            let edge = super::widgets::EdgeList::new(ui, edge_padding(docked)).height(height);
+            edge.show(ui, outputs, |ui| {
+                for (choice, name, selected) in choices {
+                    if super::widgets::picker_item(
+                        ui,
+                        &palette,
+                        Some(if selected { Icon::Check } else { Icon::Speaker }),
+                        &name,
+                    ) && !selected
+                    {
+                        app.actions.push(Action::SetAudioDevice(choice));
                     }
-                });
+                }
+            });
         }
         crate::model::Loadable::Failed(_) => {
             theme::subtle(
@@ -618,7 +628,8 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
     let reserved = if output { 112.0 + extra } else { 44.0 };
     let max_height =
         popup_limit.unwrap_or_else(|| (ui.available_height() - reserved + 36.0).max(52.0));
-    crate::autoscroll::show(
+    let edge = super::widgets::EdgeList::new(ui, edge_padding(popup_limit.is_none()));
+    edge.height(max_height).autoscroll(
         ui,
         "connect-device-list",
         egui::ScrollArea::vertical()

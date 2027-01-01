@@ -1001,10 +1001,7 @@ fn paint_glyph(ui: &egui::Ui, id: egui::Id, icon: Icon, rect: Rect, size: f32, c
         icon == Icon::PauseFilled,
         crate::motion::seconds(ui.ctx(), 0.1),
     );
-    for (icon, shown) in [
-        (Icon::PlayFilled, 1.0 - pause),
-        (Icon::PauseFilled, pause),
-    ] {
+    for (icon, shown) in [(Icon::PlayFilled, 1.0 - pause), (Icon::PauseFilled, pause)] {
         if shown >= 1.0 {
             paint_icon(ui, icon, rect, size, color);
         } else if shown > 0.0 {

@@ -244,7 +244,12 @@ fn nav_button(
         } else {
             palette.secondary
         };
-        let size = theme::hover_size(ui.ctx(), response.id, theme::NAV_ICON, enabled && response.hovered());
+        let size = theme::hover_size(
+            ui.ctx(),
+            response.id,
+            theme::NAV_ICON,
+            enabled && response.hovered(),
+        );
         theme::paint_icon(ui, icon, rect, size, color);
     }
     theme::focus_ring(ui, &response);
@@ -643,7 +648,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             Icon::WifiOff,
                             rect,
-                            theme::hover_size(ui.ctx(), response.id, ICON_BUTTON_ICON, response.hovered()),
+                            theme::hover_size(
+                                ui.ctx(),
+                                response.id,
+                                ICON_BUTTON_ICON,
+                                response.hovered(),
+                            ),
                             egui::Color32::WHITE,
                         );
                     }

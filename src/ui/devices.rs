@@ -172,12 +172,20 @@ fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
     );
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     if response.hovered() && !authorizing {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(theme::RADIUS), palette.surface_hover);
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(theme::RADIUS),
+            palette.surface_hover,
+        );
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
-    let size = theme::hover_size(ui.ctx(), response.id, 22.0, response.hovered() && !authorizing);
+    let size = theme::hover_size(
+        ui.ctx(),
+        response.id,
+        22.0,
+        response.hovered() && !authorizing,
+    );
     theme::paint_icon(ui, Icon::Laptop, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     painter.text(
@@ -232,8 +240,11 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     let activating = app.activating_receiver.as_deref() == Some(receiver.name.as_str());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     if response.hovered() && !activating {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(theme::RADIUS), palette.surface_hover);
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(theme::RADIUS),
+            palette.surface_hover,
+        );
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
@@ -242,7 +253,12 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     } else {
         Icon::Speaker
     };
-    let size = theme::hover_size(ui.ctx(), response.id, 22.0, response.hovered() && !activating);
+    let size = theme::hover_size(
+        ui.ctx(),
+        response.id,
+        22.0,
+        response.hovered() && !activating,
+    );
     theme::paint_icon(ui, icon, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     crate::bidi::paint_line(
@@ -317,8 +333,11 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
     if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::RADIUS),
+            palette.surface_hover,
+        );
     }
     let paint = |icon, x, size| {
         let size = theme::hover_size(ui.ctx(), response.id, size, response.hovered());

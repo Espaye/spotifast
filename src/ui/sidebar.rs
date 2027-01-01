@@ -1678,8 +1678,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 let mut cover_took_click = false;
                 if ui.is_rect_visible(rect) {
                     if active {
-                        ui.painter()
-                            .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface);
+                        ui.painter().rect_filled(
+                            rect,
+                            CornerRadius::same(theme::RADIUS),
+                            palette.surface,
+                        );
                     } else {
                         super::widgets::paint_hover_fill(
                             ui,
@@ -1705,7 +1708,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                         let left = rect.left() + LIBRARY_ITEM_PADDING + indent;
                         let folder_icon = |icon: Icon, x, size| {
                             let center = pos2(left + x, rect.center().y);
-                            let size = theme::hover_size(ui.ctx(), response.id, size, response.hovered());
+                            let size =
+                                theme::hover_size(ui.ctx(), response.id, size, response.hovered());
                             let bounds = Rect::from_center_size(center, Vec2::splat(size));
                             theme::paint_icon(ui, icon, bounds, size, palette.secondary);
                         };
@@ -1774,7 +1778,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                                 &palette,
                                 entry.image.as_deref(),
                                 cover_rect,
-                                if entry.round { 22.0 } else { f32::from(theme::RADIUS) },
+                                if entry.round {
+                                    22.0
+                                } else {
+                                    f32::from(theme::RADIUS)
+                                },
                                 if entry.round { Icon::User } else { Icon::Music },
                                 Some(app.backend.art()),
                             );
@@ -2017,7 +2025,12 @@ fn library_grid(
                                     ui,
                                     Icon::Library,
                                     cover_rect,
-                                    theme::hover_size(ui.ctx(), response.id, size, response.hovered()),
+                                    theme::hover_size(
+                                        ui.ctx(),
+                                        response.id,
+                                        size,
+                                        response.hovered(),
+                                    ),
                                     palette.secondary,
                                 );
                             } else {

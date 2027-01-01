@@ -1342,7 +1342,11 @@ pub fn link_color_at(ui: &egui::Ui, color: Color32, t: f32) -> Color32 {
         return crate::motion::blend(color, color.lerp_to_gamma(bright, 0.35), t);
     }
     let full = if dark { low > 232 } else { high < 56 };
-    let rest = if full { color.gamma_multiply(0.88) } else { color };
+    let rest = if full {
+        color.gamma_multiply(0.88)
+    } else {
+        color
+    };
     crate::motion::blend(rest, bright, t)
 }
 

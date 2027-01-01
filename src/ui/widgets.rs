@@ -73,7 +73,7 @@ pub(super) fn panel_collapse(
     row: &mut Rect,
 ) -> bool {
     const WIDTH: f32 = 30.0;
-    let id = ui.id().with("panel-collapse");
+    let id = ui.scope_id().with("panel-collapse");
     let panel = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
     let shown = ui.rect_contains_pointer(panel) || ui.memory(|memory| memory.has_focus(id));
     let t = ui.ctx().animate_bool_with_time(
@@ -452,7 +452,8 @@ pub(super) fn paint_hover_fill(ui: &Ui, id: egui::Id, rect: Rect, fill: Color32,
     let t = crate::motion::hover(ui.ctx(), id, hovered);
     if t > 0.0 {
         let corner = CornerRadius::same(theme::RADIUS);
-        ui.painter().rect_filled(rect, corner, fill.gamma_multiply(t));
+        ui.painter()
+            .rect_filled(rect, corner, fill.gamma_multiply(t));
     }
 }
 
@@ -496,7 +497,11 @@ pub(super) fn linger_scroll_bar(ui: &mut Ui, id: egui::Id, room: Rect, top: bool
     scroll.dormant_handle_opacity = scroll.active_handle_opacity * left;
     let corner = f32::from(theme::RADIUS);
     let bar = room.with_max_y(room.max.y - corner);
-    if top { bar.with_min_y(bar.min.y + corner) } else { bar }
+    if top {
+        bar.with_min_y(bar.min.y + corner)
+    } else {
+        bar
+    }
 }
 
 /// What the place `id` kept on the last frame it drew, `None` once a frame
@@ -1049,7 +1054,7 @@ impl EdgeList {
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> egui::scroll_area::ScrollAreaOutput<R> {
         let area = area.content_margin(self.margin());
-        let bar = ui.id().with("edge-list-bar");
+        let bar = ui.scope_id().with("edge-list-bar");
         self.place(ui, |ui| {
             let room = linger_scroll_bar(ui, bar, ui.max_rect(), false);
             area.scroll_bar_rect(room).show(ui, contents)
@@ -1067,7 +1072,7 @@ impl EdgeList {
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> egui::scroll_area::ScrollAreaOutput<R> {
         let area = area.content_margin(self.margin());
-        let bar = ui.id().with("edge-list-bar");
+        let bar = ui.scope_id().with("edge-list-bar");
         self.place(ui, |ui| {
             let room = linger_scroll_bar(ui, bar, ui.max_rect(), false);
             crate::autoscroll::show(ui, id_salt, area.scroll_bar_rect(room), axes, contents)
@@ -1314,8 +1319,11 @@ fn menu_item_response(
     );
     if ui.is_rect_visible(rect) {
         if (response.hovered() || highlighted) && enabled {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(theme::RADIUS),
+                palette.surface_hover,
+            );
         }
         let color = if enabled { palette.text } else { palette.dim };
         let mut x = rect.left() + 10.0;
@@ -1327,7 +1335,8 @@ fn menu_item_response(
             } else {
                 palette.dim
             };
-            let size = theme::hover_size(ui.ctx(), response.id, 16.0, enabled && response.hovered());
+            let size =
+                theme::hover_size(ui.ctx(), response.id, 16.0, enabled && response.hovered());
             theme::paint_icon(ui, icon, icon_rect, size, tint);
             x += 26.0;
         }
@@ -2012,7 +2021,15 @@ pub(crate) fn playlist_picker(
                         ui,
                         &palette,
                         |ui, rect| {
-                            paint_cover(ui, &palette, image, rect, f32::from(theme::RADIUS), Icon::Music, Some(&art))
+                            paint_cover(
+                                ui,
+                                &palette,
+                                image,
+                                rect,
+                                f32::from(theme::RADIUS),
+                                Icon::Music,
+                                Some(&art),
+                            )
                         },
                         name,
                         false,
@@ -2095,8 +2112,11 @@ pub(crate) fn menu_check_item(ui: &mut Ui, palette: &Palette, label: &str, check
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(theme::RADIUS),
+                palette.surface_hover,
+            );
         }
         let x = rect.left() + 10.0;
         let right = rect.right() - 38.0;
@@ -2200,8 +2220,11 @@ fn picker_row(
     let (rect, response) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() || highlighted {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(theme::RADIUS),
+                palette.surface_hover,
+            );
         }
         let cover_rect =
             Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(40.0));
@@ -3512,8 +3535,11 @@ pub(crate) fn paint_row_fill(
                 .gamma_multiply(if hovered { 0.30 } else { 0.20 }),
         );
     } else if hovered && hover {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(theme::RADIUS), row_hover_fill(palette));
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::RADIUS),
+            row_hover_fill(palette),
+        );
     }
 }
 
@@ -3633,7 +3659,12 @@ pub(crate) fn number_cell(
         } else {
             Icon::PlayFilled
         };
-        let size = 14.0 * if ui.rect_contains_pointer(cell) { 1.1 } else { 1.0 };
+        let size = 14.0
+            * if ui.rect_contains_pointer(cell) {
+                1.1
+            } else {
+                1.0
+            };
         theme::paint_icon(ui, icon, cell, size, palette.text);
     } else if look.playing {
         playing_bars(ui, cell, 16.0, palette.accent, app.budget);
@@ -6923,6 +6954,10 @@ mod tests {
                 };
                 assert!(frame(None).is_empty());
                 let rect = ctx.read_response(id).unwrap().rect;
+                // The thumb grows in over a few frames.
+                for _ in 0..15 {
+                    frame(Some(rect.center()));
+                }
                 let thumbs = frame(Some(rect.center()));
                 let expected = match kind {
                     ThinSliderKind::Seek => (92.0 / 24.0, palette.text),

@@ -247,7 +247,8 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         palette.surface
                     };
-                    ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
                     let cover = Rect::from_min_size(rect.min, Vec2::splat(TILE_HEIGHT));
                     if *liked {
                         super::sidebar::liked_cover(ui, cover, f32::from(theme::RADIUS));

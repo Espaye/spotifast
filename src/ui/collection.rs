@@ -1771,7 +1771,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 };
                 let size = theme::hover_size(
                     ui.ctx(),
-                    ui.id().with("clock"),
+                    ui.scope_id().with("clock"),
                     15.0,
                     ui.rect_contains_pointer(clock),
                 );
@@ -8572,7 +8572,12 @@ mod tests {
         };
 
         draw(vec![]);
-        let tints = draw(vec![egui::Event::PointerMoved(egui::pos2(87.0, 28.0))]);
+        let over = || vec![egui::Event::PointerMoved(egui::pos2(87.0, 28.0))];
+        // The colour eases in over a few frames.
+        for _ in 0..15 {
+            draw(over());
+        }
+        let tints = draw(over());
 
         assert!(
             tints.contains(&app.palette.accent_hover),

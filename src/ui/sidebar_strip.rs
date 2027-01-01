@@ -178,7 +178,11 @@ fn paint_row(
 ) {
     let palette = app.palette;
     let cover = Rect::from_center_size(rect.center(), Vec2::splat(ROW_ART));
-    let radius: f32 = if entry.round { ROW_ART / 2.0 } else { f32::from(theme::RADIUS) };
+    let radius: f32 = if entry.round {
+        ROW_ART / 2.0
+    } else {
+        f32::from(theme::RADIUS)
+    };
     if active || response.hovered() {
         let fill = if active {
             palette.surface_hover

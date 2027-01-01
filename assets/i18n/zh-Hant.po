@@ -3640,6 +3640,10 @@ msgstr "你的播放清單"
 msgid "Recent searches"
 msgstr "最近搜尋"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "清除最近搜尋"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "發行日期"
@@ -4778,3 +4782,12 @@ msgstr "顯示全部"
 
 msgid "Couldn't load sample information."
 msgstr "無法載入取樣資訊。"
+
+#. Translators: {rank} is the artist's place among all artists on
+#. Spotify by monthly listeners, such as 357.
+#, rust-format
+msgid "#{rank} in the world"
+msgstr "全球第 {rank} 名"
+
+msgid "Your liked songs"
+msgstr "你按讚的歌曲"

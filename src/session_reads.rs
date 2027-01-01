@@ -394,6 +394,20 @@ pub struct PageMetadata {
     pub upcoming: Option<crate::prerelease::UpcomingRelease>,
     /// An artist's biography as plain text, when the overview carries one.
     pub biography: Option<String>,
+    /// An artist's pictures and standing, as far as the overview has them.
+    pub look: ArtistLook,
+}
+
+/// What an artist's overview adds to their page beyond the Web API's answer.
+/// Spotify leaves any of it out for an artist who has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArtistLook {
+    /// The wide picture across the top of the page.
+    pub banner: Option<String>,
+    /// The picture the artist chose to go with their biography.
+    pub about: Option<String>,
+    /// The artist's place among all artists by monthly listeners, from 1.
+    pub rank: Option<u64>,
 }
 
 /// Read song play counts and, for albums, which songs cannot play, and for
@@ -410,6 +424,7 @@ pub async fn page_metadata(
     let mut unplayable = HashSet::new();
     let mut upcoming = None;
     let mut about = None;
+    let mut look = ArtistLook::default();
     match crate::util::uri_kind(uri) {
         Some("album") => {
             let mut offset = 0;
@@ -470,6 +485,7 @@ pub async fn page_metadata(
                 counts.insert(uri.to_string(), listeners);
             }
             about = biography(&body);
+            look = artist_look(&body);
         }
         _ => anyhow::bail!("Spotify counts plays only for album and artist songs"),
     }
@@ -478,7 +494,47 @@ pub async fn page_metadata(
         unplayable,
         upcoming,
         biography: about,
+        look,
     })
+}
+
+/// The pictures and the rank in an artist's `queryArtistOverview` answer.
+/// Each is optional: an unranked artist has rank 0, and many have no banner.
+fn artist_look(body: &serde_json::Value) -> ArtistLook {
+    let Some(artist) = body.pointer("/data/artistUnion") else {
+        return ArtistLook::default();
+    };
+    ArtistLook {
+        banner: largest_source(artist.pointer("/headerImage/data/sources")),
+        about: largest_source(artist.pointer("/visuals/gallery/items/0/sources")),
+        rank: artist
+            .pointer("/stats/worldRank")
+            .and_then(pathfinder_count)
+            .filter(|rank| *rank > 0),
+    }
+}
+
+/// The widest picture of a Pathfinder `sources` list that the art loader can
+/// fetch. Lists name the width `maxWidth` or `width`, or leave it out.
+fn largest_source(sources: Option<&serde_json::Value>) -> Option<String> {
+    let mut widest: Option<(u64, &str)> = None;
+    for source in sources?.as_array()? {
+        let Some(url) = source
+            .get("url")
+            .and_then(|url| url.as_str())
+            .filter(|url| url.starts_with("https://"))
+        else {
+            continue;
+        };
+        let width = ["maxWidth", "width"]
+            .iter()
+            .find_map(|key| source.get(*key).and_then(|width| width.as_u64()))
+            .unwrap_or(0);
+        if widest.is_none_or(|(best, _)| width > best) {
+            widest = Some((width, url));
+        }
+    }
+    widest.map(|(_, url)| url.to_string())
 }
 
 /// An artist's biography in its `queryArtistOverview` answer, as plain
@@ -3026,6 +3082,65 @@ mod tests {
         assert_eq!(read(""), None);
         assert_eq!(super::biography(&body(serde_json::Value::Null)), None);
         assert_eq!(super::biography(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn an_artist_overview_gives_the_banner_the_photo_and_the_rank() {
+        let body = serde_json::json!({"data": {"artistUnion": {
+            "headerImage": {"data": {"sources": [
+                {"url": "https://i.scdn.co/image/small", "maxWidth": 1000, "maxHeight": 400},
+                {"url": "https://i.scdn.co/image/wide", "maxWidth": 2660, "maxHeight": 1140},
+                {"url": "http://elsewhere.example/plain", "maxWidth": 9000, "maxHeight": 1140}
+            ]}},
+            "stats": {"monthlyListeners": 2_418_305, "worldRank": 357},
+            "visuals": {"gallery": {"items": [
+                {"sources": [
+                    {"url": "https://i.scdn.co/image/about", "width": 690, "height": 500}
+                ]},
+                {"sources": [{"url": "https://i.scdn.co/image/second", "width": 690}]}
+            ]}}
+        }}});
+        assert_eq!(
+            super::artist_look(&body),
+            super::ArtistLook {
+                banner: Some("https://i.scdn.co/image/wide".into()),
+                about: Some("https://i.scdn.co/image/about".into()),
+                rank: Some(357),
+            }
+        );
+    }
+
+    /// An artist without a banner, a photo of their own or a rank is no
+    /// error, whether Spotify leaves the field out, empties it or sends null.
+    #[test]
+    fn an_artist_overview_without_pictures_or_a_rank_has_none() {
+        let none = super::ArtistLook::default();
+        let read = |artist: serde_json::Value| {
+            super::artist_look(&serde_json::json!({"data": {"artistUnion": artist}}))
+        };
+        assert_eq!(super::artist_look(&serde_json::json!({})), none);
+        assert_eq!(read(serde_json::json!({})), none);
+        assert_eq!(
+            read(serde_json::json!({
+                "headerImage": null,
+                "stats": {"worldRank": 0},
+                "visuals": {"gallery": {"items": []}}
+            })),
+            none
+        );
+        assert_eq!(
+            read(serde_json::json!({
+                "headerImage": {"data": {"sources": [{"url": null}, {}]}},
+                "stats": {"worldRank": null},
+                "visuals": {"gallery": {"items": [{"sources": []}]}}
+            })),
+            none
+        );
+        // A picture without a size is still a picture.
+        let sizeless = read(serde_json::json!({
+            "headerImage": {"data": {"sources": [{"url": "https://i.scdn.co/image/a"}]}}
+        }));
+        assert_eq!(sizeless.banner.as_deref(), Some("https://i.scdn.co/image/a"));
     }
 
     /// Pathfinder's counts arrive as strings of digits; rows without a

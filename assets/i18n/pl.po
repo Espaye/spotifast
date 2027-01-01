@@ -3800,6 +3800,10 @@ msgstr "Twoje playlisty"
 msgid "Recent searches"
 msgstr "Ostatnie wyszukiwania"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Wyczyść ostatnie wyszukiwania"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Premiera"
@@ -4981,3 +4985,12 @@ msgstr "Pokaż wszystko"
 
 msgid "Couldn't load sample information."
 msgstr "Nie udało się wczytać informacji o samplach."
+
+#. Translators: {rank} is the artist's place among all artists on
+#. Spotify by monthly listeners, such as 357.
+#, rust-format
+msgid "#{rank} in the world"
+msgstr "{rank}. miejsce na świecie"
+
+msgid "Your liked songs"
+msgstr "Twoje polubione utwory"

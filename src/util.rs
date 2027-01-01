@@ -1,6 +1,5 @@
 //! Small helpers shared across the application.
 
-
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
 
 /// `3:45` for track lengths, `1:02:03` past an hour.

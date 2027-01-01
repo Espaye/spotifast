@@ -171,8 +171,9 @@ clients. Spotifast uses its session for:
   `linked_from` field that names the album's own song is deprecated, and
   Spotify's February 2026 changes removed it for apps in Development Mode.
 - **Monthly listeners** on an artist page and in Now Playing, and the
-  artist's **biography** in Now Playing, from the same artist query. The
-  Web API has neither. A biography the answer leaves out is left out.
+  artist's **biography** in both, from the same artist query, which also
+  gives some artists a banner, a photo and a place in the world for their
+  page. The Web API has none of these. A biography the answer leaves out is left out.
 - **Listening activity**: what the people the account follows are playing,
   from the private feed behind Spotify's own panel. The Web API has no such
   request. Spotify may change this response without notice; when the feed

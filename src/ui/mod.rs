@@ -492,6 +492,7 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .or_else(|| app.known_show(id))
             .and_then(|show| pick_image(&show.images, 64))
             .map(str::to_string),
+        Page::User(id) => profile::image(app, &app.profile, id),
         Page::Radio(seed) => pick_image(&app.radio_images(seed), 64).map(str::to_string),
         Page::LikedSongs => {
             return app
@@ -522,6 +523,59 @@ fn round_pane(ui: &egui::Ui, pane: Rect) {
         Stroke::new(5.0, Color32::BLACK),
         egui::StrokeKind::Outside,
     );
+}
+
+/// The colours an artist's page takes from their photo: at its top, and at
+/// the foot of the hero, where the page's own colour starts to come through.
+/// The light theme takes less of it, so dark text stays readable over it.
+fn artist_wash(palette: &theme::Palette, art: Option<Color32>) -> Option<(Color32, Color32)> {
+    let (top, foot) = if palette.dark { (0.85, 0.5) } else { (0.5, 0.3) };
+    art.map(|art| {
+        (
+            blend(palette.window, art, top),
+            blend(palette.window, art, foot),
+        )
+    })
+}
+
+/// The gradients behind a page's top, each with its area. An artist's and a
+/// listener's tall heroes carry their colour further down than the other
+/// pages' `header` does.
+fn page_washes(
+    palette: &theme::Palette,
+    page: &Page,
+    overview: bool,
+    art: Option<Color32>,
+    header: Rect,
+) -> Vec<(Rect, Color32, Color32)> {
+    let band = |from: f32, height: f32| {
+        Rect::from_min_size(
+            header.left_top() + vec2(0.0, from),
+            vec2(header.width(), height),
+        )
+    };
+    match (page, art) {
+        (Page::Artist(_), Some(_)) => artist_wash(palette, art)
+            .map(|(top, foot)| {
+                vec![
+                    (band(0.0, artist::HERO_HEIGHT), top, foot),
+                    (band(artist::HERO_HEIGHT, 300.0), foot, palette.window),
+                ]
+            })
+            .unwrap_or_default(),
+        (Page::User(_), Some(art)) => {
+            let strength = if palette.dark { 0.9 } else { 0.5 };
+            vec![(
+                band(0.0, 560.0),
+                blend(palette.window, art, strength),
+                palette.window,
+            )]
+        }
+        _ => header_wash(palette, overview, art)
+            .map(|(top, bottom)| (header, top, bottom))
+            .into_iter()
+            .collect(),
+    }
 }
 
 fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
@@ -573,22 +627,27 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                 if app.album_pages.get(id).is_some_and(|page| page.prerelease.is_some()));
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
-            let wash = if countdown {
-                None
+            let washes = if countdown {
+                Vec::new()
             } else if at_home && let Some(art) = tint {
                 // Home's is deeper and longer: it runs on behind the tiles.
                 let strength = if palette.dark { 0.62 } else { 0.38 };
                 let mut wash = header_rect(rect, scrolled);
                 wash.max.y = wash.top() + 420.0;
-                Some((wash, blend(palette.window, art, strength), palette.window))
+                vec![(wash, blend(palette.window, art, strength), palette.window)]
             } else {
-                header_wash(&palette, overview, tint)
-                    .map(|(top, bottom)| (header_rect(rect, scrolled), top, bottom))
+                page_washes(
+                    &palette,
+                    &page,
+                    overview,
+                    tint,
+                    header_rect(rect, scrolled),
+                )
             };
-            if let Some((rect, top, bottom)) = wash {
-                widgets::paint_vertical_gradient(ui, rect, top, bottom);
+            for (wash, top, bottom) in &washes {
+                widgets::paint_vertical_gradient(ui, *wash, *top, *bottom);
             }
-            widgets::note_page_wash(ui.ctx(), wash);
+            widgets::note_page_wash(ui.ctx(), washes);
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             // egui fades a scrolled page's edge into the panel's plain
             // colour, which shows as a pale band over a cover's tint; the
@@ -1258,6 +1317,41 @@ mod tests {
             page,
             "art wins over the wash"
         );
+    }
+
+    /// An artist's colour runs on under the hero without a step and ends in
+    /// the page's own, a listener's reaches further down, and the other
+    /// pages keep the one wash behind their header.
+    #[test]
+    fn tall_heroes_carry_their_colour_further_down() {
+        let art = Some(Color32::from_rgb(0x50, 0x38, 0xc8));
+        let header = Rect::from_min_size(egui::pos2(0.0, 80.0), vec2(800.0, 340.0));
+        for palette in [theme::Palette::dark(), theme::Palette::light()] {
+            let washes = |page: Page, art| page_washes(&palette, &page, false, art, header);
+
+            let artist = washes(Page::Artist("a".into()), art);
+            assert_eq!(artist.len(), 2);
+            assert_eq!(artist[0].0, header);
+            assert_eq!(artist[0].0.bottom(), artist[1].0.top());
+            assert_eq!(artist[0].2, artist[1].1, "no step under the hero");
+            assert_eq!(artist[1].2, palette.window);
+
+            let listener = washes(Page::User("u".into()), art);
+            assert_eq!(listener.len(), 1);
+            assert_eq!(listener[0].0.height(), 560.0);
+            assert_eq!(listener[0].2, palette.window);
+
+            let (top, bottom) = header_wash(&palette, false, art).unwrap();
+            assert_eq!(
+                washes(Page::Album("b".into()), art),
+                [(header, top, bottom)]
+            );
+            assert_eq!(
+                washes(Page::Artist("a".into()), None).len(),
+                usize::from(header_wash(&palette, false, None).is_some()),
+                "without a colour every page looks the same"
+            );
+        }
     }
 
     /// The wash sits at the top of an unscrolled page and leaves with the

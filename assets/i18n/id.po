@@ -3741,6 +3741,10 @@ msgstr "Playlist Anda"
 msgid "Recent searches"
 msgstr "Pencarian terakhir"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Bersihkan pencarian terakhir"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Rilis"
@@ -4886,3 +4890,12 @@ msgstr "Tampilkan semua"
 
 msgid "Couldn't load sample information."
 msgstr "Informasi sampel tidak dapat dimuat."
+
+#. Translators: {rank} is the artist's place among all artists on
+#. Spotify by monthly listeners, such as 357.
+#, rust-format
+msgid "#{rank} in the world"
+msgstr "#{rank} di dunia"
+
+msgid "Your liked songs"
+msgstr "Lagu yang Anda sukai"

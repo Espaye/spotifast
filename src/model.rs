@@ -998,6 +998,15 @@ impl SearchFilter {
     }
 }
 
+/// What the search page shows while the field looks for something else.
+#[derive(Default)]
+pub struct ShownSearch {
+    pub query: String,
+    pub results: Loadable<SearchResults>,
+    pub error: Option<String>,
+}
+
+/// The search the field is in, and what the search page shows.
 #[derive(Default)]
 pub struct SearchState {
     pub query: String,
@@ -1023,7 +1032,20 @@ pub struct SearchState {
     /// The Recent searches entry a run recorded. A pause while typing commits
     /// a prefix; the next query of the same run replaces it.
     pub typed_entry: Option<(u64, String)>,
+    /// The search page's own search, set aside while the other fields here
+    /// hold what the typed query finds: the page changes only once a search
+    /// is submitted. None while the page shows those fields.
+    pub page: Option<ShownSearch>,
     pub focus_requested: bool,
+}
+
+impl SearchState {
+    /// What the search page shows results for; empty before any search.
+    pub fn page_query(&self) -> &str {
+        self.page
+            .as_ref()
+            .map_or(self.committed.as_str(), |page| page.query.as_str())
+    }
 }
 
 #[derive(Default)]
@@ -1864,7 +1886,15 @@ pub enum Action {
     /// The search field was emptied or its selection typed over, so the
     /// next query starts a new run of typing.
     EndSearchRun,
+    /// The field's list closed without a search, so what it found makes way
+    /// for the search page's own results.
+    RestoreSearchPage,
     ForgetSearch(String),
+    /// Something picked from what a search found joins the recent searches.
+    RememberSearchItem(crate::settings::RecentItem),
+    /// Forgets the picked item with this URI.
+    ForgetSearchItem(String),
+    ClearRecentSearches,
     FilterPeople(Option<bool>),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),

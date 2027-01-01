@@ -4,16 +4,231 @@ use std::sync::Arc;
 
 use egui::{Align, CornerRadius, Layout, Rect, Sense, Vec2, pos2, vec2};
 
-use crate::api::models::{Artist, ArtistRef, PlayableItem, SearchResults, pick_image};
+use crate::api::models::{
+    Album, Artist, ArtistRef, PlayableItem, Playlist, SearchResults, Show, Track, join_names,
+    pick_image,
+};
 use crate::app::App;
-use crate::i18n::gettext;
+use crate::i18n::{Locale, gettext};
 use crate::model::{Action, Loadable, Page, RowContext, SearchFilter};
+use crate::settings::{RecentItem, RecentSearch};
 use crate::theme::{self, Icon};
 
 use super::widgets::{self, TrackRow};
 
-/// The field owns the popup, so dismissing it needs no navigation or
-/// scroll restoration. The existing debounce and serial still own the results.
+/// How tall the list under the search field gets, and how narrow: a field
+/// squeezed by a small window still has a list that can be read.
+const LIST_HEIGHT: f32 = 560.0;
+const LIST_MIN_WIDTH: f32 = 280.0;
+/// The list's own space round its rows, and its line.
+const LIST_PADDING: f32 = 6.0;
+const LIST_EDGE: f32 = 2.0 * (LIST_PADDING + 1.0);
+const RECENT_ROW: f32 = 54.0;
+const MATCH_ROW: f32 = 44.0;
+const LIST_HEADING: f32 = 32.0;
+/// The line under the typed search while it has no matches.
+const LIST_STATUS: f32 = 36.0;
+/// The button that clears the recent searches, with its space.
+const LIST_FOOT: f32 = 42.0;
+const FORGET_BUTTON: f32 = 32.0;
+
+/// A row of the list under the search field.
+struct Suggestion {
+    title: String,
+    /// The second line: what it is, and who made it.
+    byline: String,
+    /// What a screen reader says.
+    name: String,
+    image: Option<String>,
+    /// A plain search, which has a magnifier instead of a cover.
+    plain: bool,
+    round: bool,
+    pick: Vec<Action>,
+    /// Takes the row out of the recent searches it belongs to.
+    forget: Option<Action>,
+}
+
+impl Suggestion {
+    /// What an item offers, remembered as a recent search when picked.
+    fn item(locale: Locale, item: RecentItem) -> Option<Self> {
+        let open = open_item(&item.uri)?;
+        let byline = second_line(locale, &item);
+        Some(Self {
+            title: item.name.clone(),
+            name: format!("{}, {byline}", item.name),
+            byline,
+            image: item.image.clone(),
+            plain: false,
+            round: crate::util::uri_kind(&item.uri) == Some("artist"),
+            pick: vec![Action::RememberSearchItem(item), Action::EndSearchRun, open],
+            forget: None,
+        })
+    }
+
+    fn recent(locale: Locale, recent: RecentSearch) -> Option<Self> {
+        match recent {
+            RecentSearch::Query(query) => {
+                let byline = gettext(locale, "Search").into_owned();
+                Some(Self {
+                    title: query.clone(),
+                    name: format!("{query}, {byline}"),
+                    byline,
+                    image: None,
+                    plain: true,
+                    round: true,
+                    pick: vec![Action::Search(query.clone())],
+                    forget: Some(Action::ForgetSearch(query)),
+                })
+            }
+            RecentSearch::Item(item) => {
+                let forget = Action::ForgetSearchItem(item.uri.clone());
+                let mut row = Self::item(locale, item)?;
+                row.forget = Some(forget);
+                Some(row)
+            }
+        }
+    }
+}
+
+/// What picking an item does: a song plays on its own, as a song among the
+/// results does, and anything else opens its page.
+fn open_item(uri: &str) -> Option<Action> {
+    if crate::util::uri_kind(uri) == Some("track") {
+        return Some(Action::PlayUris {
+            uris: vec![uri.to_string()],
+            index: 0,
+        });
+    }
+    Page::from_uri(uri).map(Action::Open)
+}
+
+fn second_line(locale: Locale, item: &RecentItem) -> String {
+    let (line, maker) = match crate::util::uri_kind(&item.uri) {
+        Some("track") => {
+            // Translators: Precedes the song's artist names, which follow as links.
+            return format!("{}{}", gettext(locale, "Song • "), item.byline);
+        }
+        // Translators: {artists} is the album's artist names.
+        Some("album") => (gettext(locale, "Album • {artists}"), "{artists}"),
+        // Translators: {owner} is the name of the playlist's owner.
+        Some("playlist") => (gettext(locale, "Playlist • {owner}"), "{owner}"),
+        // Translators: {publisher} is the podcast's publisher.
+        Some("show") => (gettext(locale, "Podcast • {publisher}"), "{publisher}"),
+        _ => return gettext(locale, "Artist").into_owned(),
+    };
+    line.replace(maker, &item.byline)
+}
+
+/// The cover size recent searches and matches are fetched at.
+const LIST_ART: f32 = 42.0;
+
+fn recent_item(
+    app: &App,
+    uri: &str,
+    name: &str,
+    byline: String,
+    images: &[crate::api::models::Image],
+) -> RecentItem {
+    RecentItem {
+        uri: uri.to_string(),
+        name: name.to_string(),
+        byline,
+        image: pick_image(images, app.art_px(LIST_ART)).map(str::to_string),
+        place: 0,
+    }
+}
+
+fn track_item(app: &App, track: &Track) -> RecentItem {
+    let images = track.album.as_ref().map(|album| album.images.as_slice());
+    let images = images.unwrap_or_default();
+    recent_item(app, &track.uri, &track.name, track.artist_names(), images)
+}
+
+fn artist_item(app: &App, artist: &Artist) -> RecentItem {
+    let byline = String::new();
+    recent_item(app, &artist.uri, &artist.name, byline, &artist.images)
+}
+
+fn album_item(app: &App, album: &Album) -> RecentItem {
+    let byline = join_names(album.artists.iter().map(|artist| artist.name.as_str()));
+    recent_item(app, &album.uri, &album.name, byline, &album.images)
+}
+
+fn playlist_item(app: &App, playlist: &Playlist) -> RecentItem {
+    let byline = playlist.owner_name().to_string();
+    recent_item(app, &playlist.uri, &playlist.name, byline, &playlist.images)
+}
+
+fn show_item(app: &App, show: &Show) -> RecentItem {
+    let byline = show.publisher.clone();
+    recent_item(app, &show.uri, &show.name, byline, &show.images)
+}
+
+/// The matches the list offers from what Spotify answered.
+fn matches(app: &App, data: &SearchResults) -> Vec<Suggestion> {
+    let locale = app.locale;
+    let mut items = Vec::new();
+    // Keep the first songs and artists in view together. Scrolling reaches
+    // the other matches from the same Spotify result.
+    for (start, take) in [(0, 3), (3, usize::MAX)] {
+        if let Some(tracks) = &data.tracks {
+            let some = tracks.items.iter().skip(start).take(take);
+            items.extend(some.map(|track| track_item(app, track)));
+        }
+        if let Some(artists) = &data.artists {
+            let some = artists.items.iter().skip(start).take(take);
+            items.extend(some.map(|artist| artist_item(app, artist)));
+        }
+    }
+    if let Some(albums) = &data.albums {
+        items.extend(albums.items.iter().map(|album| album_item(app, album)));
+    }
+    if let Some(lists) = &data.playlists {
+        items.extend(lists.items.iter().map(|list| playlist_item(app, list)));
+    }
+    if let Some(shows) = &data.shows {
+        items.extend(shows.items.iter().map(|show| show_item(app, show)));
+    }
+    let mut rows: Vec<_> = items
+        .into_iter()
+        .filter_map(|item| Suggestion::item(locale, item))
+        .collect();
+    if let Some(episodes) = &data.episodes {
+        let byline = gettext(locale, "Episode").into_owned();
+        rows.extend(episodes.items.iter().map(|episode| Suggestion {
+            title: episode.name.clone(),
+            byline: byline.clone(),
+            name: format!("{}, {byline}", episode.name),
+            image: pick_image(&episode.images, app.art_px(LIST_ART)).map(str::to_string),
+            plain: false,
+            round: false,
+            pick: vec![
+                Action::EndSearchRun,
+                Action::PlayUris {
+                    uris: vec![episode.uri.clone()],
+                    index: 0,
+                },
+            ],
+            forget: None,
+        }));
+    }
+    rows
+}
+
+/// Where the list keeps whether it is open, and the row the arrow keys mark.
+fn list_id(field: egui::Id) -> egui::Id {
+    field.with("results")
+}
+
+fn list_open(ctx: &egui::Context) -> bool {
+    let key = list_id(egui::Id::unique("global-search"));
+    ctx.data(|data| data.get_temp::<(bool, Option<usize>)>(key))
+        .is_some_and(|(open, _)| open)
+}
+
+/// The list under the search field: the recent searches while it is empty,
+/// and while typing the search itself with what it finds. The field owns the
+/// popup, so dismissing it needs no navigation or scroll restoration.
 pub(super) fn suggestions(
     app: &mut App,
     ui: &egui::Ui,
@@ -23,255 +238,215 @@ pub(super) fn suggestions(
 ) {
     use egui::{Key, Modifiers};
     let ctx = ui.ctx();
-    let key = field.id.with("results");
-    let (mut open, mut selected) =
+    let key = list_id(field.id);
+    let arriving = key.with("arrive");
+    let (mut open, mut marked) =
         ctx.data(|d| d.get_temp::<(bool, Option<usize>)>(key).unwrap_or_default());
     let enter = field.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter));
     if field.has_focus() || changed || enter {
         open = true;
     }
     if changed {
-        selected = None;
+        marked = None;
     }
-    let query = app.search.query.trim();
+    let locale = app.locale;
+    let query = app.search.query.trim().to_string();
+    let typed = !query.is_empty();
     let escape = ctx.input(|i| i.key_pressed(Key::Escape));
-    if !open || escape || query.is_empty() || app.dialog.is_some() {
-        ctx.data_mut(|d| d.insert_temp(key, (false, None::<usize>)));
-        if escape {
-            field.surrender_focus();
-        }
-        return;
+    if escape && open {
+        field.surrender_focus();
     }
-    if crate::link::parse(query).is_some() {
+    open &= !escape && app.dialog.is_none();
+    // A link opens what it points at, so there is nothing to suggest.
+    if open && typed && crate::link::parse(&query).is_some() {
         if enter {
             app.actions.push(Action::Search(app.search.query.clone()));
         }
+        open = false;
+    }
+    let mut rows = Vec::new();
+    let current = app.search.committed == query;
+    if open && typed {
+        rows.push(Suggestion {
+            title: query.clone(),
+            byline: String::new(),
+            // Translators: {query} is the text typed into the Go to box.
+            name: gettext(locale, "Search Spotify for “{query}”").replace("{query}", &query),
+            image: None,
+            plain: true,
+            round: false,
+            pick: vec![Action::Search(app.search.query.clone())],
+            forget: None,
+        });
+        if current {
+            if let Some(data) = app.search.results.get() {
+                rows.extend(matches(app, data));
+            }
+        } else if app.search.typed_at.is_none() {
+            // The field came back with a query whose matches made way for
+            // the search page's.
+            app.search.typed_at = Some(std::time::Instant::now());
+            ctx.request_repaint();
+        }
+    } else if open {
+        let recents = app.settings.recent_searches().into_iter();
+        rows.extend(recents.filter_map(|recent| Suggestion::recent(locale, recent)));
+    }
+    if rows.is_empty() {
         ctx.data_mut(|d| d.insert_temp(key, (false, None::<usize>)));
+        ctx.animate_bool_with_time(arriving, false, 0.0);
         return;
     }
-    let palette = app.palette;
-    let locale = app.locale;
-    let current = app.search.committed == query;
-    let mut items = Vec::new();
-    if current && let Some(data) = app.search.results.get() {
-        let size = app.art_px(44.0);
-        // Keep the first songs and artists in view together. Scrolling
-        // reaches the other matches from the same Spotify result.
-        for group in 0..2 {
-            let start = if group == 0 { 0 } else { 3 };
-            let take = if group == 0 { 3 } else { usize::MAX };
-            if let Some(tracks) = &data.tracks {
-                for t in tracks.items.iter().skip(start).take(take) {
-                    items.push((
-                        &t.name,
-                        t.artist_names(),
-                        t.image(size),
-                        false,
-                        Action::PlayUris {
-                            uris: vec![t.uri.clone()],
-                            index: 0,
-                        },
-                    ));
-                }
-            }
-            if let Some(artists) = &data.artists {
-                for a in artists.items.iter().skip(start).take(take) {
-                    items.push((
-                        &a.name,
-                        gettext(locale, "Artist").into_owned(),
-                        pick_image(&a.images, size),
-                        true,
-                        Action::Open(Page::Artist(a.id.clone())),
-                    ));
-                }
-            }
-        }
-        if let Some(albums) = &data.albums {
-            for a in &albums.items {
-                items.push((
-                    &a.name,
-                    gettext(locale, "Album").into_owned(),
-                    pick_image(&a.images, size),
-                    false,
-                    Action::Open(Page::Album(a.id.clone())),
-                ));
-            }
-        }
-        if let Some(lists) = &data.playlists {
-            for p in &lists.items {
-                items.push((
-                    &p.name,
-                    gettext(locale, "Playlist").into_owned(),
-                    pick_image(&p.images, size),
-                    false,
-                    Action::Open(Page::Playlist(p.id.clone())),
-                ));
-            }
-        }
-        if let Some(shows) = &data.shows {
-            for s in &shows.items {
-                items.push((
-                    &s.name,
-                    gettext(locale, "Podcast").into_owned(),
-                    pick_image(&s.images, size),
-                    false,
-                    Action::Open(Page::Show(s.id.clone())),
-                ));
-            }
-        }
-        if let Some(episodes) = &data.episodes {
-            for e in &episodes.items {
-                items.push((
-                    &e.name,
-                    gettext(locale, "Episode").into_owned(),
-                    pick_image(&e.images, size),
-                    false,
-                    Action::PlayUris {
-                        uris: vec![e.uri.clone()],
-                        index: 0,
-                    },
-                ));
-            }
-        }
-    }
-    let down =
-        field.has_focus() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
-    let up = field.has_focus() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
-    if !items.is_empty() && (down || up) {
-        selected = Some(match selected {
-            Some(i) if up => i.saturating_sub(1),
-            Some(i) => (i + 1).min(items.len() - 1),
-            None if up => items.len() - 1,
+    marked = marked.map(|row| row.min(rows.len() - 1));
+    let pressed = |key| field.has_focus() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+    let down = pressed(Key::ArrowDown);
+    let up = pressed(Key::ArrowUp);
+    if down || up {
+        marked = Some(match marked {
+            Some(row) if up => row.saturating_sub(1),
+            Some(row) => (row + 1).min(rows.len() - 1),
+            None if up => rows.len() - 1,
             None => 0,
         });
     }
-    let mut pick = None;
+    let mut forget = None;
+    // With text in the field Delete edits it.
+    if !typed
+        && let Some(row) = marked
+        && pressed(Key::Delete)
+    {
+        forget = rows[row].forget.clone();
+    }
+    // Enter without a marked row searches for what was typed.
+    let mut pick = match marked {
+        Some(row) if enter => Some(row),
+        None if enter && typed => Some(0),
+        _ => None,
+    };
+    let palette = app.palette;
+    let t = ctx.animate_bool_with_time(arriving, true, crate::motion::seconds(ctx, 0.14));
+    let arrived = t * (2.0 - t);
     let room = ctx.content_rect();
-    let mut pos = field.rect.left_bottom() + vec2(-34.0, 8.0);
-    // Size the results independently of the field and the Area’s previous
-    // (often just a spinner) size. Leave the transport and page accessible.
+    // The field's text lies inside its pill, clear of the icon and the cross.
+    let pill = Rect::from_min_max(
+        pos2(field.rect.left() - 34.0, field.rect.center().y - 17.0),
+        pos2(field.rect.right() + 30.0, field.rect.center().y + 17.0),
+    );
     let width = width
-        .max((room.width() * 0.52).clamp(580.0, 760.0))
-        .min((room.width() - 38.0).max(1.0));
-    pos.x = pos
-        .x
-        .min(room.right() - width - 26.0)
-        .max(room.left() + 12.0);
+        .max(LIST_MIN_WIDTH)
+        .min((room.width() - 24.0).max(1.0));
+    let pos = pos2(
+        pill.left()
+            .min(room.right() - width - 12.0)
+            .max(room.left() + 12.0),
+        pill.bottom() + 6.0,
+    );
+    let bare = typed && rows.len() == 1;
+    let row_height = if typed { MATCH_ROW } else { RECENT_ROW };
+    let around = if !typed {
+        LIST_HEADING + LIST_FOOT
+    } else if bare {
+        LIST_STATUS
+    } else {
+        0.0
+    };
+    // Leave the transport accessible.
     let height = (room.bottom() - pos.y - theme::PLAYER_BAR_HEIGHT - 26.0)
-        .clamp(50.0, 640.0)
-        .min(items.len() as f32 * 60.0);
+        .clamp(MATCH_ROW + LIST_EDGE, LIST_HEIGHT);
+    let height = (rows.len() as f32 * row_height + around).min(height - LIST_EDGE);
+    let mut clear = false;
     let area = egui::Area::new(key)
         .order(egui::Order::Foreground)
-        .fixed_pos(pos)
+        .fade_in(false)
+        .fixed_pos(pos - vec2(0.0, 6.0 * (1.0 - arrived)))
         .show(ctx, |ui| {
-            widgets::menu_frame(&palette).show(ui, |ui| {
-                ui.set_width(width);
-                if items.is_empty() {
-                    ui.add_space(6.0);
-                    if current && let Some(error) = &app.search.error {
-                        ui.label(error);
-                    } else if !current
-                        || app.search.catalogue_pending
-                        || app.search.playlists_pending
-                        || app.search.typed_at.is_some()
-                    {
-                        theme::spinner(ui, 18.0, palette.accent);
-                    } else {
-                        ui.label(
-                            gettext(locale, "No results for “{query}”").replace("{query}", query),
+            ui.multiply_opacity(arrived);
+            let frame = widgets::menu_frame(&palette).inner_margin(LIST_PADDING);
+            frame.show(ui, |ui| {
+                ui.set_width(width - LIST_EDGE);
+                ui.set_height(height);
+                let list = egui::ScrollArea::vertical()
+                    .id_salt(query.as_str())
+                    .max_height(height)
+                    .auto_shrink([false, false]);
+                list.show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if !typed {
+                        let size = vec2(ui.available_width(), LIST_HEADING);
+                        let (rect, heading) = ui.allocate_exact_size(size, Sense::hover());
+                        let text = gettext(locale, "Recent searches");
+                        heading.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Label, true, &*text)
+                        });
+                        crate::bidi::paint_line(
+                            ui.painter(),
+                            rect.left() + 8.0,
+                            rect.right() - 8.0,
+                            rect.top() + 17.0,
+                            &text,
+                            theme::bold(14.0),
+                            palette.text,
                         );
                     }
-                    ui.add_space(6.0);
-                    return;
-                }
-                ui.set_height(height);
-                egui::ScrollArea::vertical()
-                    .id_salt(query)
-                    .max_height(height)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for (i, (title, byline, url, round, action)) in
-                            items.into_iter().enumerate()
-                        {
-                            let (rect, hit) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), 60.0),
-                                Sense::click(),
-                            );
-                            hit.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::accesskit::Role::Button,
-                                    true,
-                                    format!("{title}, {byline}"),
-                                )
-                            });
-                            let active = selected == Some(i);
-                            if active && (up || down) {
-                                hit.scroll_to_me(None);
-                            }
-                            if ui.is_rect_visible(rect) {
-                                if active || hit.hovered() {
-                                    ui.painter().rect_filled(rect, 6.0, palette.surface_hover);
-                                }
-                                let art = Rect::from_min_size(
-                                    rect.min + vec2(8.0, 8.0),
-                                    Vec2::splat(44.0),
-                                );
-                                widgets::paint_cover(
-                                    ui,
-                                    &palette,
-                                    url,
-                                    art,
-                                    if round { 22.0 } else { 5.0 },
-                                    if round { Icon::User } else { Icon::Music },
-                                    Some(app.backend.art()),
-                                );
-                                for (s, y, font, col) in [
-                                    (title.as_str(), 8.0, theme::semibold(16.0), palette.text),
-                                    (
-                                        byline.as_str(),
-                                        31.0,
-                                        theme::regular(14.0),
-                                        palette.secondary,
-                                    ),
-                                ] {
-                                    let text = widgets::ellipsized(
-                                        ui,
-                                        s,
-                                        font,
-                                        col,
-                                        rect.width() - 78.0,
-                                        1,
-                                    );
-                                    let x = if text.job.halign == Align::RIGHT {
-                                        rect.right() - 8.0
-                                    } else {
-                                        rect.left() + 64.0
-                                    };
-                                    ui.painter().galley(pos2(x, rect.top() + y), text, col);
-                                }
-                            }
-                            if hit
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                                || (enter && active)
-                            {
-                                pick = Some(action);
-                            }
+                    for (index, row) in rows.iter().enumerate() {
+                        let on = marked == Some(index);
+                        let (response, dismissed) = suggestion_row(app, ui, row, row_height, on);
+                        if on && (up || down) {
+                            response.scroll_to_me(None);
                         }
-                    });
+                        if dismissed {
+                            forget = row.forget.clone();
+                        } else if response.clicked() {
+                            pick = Some(index);
+                        }
+                    }
+                    if bare {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(8.0);
+                            if current && let Some(error) = &app.search.error {
+                                ui.label(error);
+                            } else if !current
+                                || app.search.catalogue_pending
+                                || app.search.playlists_pending
+                                || app.search.typed_at.is_some()
+                            {
+                                theme::spinner(ui, 18.0, palette.accent);
+                            } else {
+                                // Translators: {query} is the text the user searched for.
+                                let none = gettext(locale, "No results for “{query}”");
+                                ui.label(none.replace("{query}", &query));
+                            }
+                        });
+                    }
+                    if !typed {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(8.0);
+                            let label = gettext(locale, "Clear recent searches");
+                            clear = theme::soft_button(ui, &palette, None, &label, false).clicked();
+                        });
+                    }
+                });
             });
         });
     let outside = ctx.input(|i| {
         i.pointer.any_pressed()
-            && i.pointer.interact_pos().is_some_and(|p| {
-                !area.response.rect.contains(p) && !field.rect.expand2(vec2(34.0, 2.0)).contains(p)
-            })
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| !area.response.rect.contains(p) && !pill.contains(p))
     });
-    if let Some(action) = pick {
-        app.actions.push(Action::EndSearchRun);
-        app.actions.push(action);
+    if let Some(row) = pick {
+        app.actions.append(&mut rows[row].pick);
         field.surrender_focus();
         open = false;
+    } else if clear || forget.is_some() {
+        app.actions.extend(forget);
+        if clear {
+            app.actions.push(Action::ClearRecentSearches);
+        }
+        // The list stays, with the field ready for the next search.
+        field.request_focus();
     } else if outside
         || (!field.has_focus()
             && !enter
@@ -281,52 +456,162 @@ pub(super) fn suggestions(
     } else if enter {
         field.request_focus();
     }
-    ctx.data_mut(|d| d.insert_temp(key, (open, if open { selected } else { None })));
+    ctx.data_mut(|d| d.insert_temp(key, (open, if open { marked } else { None })));
+}
+
+/// Draws a row of the list `marked` by the arrow keys or not, and answers
+/// its response and whether its remove button was pressed.
+fn suggestion_row(
+    app: &App,
+    ui: &mut egui::Ui,
+    row: &Suggestion,
+    height: f32,
+    marked: bool,
+) -> (egui::Response, bool) {
+    let palette = app.palette;
+    let size = vec2(ui.available_width(), height);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), marked, &row.name)
+    });
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let lit = marked || ui.rect_contains_pointer(rect);
+    let mut dismissed = false;
+    let mut right = rect.right() - 8.0;
+    if row.forget.is_some() {
+        let cell = Rect::from_center_size(
+            pos2(right - FORGET_BUTTON / 2.0, rect.center().y),
+            Vec2::splat(FORGET_BUTTON),
+        );
+        dismissed = theme::icon_button_in_cell(
+            ui,
+            response.id.with("forget"),
+            cell,
+            Icon::X,
+            16.0,
+            palette.secondary,
+            palette.text,
+            !lit,
+            &format!("Remove {}", row.title),
+        )
+        .clicked();
+        right = cell.left() - 8.0;
+    }
+    if !ui.is_rect_visible(rect) {
+        return (response, dismissed);
+    }
+    let fill = palette.text.gamma_multiply(0.1);
+    widgets::paint_hover_fill(ui, response.id.with("row"), rect, fill, lit);
+    let side = LIST_ART.min(height - 8.0);
+    let art = Rect::from_center_size(
+        pos2(rect.left() + 8.0 + side / 2.0, rect.center().y),
+        Vec2::splat(side),
+    );
+    if row.plain {
+        // Among the recent searches the magnifier stands on a round ground,
+        // as tall as the covers round it.
+        if row.round {
+            let ground = palette.text.gamma_multiply(0.08);
+            ui.painter().circle_filled(art.center(), side / 2.0, ground);
+        }
+        theme::paint_icon(ui, Icon::Search, art, 18.0, palette.secondary);
+    } else {
+        widgets::paint_cover(
+            ui,
+            &palette,
+            row.image.as_deref(),
+            art,
+            if row.round { side / 2.0 } else { 5.0 },
+            if row.round { Icon::User } else { Icon::Music },
+            Some(app.backend.art()),
+        );
+    }
+    let (font, color) = match (row.plain, row.byline.is_empty()) {
+        // What is being typed stands back behind what it finds.
+        (true, true) => (theme::regular(14.0), palette.secondary),
+        (true, false) => (theme::semibold(14.0), palette.text),
+        _ => (theme::medium(14.0), palette.text),
+    };
+    let left = art.right() + 12.0;
+    let line = |text: &str, offset: f32, font, color| {
+        let galley = widgets::ellipsized(ui, text, font, color, (right - left).max(1.0), 1);
+        let x = if galley.job.halign == Align::RIGHT {
+            right
+        } else {
+            left
+        };
+        let y = rect.center().y + offset - galley.size().y / 2.0;
+        ui.painter().galley(pos2(x, y), galley, color);
+    };
+    if row.byline.is_empty() {
+        line(&row.title, 0.0, font, color);
+    } else {
+        line(&row.title, -9.0, font, color);
+        line(&row.byline, 9.0, theme::regular(12.5), palette.secondary);
+    }
+    (response, dismissed)
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    if app.search.committed.is_empty() && app.search.typed_at.is_none() {
-        recent(app, ui);
+    // The list closed without a search: the next one starts from the page's.
+    if app.search.page.is_some() && !list_open(ui.ctx()) {
+        app.actions.push(Action::RestoreSearchPage);
+    }
+    let query = app.search.page_query().to_string();
+    if query.is_empty() {
+        nothing_searched(app, ui);
         return;
     }
+    // While the field looks for something else, the page shows its own.
+    let (shown, error, pending) = match &app.search.page {
+        Some(page) => (page.results.clone(), page.error.clone(), false),
+        None => (
+            app.search.results.clone(),
+            app.search.error.clone(),
+            app.search.catalogue_pending || app.search.playlists_pending,
+        ),
+    };
     ui.add_space(4.0);
-    let labels: Vec<_> = SearchFilter::ALL
-        .iter()
-        .map(|f| (*f, f.label(app.locale)))
-        .collect();
-    let options: Vec<(SearchFilter, &str)> = labels
-        .iter()
-        .map(|(filter, label)| (*filter, label.as_ref()))
-        .collect();
-    if let Some(filter) = widgets::chips(ui, &palette, &options, app.search.filter) {
-        app.actions.push(Action::SetSearchFilter(filter));
-    }
+    let chips = ui.next_auto_id();
+    widgets::chip_row(ui, chips, palette.window, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for filter in SearchFilter::ALL {
+            let label = filter.label(app.locale);
+            let chip = fastframe_ui::Button::new(&*label)
+                .selected(filter == app.search.filter)
+                .size(fastframe_ui::Size::Medium)
+                .style(&crate::look::SOFT);
+            let chip = ui.add(chip);
+            if chip.clicked() {
+                chip.scroll_to_me(None);
+                app.actions.push(Action::SetSearchFilter(filter));
+            }
+        }
+    });
     ui.add_space(12.0);
-    let pending = app.search.catalogue_pending || app.search.playlists_pending;
     if pending {
         widgets::loading_row(ui, &palette, app.locale);
     }
-    if let Some(error) = app.search.error.clone() {
-        widgets::error_row(ui, app, &error, None);
+    if let Some(error) = &error {
+        widgets::error_row(ui, app, error, None);
     }
-    let results = match &app.search.results {
-        Loadable::Loaded(results) => results.clone(),
+    let results = match shown {
+        Loadable::Loaded(results) => results,
         Loadable::Loading | Loadable::NotLoaded => {
             if !pending {
                 widgets::skeleton_rows(ui, &palette, app.locale, 6);
             }
             return;
         }
-        Loadable::Failed(error) => {
-            let error = error.clone();
-            if app.search.error.is_none() {
-                widgets::error_row(ui, app, &error, None);
+        Loadable::Failed(failure) => {
+            if error.is_none() {
+                widgets::error_row(ui, app, &failure, None);
             }
             return;
         }
     };
-    if results.is_empty() && (pending || app.search.error.is_some()) {
+    if results.is_empty() && (pending || error.is_some()) {
         return;
     }
     if results.is_empty() {
@@ -335,14 +620,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             &palette,
             Icon::Search,
             // Translators: {query} is the text the user searched for.
-            &gettext(app.locale, "No results for “{query}”")
-                .replace("{query}", &app.search.committed),
+            &gettext(app.locale, "No results for “{query}”").replace("{query}", &query),
             &gettext(app.locale, "Check the spelling, or try fewer words."),
         );
         return;
     }
     match app.search.filter {
-        SearchFilter::All => all(app, ui, &results),
+        SearchFilter::All => all(app, ui, &results, &query),
         SearchFilter::Songs => songs(app, ui, &results, usize::MAX),
         SearchFilter::Artists => artists_grid(app, ui, &results),
         SearchFilter::Albums => albums_grid(app, ui, &results),
@@ -361,23 +645,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn recent(app: &mut App, ui: &mut egui::Ui) {
+/// The page before any search. The recent searches are in the field's list.
+fn nothing_searched(app: &App, ui: &mut egui::Ui) {
     let palette = app.palette;
     ui.add_space(6.0);
-    if !app.network_reachable && app.settings.search_history.is_empty() {
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::WifiOff,
-            &gettext(app.locale, "You're offline"),
-            &gettext(
-                app.locale,
-                "Connect to the internet to search songs, artists, and playlists.",
-            ),
-        );
-        return;
-    }
-    if app.settings.search_history.is_empty() {
+    if app.network_reachable {
         widgets::empty_state(
             ui,
             &palette,
@@ -388,28 +660,29 @@ fn recent(app: &mut App, ui: &mut egui::Ui) {
                 "Find songs, artists, albums, playlists, and podcasts.",
             ),
         );
-        return;
+    } else {
+        widgets::empty_state(
+            ui,
+            &palette,
+            Icon::WifiOff,
+            &gettext(app.locale, "You're offline"),
+            &gettext(
+                app.locale,
+                "Connect to the internet to search songs, artists, and playlists.",
+            ),
+        );
     }
-    theme::section_title(ui, &palette, &gettext(app.locale, "Recent searches"));
-    ui.add_space(6.0);
-    let history = app.settings.search_history.clone();
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        for query in &history {
-            let (response, forget) = theme::soft_button_dismiss(ui, &palette, Icon::Clock, query);
-            if forget {
-                app.actions.push(Action::ForgetSearch(query.clone()));
-            } else if response.clicked() {
-                app.actions.push(Action::Search(query.clone()));
-            }
-        }
-    });
 }
 
-fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
+/// How wide the page is before the best match stands beside the songs, and
+/// the space between the two.
+const SIDE_BY_SIDE: f32 = 820.0;
+const COLUMN_GAP: f32 = 32.0;
+
+fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, query: &str) {
     let palette = app.palette;
     let locale = app.locale;
-    let query = app.search.committed.to_lowercase();
+    let query = query.to_lowercase();
     let top_artist = results
         .artists
         .as_ref()
@@ -419,11 +692,12 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 || results.tracks.as_ref().is_none_or(|t| t.items.is_empty())
         });
     let top_art = app.art_px(TOP_RESULT_ART);
-    let wide = ui.available_width() > 720.0;
+    let wide = ui.available_width() > SIDE_BY_SIDE;
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 24.0;
+        ui.spacing_mut().item_spacing.x = COLUMN_GAP;
         let top_width = if wide {
-            (ui.available_width() * 0.36).clamp(240.0, 380.0)
+            // One part to the songs' one and a half.
+            (ui.available_width() - COLUMN_GAP) / 2.5
         } else {
             ui.available_width()
         };
@@ -432,15 +706,15 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
             theme::section_title(ui, &palette, &gettext(locale, "Top result"));
             ui.add_space(4.0);
             if let Some(artist) = top_artist {
+                let item = artist_item(app, artist);
                 top_result(
                     app,
                     ui,
                     pick_image(&artist.images, top_art),
-                    &artist.name,
+                    item,
                     TopResultSubtitle::Text(&gettext(locale, "Artist")),
                     true,
-                    Some(artist.uri.clone()),
-                    Page::Artist(artist.id.clone()),
+                    Some(Page::Artist(artist.id.clone())),
                     |ui, app| {
                         widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None);
                     },
@@ -450,16 +724,15 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 let page = track
                     .album
                     .as_ref()
-                    .map(|album| Page::Album(album.id.clone()))
-                    .unwrap_or(Page::Search);
+                    .map(|album| Page::Album(album.id.clone()));
+                let item = track_item(app, track);
                 top_result(
                     app,
                     ui,
                     track.image(top_art),
-                    &track.name,
+                    item,
                     TopResultSubtitle::SongArtists(&track.artists),
                     false,
-                    Some(track.uri.clone()),
                     page,
                     |ui, app| {
                         widgets::item_menu(
@@ -473,23 +746,21 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 );
             } else if let Some(album) = results.albums.as_ref().and_then(|page| page.items.first())
             {
+                let item = album_item(app, album);
                 top_result(
                     app,
                     ui,
                     pick_image(&album.images, top_art),
-                    &album.name,
+                    item,
                     TopResultSubtitle::Text(
                         // Translators: {artists} is the album's artist names.
                         &gettext(locale, "Album • {artists}").replace(
                             "{artists}",
-                            &crate::api::models::join_names(
-                                album.artists.iter().map(|a| a.name.as_str()),
-                            ),
+                            &join_names(album.artists.iter().map(|a| a.name.as_str())),
                         ),
                     ),
                     false,
-                    Some(album.uri.clone()),
-                    Page::Album(album.id.clone()),
+                    Some(Page::Album(album.id.clone())),
                     |ui, app| {
                         widgets::context_menu_items(ui, app, &album.uri, &album.name, None);
                     },
@@ -499,19 +770,19 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 .as_ref()
                 .and_then(|page| page.items.first())
             {
+                let item = playlist_item(app, playlist);
                 top_result(
                     app,
                     ui,
                     pick_image(&playlist.images, top_art),
-                    &playlist.name,
+                    item,
                     TopResultSubtitle::Text(
                         // Translators: {owner} is the name of the playlist's owner.
                         &gettext(locale, "Playlist • {owner}")
                             .replace("{owner}", playlist.owner_name()),
                     ),
                     false,
-                    Some(playlist.uri.clone()),
-                    Page::Playlist(playlist.id.clone()),
+                    Some(Page::Playlist(playlist.id.clone())),
                     |ui, app| {
                         let owned = app.user_id().is_some_and(|id| playlist.owned_by(id));
                         widgets::context_menu_items(
@@ -524,19 +795,19 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                     },
                 );
             } else if let Some(show) = results.shows.as_ref().and_then(|page| page.items.first()) {
+                let item = show_item(app, show);
                 top_result(
                     app,
                     ui,
                     pick_image(&show.images, top_art),
-                    &show.name,
+                    item,
                     TopResultSubtitle::Text(
                         // Translators: {publisher} is the podcast's publisher.
                         &gettext(locale, "Podcast • {publisher}")
                             .replace("{publisher}", &show.publisher),
                     ),
                     false,
-                    Some(show.uri.clone()),
-                    Page::Show(show.id.clone()),
+                    Some(Page::Show(show.id.clone())),
                     |ui, app| {
                         widgets::context_menu_items(ui, app, &show.uri, &show.name, None);
                     },
@@ -575,65 +846,73 @@ enum TopResultSubtitle<'a> {
     SongArtists(&'a [ArtistRef]),
 }
 
-/// The top result's cover size.
+/// The top result's cover size, the space round what it shows, and the
+/// height that leaves it.
 const TOP_RESULT_ART: f32 = 96.0;
+const TOP_RESULT_PADDING: f32 = 18.0;
+const TOP_RESULT_HEIGHT: f32 = 2.0 * TOP_RESULT_PADDING + TOP_RESULT_ART + 70.0;
+const TOP_RESULT_PLAY: f32 = 48.0;
 
 #[allow(clippy::too_many_arguments)]
 fn top_result(
     app: &mut App,
     ui: &mut egui::Ui,
     image: Option<&str>,
-    title: &str,
+    item: RecentItem,
     subtitle: TopResultSubtitle<'_>,
     round: bool,
-    play_uri: Option<String>,
-    page: Page,
+    page: Option<Page>,
     menu: impl FnOnce(&mut fastframe_ui::MenuUi<'_>, &mut App),
 ) {
     let palette = app.palette;
     let mut subtitle_clicked = false;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 232.0), Sense::click());
+    let mut play = false;
+    let size = vec2(ui.available_width(), TOP_RESULT_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = ui.rect_contains_pointer(rect);
-        let fill = if hovered {
-            palette.surface_hover
-        } else {
-            palette.surface
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
-        let image_rect =
-            Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(TOP_RESULT_ART));
-        widgets::paint_shadow(ui, &palette, image_rect, if round { 48.0 } else { 8.0 });
+        let lit = crate::motion::hover(ui.ctx(), response.id.with("card"), hovered);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::RADIUS),
+            palette.text.gamma_multiply(0.06 + 0.05 * lit),
+        );
+        let image_rect = Rect::from_min_size(
+            rect.min + Vec2::splat(TOP_RESULT_PADDING),
+            Vec2::splat(TOP_RESULT_ART),
+        );
+        let text_clip = Rect::from_min_max(
+            pos2(image_rect.left(), image_rect.bottom()),
+            pos2(rect.right() - TOP_RESULT_PADDING, rect.bottom()),
+        );
+        // The cover grows a little under the pointer, its text stays put.
+        let cover = image_rect.scale_from_center(1.0 + 0.025 * lit);
+        let radius = if round { cover.width() / 2.0 } else { 8.0 };
+        widgets::paint_shadow(ui, &palette, cover, radius);
         widgets::paint_cover(
             ui,
             &palette,
             image,
-            image_rect,
-            if round { 48.0 } else { 8.0 },
+            cover,
+            radius,
             if round { Icon::User } else { Icon::Music },
             Some(app.backend.art()),
-        );
-        let text_clip = Rect::from_min_max(
-            pos2(rect.left() + 20.0, image_rect.bottom() + 12.0),
-            pos2(rect.right() - 20.0, rect.bottom()),
         );
         let painter = ui.painter().with_clip_rect(text_clip);
         crate::bidi::paint_line(
             &painter,
             text_clip.left(),
             text_clip.right(),
-            text_clip.top() + 16.0,
-            title,
+            text_clip.top() + 32.0,
+            &item.name,
             theme::bold(26.0),
             palette.text,
         );
         match subtitle {
             TopResultSubtitle::SongArtists(artists) => {
                 let subtitle_rect = Rect::from_min_max(
-                    pos2(text_clip.left(), text_clip.top() + 36.0),
-                    pos2(text_clip.right(), text_clip.top() + 56.0),
+                    pos2(text_clip.left(), text_clip.top() + 51.0),
+                    pos2(text_clip.right(), text_clip.top() + 71.0),
                 );
                 let mut child = ui.new_child(
                     egui::UiBuilder::new()
@@ -662,50 +941,52 @@ fn top_result(
                     &painter,
                     text_clip.left(),
                     text_clip.right(),
-                    text_clip.top() + 46.0,
+                    text_clip.top() + 61.0,
                     subtitle,
                     theme::regular(13.5),
                     palette.secondary,
                 );
             }
         }
-        if hovered && let Some(uri) = &play_uri {
-            let button = Rect::from_center_size(
-                pos2(rect.right() - 44.0, rect.bottom() - 44.0),
-                Vec2::splat(48.0),
+        if lit > 0.0 {
+            // It rises into place as it comes in.
+            let inset = TOP_RESULT_PADDING + TOP_RESULT_PLAY / 2.0;
+            let center = pos2(
+                rect.right() - inset,
+                rect.bottom() - inset + 8.0 * (1.0 - lit),
             );
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(button)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            if theme::circle_button(
-                &mut child,
+            let faint = |color: egui::Color32| color.gamma_multiply(lit);
+            play = theme::circle_button_in_cell(
+                ui,
+                response.id.with("play"),
+                Rect::from_center_size(center, Vec2::splat(TOP_RESULT_PLAY)),
                 Icon::PlayFilled,
-                48.0,
-                palette.accent,
-                palette.accent_hover,
-                palette.on_accent,
+                TOP_RESULT_PLAY * (0.9 + 0.1 * lit),
+                faint(palette.accent),
+                faint(palette.accent_hover),
+                faint(palette.on_accent),
                 &gettext(app.locale, "Play"),
             )
-            .clicked()
-            {
-                if uri.starts_with("spotify:track:") {
-                    app.actions.push(Action::PlayUris {
-                        uris: vec![uri.clone()],
-                        index: 0,
-                    });
-                } else {
-                    app.actions.push(Action::PlayContext {
-                        uri: uri.clone(),
-                        offset_uri: None,
-                        offset_index: None,
-                    });
-                }
-            }
+            .clicked();
         }
     }
-    if response.clicked() && !subtitle_clicked && page != Page::Search {
+    let open = response.clicked() && !subtitle_clicked && !play;
+    if play {
+        app.actions.push(if item.uri.starts_with("spotify:track:") {
+            Action::PlayUris {
+                uris: vec![item.uri.clone()],
+                index: 0,
+            }
+        } else {
+            Action::PlayContext {
+                uri: item.uri.clone(),
+                offset_uri: None,
+                offset_index: None,
+            }
+        });
+        app.actions.push(Action::RememberSearchItem(item));
+    } else if open && let Some(page) = page {
+        app.actions.push(Action::RememberSearchItem(item));
         app.actions.push(Action::Open(page));
     }
     fastframe_ui::Menu::new().show_context(&response, |ui| menu(ui, app));
@@ -732,6 +1013,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
         // follows it (autoplay), as the Spotify apps do; the other results are
         // not a queue. A one-song list loads as that song's own context.
         let context = RowContext::Uris(Arc::from([item.uri().to_string()]));
+        let before = app.actions.len();
         widgets::track_row(
             ui,
             app,
@@ -759,6 +1041,13 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
                 show_saved_heart: false,
             },
         );
+        let played = app.actions[before..]
+            .iter()
+            .any(|action| matches!(action, Action::PlayFromRow { .. }));
+        if played && let PlayableItem::Track(track) = item {
+            let picked = track_item(app, track);
+            app.actions.push(Action::RememberSearchItem(picked));
+        }
     }
 }
 
@@ -774,6 +1063,10 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         &gettext(app.locale, "Artist"),
         widgets::CardCover::portrait(playing_here),
     );
+    if card.play || card.clicked {
+        let picked = artist_item(app, artist);
+        app.actions.push(Action::RememberSearchItem(picked));
+    }
     if card.play {
         if context_here {
             app.actions.push(Action::TogglePlay);
@@ -825,11 +1118,11 @@ fn artists_grid(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     });
 }
 
-fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Album) {
+fn album_card(app: &mut App, ui: &mut egui::Ui, album: &Album) {
     let subtitle = format!(
         "{} • {}",
         album.year().unwrap_or(""),
-        crate::api::models::join_names(album.artists.iter().map(|a| a.name.as_str()))
+        join_names(album.artists.iter().map(|a| a.name.as_str()))
     );
     let context_here = app.playing_context_uri().as_deref() == Some(album.uri.as_str());
     let playing_here = context_here && app.believed_playing();
@@ -849,6 +1142,10 @@ fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Albu
         &album.name,
         pick_image(&album.images, card_art),
     );
+    if card.play || card.clicked {
+        let picked = album_item(app, album);
+        app.actions.push(Action::RememberSearchItem(picked));
+    }
     if card.play {
         if context_here {
             app.actions.push(Action::TogglePlay);
@@ -902,7 +1199,7 @@ fn albums_grid(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     });
 }
 
-fn playlist_card(app: &mut App, ui: &mut egui::Ui, playlist: &crate::api::models::Playlist) {
+fn playlist_card(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
     let context_here = app.playing_context_uri().as_deref() == Some(playlist.uri.as_str());
     let playing_here = context_here && app.believed_playing();
     let card_art = app.art_px(widgets::CARD_ART);
@@ -915,6 +1212,10 @@ fn playlist_card(app: &mut App, ui: &mut egui::Ui, playlist: &crate::api::models
         &gettext(app.locale, "By {owner}").replace("{owner}", playlist.owner_name()),
         widgets::CardCover::square(playing_here),
     );
+    if card.play || card.clicked {
+        let picked = playlist_item(app, playlist);
+        app.actions.push(Action::RememberSearchItem(picked));
+    }
     if card.play {
         if context_here {
             app.actions.push(Action::TogglePlay);
@@ -977,7 +1278,7 @@ fn playlists_grid(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     });
 }
 
-fn show_card(app: &mut App, ui: &mut egui::Ui, show: &crate::api::models::Show) {
+fn show_card(app: &mut App, ui: &mut egui::Ui, show: &Show) {
     let card_art = app.art_px(widgets::CARD_ART);
     let card = widgets::card(
         ui,
@@ -988,6 +1289,8 @@ fn show_card(app: &mut App, ui: &mut egui::Ui, show: &crate::api::models::Show) 
         widgets::CardCover::default(),
     );
     if card.clicked {
+        let picked = show_item(app, show);
+        app.actions.push(Action::RememberSearchItem(picked));
         app.actions.push(Action::Open(Page::Show(show.id.clone())));
     }
     fastframe_ui::Menu::new()

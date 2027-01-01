@@ -3752,6 +3752,10 @@ msgstr "Dina spellistor"
 msgid "Recent searches"
 msgstr "Senaste sökningar"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Rensa senaste sökningar"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Släpps"
@@ -4919,3 +4923,12 @@ msgstr "Visa alla"
 
 msgid "Couldn't load sample information."
 msgstr "Det gick inte att läsa in information om samplingar."
+
+#. Translators: {rank} is the artist's place among all artists on
+#. Spotify by monthly listeners, such as 357.
+#, rust-format
+msgid "#{rank} in the world"
+msgstr "Nummer {rank} i världen"
+
+msgid "Your liked songs"
+msgstr "Dina gillade låtar"

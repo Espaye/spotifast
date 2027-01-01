@@ -1299,6 +1299,22 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.receive_recommendations(Err(error));
                 }
             }
+            // The rank and the pictures only some artists have: a banner, and
+            // a photo that goes with the biography.
+            "artist-look" => {
+                let uri = artist(0).uri;
+                app.play_counts.insert(uri.clone(), 2_418_305);
+                app.artist_biographies
+                    .insert(uri.clone(), demo_biography(0));
+                app.artist_looks.insert(
+                    uri,
+                    crate::session_reads::ArtistLook {
+                        banner: Some("https://picsum.photos/seed/spotifastbanner/1660/712".into()),
+                        about: Some("https://picsum.photos/seed/spotifastabout/1000/720".into()),
+                        rank: Some(357),
+                    },
+                );
+            }
             "artist-upcoming" => {
                 app.artist_prereleases.insert(
                     artist(0).uri,
@@ -5855,7 +5871,10 @@ mod tests {
         let song = data.tracks.as_ref().unwrap().items[1].clone();
         let singer = data.artists.as_ref().unwrap().items[0].clone();
         for (play, name) in [
-            (true, format!("{}, {}", song.name, song.artist_names())),
+            (
+                true,
+                format!("{}, Song • {}", song.name, song.artist_names()),
+            ),
             (false, format!("{}, Artist", singer.name)),
         ] {
             app.search.focus_requested = true;
@@ -5882,8 +5901,12 @@ mod tests {
                 .1
                 .bounds()
                 .unwrap();
-            assert!(bounds.x1 - bounds.x0 >= 600.0);
-            assert!(bounds.y1 - bounds.y0 >= 59.0);
+            // As wide as the field, which is 440 points at most.
+            assert!(
+                (280.0..=442.0).contains(&popup.width()),
+                "the list is as wide as the field: {popup:?}"
+            );
+            assert_eq!((bounds.y1 - bounds.y0).round(), 44.0);
             app.actions.clear();
             draw(
                 &mut app,
@@ -5971,10 +5994,10 @@ mod tests {
     fn the_cross_on_a_recent_search_forgets_only_that_query() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("search-history");
-        app.open(Page::Search);
-        // Recent searches stand in for results only while nothing is searched
+        // The empty field lists them once it has the focus.
         app.search.query.clear();
         app.search.committed.clear();
+        app.search.focus_requested = true;
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let forget = accessible_node(&tree, "Remove ambient", Role::Button);
@@ -5988,6 +6011,76 @@ mod tests {
             app.search.committed.is_empty(),
             "the cross must forget a query without running it"
         );
+        app.backend.shutdown();
+    }
+
+    /// A picked artist stands among the recent searches with its kind, and
+    /// the arrow keys, Delete and Enter work the list from the field.
+    #[test]
+    fn the_empty_search_field_lists_what_was_picked_and_searched_for() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("search-recent-list");
+        app.open(Page::Home);
+        app.search.query.clear();
+        app.search.committed.clear();
+        let singer = artist(0);
+        app.settings
+            .remember_search_item(crate::settings::RecentItem {
+                uri: singer.uri.clone(),
+                name: singer.name.clone(),
+                ..Default::default()
+            });
+        app.actions.push(Action::Open(Page::Search));
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.page(), &Page::Home, "there is no page of recents");
+        assert!(has_label(&tree, "Recent searches"));
+        accessible_node(&tree, &format!("{}, Artist", singer.name), Role::Button);
+        accessible_node(&tree, "Khruangbin, Search", Role::Button);
+        accessible_node(&tree, "Clear recent searches", Role::Button);
+
+        let press = |key| vec![keyboard(key, egui::Modifiers::NONE)];
+        accessible_frame(&ctx, &mut app, press(egui::Key::ArrowDown));
+        accessible_frame(&ctx, &mut app, press(egui::Key::Delete));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert!(app.settings.search_items.is_empty());
+        assert_eq!(app.settings.search_history.len(), 3);
+
+        // The mark is on the next entry, which Enter searches for.
+        accessible_frame(&ctx, &mut app, press(egui::Key::Enter));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.page(), &Page::Search);
+        assert_eq!(app.search.committed, "Khruangbin");
+        app.backend.shutdown();
+    }
+
+    /// The typed text is the first row, and Enter searches for it without
+    /// marking a row first.
+    #[test]
+    fn enter_searches_for_what_was_typed() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("search-enter");
+        app.open(Page::Home);
+        app.search.focus_requested = true;
+        for _ in 0..2 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        accessible_frame(&ctx, &mut app, vec![egui::Event::Text("Rework".into())]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Search Spotify for “Rework”", Role::Button);
+        assert_eq!(app.page(), &Page::Home);
+
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.page(), &Page::Search);
+        assert_eq!(app.search.committed, "Rework");
+        assert!(!has_label(&tree, "Search Spotify for “Rework”"));
         app.backend.shutdown();
     }
 
@@ -7876,6 +7969,44 @@ mod tests {
             );
             app.backend.shutdown();
         }
+    }
+
+    /// The playing device stands out in the accent with one dot, and a
+    /// speaker found on the network has a name for a screen reader.
+    #[test]
+    fn the_device_picker_marks_the_playing_device_and_names_every_row() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("device-rows");
+        app.backend.set_offline(true);
+        app.show_devices = true;
+        app.local_ready = true;
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let active = app.devices[1].name.clone();
+        for (name, height) in [
+            (active.as_str(), 52.0),
+            ("House Spotify", 52.0),
+            ("Audio output", 44.0),
+        ] {
+            let id = accessible_node(&tree, name, Role::Button);
+            let (_, node) = tree.nodes.iter().find(|(node, _)| *node == id).unwrap();
+            let bounds = node.bounds().expect("the row's place");
+            assert_eq!((bounds.y1 - bounds.y0).round(), height, "{name}");
+        }
+
+        let accent = app.palette.accent;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+            crate::ui::devices::popup(&mut app, &ctx);
+        });
+        output.textures_delta.clear();
+        let dots = output.shapes.iter().filter(|shape| {
+            matches!(&shape.shape, egui::epaint::Shape::Circle(dot)
+                if dot.radius == 4.0 && dot.fill == accent)
+        });
+        assert_eq!(dots.count(), 1, "one device plays");
+        app.backend.shutdown();
     }
 
     #[test]
@@ -9901,6 +10032,60 @@ mod tests {
             assert!(retry.top() > title.bottom());
         }
         app.backend.shutdown();
+    }
+
+    /// An artist's page says what Spotify's overview adds, the place in the
+    /// world over the hero and in the About card, whose click opens the whole
+    /// biography and closes it again. Without an overview it has neither.
+    #[test]
+    fn an_artist_page_shows_their_rank_and_opens_their_biography() {
+        fn artist(app: &mut App, ui: &mut egui::Ui) {
+            crate::ui::artist::show(app, ui, "art0");
+        }
+        let size = egui::vec2(1280.0, 4000.0);
+        let (ctx, mut app) = accessible_app("artist-look");
+        let uri = artist_uri();
+        app.play_counts.remove(&uri);
+        let painted = view_frame_sized(&ctx, &mut app, vec![], artist, size);
+        assert!(!painted.iter().any(|(text, _)| text.contains("the world")));
+        assert!(!painted.iter().any(|(text, _)| text == "About the artist"));
+
+        app.play_counts.insert(uri.clone(), 2_418_305);
+        app.artist_biographies
+            .insert(uri.clone(), "A long story. ".repeat(60));
+        app.artist_looks.insert(
+            uri,
+            crate::session_reads::ArtistLook {
+                rank: Some(357),
+                ..Default::default()
+            },
+        );
+        let story = |painted: &[(String, egui::Rect)]| {
+            painted
+                .iter()
+                .find(|(text, _)| text.starts_with("A long story."))
+                .unwrap()
+                .1
+        };
+        let painted = view_frame_sized(&ctx, &mut app, vec![], artist, size);
+        let ranks = painted
+            .iter()
+            .filter(|(text, _)| text == "#357 in the world")
+            .count();
+        assert_eq!(ranks, 2, "over the hero and in the About card");
+        let closed = story(&painted);
+        for taller in [true, false] {
+            let at = story(&view_frame_sized(&ctx, &mut app, vec![], artist, size)).center();
+            let click = pointer_click(at, egui::PointerButton::Primary);
+            view_frame_sized(&ctx, &mut app, click, artist, size);
+            let now = story(&view_frame_sized(&ctx, &mut app, vec![], artist, size));
+            assert_eq!(now.height() > closed.height() + 1.0, taller);
+        }
+        app.backend.shutdown();
+    }
+
+    fn artist_uri() -> String {
+        artist(0).uri
     }
 
     fn pointer_click(pos: egui::Pos2, button: egui::PointerButton) -> Vec<egui::Event> {

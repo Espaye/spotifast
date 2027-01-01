@@ -1123,7 +1123,7 @@ pub struct App {
     pub local: LocalState,
     pub remote: Option<RemoteSnapshot>,
     connect_devices: Option<tokio::sync::watch::Receiver<librespot_connect::ClusterState>>,
-    awaiting_first_playback: bool,
+    checking_output: bool,
     remote_polled_at: Instant,
     /// The next poll is due now, whatever the interval.
     remote_poll_wanted: bool,
@@ -2309,7 +2309,7 @@ impl App {
             local: LocalState::default(),
             remote: None,
             connect_devices: None,
-            awaiting_first_playback: false,
+            checking_output: false,
             remote_polled_at: Instant::now(),
             remote_poll_wanted: true,
             remote_poll_pending: false,
@@ -3205,9 +3205,10 @@ impl App {
     /// A remembered song has artwork and a position, but says nothing
     /// about where Play goes. Use the same target as starting a new song.
     pub(crate) fn play_output(&self) -> PlayOutput {
-        // While the first read is out, a just-bound Soloist or an idle
-        // built-in player is only a fallback. A manual switch wins at once.
-        if self.awaiting_first_playback
+        // Until Spotify answers after sign-in or sleep, a just-bound
+        // Soloist or idle built-in player is only a fallback.
+        if self.checking_output
+            && self.remote_poll_pending
             && self.transfer_away.is_none()
             && !self.local_transfer_in_flight()
             && !self.local.is_active()
@@ -3249,7 +3250,9 @@ impl App {
         if let Some(key) = id.as_ref().or(active) {
             let listed = self.devices.iter().find(|row| row.id.as_ref() == Some(key));
             let connected = cluster.as_ref().and_then(|state| state.devices.get(key));
-            if device.name.is_empty() {
+            // A phone can move playback between polls. Without an explicit
+            // id, Connect's active device also outranks the old poll's name.
+            if id.is_none() || device.name.is_empty() {
                 let discovered = self
                     .receivers
                     .iter()
@@ -3264,7 +3267,7 @@ impl App {
                     device.name.clone_from(name);
                 }
             }
-            if device.kind.is_empty() {
+            if id.is_none() || device.kind.is_empty() {
                 if let Some(row) = connected {
                     device.kind = format!("{:?}", row.device_type);
                 } else if let Some(row) = listed {
@@ -3272,8 +3275,8 @@ impl App {
                 }
             }
         }
-        let same_output = same_id
-            || (active == id.as_ref() && reported.is_some_and(|row| row.id.is_none()));
+        let same_output =
+            same_id || (active == id.as_ref() && reported.is_some_and(|row| row.id.is_none()));
         device.id = id;
         let playing = same_output
             && match self.optimistic_playing {
@@ -6002,7 +6005,7 @@ impl App {
                 self.account_caches_due = true;
                 self.load_playlists();
                 self.ensure_loaded(self.page().clone());
-                self.awaiting_first_playback = true;
+                self.checking_output = true;
             }
             AuthStatus::WaitingForBrowser { url } => self.sign_in_url = Some(url.clone()),
             AuthStatus::SignedOut => {
@@ -6033,7 +6036,7 @@ impl App {
                 self.local_device_id = None;
                 self.local_playback = LocalPlayback::Unavailable;
                 self.connect_devices = None;
-                self.awaiting_first_playback = false;
+                self.checking_output = false;
                 self.remote = None;
                 // A song asked for, on a Sonos still waking or anywhere
                 // else, went with the session.
@@ -11312,6 +11315,9 @@ impl App {
         // This read covers every push received before it starts. A push
         // arriving while it is pending remains for a follow-up.
         self.remote_pushed_at = None;
+        // The app may have slept through a device switch. Don't show
+        // the fallback as confirmed during the first poll on wake.
+        self.checking_output |= self.remote_polled_at.elapsed() >= REMOTE_FRESH;
         self.remote_poll_pending = true;
         self.remote_polled_at = Instant::now();
         self.remote_poll_wanted = false;
@@ -14507,7 +14513,7 @@ impl App {
                     return;
                 }
                 self.remote_poll_pending = false;
-                self.awaiting_first_playback = false;
+                self.checking_output = false;
                 match result {
                     Ok(mut state) => {
                         // A read already in flight cannot name the destination
@@ -55519,9 +55525,35 @@ mod tests {
         assert_eq!(app.play_target(), Target::Remote(None));
         assert!(app.selected_device.is_none());
 
+        // The phone moves playback again. An unnamed Play follows the
+        // active Connect id, even before the next playback poll catches up.
+        let mut old = sonos_playing("spotify:track:now");
+        old.device.as_mut().unwrap().name = "Sonos Move".into();
+        answer_poll(&mut app, old);
+        app.devices.push(Device {
+            id: Some("kitchen".into()),
+            name: "Kitchen".into(),
+            ..Default::default()
+        });
+        sender.send_modify(|state| state.active_device_id = Some("kitchen".into()));
+        assert!(matches!(
+            app.play_output(),
+            PlayOutput::Remote { device, playing: true } if device.name == "Kitchen"
+        ));
+        assert_eq!(app.play_target(), Target::Remote(None));
+        app.selected_device = Some("move".into());
+        assert!(matches!(
+            app.play_output(),
+            PlayOutput::Remote { device, .. } if device.name == "Sonos Move"
+        ));
+        app.selected_device = None;
+
         // A fresh empty report means Play falls back here. Connect's
         // remaining device name alone must never pick a speaker.
-        app.poll_remote(true);
+        app.remote.as_mut().unwrap().received_at = Instant::now() - REMOTE_FRESH;
+        app.remote_polled_at = Instant::now() - REMOTE_FRESH;
+        app.poll_remote_if_due();
+        assert_eq!(app.play_output(), PlayOutput::Checking);
         app.handle_api(ApiResponse::PlaybackState {
             seq: app.remote_poll_seq,
             result: Ok(None),

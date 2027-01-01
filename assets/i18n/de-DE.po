@@ -3810,6 +3810,10 @@ msgstr "Deine Playlists"
 msgid "Recent searches"
 msgstr "Letzte Suchanfragen"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Letzte Suchanfragen löschen"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Erscheint"

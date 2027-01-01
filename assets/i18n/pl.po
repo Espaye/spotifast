@@ -3800,6 +3800,10 @@ msgstr "Twoje playlisty"
 msgid "Recent searches"
 msgstr "Ostatnie wyszukiwania"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Wyczyść ostatnie wyszukiwania"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Premiera"

@@ -3741,6 +3741,10 @@ msgstr "Playlist Anda"
 msgid "Recent searches"
 msgstr "Pencarian terakhir"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Bersihkan pencarian terakhir"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Rilis"

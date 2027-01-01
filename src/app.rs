@@ -2215,7 +2215,8 @@ impl App {
             .last_page
             .as_deref()
             .and_then(Page::decode)
-            .filter(|page| !matches!(page, Page::Settings | Page::Queue))
+            // No search is restored, so the search page would be empty.
+            .filter(|page| !matches!(page, Page::Settings | Page::Queue | Page::Search))
             // DJ has no page: an earlier build may have left on one.
             .filter(|page| !crate::dj::is_dj_page(page))
             .unwrap_or(Page::Home);
@@ -6637,6 +6638,7 @@ impl App {
         self.search.committed.clear();
         self.search.committed_run = None;
         self.search.typed_entry = None;
+        self.search.page = None;
         self.search.playlists = None;
         self.search.serial += 1;
         self.search.catalogue_pending = false;
@@ -10961,7 +10963,8 @@ impl App {
     /// pages already added, and stops at an error or Spotify's last offset.
     pub(crate) fn can_load_more_search(&self) -> Option<(&'static str, u32)> {
         let search = &self.search;
-        if search.more.is_some()
+        if search.page.is_some()
+            || search.more.is_some()
             || search.error.is_some()
             || search.catalogue_pending
             || search.playlists_pending
@@ -13766,13 +13769,54 @@ impl App {
         });
     }
 
-    /// A search the debounce started while the user may still be typing.
+    /// A search the debounce started while the user may still be typing. The
+    /// search page keeps what it shows.
     fn run_typed_search(&mut self, query: String) {
+        match &self.search.page {
+            Some(page) if !query.is_empty() && page.query == query => {
+                self.restore_search_page();
+                return;
+            }
+            Some(_) => {}
+            None if query == self.search.committed => {}
+            // The page's own answer would be refused once another search
+            // begins, so the typed one waits for it.
+            None if self.search.catalogue_pending || self.search.playlists_pending => {
+                self.search.typed_at = Some(Instant::now());
+                return;
+            }
+            None => {
+                self.search.page = Some(ShownSearch {
+                    query: self.search.committed.clone(),
+                    results: std::mem::take(&mut self.search.results),
+                    error: self.search.error.take(),
+                });
+            }
+        }
         let serial = self.search.serial;
         self.run_search(query);
         if self.search.serial != serial {
             self.search.committed_run = Some((self.search.edit_run, true));
         }
+    }
+
+    /// Puts the search page's own search back in place of what the field
+    /// found since.
+    fn restore_search_page(&mut self) {
+        let Some(page) = self.search.page.take() else {
+            return;
+        };
+        // Answers still on their way belong to the typed query.
+        self.search.serial += 1;
+        self.search.committed = page.query;
+        self.search.committed_run = None;
+        self.search.results = page.results;
+        self.search.results_serial = self.search.serial;
+        self.search.playlists = None;
+        self.search.error = page.error;
+        self.search.catalogue_pending = false;
+        self.search.playlists_pending = false;
+        self.search.more = None;
     }
 
     /// Searches for what the field holds, ending its run of typing.
@@ -23241,6 +23285,11 @@ impl App {
             self.clear_play_pending();
         }
         match action {
+            // Nothing was searched for, so there are no results to open: the
+            // field and its recent searches are the place to start.
+            Action::Open(Page::Search) if self.search.page_query().is_empty() => {
+                self.search.focus_requested = true;
+            }
             Action::Open(page) => self.open(page),
             Action::DjJump => self.jump_dj(),
             Action::OpenSongRadio { uri, track } => self.open_song_radio(&uri, &track),
@@ -24426,6 +24475,20 @@ impl App {
                     self.actions.push(Action::OpenLink(uri));
                     return;
                 }
+                let text = query.trim();
+                if text.is_empty() {
+                    self.search.edit_run += 1;
+                    self.search.focus_requested = true;
+                    if *self.page() == Page::Search {
+                        self.search.page = None;
+                        self.run_search(String::new());
+                    }
+                    return;
+                }
+                if self.search.page_query() == text {
+                    self.restore_search_page();
+                }
+                self.search.page = None;
                 self.open(Page::Search);
                 if typed {
                     self.submit_typed_search(query.trim().to_string());
@@ -24435,6 +24498,10 @@ impl App {
                 }
             }
             Action::EndSearchRun => self.search.edit_run += 1,
+            Action::RestoreSearchPage => {
+                self.search.typed_at = None;
+                self.restore_search_page();
+            }
             Action::ForgetSearch(query) => {
                 self.settings.forget_search(&query);
                 self.settings_dirty = true;
@@ -45631,6 +45698,73 @@ mod tests {
         answer_search(&mut app, "beatles", serial);
         typed_search(&mut app, "beat");
         assert_eq!(app.settings.search_history, ["beat", "beatles"]);
+        app.backend.shutdown();
+    }
+
+    /// What is typed fills the field's list and leaves the search page as it
+    /// was, until a search is submitted or the list closes.
+    #[test]
+    fn typing_keeps_the_search_page_until_enter() {
+        let mut app = test_app("search-typing-page");
+        submit_search(&mut app, "queen");
+        let serial = app.search.serial;
+
+        // #when typing goes on before the page's own answer came
+        app.search.query = "beat".into();
+        app.run_typed_search("beat".into());
+
+        // #then it waits, so that the answer is not lost
+        assert_eq!(app.search.committed, "queen");
+        assert!(app.search.typed_at.is_some());
+        answer_search(&mut app, "queen", serial);
+
+        // #when the typed search finds something
+        typed_search(&mut app, "beat");
+
+        // #then the page still shows its own search
+        assert_eq!(app.search.committed, "beat");
+        assert_eq!(app.search.page_query(), "queen");
+        let page = app.search.page.as_ref().unwrap();
+        assert!(page.results.get().is_some());
+        assert!(app.can_load_more_search().is_none());
+
+        // #when the list closes without a search
+        let ctx = egui::Context::default();
+        app.apply(Action::RestoreSearchPage, &ctx);
+
+        // #then the page's search is the current one again
+        assert!(app.search.page.is_none());
+        assert_eq!(app.search.committed, "queen");
+        assert!(app.search.results.get().is_some());
+        assert_eq!(app.search.results_serial, app.search.serial);
+
+        // #when Enter submits a typed query, its results are not fetched twice
+        typed_search(&mut app, "beat");
+        let serial = app.search.serial;
+        submit_search(&mut app, "beat");
+        assert_eq!(app.search.serial, serial);
+        assert_eq!(app.search.page_query(), "beat");
+        assert!(app.search.page.is_none());
+        app.backend.shutdown();
+    }
+
+    /// There is no page for a search without a query: the field takes the
+    /// focus and the page stays.
+    #[test]
+    fn opening_search_without_a_query_focuses_the_field() {
+        let ctx = egui::Context::default();
+        for action in [Action::Open(Page::Search), Action::Search(String::new())] {
+            let mut app = test_app("search-open-empty");
+            app.apply(action, &ctx);
+            assert_eq!(*app.page(), Page::Home);
+            assert!(app.search.focus_requested);
+            app.backend.shutdown();
+        }
+        let mut app = test_app("search-open-results");
+        submit_search(&mut app, "queen");
+        app.open(Page::Home);
+        app.apply(Action::Open(Page::Search), &ctx);
+        assert_eq!(*app.page(), Page::Search);
         app.backend.shutdown();
     }
 

@@ -3752,6 +3752,10 @@ msgstr "Dina spellistor"
 msgid "Recent searches"
 msgstr "Senaste sökningar"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Rensa senaste sökningar"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Släpps"

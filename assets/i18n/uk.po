@@ -3810,6 +3810,10 @@ msgstr "Ваші плейлісти"
 msgid "Recent searches"
 msgstr "Нещодавні пошуки"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Очистити нещодавні пошуки"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Виходить"

@@ -3795,6 +3795,10 @@ msgstr "Tus playlists"
 msgid "Recent searches"
 msgstr "Búsquedas recientes"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Borrar búsquedas recientes"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Se publica"

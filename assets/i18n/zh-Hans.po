@@ -3634,6 +3634,10 @@ msgstr "你的歌单"
 msgid "Recent searches"
 msgstr "最近搜索"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "清除最近搜索"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "发行日期"

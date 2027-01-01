@@ -3820,6 +3820,10 @@ msgstr "Vos playlists"
 msgid "Recent searches"
 msgstr "Recherches récentes"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Effacer les recherches récentes"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Sortie"

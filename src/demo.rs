@@ -5871,7 +5871,10 @@ mod tests {
         let song = data.tracks.as_ref().unwrap().items[1].clone();
         let singer = data.artists.as_ref().unwrap().items[0].clone();
         for (play, name) in [
-            (true, format!("{}, {}", song.name, song.artist_names())),
+            (
+                true,
+                format!("{}, Song • {}", song.name, song.artist_names()),
+            ),
             (false, format!("{}, Artist", singer.name)),
         ] {
             app.search.focus_requested = true;
@@ -5898,8 +5901,12 @@ mod tests {
                 .1
                 .bounds()
                 .unwrap();
-            assert!(bounds.x1 - bounds.x0 >= 600.0);
-            assert!(bounds.y1 - bounds.y0 >= 59.0);
+            // As wide as the field, which is 440 points at most.
+            assert!(
+                (280.0..=442.0).contains(&popup.width()),
+                "the list is as wide as the field: {popup:?}"
+            );
+            assert_eq!((bounds.y1 - bounds.y0).round(), 44.0);
             app.actions.clear();
             draw(
                 &mut app,
@@ -5987,10 +5994,10 @@ mod tests {
     fn the_cross_on_a_recent_search_forgets_only_that_query() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("search-history");
-        app.open(Page::Search);
-        // Recent searches stand in for results only while nothing is searched
+        // The empty field lists them once it has the focus.
         app.search.query.clear();
         app.search.committed.clear();
+        app.search.focus_requested = true;
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let forget = accessible_node(&tree, "Remove ambient", Role::Button);
@@ -6004,6 +6011,76 @@ mod tests {
             app.search.committed.is_empty(),
             "the cross must forget a query without running it"
         );
+        app.backend.shutdown();
+    }
+
+    /// A picked artist stands among the recent searches with its kind, and
+    /// the arrow keys, Delete and Enter work the list from the field.
+    #[test]
+    fn the_empty_search_field_lists_what_was_picked_and_searched_for() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("search-recent-list");
+        app.open(Page::Home);
+        app.search.query.clear();
+        app.search.committed.clear();
+        let singer = artist(0);
+        app.settings
+            .remember_search_item(crate::settings::RecentItem {
+                uri: singer.uri.clone(),
+                name: singer.name.clone(),
+                ..Default::default()
+            });
+        app.actions.push(Action::Open(Page::Search));
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.page(), &Page::Home, "there is no page of recents");
+        assert!(has_label(&tree, "Recent searches"));
+        accessible_node(&tree, &format!("{}, Artist", singer.name), Role::Button);
+        accessible_node(&tree, "Khruangbin, Search", Role::Button);
+        accessible_node(&tree, "Clear recent searches", Role::Button);
+
+        let press = |key| vec![keyboard(key, egui::Modifiers::NONE)];
+        accessible_frame(&ctx, &mut app, press(egui::Key::ArrowDown));
+        accessible_frame(&ctx, &mut app, press(egui::Key::Delete));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert!(app.settings.search_items.is_empty());
+        assert_eq!(app.settings.search_history.len(), 3);
+
+        // The mark is on the next entry, which Enter searches for.
+        accessible_frame(&ctx, &mut app, press(egui::Key::Enter));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.page(), &Page::Search);
+        assert_eq!(app.search.committed, "Khruangbin");
+        app.backend.shutdown();
+    }
+
+    /// The typed text is the first row, and Enter searches for it without
+    /// marking a row first.
+    #[test]
+    fn enter_searches_for_what_was_typed() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("search-enter");
+        app.open(Page::Home);
+        app.search.focus_requested = true;
+        for _ in 0..2 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        accessible_frame(&ctx, &mut app, vec![egui::Event::Text("Rework".into())]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Search Spotify for “Rework”", Role::Button);
+        assert_eq!(app.page(), &Page::Home);
+
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.page(), &Page::Search);
+        assert_eq!(app.search.committed, "Rework");
+        assert!(!has_label(&tree, "Search Spotify for “Rework”"));
         app.backend.shutdown();
     }
 

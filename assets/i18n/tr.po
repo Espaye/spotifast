@@ -3781,6 +3781,10 @@ msgstr "Çalma listeleriniz"
 msgid "Recent searches"
 msgstr "Son aramalar"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Son aramaları temizle"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Yayın tarihi"

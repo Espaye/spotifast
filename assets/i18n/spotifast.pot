@@ -3592,6 +3592,10 @@ msgstr ""
 msgid "Recent searches"
 msgstr ""
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr ""
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr ""

@@ -3640,6 +3640,10 @@ msgstr "你的播放清單"
 msgid "Recent searches"
 msgstr "最近搜尋"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "清除最近搜尋"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "發行日期"

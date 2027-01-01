@@ -3738,6 +3738,10 @@ msgstr "Danh sách phát của bạn"
 msgid "Recent searches"
 msgstr "Tìm kiếm gần đây"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "Xóa tìm kiếm gần đây"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "Bản phát hành"

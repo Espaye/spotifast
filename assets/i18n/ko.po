@@ -3721,6 +3721,10 @@ msgstr "내 플레이리스트"
 msgid "Recent searches"
 msgstr "최근 검색 기록"
 
+#: src/ui/search.rs:521
+msgid "Clear recent searches"
+msgstr "최근 검색 기록 지우기"
+
 #: src/ui/prerelease.rs:143
 msgid "Releases"
 msgstr "발매작"

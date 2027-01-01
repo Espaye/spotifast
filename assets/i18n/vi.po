@@ -4881,3 +4881,12 @@ msgstr "Hiện tất cả"
 
 msgid "Couldn't load sample information."
 msgstr "Không thể tải thông tin mẫu nhạc."
+
+#. Translators: {rank} is the artist's place among all artists on
+#. Spotify by monthly listeners, such as 357.
+#, rust-format
+msgid "#{rank} in the world"
+msgstr "Hạng {rank} trên thế giới"
+
+msgid "Your liked songs"
+msgstr "Bài hát bạn đã thích"

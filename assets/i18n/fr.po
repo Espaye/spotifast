@@ -4998,3 +4998,12 @@ msgstr "Tout afficher"
 
 msgid "Couldn't load sample information."
 msgstr "Impossible de charger les informations sur les samples."
+
+#. Translators: {rank} is the artist's place among all artists on
+#. Spotify by monthly listeners, such as 357.
+#, rust-format
+msgid "#{rank} in the world"
+msgstr "N° {rank} mondial"
+
+msgid "Your liked songs"
+msgstr "Vos titres likés"

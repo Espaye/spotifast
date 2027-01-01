@@ -9918,6 +9918,59 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// An artist's page says what Spotify's overview adds, the place in the
+    /// world over the hero and in the About card, whose click opens the whole
+    /// biography and closes it again. Without an overview it has neither.
+    #[test]
+    fn an_artist_page_shows_their_rank_and_opens_their_biography() {
+        fn artist(app: &mut App, ui: &mut egui::Ui) {
+            crate::ui::artist::show(app, ui, "art0");
+        }
+        let size = egui::vec2(1280.0, 4000.0);
+        let (ctx, mut app) = accessible_app("artist-look");
+        let uri = artist_uri();
+        app.play_counts.remove(&uri);
+        let painted = view_frame_sized(&ctx, &mut app, vec![], artist, size);
+        assert!(!painted.iter().any(|(text, _)| text.contains("the world")));
+        assert!(!painted.iter().any(|(text, _)| text == "About the artist"));
+
+        app.play_counts.insert(uri.clone(), 2_418_305);
+        app.artist_biographies.insert(uri.clone(), "A long story. ".repeat(60));
+        app.artist_looks.insert(
+            uri,
+            crate::session_reads::ArtistLook {
+                rank: Some(357),
+                ..Default::default()
+            },
+        );
+        let story = |painted: &[(String, egui::Rect)]| {
+            painted
+                .iter()
+                .find(|(text, _)| text.starts_with("A long story."))
+                .unwrap()
+                .1
+        };
+        let painted = view_frame_sized(&ctx, &mut app, vec![], artist, size);
+        let ranks = painted
+            .iter()
+            .filter(|(text, _)| text == "#357 in the world")
+            .count();
+        assert_eq!(ranks, 2, "over the hero and in the About card");
+        let closed = story(&painted);
+        for taller in [true, false] {
+            let at = story(&view_frame_sized(&ctx, &mut app, vec![], artist, size)).center();
+            let click = pointer_click(at, egui::PointerButton::Primary);
+            view_frame_sized(&ctx, &mut app, click, artist, size);
+            let now = story(&view_frame_sized(&ctx, &mut app, vec![], artist, size));
+            assert_eq!(now.height() > closed.height() + 1.0, taller);
+        }
+        app.backend.shutdown();
+    }
+
+    fn artist_uri() -> String {
+        artist(0).uri
+    }
+
     fn pointer_click(pos: egui::Pos2, button: egui::PointerButton) -> Vec<egui::Event> {
         vec![
             egui::Event::PointerMoved(pos),

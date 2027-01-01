@@ -5018,40 +5018,29 @@ fn shelf_fade(ui: &Ui, palette: &Palette, view: Rect, before: f32, after: f32) {
     }
 }
 
-/// The colour wash painted behind the current page, for what fades into it.
-#[derive(Clone, Copy)]
-struct PageWash {
-    rect: Rect,
-    top: Color32,
-    bottom: Color32,
-}
+/// The colour washes painted behind the current page, for what fades into
+/// it: each one's area, and its colours at the top and at the foot.
+type PageWashes = std::sync::Arc<[(Rect, Color32, Color32)]>;
 
-/// Notes the page's wash for this frame, or that it has none.
-pub(super) fn note_page_wash(ctx: &egui::Context, wash: Option<(Rect, Color32, Color32)>) {
+/// Notes the page's washes for this frame.
+pub(super) fn note_page_wash(ctx: &egui::Context, washes: Vec<(Rect, Color32, Color32)>) {
     let id = egui::Id::unique("page-wash");
-    ctx.data_mut(|data| match wash {
-        Some((rect, top, bottom)) => {
-            data.insert_temp(id, PageWash { rect, top, bottom });
-        }
-        None => {
-            data.remove::<PageWash>(id);
-        }
-    });
+    ctx.data_mut(|data| data.insert_temp::<PageWashes>(id, washes.into()));
 }
 
-/// The page's colour at the height `y`, its wash included.
+/// The page's colour at the height `y`, its washes included.
 fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color32 {
-    let Some(wash) = ctx.data(|data| data.get_temp::<PageWash>(egui::Id::unique("page-wash")))
-    else {
+    let washes = ctx.data(|data| data.get_temp::<PageWashes>(egui::Id::unique("page-wash")));
+    let Some((rect, top, bottom)) = washes.as_deref().and_then(|washes| {
+        washes
+            .iter()
+            .find(|(rect, ..)| rect.y_range().contains(y) && rect.height() > 0.0)
+            .copied()
+    }) else {
         return palette.window;
     };
-    if y >= wash.rect.bottom() || wash.rect.height() <= 0.0 {
-        return palette.window;
-    }
-    let t = ((y - wash.rect.top()) / wash.rect.height()).clamp(0.0, 1.0);
-    palette
-        .window
-        .blend(crate::motion::blend(wash.top, wash.bottom, t))
+    let t = (y - rect.top()) / rect.height();
+    palette.window.blend(crate::motion::blend(top, bottom, t))
 }
 
 /// A rounded rectangle filled by a straight gradient from `from` to `to`,

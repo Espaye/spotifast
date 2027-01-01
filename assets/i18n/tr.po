@@ -4948,3 +4948,12 @@ msgstr "Tümünü göster"
 
 msgid "Couldn't load sample information."
 msgstr "Sample bilgileri yüklenemedi."
+
+#. Translators: {rank} is the artist's place among all artists on
+#. Spotify by monthly listeners, such as 357.
+#, rust-format
+msgid "#{rank} in the world"
+msgstr "Dünyada {rank}. sırada"
+
+msgid "Your liked songs"
+msgstr "Beğendiğin şarkılar"

@@ -990,11 +990,14 @@ for least to most, and a third time to return to album order. Songs without a
 count sort last.
 
 The same answer gives an artist's monthly listeners, which the top of the
-artist page then shows first.
+artist page then shows first. When Spotify has them, the page also shows the
+artist's banner and place in the world at the top, and an **About the artist**
+card at the bottom with their photo and biography. Click the card to read the
+whole biography.
 
 When your Liked Songs include at least one song crediting an artist (as
 primary or featured artist), their artist page shows a **Liked Songs** row
-above Popular. Select it to open **Liked songs by {artist}**, a playable,
+beside Popular, or under it in a narrow window. Select it to open **Liked songs by {artist}**, a playable,
 shuffleable, filterable list of those songs in liked order.
 
 Opening an artist page never loads your whole Liked Songs. The row goes by the

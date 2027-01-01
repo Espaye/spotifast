@@ -669,8 +669,10 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                     .inner_margin(Margin {
                         left: widgets::PAGE_PADDING as i8,
                         right: widgets::PAGE_PADDING as i8,
-                        top: 4,
-                        bottom: 4,
+                        // With the row spacing before the page, as much
+                        // below the chips as above them.
+                        top: 7,
+                        bottom: 1,
                     })
                     .show(ui, |ui| home::filters(app, ui));
             }

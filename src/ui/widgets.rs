@@ -5211,11 +5211,15 @@ fn shelf_swipe(ui: &Ui, row: Rect, area: egui::Id) {
     }
 }
 
-/// A wrapping grid of cards.
+/// A wrapping grid of cards, reaching into the page's padding by the cards'
+/// own, so the covers line up with the heading over them.
 pub fn grid(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(CARD_GAP / 2.0, CARD_GAP);
-        add_contents(ui);
+    let outdent = Margin::symmetric(-(CARD_PAD as i8), 0);
+    Frame::NONE.outer_margin(outdent).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(CARD_GAP / 2.0, CARD_GAP);
+            add_contents(ui);
+        });
     });
 }
 

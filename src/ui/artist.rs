@@ -1147,9 +1147,11 @@ fn faded_in(texture: egui::TextureId, rect: Rect, uv: Rect) -> egui::Shape {
 }
 
 /// A gradient that darkens to the foot of a card and keeps within its round
-/// lower corners.
+/// lower corners, out to the softened pixels of the photo's own edge there,
+/// which would otherwise shine through as light specks.
 fn foot_shade(rect: Rect, radius: f32, bottom: Color32) -> egui::Shape {
     const STEPS: u32 = 6;
+    const SOFT_EDGE: f32 = 0.6;
     let mut mesh = egui::Mesh::default();
     let mut row = |inset: f32, y: f32| {
         let t = ((y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
@@ -1160,9 +1162,10 @@ fn foot_shade(rect: Rect, radius: f32, bottom: Color32) -> egui::Shape {
     row(0.0, rect.top());
     for step in 0..=STEPS {
         let angle = std::f32::consts::FRAC_PI_2 * step as f32 / STEPS as f32;
+        let reach = radius + SOFT_EDGE;
         row(
-            radius * (1.0 - angle.cos()),
-            rect.bottom() - radius * (1.0 - angle.sin()),
+            (radius - reach * angle.cos()).max(0.0),
+            rect.bottom() - (radius - reach * angle.sin()).max(0.0),
         );
     }
     for left in (0..=STEPS).map(|row| row * 2) {

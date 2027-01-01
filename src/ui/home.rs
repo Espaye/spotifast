@@ -751,7 +751,7 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
     // The newest one large, beside the rest where there is room.
     if albums.len() < 2 || width < 820.0 {
         let (rect, _) = ui.allocate_exact_size(
-            vec2(width.min(560.0), FEATURE_HEAD + 12.0 + card_height),
+            vec2(width, FEATURE_HEAD + 12.0 + card_height),
             Sense::hover(),
         );
         feature(app, ui, &albums[0], rect);

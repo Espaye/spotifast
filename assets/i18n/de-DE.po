@@ -5061,3 +5061,114 @@ msgstr "Wiedergabeleiste"
 
 msgid "All skins"
 msgstr "Alle Skins"
+
+msgid "Background"
+msgstr "Hintergrund"
+
+msgid "Bars"
+msgstr "Leisten"
+
+msgid "Cards"
+msgstr "Karten"
+
+msgid "Under the pointer"
+msgstr "Unter dem Mauszeiger"
+
+msgid "Selected"
+msgstr "Ausgewählt"
+
+msgid "Lines"
+msgstr "Linien"
+
+msgid "Text"
+msgstr "Text"
+
+msgid "Quiet text"
+msgstr "Dezenter Text"
+
+msgid "Faint text"
+msgstr "Blasser Text"
+
+msgid "Accent"
+msgstr "Akzent"
+
+msgid "Accent under the pointer"
+msgstr "Akzent unter dem Mauszeiger"
+
+msgid "Icons on the accent"
+msgstr "Symbole auf dem Akzent"
+
+msgid "Errors"
+msgstr "Fehler"
+
+msgid "Warnings"
+msgstr "Warnungen"
+
+msgid "Glow at the top"
+msgstr "Schimmer am oberen Rand"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Die ganze App zeigt dein Design, während du es erstellst. Sieh dich um und komm zurück: Es geht nichts verloren."
+
+msgid "Start from"
+msgstr "Ausgangspunkt"
+
+msgid "Replaces the colours below."
+msgstr "Ersetzt die Farben unten."
+
+msgid "Play button, switches and what's on."
+msgstr "Wiedergabetaste, Schalter und alles, was aktiv ist."
+
+msgid "The other shades follow along."
+msgstr "Die anderen Farbtöne passen sich an."
+
+msgid "The frame around the panels."
+msgstr "Der Rahmen um die Bereiche."
+
+msgid "All colours"
+msgstr "Alle Farben"
+
+msgid "Save theme"
+msgstr "Design speichern"
+
+msgid "Theme name"
+msgstr "Name des Designs"
+
+msgid "My theme"
+msgstr "Mein Design"
+
+msgid "{name} code"
+msgstr "{name}: Farbcode"
+
+msgid "Text is hard to read on this background."
+msgstr "Text ist auf diesem Hintergrund schwer zu lesen."
+
+msgid "Text is hard to read on the bars."
+msgstr "Text ist auf den Leisten schwer zu lesen."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Dezenter Text ist auf diesem Hintergrund schwer zu lesen."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Der Akzent hebt sich kaum vom Hintergrund ab."
+
+msgid "Fix it"
+msgstr "Beheben"
+
+msgid "Trying out “{name}”"
+msgstr "„{name}“ wird ausprobiert"
+
+msgid "Back to the theme maker"
+msgstr "Zurück zum Design-Editor"
+
+msgid "Make your own"
+msgstr "Eigenes erstellen"
+
+msgid "Edit"
+msgstr "Bearbeiten"
+
+msgid "From your themes folder"
+msgstr "Aus deinem Design-Ordner"
+
+msgid "The theme could not be saved."
+msgstr "Das Design konnte nicht gespeichert werden."

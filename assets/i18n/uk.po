@@ -5067,3 +5067,114 @@ msgstr "Панель плеєра"
 
 msgid "All skins"
 msgstr "Усі обкладинки"
+
+msgid "Background"
+msgstr "Тло"
+
+msgid "Bars"
+msgstr "Панелі"
+
+msgid "Cards"
+msgstr "Картки"
+
+msgid "Under the pointer"
+msgstr "Під вказівником"
+
+msgid "Selected"
+msgstr "Вибране"
+
+msgid "Lines"
+msgstr "Лінії"
+
+msgid "Text"
+msgstr "Текст"
+
+msgid "Quiet text"
+msgstr "Приглушений текст"
+
+msgid "Faint text"
+msgstr "Блідий текст"
+
+msgid "Accent"
+msgstr "Акцент"
+
+msgid "Accent under the pointer"
+msgstr "Акцент під вказівником"
+
+msgid "Icons on the accent"
+msgstr "Значки на акценті"
+
+msgid "Errors"
+msgstr "Помилки"
+
+msgid "Warnings"
+msgstr "Попередження"
+
+msgid "Glow at the top"
+msgstr "Сяйво вгорі"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Увесь застосунок показує вашу тему, поки ви її створюєте. Роззирніться й повертайтеся: нічого не зникне."
+
+msgid "Start from"
+msgstr "Почати з"
+
+msgid "Replaces the colours below."
+msgstr "Замінює кольори нижче."
+
+msgid "Play button, switches and what's on."
+msgstr "Кнопка відтворення, перемикачі та все ввімкнене."
+
+msgid "The other shades follow along."
+msgstr "Інші відтінки підлаштуються."
+
+msgid "The frame around the panels."
+msgstr "Рамка навколо областей."
+
+msgid "All colours"
+msgstr "Усі кольори"
+
+msgid "Save theme"
+msgstr "Зберегти тему"
+
+msgid "Theme name"
+msgstr "Назва теми"
+
+msgid "My theme"
+msgstr "Моя тема"
+
+msgid "{name} code"
+msgstr "Код: {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Текст погано читається на цьому тлі."
+
+msgid "Text is hard to read on the bars."
+msgstr "Текст погано читається на панелях."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Приглушений текст погано читається на цьому тлі."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Акцент майже не виділяється на тлі."
+
+msgid "Fix it"
+msgstr "Виправити"
+
+msgid "Trying out “{name}”"
+msgstr "Приміряється «{name}»"
+
+msgid "Back to the theme maker"
+msgstr "Назад до створення теми"
+
+msgid "Make your own"
+msgstr "Створити свою"
+
+msgid "Edit"
+msgstr "Редагувати"
+
+msgid "From your themes folder"
+msgstr "З вашої папки тем"
+
+msgid "The theme could not be saved."
+msgstr "Не вдалося зберегти тему."

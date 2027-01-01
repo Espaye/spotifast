@@ -5040,3 +5040,114 @@ msgstr "Barra de reproducción"
 
 msgid "All skins"
 msgstr "Todas las skins"
+
+msgid "Background"
+msgstr "Fondo"
+
+msgid "Bars"
+msgstr "Barras"
+
+msgid "Cards"
+msgstr "Tarjetas"
+
+msgid "Under the pointer"
+msgstr "Bajo el puntero"
+
+msgid "Selected"
+msgstr "Seleccionado"
+
+msgid "Lines"
+msgstr "Líneas"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Quiet text"
+msgstr "Texto discreto"
+
+msgid "Faint text"
+msgstr "Texto tenue"
+
+msgid "Accent"
+msgstr "Acento"
+
+msgid "Accent under the pointer"
+msgstr "Acento bajo el puntero"
+
+msgid "Icons on the accent"
+msgstr "Iconos sobre el acento"
+
+msgid "Errors"
+msgstr "Errores"
+
+msgid "Warnings"
+msgstr "Advertencias"
+
+msgid "Glow at the top"
+msgstr "Brillo superior"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Toda la aplicación muestra tu tema mientras lo creas. Echa un vistazo y vuelve: no se pierde nada."
+
+msgid "Start from"
+msgstr "Empezar desde"
+
+msgid "Replaces the colours below."
+msgstr "Sustituye los colores de abajo."
+
+msgid "Play button, switches and what's on."
+msgstr "Botón de reproducir, interruptores y lo que está activo."
+
+msgid "The other shades follow along."
+msgstr "Los demás tonos se adaptan."
+
+msgid "The frame around the panels."
+msgstr "El marco alrededor de los paneles."
+
+msgid "All colours"
+msgstr "Todos los colores"
+
+msgid "Save theme"
+msgstr "Guardar tema"
+
+msgid "Theme name"
+msgstr "Nombre del tema"
+
+msgid "My theme"
+msgstr "Mi tema"
+
+msgid "{name} code"
+msgstr "Código de {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "El texto se lee mal sobre este fondo."
+
+msgid "Text is hard to read on the bars."
+msgstr "El texto se lee mal sobre las barras."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "El texto discreto se lee mal sobre este fondo."
+
+msgid "The accent hardly stands out from the background."
+msgstr "El acento apenas destaca sobre el fondo."
+
+msgid "Fix it"
+msgstr "Corregir"
+
+msgid "Trying out “{name}”"
+msgstr "Probando «{name}»"
+
+msgid "Back to the theme maker"
+msgstr "Volver al creador de temas"
+
+msgid "Make your own"
+msgstr "Crea el tuyo"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "From your themes folder"
+msgstr "De tu carpeta de temas"
+
+msgid "The theme could not be saved."
+msgstr "No se pudo guardar el tema."

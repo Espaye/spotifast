@@ -359,13 +359,13 @@ pub(super) fn card_row(
         });
 }
 
-type Control<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
+pub(super) type Control<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
 
 /// A labelled row: the text on the left and the control on the right, each
 /// centred in the row, or the control below the text where both do not fit.
 /// The control is measured as drawn, and the row laid out again with its
 /// size in the one frame that size changed.
-fn setting_line(
+pub(super) fn setting_line(
     ui: &mut egui::Ui,
     palette: &Palette,
     title: &str,
@@ -620,7 +620,7 @@ fn skin_note(ui: &mut egui::Ui, palette: &Palette, text: &str) {
 
 /// One group of the page: its title, when it has one, and a card with its
 /// rows under it.
-fn section(
+pub(super) fn section(
     ui: &mut egui::Ui,
     palette: &Palette,
     title: &str,
@@ -887,7 +887,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .layout(Layout::top_down(Align::Min)),
         |ui| {
             ui.set_max_width(ui.available_width().min(PANE_MAX_WIDTH));
-            contents(app, ui, chosen, &needle);
+            // A theme being made has the Appearance section to itself.
+            if needle.is_empty() && chosen == Section::Appearance && app.theme_draft.is_some() {
+                super::theme_maker::show(app, ui);
+            } else {
+                contents(app, ui, chosen, &needle);
+            }
         },
     );
     // A new section, or a new search, starts at its top. It is drawn in the
@@ -1728,7 +1733,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
     }
 
     let theme_rows = [0, 11, 12, 13, 2].map(|index| &appearance_rows[index]);
-    if shows(Section::Appearance) && any_matches(needle, &theme_group, &theme_rows) {
+    // Another theme cannot be chosen from a search while one is being made.
+    if shows(Section::Appearance)
+        && app.theme_draft.is_none()
+        && any_matches(needle, &theme_group, &theme_rows)
+    {
         any_visible = true;
         section(ui, &palette, &theme_title, |ui| {
             filtered_row_sized(
@@ -3302,9 +3311,17 @@ fn theme_tiles(app: &App, base: Option<fastframe_theme::Base>) -> Vec<ThemeTile>
 }
 
 /// A grid of theme previews, as many in a row as fit. A click chooses one.
+/// The first grid starts with the way to the theme maker, and a chosen
+/// theme of the person's own can be changed from the row under its grid.
 fn theme_grid(app: &mut App, ui: &mut egui::Ui, base: Option<fastframe_theme::Base>) {
     let palette = app.palette;
-    let tiles = theme_tiles(app, base);
+    let locale = app.locale;
+    let make = (base != Some(fastframe_theme::Base::Light)).then_some(None);
+    let tiles: Vec<Option<ThemeTile>> = make
+        .into_iter()
+        .chain(theme_tiles(app, base).into_iter().map(Some))
+        .collect();
+    let mut opened = false;
     card_row(ui, &palette, |ui| {
         ui.add_space(6.0);
         ui.spacing_mut().item_spacing = Vec2::splat(THEME_TILE_GAP);
@@ -3316,6 +3333,15 @@ fn theme_grid(app: &mut App, ui: &mut egui::Ui, base: Option<fastframe_theme::Ba
         for row in tiles.chunks(columns as usize) {
             ui.horizontal(|ui| {
                 for tile in row {
+                    let Some(tile) = tile else {
+                        let label = gettext(locale, "Make your own");
+                        let size = vec2(tile_width, THEME_TILE.y);
+                        if super::theme_maker::new_tile(ui, &palette, &label, size).clicked() {
+                            app.actions.push(Action::StartThemeDraft);
+                            opened = true;
+                        }
+                        continue;
+                    };
                     if theme_tile(ui, &palette, tile, tile_width).clicked() && !tile.chosen {
                         app.actions.push(tile.action.clone());
                     }
@@ -3324,6 +3350,36 @@ fn theme_grid(app: &mut App, ui: &mut egui::Ui, base: Option<fastframe_theme::Ba
         }
         ui.add_space(6.0);
     });
+    let chosen = match base {
+        Some(base) => app.settings.theme_pair.filename(base),
+        None => app.settings.custom_theme.as_deref(),
+    };
+    // A file that is not listed cannot be read, so it cannot be changed.
+    let own = chosen
+        .filter(|filename| theme::is_own_theme(filename))
+        .filter(|filename| app.custom_themes.find(filename).is_some())
+        .map(str::to_owned);
+    if let Some(filename) = own {
+        // Translators: a button that opens the chosen theme in the theme maker.
+        let edit = gettext(locale, "Edit");
+        let width = theme::soft_button_width(ui, &edit);
+        setting_line(
+            ui,
+            &palette,
+            fastframe_theme::display_name(&filename),
+            &gettext(locale, "From your themes folder"),
+            width,
+            Some(Box::new(|ui: &mut egui::Ui| {
+                if theme::soft_button(ui, &palette, None, &edit, false).clicked() {
+                    app.actions.push(Action::EditTheme(filename.clone()));
+                    opened = true;
+                }
+            })),
+        );
+    }
+    if opened {
+        app.restore_scroll = Some((Page::Settings.encode(), 0.0));
+    }
 }
 
 /// A theme drawn small in its own colours: the panel colour around the two
@@ -3399,9 +3455,6 @@ fn theme_tile(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A band's frequency the short way: 60, 170, 1K, 16K.
-/// The interface language: System first, then each language by its own name,
-/// so a reader can find theirs whatever language the app is showing.
 /// Follow system's palette for light or dark mode: Spotifast's own, or a
 /// palette file of that base.
 fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, name: &str) {
@@ -3454,6 +3507,8 @@ fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, na
     });
 }
 
+/// The interface language: System first, then each language by its own name,
+/// so a reader can find theirs whatever language the app is showing.
 fn language_picker(app: &mut App, ui: &mut egui::Ui) {
     let locale = app.locale;
     let system = pgettext(locale, "language", "System");
@@ -3492,6 +3547,7 @@ fn language_picker(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// A band's frequency the short way: 60, 170, 1K, 16K.
 fn hertz(hz: f32) -> String {
     if hz >= 1000.0 {
         format!("{}K", (hz / 1000.0).round() as u32)

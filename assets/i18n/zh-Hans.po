@@ -4848,3 +4848,114 @@ msgstr "播放栏"
 
 msgid "All skins"
 msgstr "所有皮肤"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "Bars"
+msgstr "栏"
+
+msgid "Cards"
+msgstr "卡片"
+
+msgid "Under the pointer"
+msgstr "指针下方"
+
+msgid "Selected"
+msgstr "已选中"
+
+msgid "Lines"
+msgstr "线条"
+
+msgid "Text"
+msgstr "文字"
+
+msgid "Quiet text"
+msgstr "柔和文字"
+
+msgid "Faint text"
+msgstr "淡色文字"
+
+msgid "Accent"
+msgstr "强调色"
+
+msgid "Accent under the pointer"
+msgstr "指针下方的强调色"
+
+msgid "Icons on the accent"
+msgstr "强调色上的图标"
+
+msgid "Errors"
+msgstr "错误"
+
+msgid "Warnings"
+msgstr "警告"
+
+msgid "Glow at the top"
+msgstr "顶部光晕"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "制作主题时，整个应用都会显示它。四处看看再回来，什么都不会丢失。"
+
+msgid "Start from"
+msgstr "起始主题"
+
+msgid "Replaces the colours below."
+msgstr "替换下面的颜色。"
+
+msgid "Play button, switches and what's on."
+msgstr "播放按钮、开关和已开启的内容。"
+
+msgid "The other shades follow along."
+msgstr "其他色调会随之变化。"
+
+msgid "The frame around the panels."
+msgstr "面板周围的边框。"
+
+msgid "All colours"
+msgstr "所有颜色"
+
+msgid "Save theme"
+msgstr "保存主题"
+
+msgid "Theme name"
+msgstr "主题名称"
+
+msgid "My theme"
+msgstr "我的主题"
+
+msgid "{name} code"
+msgstr "{name}代码"
+
+msgid "Text is hard to read on this background."
+msgstr "文字在此背景上难以阅读。"
+
+msgid "Text is hard to read on the bars."
+msgstr "文字在栏上难以阅读。"
+
+msgid "Quiet text is hard to read on this background."
+msgstr "柔和文字在此背景上难以阅读。"
+
+msgid "The accent hardly stands out from the background."
+msgstr "强调色与背景几乎没有区别。"
+
+msgid "Fix it"
+msgstr "修复"
+
+msgid "Trying out “{name}”"
+msgstr "正在试用“{name}”"
+
+msgid "Back to the theme maker"
+msgstr "返回主题制作"
+
+msgid "Make your own"
+msgstr "自己制作"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "From your themes folder"
+msgstr "来自你的主题文件夹"
+
+msgid "The theme could not be saved."
+msgstr "无法保存主题。"

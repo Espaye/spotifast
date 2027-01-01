@@ -4797,3 +4797,114 @@ msgstr ""
 
 msgid "All skins"
 msgstr ""
+
+msgid "Background"
+msgstr ""
+
+msgid "Bars"
+msgstr ""
+
+msgid "Cards"
+msgstr ""
+
+msgid "Under the pointer"
+msgstr ""
+
+msgid "Selected"
+msgstr ""
+
+msgid "Lines"
+msgstr ""
+
+msgid "Text"
+msgstr ""
+
+msgid "Quiet text"
+msgstr ""
+
+msgid "Faint text"
+msgstr ""
+
+msgid "Accent"
+msgstr ""
+
+msgid "Accent under the pointer"
+msgstr ""
+
+msgid "Icons on the accent"
+msgstr ""
+
+msgid "Errors"
+msgstr ""
+
+msgid "Warnings"
+msgstr ""
+
+msgid "Glow at the top"
+msgstr ""
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr ""
+
+msgid "Start from"
+msgstr ""
+
+msgid "Replaces the colours below."
+msgstr ""
+
+msgid "Play button, switches and what's on."
+msgstr ""
+
+msgid "The other shades follow along."
+msgstr ""
+
+msgid "The frame around the panels."
+msgstr ""
+
+msgid "All colours"
+msgstr ""
+
+msgid "Save theme"
+msgstr ""
+
+msgid "Theme name"
+msgstr ""
+
+msgid "My theme"
+msgstr ""
+
+msgid "{name} code"
+msgstr ""
+
+msgid "Text is hard to read on this background."
+msgstr ""
+
+msgid "Text is hard to read on the bars."
+msgstr ""
+
+msgid "Quiet text is hard to read on this background."
+msgstr ""
+
+msgid "The accent hardly stands out from the background."
+msgstr ""
+
+msgid "Fix it"
+msgstr ""
+
+msgid "Trying out “{name}”"
+msgstr ""
+
+msgid "Back to the theme maker"
+msgstr ""
+
+msgid "Make your own"
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "From your themes folder"
+msgstr ""
+
+msgid "The theme could not be saved."
+msgstr ""

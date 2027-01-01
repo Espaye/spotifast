@@ -4957,3 +4957,114 @@ msgstr "Thanh trình phát"
 
 msgid "All skins"
 msgstr "Tất cả giao diện"
+
+msgid "Background"
+msgstr "Nền"
+
+msgid "Bars"
+msgstr "Thanh"
+
+msgid "Cards"
+msgstr "Thẻ"
+
+msgid "Under the pointer"
+msgstr "Dưới con trỏ"
+
+msgid "Selected"
+msgstr "Đã chọn"
+
+msgid "Lines"
+msgstr "Đường kẻ"
+
+msgid "Text"
+msgstr "Văn bản"
+
+msgid "Quiet text"
+msgstr "Văn bản dịu"
+
+msgid "Faint text"
+msgstr "Văn bản mờ"
+
+msgid "Accent"
+msgstr "Màu nhấn"
+
+msgid "Accent under the pointer"
+msgstr "Màu nhấn dưới con trỏ"
+
+msgid "Icons on the accent"
+msgstr "Biểu tượng trên màu nhấn"
+
+msgid "Errors"
+msgstr "Lỗi"
+
+msgid "Warnings"
+msgstr "Cảnh báo"
+
+msgid "Glow at the top"
+msgstr "Ánh sáng phía trên"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Toàn bộ ứng dụng hiển thị chủ đề trong khi bạn tạo. Hãy xem quanh rồi quay lại: không mất gì cả."
+
+msgid "Start from"
+msgstr "Bắt đầu từ"
+
+msgid "Replaces the colours below."
+msgstr "Thay thế các màu bên dưới."
+
+msgid "Play button, switches and what's on."
+msgstr "Nút phát, công tắc và những gì đang bật."
+
+msgid "The other shades follow along."
+msgstr "Các sắc độ khác sẽ thay đổi theo."
+
+msgid "The frame around the panels."
+msgstr "Khung quanh các bảng."
+
+msgid "All colours"
+msgstr "Tất cả màu"
+
+msgid "Save theme"
+msgstr "Lưu chủ đề"
+
+msgid "Theme name"
+msgstr "Tên chủ đề"
+
+msgid "My theme"
+msgstr "Chủ đề của tôi"
+
+msgid "{name} code"
+msgstr "Mã {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Văn bản khó đọc trên nền này."
+
+msgid "Text is hard to read on the bars."
+msgstr "Văn bản khó đọc trên các thanh."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Văn bản dịu khó đọc trên nền này."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Màu nhấn gần như không nổi bật trên nền."
+
+msgid "Fix it"
+msgstr "Sửa"
+
+msgid "Trying out “{name}”"
+msgstr "Đang thử “{name}”"
+
+msgid "Back to the theme maker"
+msgstr "Quay lại trình tạo chủ đề"
+
+msgid "Make your own"
+msgstr "Tự tạo"
+
+msgid "Edit"
+msgstr "Chỉnh sửa"
+
+msgid "From your themes folder"
+msgstr "Từ thư mục chủ đề của bạn"
+
+msgid "The theme could not be saved."
+msgstr "Không thể lưu chủ đề."

@@ -5033,3 +5033,114 @@ msgstr "Spelerbalk"
 
 msgid "All skins"
 msgstr "Alle skins"
+
+msgid "Background"
+msgstr "Achtergrond"
+
+msgid "Bars"
+msgstr "Balken"
+
+msgid "Cards"
+msgstr "Kaarten"
+
+msgid "Under the pointer"
+msgstr "Onder de aanwijzer"
+
+msgid "Selected"
+msgstr "Geselecteerd"
+
+msgid "Lines"
+msgstr "Lijnen"
+
+msgid "Text"
+msgstr "Tekst"
+
+msgid "Quiet text"
+msgstr "Rustige tekst"
+
+msgid "Faint text"
+msgstr "Vage tekst"
+
+msgid "Accent"
+msgstr "Accent"
+
+msgid "Accent under the pointer"
+msgstr "Accent onder de aanwijzer"
+
+msgid "Icons on the accent"
+msgstr "Pictogrammen op het accent"
+
+msgid "Errors"
+msgstr "Fouten"
+
+msgid "Warnings"
+msgstr "Waarschuwingen"
+
+msgid "Glow at the top"
+msgstr "Gloed bovenaan"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "De hele app toont je thema terwijl je het maakt. Kijk gerust rond en kom terug: er gaat niets verloren."
+
+msgid "Start from"
+msgstr "Beginnen met"
+
+msgid "Replaces the colours below."
+msgstr "Vervangt de kleuren hieronder."
+
+msgid "Play button, switches and what's on."
+msgstr "Afspeelknop, schakelaars en wat aanstaat."
+
+msgid "The other shades follow along."
+msgstr "De andere tinten gaan mee."
+
+msgid "The frame around the panels."
+msgstr "Het kader rond de panelen."
+
+msgid "All colours"
+msgstr "Alle kleuren"
+
+msgid "Save theme"
+msgstr "Thema opslaan"
+
+msgid "Theme name"
+msgstr "Naam van het thema"
+
+msgid "My theme"
+msgstr "Mijn thema"
+
+msgid "{name} code"
+msgstr "Code van {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Tekst is moeilijk te lezen op deze achtergrond."
+
+msgid "Text is hard to read on the bars."
+msgstr "Tekst is moeilijk te lezen op de balken."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Rustige tekst is moeilijk te lezen op deze achtergrond."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Het accent valt nauwelijks op tegen de achtergrond."
+
+msgid "Fix it"
+msgstr "Herstellen"
+
+msgid "Trying out “{name}”"
+msgstr "‘{name}’ uitproberen"
+
+msgid "Back to the theme maker"
+msgstr "Terug naar de themamaker"
+
+msgid "Make your own"
+msgstr "Zelf maken"
+
+msgid "Edit"
+msgstr "Bewerken"
+
+msgid "From your themes folder"
+msgstr "Uit je themamap"
+
+msgid "The theme could not be saved."
+msgstr "Het thema kon niet worden opgeslagen."

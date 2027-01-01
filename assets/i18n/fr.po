@@ -5074,3 +5074,114 @@ msgstr "Barre de lecture"
 
 msgid "All skins"
 msgstr "Tous les skins"
+
+msgid "Background"
+msgstr "Arrière-plan"
+
+msgid "Bars"
+msgstr "Barres"
+
+msgid "Cards"
+msgstr "Cartes"
+
+msgid "Under the pointer"
+msgstr "Sous le pointeur"
+
+msgid "Selected"
+msgstr "Sélectionné"
+
+msgid "Lines"
+msgstr "Lignes"
+
+msgid "Text"
+msgstr "Texte"
+
+msgid "Quiet text"
+msgstr "Texte discret"
+
+msgid "Faint text"
+msgstr "Texte pâle"
+
+msgid "Accent"
+msgstr "Accent"
+
+msgid "Accent under the pointer"
+msgstr "Accent sous le pointeur"
+
+msgid "Icons on the accent"
+msgstr "Icônes sur l'accent"
+
+msgid "Errors"
+msgstr "Erreurs"
+
+msgid "Warnings"
+msgstr "Avertissements"
+
+msgid "Glow at the top"
+msgstr "Lueur en haut"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Toute l'application affiche votre thème pendant que vous le créez. Faites un tour et revenez : rien n'est perdu."
+
+msgid "Start from"
+msgstr "Partir de"
+
+msgid "Replaces the colours below."
+msgstr "Remplace les couleurs ci-dessous."
+
+msgid "Play button, switches and what's on."
+msgstr "Bouton de lecture, interrupteurs et éléments actifs."
+
+msgid "The other shades follow along."
+msgstr "Les autres nuances s'adaptent."
+
+msgid "The frame around the panels."
+msgstr "Le cadre autour des panneaux."
+
+msgid "All colours"
+msgstr "Toutes les couleurs"
+
+msgid "Save theme"
+msgstr "Enregistrer le thème"
+
+msgid "Theme name"
+msgstr "Nom du thème"
+
+msgid "My theme"
+msgstr "Mon thème"
+
+msgid "{name} code"
+msgstr "Code de {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Le texte est difficile à lire sur cet arrière-plan."
+
+msgid "Text is hard to read on the bars."
+msgstr "Le texte est difficile à lire sur les barres."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Le texte discret est difficile à lire sur cet arrière-plan."
+
+msgid "The accent hardly stands out from the background."
+msgstr "L'accent se distingue à peine de l'arrière-plan."
+
+msgid "Fix it"
+msgstr "Corriger"
+
+msgid "Trying out “{name}”"
+msgstr "Essai de « {name} »"
+
+msgid "Back to the theme maker"
+msgstr "Retour au créateur de thèmes"
+
+msgid "Make your own"
+msgstr "Créer le vôtre"
+
+msgid "Edit"
+msgstr "Modifier"
+
+msgid "From your themes folder"
+msgstr "De votre dossier de thèmes"
+
+msgid "The theme could not be saved."
+msgstr "Le thème n'a pas pu être enregistré."

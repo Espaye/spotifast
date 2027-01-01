@@ -10455,6 +10455,63 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The maker opens on the theme on screen, dresses the whole window in
+    /// each change, leads back from other pages, and gives the earlier theme
+    /// back when it is left. Saving chooses the new theme.
+    #[test]
+    fn the_theme_maker_shows_a_theme_everywhere_until_it_is_saved_or_left() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("theme-maker");
+        app.reveal_theme_changes = false;
+        // The demo writes no files.
+        app.offline = true;
+        app.apply(Action::SetTheme(crate::settings::ThemeChoice::Dark), &ctx);
+        app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Appearance);
+        let has = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            tree.nodes.iter().any(|(_, node)| node.label() == Some(name))
+        };
+        let click = |app: &mut App, name: &str| {
+            accessible_frame(&ctx, app, vec![]);
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let node = accessible_node(&tree, name, Role::Button);
+            let event = accessible_action(node, AccessibleAction::Click, None);
+            accessible_frame(&ctx, app, vec![event]);
+            accessible_frame(&ctx, app, vec![]);
+            accessible_frame(&ctx, app, vec![])
+        };
+
+        let tree = click(&mut app, "Make your own");
+        assert!(has(&tree, "Theme name"), "the maker replaces the section");
+        assert!(!has(&tree, "Compact track list"));
+        assert_eq!(app.palette, crate::theme::Palette::dark());
+
+        click(&mut app, "#F6F3EE");
+        let window = egui::Color32::from_rgb(0xf6, 0xf3, 0xee);
+        assert_eq!(app.palette.window, window, "the window wears it");
+        assert!(!app.palette.dark);
+
+        app.open(Page::Home);
+        let tree = click(&mut app, "Back to the theme maker");
+        assert_eq!(*app.page(), Page::Settings);
+        assert!(has(&tree, "Theme name"));
+        assert!(!has(&tree, "Back to the theme maker"));
+
+        click(&mut app, "Cancel");
+        assert!(app.theme_draft.is_none());
+        assert_eq!(app.palette, crate::theme::Palette::dark());
+        assert_eq!(app.settings.custom_theme, None);
+
+        click(&mut app, "Make your own");
+        click(&mut app, "#F6F3EE");
+        let tree = click(&mut app, "Save theme");
+        assert!(has(&tree, "Compact track list"), "the section is back");
+        assert_eq!(app.settings.custom_theme.as_deref(), Some("My theme.json"));
+        assert_eq!(app.palette.window, window);
+        assert!(!app.dirs.config.join("themes/My theme.json").exists());
+        app.backend.shutdown();
+    }
+
     /// Follow system offers a light and a dark theme, each listing only the
     /// palettes of its base; a fixed choice hides them (#619).
     #[test]

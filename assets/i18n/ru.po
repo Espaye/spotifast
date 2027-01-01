@@ -5055,3 +5055,114 @@ msgstr "Панель плеера"
 
 msgid "All skins"
 msgstr "Все обложки"
+
+msgid "Background"
+msgstr "Фон"
+
+msgid "Bars"
+msgstr "Панели"
+
+msgid "Cards"
+msgstr "Карточки"
+
+msgid "Under the pointer"
+msgstr "Под указателем"
+
+msgid "Selected"
+msgstr "Выбранное"
+
+msgid "Lines"
+msgstr "Линии"
+
+msgid "Text"
+msgstr "Текст"
+
+msgid "Quiet text"
+msgstr "Приглушённый текст"
+
+msgid "Faint text"
+msgstr "Бледный текст"
+
+msgid "Accent"
+msgstr "Акцент"
+
+msgid "Accent under the pointer"
+msgstr "Акцент под указателем"
+
+msgid "Icons on the accent"
+msgstr "Значки на акценте"
+
+msgid "Errors"
+msgstr "Ошибки"
+
+msgid "Warnings"
+msgstr "Предупреждения"
+
+msgid "Glow at the top"
+msgstr "Свечение вверху"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Всё приложение показывает вашу тему, пока вы её создаёте. Осмотритесь и возвращайтесь: ничего не пропадёт."
+
+msgid "Start from"
+msgstr "Начать с"
+
+msgid "Replaces the colours below."
+msgstr "Заменяет цвета ниже."
+
+msgid "Play button, switches and what's on."
+msgstr "Кнопка воспроизведения, переключатели и всё включённое."
+
+msgid "The other shades follow along."
+msgstr "Остальные оттенки подстроятся."
+
+msgid "The frame around the panels."
+msgstr "Рамка вокруг областей."
+
+msgid "All colours"
+msgstr "Все цвета"
+
+msgid "Save theme"
+msgstr "Сохранить тему"
+
+msgid "Theme name"
+msgstr "Название темы"
+
+msgid "My theme"
+msgstr "Моя тема"
+
+msgid "{name} code"
+msgstr "Код: {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Текст плохо читается на этом фоне."
+
+msgid "Text is hard to read on the bars."
+msgstr "Текст плохо читается на панелях."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Приглушённый текст плохо читается на этом фоне."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Акцент почти не выделяется на фоне."
+
+msgid "Fix it"
+msgstr "Исправить"
+
+msgid "Trying out “{name}”"
+msgstr "Примеряется «{name}»"
+
+msgid "Back to the theme maker"
+msgstr "Вернуться к созданию темы"
+
+msgid "Make your own"
+msgstr "Создать свою"
+
+msgid "Edit"
+msgstr "Изменить"
+
+msgid "From your themes folder"
+msgstr "Из вашей папки тем"
+
+msgid "The theme could not be saved."
+msgstr "Не удалось сохранить тему."

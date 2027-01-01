@@ -5024,3 +5024,114 @@ msgstr "Oynatıcı çubuğu"
 
 msgid "All skins"
 msgstr "Tüm kaplamalar"
+
+msgid "Background"
+msgstr "Arka plan"
+
+msgid "Bars"
+msgstr "Çubuklar"
+
+msgid "Cards"
+msgstr "Kartlar"
+
+msgid "Under the pointer"
+msgstr "İmlecin altında"
+
+msgid "Selected"
+msgstr "Seçili"
+
+msgid "Lines"
+msgstr "Çizgiler"
+
+msgid "Text"
+msgstr "Metin"
+
+msgid "Quiet text"
+msgstr "Sakin metin"
+
+msgid "Faint text"
+msgstr "Soluk metin"
+
+msgid "Accent"
+msgstr "Vurgu"
+
+msgid "Accent under the pointer"
+msgstr "İmlecin altındaki vurgu"
+
+msgid "Icons on the accent"
+msgstr "Vurgu üzerindeki simgeler"
+
+msgid "Errors"
+msgstr "Hatalar"
+
+msgid "Warnings"
+msgstr "Uyarılar"
+
+msgid "Glow at the top"
+msgstr "Üstteki parıltı"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Siz hazırlarken uygulamanın tamamı temanızı gösterir. Etrafa bakıp geri gelin: hiçbir şey kaybolmaz."
+
+msgid "Start from"
+msgstr "Başlangıç teması"
+
+msgid "Replaces the colours below."
+msgstr "Aşağıdaki renklerin yerini alır."
+
+msgid "Play button, switches and what's on."
+msgstr "Çal düğmesi, anahtarlar ve açık olanlar."
+
+msgid "The other shades follow along."
+msgstr "Diğer tonlar buna uyar."
+
+msgid "The frame around the panels."
+msgstr "Panellerin çevresindeki çerçeve."
+
+msgid "All colours"
+msgstr "Tüm renkler"
+
+msgid "Save theme"
+msgstr "Temayı kaydet"
+
+msgid "Theme name"
+msgstr "Tema adı"
+
+msgid "My theme"
+msgstr "Temam"
+
+msgid "{name} code"
+msgstr "{name} kodu"
+
+msgid "Text is hard to read on this background."
+msgstr "Metin bu arka planda zor okunuyor."
+
+msgid "Text is hard to read on the bars."
+msgstr "Metin çubuklarda zor okunuyor."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Sakin metin bu arka planda zor okunuyor."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Vurgu arka plandan zor ayırt ediliyor."
+
+msgid "Fix it"
+msgstr "Düzelt"
+
+msgid "Trying out “{name}”"
+msgstr "“{name}” deneniyor"
+
+msgid "Back to the theme maker"
+msgstr "Tema oluşturucuya dön"
+
+msgid "Make your own"
+msgstr "Kendinizinkini yapın"
+
+msgid "Edit"
+msgstr "Düzenle"
+
+msgid "From your themes folder"
+msgstr "Temalar klasörünüzden"
+
+msgid "The theme could not be saved."
+msgstr "Tema kaydedilemedi."

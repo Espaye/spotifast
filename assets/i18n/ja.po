@@ -5006,3 +5006,114 @@ msgstr "プレーヤーバー"
 
 msgid "All skins"
 msgstr "すべてのスキン"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "Bars"
+msgstr "バー"
+
+msgid "Cards"
+msgstr "カード"
+
+msgid "Under the pointer"
+msgstr "ポインターの下"
+
+msgid "Selected"
+msgstr "選択中"
+
+msgid "Lines"
+msgstr "線"
+
+msgid "Text"
+msgstr "テキスト"
+
+msgid "Quiet text"
+msgstr "控えめなテキスト"
+
+msgid "Faint text"
+msgstr "薄いテキスト"
+
+msgid "Accent"
+msgstr "アクセント"
+
+msgid "Accent under the pointer"
+msgstr "ポインターの下のアクセント"
+
+msgid "Icons on the accent"
+msgstr "アクセント上のアイコン"
+
+msgid "Errors"
+msgstr "エラー"
+
+msgid "Warnings"
+msgstr "警告"
+
+msgid "Glow at the top"
+msgstr "上部の光"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "作成中はアプリ全体にテーマが表示されます。見て回ってから戻っても、何も失われません。"
+
+msgid "Start from"
+msgstr "元にするテーマ"
+
+msgid "Replaces the colours below."
+msgstr "下の色を置き換えます。"
+
+msgid "Play button, switches and what's on."
+msgstr "再生ボタン、スイッチ、オンになっているもの。"
+
+msgid "The other shades follow along."
+msgstr "他の色合いも合わせて変わります。"
+
+msgid "The frame around the panels."
+msgstr "パネルを囲む枠。"
+
+msgid "All colours"
+msgstr "すべての色"
+
+msgid "Save theme"
+msgstr "テーマを保存"
+
+msgid "Theme name"
+msgstr "テーマ名"
+
+msgid "My theme"
+msgstr "マイテーマ"
+
+msgid "{name} code"
+msgstr "{name}のコード"
+
+msgid "Text is hard to read on this background."
+msgstr "この背景ではテキストが読みにくくなります。"
+
+msgid "Text is hard to read on the bars."
+msgstr "バーの上のテキストが読みにくくなります。"
+
+msgid "Quiet text is hard to read on this background."
+msgstr "この背景では控えめなテキストが読みにくくなります。"
+
+msgid "The accent hardly stands out from the background."
+msgstr "アクセントが背景からほとんど目立ちません。"
+
+msgid "Fix it"
+msgstr "修正"
+
+msgid "Trying out “{name}”"
+msgstr "「{name}」を試しています"
+
+msgid "Back to the theme maker"
+msgstr "テーマ作成に戻る"
+
+msgid "Make your own"
+msgstr "自分で作る"
+
+msgid "Edit"
+msgstr "編集"
+
+msgid "From your themes folder"
+msgstr "テーマフォルダーから"
+
+msgid "The theme could not be saved."
+msgstr "テーマを保存できませんでした。"

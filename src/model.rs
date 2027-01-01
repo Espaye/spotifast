@@ -1977,6 +1977,17 @@ pub enum Action {
     /// `None`) while the system is in this appearance.
     SetPairTheme(fastframe_theme::Base, Option<String>),
     ReloadThemes,
+    /// Make a theme that starts from the one on screen. The whole window
+    /// shows it until it is saved or discarded.
+    StartThemeDraft,
+    /// Change one of the palette files in the themes folder.
+    EditTheme(String),
+    /// Take the draft's colours from another theme, and keep its name.
+    RestartThemeDraft(crate::theme::ThemeSource),
+    UpdateThemeDraft(Box<crate::theme::ThemeDraft>),
+    DiscardThemeDraft,
+    /// Write the draft to the themes folder and choose it.
+    SaveThemeDraft,
     SetLibraryByYou(bool),
     SetLibrarySort {
         shelf: crate::settings::LibraryShelf,

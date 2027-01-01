@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU8;
 use std::time::{Duration, Instant};
 
 use egui::Color32;
@@ -947,6 +948,70 @@ struct Immersive {
     controls_until: f64,
 }
 
+/// The theme choices a saved draft replaces.
+struct ThemeSelection {
+    custom_theme: Option<String>,
+    custom_theme_cache: Option<theme::CustomTheme>,
+    theme_pair: theme::ThemePair,
+}
+
+impl ThemeSelection {
+    fn of(settings: &Settings) -> Self {
+        Self {
+            custom_theme: settings.custom_theme.clone(),
+            custom_theme_cache: settings.custom_theme_cache.clone(),
+            theme_pair: settings.theme_pair.clone(),
+        }
+    }
+
+    fn restore(self, settings: &mut Settings) {
+        settings.custom_theme = self.custom_theme;
+        settings.custom_theme_cache = self.custom_theme_cache;
+        settings.theme_pair = self.theme_pair;
+    }
+}
+
+/// A theme file the writer has not reported on yet, with what comes back
+/// should it fail.
+struct ThemeSave {
+    filename: String,
+    draft: theme::ThemeDraft,
+    before: ThemeSelection,
+    state: std::sync::Arc<AtomicU8>,
+}
+
+/// Goes with a theme file to the writer, whose only report is the call for a
+/// failure. That call is dropped after the write, which tells of a success.
+struct ThemeWrite {
+    state: std::sync::Arc<AtomicU8>,
+    ctx: egui::Context,
+}
+
+impl ThemeWrite {
+    const PENDING: u8 = 0;
+    const DONE: u8 = 1;
+    const FAILED: u8 = 2;
+
+    fn settle(&self, to: u8) {
+        use std::sync::atomic::Ordering;
+        // The first report counts.
+        let (set, load) = (Ordering::AcqRel, Ordering::Acquire);
+        let pending = Self::PENDING;
+        let _ = self.state.compare_exchange(pending, to, set, load);
+    }
+
+    fn failed(&self) {
+        self.settle(Self::FAILED);
+    }
+}
+
+impl Drop for ThemeWrite {
+    fn drop(&mut self) {
+        self.settle(Self::DONE);
+        self.ctx.request_repaint();
+    }
+}
+
 pub struct App {
     pub dirs: AppDirs,
     pub(crate) storage_usage: crate::storage::Usage,
@@ -1064,6 +1129,10 @@ pub struct App {
     /// applies, on a context that never draws, turn it off.
     pub(crate) reveal_theme_changes: bool,
     pub custom_themes: theme::Catalog,
+    /// The theme being made in Settings, worn by the whole window.
+    pub theme_draft: Option<theme::ThemeDraft>,
+    /// A saved draft on its way to the themes folder.
+    theme_save: Option<ThemeSave>,
 
     pub auth: AuthStatus,
     pub user: Option<User>,
@@ -2279,6 +2348,8 @@ impl App {
             applied_dark: None,
             theme_transition: fastframe_theme::Transition::default(),
             reveal_theme_changes: true,
+            theme_draft: None,
+            theme_save: None,
             auth: AuthStatus::Starting,
             user: None,
             local_device_id: None,
@@ -9111,7 +9182,156 @@ impl App {
         theme::enable_desktop_themes(&mut self.custom_themes);
     }
 
+    /// Whether the themes folder has, or is about to have, a file of this
+    /// name. Only asked when a draft starts or is saved.
+    fn theme_file_taken(&self, filename: &str) -> bool {
+        let saving = self
+            .theme_save
+            .as_ref()
+            .is_some_and(|save| save.filename.eq_ignore_ascii_case(filename));
+        saving
+            || self
+                .custom_themes
+                .themes()
+                .iter()
+                .any(|theme| theme.filename.to_lowercase() == filename.to_lowercase())
+            // A file that is not listed, such as one that cannot be read.
+            || self.dirs.config.join("themes").join(filename).exists()
+    }
+
+    /// Opens the maker on a copy of the theme on screen.
+    fn start_theme_draft(&mut self, ctx: &egui::Context) {
+        let base = fastframe_theme::Base::from_dark(self.palette.dark);
+        let filename = if let Some(filename) = &self.settings.custom_theme {
+            Some(filename.clone())
+        } else if self.settings.theme != ThemeChoice::System {
+            None
+        } else if self.custom_themes.follows_omarchy() {
+            self.custom_themes
+                .system_theme()
+                .map(|theme| theme.filename.clone())
+        } else {
+            self.settings.theme_pair.filename(base).map(str::to_owned)
+        };
+        let source = match filename {
+            Some(filename) if self.custom_themes.find(&filename).is_some() => {
+                theme::ThemeSource::File(filename)
+            }
+            _ => theme::ThemeSource::Own(base),
+        };
+        let name = match &source {
+            theme::ThemeSource::File(filename) if theme::is_own_theme(filename) => {
+                fastframe_theme::display_name(filename).to_owned()
+            }
+            // Translators: the name a new theme gets until the person names it.
+            _ => gettext(self.locale, "My theme").into_owned(),
+        };
+        let name = theme::free_theme_name(&name, |filename| self.theme_file_taken(filename));
+        let palette = self.palette;
+        self.theme_draft = Some(theme::ThemeDraft::new(name, source, &palette));
+        self.show_theme_draft(ctx);
+    }
+
+    /// Shows the draft's colours, or the chosen theme again without one.
+    fn show_theme_draft(&mut self, ctx: &egui::Context) {
+        ctx.set_theme(self.theme_preference());
+        self.apply_theme(ctx);
+        ctx.request_repaint();
+    }
+
+    /// Chooses the draft and hands its file to the writer. Should the write
+    /// fail, the draft and the earlier choice come back.
+    fn save_theme_draft(&mut self, ctx: &egui::Context) {
+        let Some(draft) = self.theme_draft.take() else {
+            return;
+        };
+        let fallback = gettext(self.locale, "My theme");
+        let filename = draft.filename(&fallback, |filename| self.theme_file_taken(filename));
+        let saved = theme::CustomTheme {
+            filename: filename.clone(),
+            palette: draft.palette(),
+        };
+        let before = ThemeSelection::of(&self.settings);
+        // Follow system keeps following when the theme fits the mode the
+        // system is in, or changes one that was chosen for the other mode.
+        // Otherwise the theme becomes the fixed one, so it stays on screen.
+        ctx.set_theme(self.theme_preference());
+        let base = draft.base();
+        let follows = self.settings.custom_theme.is_none()
+            && self.settings.theme == ThemeChoice::System
+            && !self.custom_themes.follows_omarchy();
+        let shown = fastframe_theme::Base::from_dark(ctx.theme() == egui::Theme::Dark);
+        let in_pair = draft.editing().is_some()
+            && self.settings.theme_pair.filename(base) == draft.editing();
+        let paired = follows
+            && (shown == base || in_pair)
+            && self.settings.theme_pair.set(base, Some(&saved));
+        if !paired {
+            self.settings.custom_theme_cache = Some(saved);
+            self.settings.custom_theme = Some(filename.clone());
+        }
+        self.mark_settings_dirty();
+        self.show_theme_draft(ctx);
+        if self.offline {
+            // The demo never writes to the person's themes folder.
+            return;
+        }
+        let write = ThemeWrite {
+            state: std::sync::Arc::new(AtomicU8::new(ThemeWrite::PENDING)),
+            ctx: ctx.clone(),
+        };
+        let text = draft.to_json();
+        let path = self.dirs.config.join("themes").join(&filename);
+        self.theme_save = Some(ThemeSave {
+            filename,
+            draft,
+            before,
+            state: write.state.clone(),
+        });
+        self.files
+            .write_or(&path, text, fastframe_file::Access::Default, move || {
+                write.failed();
+            });
+    }
+
+    /// Lists a saved theme once its file is there, or brings its draft back
+    /// when it could not be written.
+    fn poll_theme_save(&mut self, ctx: &egui::Context) {
+        let Some(state) = self
+            .theme_save
+            .as_ref()
+            .map(|save| save.state.load(std::sync::atomic::Ordering::Acquire))
+            .filter(|state| *state != ThemeWrite::PENDING)
+        else {
+            return;
+        };
+        let Some(save) = self.theme_save.take() else {
+            return;
+        };
+        if state == ThemeWrite::DONE {
+            self.actions.push(Action::ReloadThemes);
+            return;
+        }
+        // A choice made since then stays.
+        if self.settings.custom_theme.as_ref() == Some(&save.filename)
+            || self
+                .settings
+                .theme_pair
+                .filenames()
+                .any(|filename| filename == save.filename)
+        {
+            save.before.restore(&mut self.settings);
+            self.mark_settings_dirty();
+        }
+        if self.theme_draft.is_none() {
+            self.theme_draft = Some(save.draft);
+        }
+        self.show_theme_draft(ctx);
+        self.toast_error(gettext(self.locale, "The theme could not be saved."));
+    }
+
     fn poll_custom_themes(&mut self, ctx: &egui::Context) {
+        self.poll_theme_save(ctx);
         // The themes folder or Omarchy's current theme changed on disk.
         if self.custom_themes.needs_reload() {
             self.actions.push(Action::ReloadThemes);
@@ -9155,10 +9375,19 @@ impl App {
     /// The palette file's colours to show while the system is `dark` or
     /// light, `None` for Spotifast's own Light or Dark.
     fn custom_palette(&self, dark: bool) -> Option<Palette> {
+        if let Some(draft) = &self.theme_draft {
+            return Some(draft.palette());
+        }
         self.settings.cached_palette(dark)
     }
 
     fn theme_preference(&self) -> egui::ThemePreference {
+        if let Some(draft) = &self.theme_draft {
+            return match draft.base() {
+                fastframe_theme::Base::Dark => egui::ThemePreference::Dark,
+                fastframe_theme::Base::Light => egui::ThemePreference::Light,
+            };
+        }
         // One palette fixes light or dark; Follow system's light and dark
         // palettes keep following the system.
         if let Some(palette) = self.settings.fixed_palette() {
@@ -9203,8 +9432,10 @@ impl App {
         });
         if self.applied_dark != Some(dark) || self.palette != palette {
             // The first colours need no reveal, and the mini player's window
-            // is drawn by its skin.
+            // is drawn by its skin. A draft changes with every step of the
+            // colour picker, so it is simply shown.
             if self.reveal_theme_changes
+                && self.theme_draft.is_none()
                 && !self.motion.reduced()
                 && self.applied_dark.is_some()
                 && !self.settings.winamp_window
@@ -9217,11 +9448,16 @@ impl App {
             self.palette = palette;
             theme::apply(ctx, &self.palette);
             crate::motion::apply(ctx, self.motion.reduced());
+            // Art colours differ between light and dark only, so the art is
+            // not read again for every step of a draft.
+            let read_art_again = self.theme_draft.is_none() || self.applied_dark != Some(dark);
             self.applied_dark = Some(dark);
-            self.accents.clear();
-            self.accent_pending.clear();
-            self.accent_missing.clear();
-            self.accent_failed.clear();
+            if read_art_again {
+                self.accents.clear();
+                self.accent_pending.clear();
+                self.accent_missing.clear();
+                self.accent_failed.clear();
+            }
         }
     }
 
@@ -24906,6 +25142,39 @@ impl App {
                 waker.attach(ctx);
                 self.load_custom_themes(&waker);
             }
+            Action::StartThemeDraft => self.start_theme_draft(ctx),
+            Action::EditTheme(filename) => {
+                if let Some(theme) = self.custom_themes.find(&filename) {
+                    self.theme_draft = Some(theme::ThemeDraft::edit(&filename, &theme.palette));
+                    self.show_theme_draft(ctx);
+                }
+            }
+            Action::RestartThemeDraft(source) => {
+                let palette = match &source {
+                    theme::ThemeSource::Own(fastframe_theme::Base::Dark) => Some(Palette::dark()),
+                    theme::ThemeSource::Own(fastframe_theme::Base::Light) => Some(Palette::light()),
+                    theme::ThemeSource::File(filename) => {
+                        self.custom_themes.find(filename).map(|theme| theme.palette)
+                    }
+                };
+                if let (Some(draft), Some(palette)) = (&mut self.theme_draft, palette) {
+                    draft.restart(source, &palette);
+                    self.show_theme_draft(ctx);
+                }
+            }
+            Action::UpdateThemeDraft(draft) => {
+                // Saving or discarding ends the draft; a late change does
+                // not bring it back.
+                if self.theme_draft.is_some() {
+                    self.theme_draft = Some(*draft);
+                    self.show_theme_draft(ctx);
+                }
+            }
+            Action::DiscardThemeDraft => {
+                self.theme_draft = None;
+                self.show_theme_draft(ctx);
+            }
+            Action::SaveThemeDraft => self.save_theme_draft(ctx),
             Action::OpenThemesFolder => {
                 self.backend.send(Command::OpenThemesFolder);
             }
@@ -48657,6 +48926,113 @@ mod tests {
         );
         app.reveal_theme_changes = false;
         app
+    }
+
+    /// Runs frames until the writer has reported on a saved theme.
+    fn settle_theme_save(app: &mut App, ctx: &egui::Context) {
+        let started = Instant::now();
+        while app.theme_save.is_some() {
+            assert!(started.elapsed() < Duration::from_secs(10), "no report");
+            std::thread::sleep(Duration::from_millis(5));
+            app.poll_theme_save(ctx);
+        }
+    }
+
+    /// A saved theme is a file the app reads back, a second one of the same
+    /// name gets its own file, and an edited one keeps its file.
+    #[test]
+    fn a_saved_theme_is_written_to_the_themes_folder_and_chosen() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("theme-maker-save");
+        app.backend.shutdown();
+        app.apply(Action::SetTheme(ThemeChoice::Dark), &ctx);
+        let themes = app.dirs.config.join("themes");
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(themes.join(name)).unwrap();
+            fastframe_theme::parse_palette::<Palette>(&text).unwrap()
+        };
+        for name in ["Sea.json", "Sea 2.json"] {
+            app.apply(Action::StartThemeDraft, &ctx);
+            let mut draft = app.theme_draft.clone().unwrap();
+            draft.name = "Sea".into();
+            draft.change("accent", egui::Color32::from_rgb(0x4c, 0xc2, 0xff));
+            app.apply(Action::UpdateThemeDraft(Box::new(draft)), &ctx);
+            app.apply(Action::SaveThemeDraft, &ctx);
+            settle_theme_save(&mut app, &ctx);
+            assert!(matches!(app.actions.last(), Some(Action::ReloadThemes)));
+            assert_eq!(app.settings.custom_theme.as_deref(), Some(name));
+            assert_eq!(read(name), app.palette);
+        }
+
+        let listed = theme::CustomTheme {
+            filename: "Sea.json".into(),
+            palette: read("Sea.json"),
+        };
+        app.custom_themes = theme::Catalog::preview(vec![listed], false);
+        app.apply(Action::EditTheme("Sea.json".into()), &ctx);
+        let mut draft = app.theme_draft.clone().unwrap();
+        let window = egui::Color32::from_rgb(0x0f, 0x16, 0x26);
+        draft.change("window", window);
+        app.apply(Action::UpdateThemeDraft(Box::new(draft)), &ctx);
+        app.apply(Action::SaveThemeDraft, &ctx);
+        settle_theme_save(&mut app, &ctx);
+        assert_eq!(read("Sea.json").window, window);
+        assert_ne!(read("Sea 2.json").window, window);
+        assert_eq!(std::fs::read_dir(&themes).unwrap().count(), 2);
+    }
+
+    /// A theme that could not be written comes back to the maker, and the
+    /// earlier choice is the saved one again.
+    #[test]
+    fn a_theme_that_cannot_be_written_stays_in_the_maker() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("theme-maker-failure");
+        app.backend.shutdown();
+        app.files = fastframe_file::Writer::with_write(|_, _, _| {
+            Err(std::io::Error::other("the disk is full"))
+        });
+        app.apply(Action::SetTheme(ThemeChoice::Dark), &ctx);
+        app.apply(Action::StartThemeDraft, &ctx);
+        app.apply(Action::SaveThemeDraft, &ctx);
+        assert!(app.theme_draft.is_none());
+        settle_theme_save(&mut app, &ctx);
+        assert!(app.theme_draft.is_some());
+        assert_eq!(app.settings.custom_theme, None);
+        assert!(app.toasts.iter().any(|toast| toast.kind == ToastKind::Error));
+    }
+
+    /// Follow system keeps following when the new theme suits the mode the
+    /// system is in, and the other mode's theme stays.
+    #[test]
+    fn a_saved_theme_joins_follow_system_when_it_suits_the_mode() {
+        use fastframe_theme::Base;
+        let ctx = egui::Context::default();
+        let mut app = test_app("theme-maker-pair");
+        app.backend.shutdown();
+        app.offline = true;
+        app.apply(Action::SetTheme(ThemeChoice::System), &ctx);
+        let shown = Base::from_dark(app.palette.dark);
+        app.apply(Action::StartThemeDraft, &ctx);
+        app.apply(Action::SaveThemeDraft, &ctx);
+        assert_eq!(app.settings.custom_theme, None);
+        assert_eq!(app.settings.theme_pair.filenames().count(), 1);
+        assert!(app.settings.theme_pair.filename(shown).is_some());
+
+        // A theme for the other mode is fixed, so it stays on screen.
+        app.apply(Action::StartThemeDraft, &ctx);
+        let mut draft = app.theme_draft.clone().unwrap();
+        draft.name = "Other".into();
+        draft.change(
+            "window",
+            match shown {
+                Base::Dark => egui::Color32::WHITE,
+                Base::Light => egui::Color32::BLACK,
+            },
+        );
+        app.apply(Action::UpdateThemeDraft(Box::new(draft)), &ctx);
+        app.apply(Action::SaveThemeDraft, &ctx);
+        assert_eq!(app.settings.custom_theme.as_deref(), Some("Other.json"));
+        assert_eq!(app.settings.theme_pair.filenames().count(), 1);
     }
 
     /// #1552: the backend opens folders, so the UI thread never waits for a

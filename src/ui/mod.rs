@@ -29,6 +29,7 @@ pub mod sidebar;
 mod sidebar_strip;
 pub mod skin_cards;
 mod soloist;
+mod theme_maker;
 pub mod topbar;
 mod update;
 pub mod widgets;
@@ -163,6 +164,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     modals(app, ctx);
     update::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette, app.locale);
+    theme_maker::trying_bar(app, ctx);
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
     caption_buttons(ui, &app.palette, app.locale);
     fastframe_titlebar::resize(ui);

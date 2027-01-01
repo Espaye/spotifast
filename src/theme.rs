@@ -1415,9 +1415,453 @@ pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
     text(ui, label, regular(13.0), palette.secondary)
 }
 
+/// What a theme draft starts from: Spotifast's own Light or Dark, or a
+/// palette file by its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThemeSource {
+    Own(fastframe_theme::Base),
+    File(String),
+}
+
+/// What keeps a theme draft from reading well, the first that applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeWarning {
+    TextOnWindow,
+    TextOnBars,
+    QuietText,
+    Accent,
+}
+
+/// The longest name a draft takes, in characters.
+pub const THEME_NAME_MAX: usize = 40;
+
+/// How strong a header's glow is when its colour is chosen in the maker.
+const TINT_ALPHA: u8 = 0x55;
+
+/// A theme being made in Settings. The whole window wears it until it is
+/// saved as a palette file or given up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemeDraft {
+    pub name: String,
+    pub source: ThemeSource,
+    /// The palette file this draft edits, `None` for a new theme.
+    editing: Option<String>,
+    base: fastframe_theme::Base,
+    /// Each colour as red, green, blue and alpha, not premultiplied, so a
+    /// palette file reads back as exactly what was shown.
+    colors: std::collections::BTreeMap<&'static str, [u8; 4]>,
+    /// The colours set by hand, which no other colour changes.
+    own: std::collections::BTreeSet<&'static str>,
+}
+
+impl ThemeDraft {
+    /// A new theme that starts from `palette`.
+    pub fn new(name: String, source: ThemeSource, palette: &Palette) -> Self {
+        let mut draft = Self {
+            name,
+            source,
+            editing: None,
+            base: fastframe_theme::Base::from_dark(palette.dark),
+            colors: std::collections::BTreeMap::new(),
+            own: std::collections::BTreeSet::new(),
+        };
+        draft.take_colors(palette);
+        draft
+    }
+
+    /// A draft of changes to the palette file `filename`. All of its colours
+    /// count as set by hand.
+    pub fn edit(filename: &str, palette: &Palette) -> Self {
+        let name = fastframe_theme::display_name(filename).to_owned();
+        let mut draft = Self::new(name, ThemeSource::File(filename.to_owned()), palette);
+        draft.editing = Some(filename.to_owned());
+        draft.own = draft.colors.keys().copied().collect();
+        draft
+    }
+
+    /// Takes all colours from another theme, and keeps the name.
+    pub fn restart(&mut self, source: ThemeSource, palette: &Palette) {
+        self.source = source;
+        self.base = fastframe_theme::Base::from_dark(palette.dark);
+        self.own.clear();
+        self.take_colors(palette);
+    }
+
+    fn take_colors(&mut self, palette: &Palette) {
+        self.colors = [
+            ("window", palette.window),
+            ("panel", palette.panel),
+            ("surface", palette.surface),
+            ("surface_hover", palette.surface_hover),
+            ("surface_active", palette.surface_active),
+            ("outline", palette.outline),
+            ("text", palette.text),
+            ("secondary", palette.secondary),
+            ("dim", palette.dim),
+            ("accent", palette.accent),
+            ("accent_hover", palette.accent_hover),
+            ("on_accent", palette.on_accent),
+            ("danger", palette.danger),
+            ("warning", palette.warning),
+        ]
+        .into_iter()
+        .map(|(key, color)| (key, color.to_srgba_unmultiplied()))
+        .collect();
+        // These have no row of their own, so they are kept only where the
+        // theme sets them apart from what Spotifast fills in.
+        let plain = self.palette();
+        for (key, color, filled) in [
+            ("tint", palette.tint, plain.tint),
+            ("overlay", palette.overlay, plain.overlay),
+            ("shadow", palette.shadow, plain.shadow),
+        ] {
+            if color != filled {
+                self.colors.insert(key, color.to_srgba_unmultiplied());
+            }
+        }
+    }
+
+    pub fn base(&self) -> fastframe_theme::Base {
+        self.base
+    }
+
+    pub fn editing(&self) -> Option<&str> {
+        self.editing.as_deref()
+    }
+
+    /// One colour without its alpha, as its row shows it. A theme without a
+    /// glow shows the colour the glow would have.
+    pub fn color(&self, key: &str) -> Color32 {
+        let [r, g, b, _] = self
+            .colors
+            .get(key)
+            .or_else(|| self.colors.get("surface_active"))
+            .copied()
+            .unwrap_or_default();
+        Color32::from_rgb(r, g, b)
+    }
+
+    /// Sets one colour by hand, and the ones that follow from it and were
+    /// not set by hand themselves.
+    pub fn change(&mut self, key: &'static str, color: Color32) {
+        use fastframe_theme::Base;
+        let [r, g, b, _] = color.to_array();
+        let alpha = if key == "tint" { TINT_ALPHA } else { u8::MAX };
+        self.colors.insert(key, [r, g, b, alpha]);
+        self.own.insert(key);
+        let chosen = Color32::from_rgb(r, g, b);
+        if key == "window" {
+            let base = Base::from_dark(luminance(chosen) <= 0.2);
+            if base != self.base || contrast(self.color("text"), chosen) < 4.5 {
+                self.own.remove("text");
+            }
+            self.base = base;
+            let dark = base == Base::Dark;
+            let pick = |on_dark: [u8; 3], on_light: [u8; 3]| {
+                let [r, g, b] = if dark { on_dark } else { on_light };
+                Color32::from_rgb(r, g, b)
+            };
+            self.follow("text", pick([0xfa; 3], [0x14, 0x17, 0x1a]));
+            let bars = if dark {
+                mix(chosen, Color32::BLACK, 0.55)
+            } else {
+                mix(chosen, Color32::WHITE, 0.6)
+            };
+            self.follow("panel", bars);
+            self.follow("danger", pick([0xff, 0x73, 0x7a], [0xd6, 0x3b, 0x4c]));
+            self.follow("warning", pick([0xff, 0xc6, 0x64], [0xb8, 0x7a, 0x14]));
+            if !self.own.contains("tint") {
+                self.colors.remove("tint");
+            }
+            self.colors.remove("shadow");
+        }
+        if matches!(key, "window" | "text") {
+            let (window, text) = (self.color("window"), self.color("text"));
+            self.follow("surface", mix(window, text, 0.06));
+            self.follow("surface_hover", mix(window, text, 0.11));
+            self.follow("surface_active", mix(window, text, 0.17));
+            self.follow("outline", mix(window, text, 0.14));
+            self.follow("secondary", mix(text, window, 0.3));
+            self.follow("dim", mix(text, window, 0.46));
+            // Menus follow the page again, as in a file that leaves them out.
+            self.colors.remove("overlay");
+        }
+        if key == "accent" {
+            let toward = if self.base == Base::Dark {
+                Color32::WHITE
+            } else {
+                Color32::BLACK
+            };
+            self.follow("accent_hover", mix(chosen, toward, 0.18));
+            let on_black = contrast(chosen, Color32::BLACK) > contrast(chosen, Color32::WHITE);
+            let on_accent = if on_black {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
+            self.follow("on_accent", on_accent);
+        }
+    }
+
+    /// Fills in a colour that was not set by hand.
+    fn follow(&mut self, key: &'static str, color: Color32) {
+        if !self.own.contains(key) {
+            self.colors.insert(key, color.to_srgba_unmultiplied());
+        }
+    }
+
+    /// What is hard to see in this theme, `None` when it reads well.
+    pub fn warning(&self) -> Option<ThemeWarning> {
+        [
+            ("text", "window", 4.5, ThemeWarning::TextOnWindow),
+            ("text", "panel", 4.5, ThemeWarning::TextOnBars),
+            ("secondary", "window", 3.0, ThemeWarning::QuietText),
+            ("accent", "window", 2.0, ThemeWarning::Accent),
+        ]
+        .into_iter()
+        .find(|(front, back, least, _)| contrast(self.color(front), self.color(back)) < *least)
+        .map(|(_, _, _, warning)| warning)
+    }
+
+    /// Gives the colours behind `warning` back to the ones they follow. The
+    /// accent follows nothing, so that warning changes nothing.
+    pub fn fix(&mut self, warning: ThemeWarning) {
+        let loose: &[&str] = match warning {
+            ThemeWarning::TextOnWindow | ThemeWarning::QuietText => &["text", "secondary", "dim"],
+            ThemeWarning::TextOnBars => &["panel", "text"],
+            ThemeWarning::Accent => return,
+        };
+        self.own.retain(|key| !loose.contains(key));
+        self.change("window", self.color("window"));
+    }
+
+    /// The colours as the palette file reads back.
+    pub fn palette(&self) -> Palette {
+        use fastframe_theme::Palette as _;
+        let mut palette = Palette::base(self.base);
+        for (key, [r, g, b, a]) in &self.colors {
+            palette.set(key, Color32::from_rgba_unmultiplied(*r, *g, *b, *a));
+        }
+        palette.derive(&self.colors.keys().copied().collect());
+        palette
+    }
+
+    /// The palette file: its base and each colour.
+    pub fn to_json(&self) -> String {
+        let base = match self.base {
+            fastframe_theme::Base::Dark => "dark",
+            fastframe_theme::Base::Light => "light",
+        };
+        let colors: std::collections::BTreeMap<_, _> = self
+            .colors
+            .iter()
+            .map(|(key, [r, g, b, a])| {
+                let mut code = format!("#{r:02x}{g:02x}{b:02x}");
+                if *a != u8::MAX {
+                    code.push_str(&format!("{a:02x}"));
+                }
+                (*key, code)
+            })
+            .collect();
+        let file = serde_json::json!({ "base": base, "colors": colors });
+        format!("{file:#}\n")
+    }
+
+    /// The file to save to. An edited theme that kept its name keeps its
+    /// file. Any other name gets a file of its own: a number follows the
+    /// name while `taken` knows the file, in whatever case.
+    pub fn filename(&self, fallback: &str, taken: impl Fn(&str) -> bool) -> String {
+        if let Some(editing) = &self.editing {
+            let kept = fastframe_theme::display_name(editing).to_lowercase();
+            if self.name.trim().to_lowercase() == kept {
+                return editing.clone();
+            }
+        }
+        let name = file_stem(&self.name).unwrap_or_else(|| fallback.to_owned());
+        format!("{}.json", free_theme_name(&name, taken))
+    }
+}
+
+/// Whether a palette file is the person's own to change, rather than one of
+/// the shared palettes or the one Omarchy rewrites.
+pub fn is_own_theme(filename: &str) -> bool {
+    !filename.eq_ignore_ascii_case(fastframe_theme::omarchy::FILENAME)
+        && !fastframe_theme::presets::FILES
+            .iter()
+            .any(|(preset, _)| preset.eq_ignore_ascii_case(filename))
+}
+
+/// `name`, with a number after it while its palette file is taken or belongs
+/// to a shared palette or Omarchy.
+pub fn free_theme_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut free = name.to_owned();
+    let mut number = 2;
+    loop {
+        let filename = format!("{free}.json");
+        if is_own_theme(&filename) && !taken(&filename) {
+            return free;
+        }
+        free = format!("{name} {number}");
+        number += 1;
+    }
+}
+
+/// A theme's name as a file name on every system, without the ending:
+/// nothing that separates folders, that Windows refuses or that hides the
+/// file. `None` when nothing is left.
+fn file_stem(name: &str) -> Option<String> {
+    let kept: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !r#"\/:*?"<>|"#.contains(*c))
+        .take(THEME_NAME_MAX)
+        .collect();
+    let stem = kept.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if stem.is_empty() {
+        return None;
+    }
+    // Windows keeps these for devices, whatever follows the first dot.
+    let device = stem.split('.').next().unwrap_or(stem).trim_end();
+    let device = device.to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        device
+            .strip_prefix(prefix)
+            .is_some_and(|rest| matches!(rest, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+    };
+    if matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || numbered("COM")
+        || numbered("LPT")
+    {
+        return Some(format!("Theme {stem}"));
+    }
+    Some(stem.to_owned())
+}
+
+/// `from` with `amount` of `to` in it, per sRGB channel.
+fn mix(from: Color32, to: Color32, amount: f32) -> Color32 {
+    let channel = |index: usize| {
+        let (from, to) = (f32::from(from[index]), f32::from(to[index]));
+        (from + (to - from) * amount).round() as u8
+    };
+    Color32::from_rgb(channel(0), channel(1), channel(2))
+}
+
+/// WCAG's relative luminance of an opaque colour.
+fn luminance(color: Color32) -> f32 {
+    let linear = egui::Rgba::from(color);
+    0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+}
+
+/// WCAG's contrast between two opaque colours, from 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    fn draft(palette: Palette) -> ThemeDraft {
+        let source = ThemeSource::Own(fastframe_theme::Base::from_dark(palette.dark));
+        ThemeDraft::new("My theme".into(), source, &palette)
+    }
+
+    /// What the maker shows is what its file reads back, for a theme that
+    /// was only copied and for one with colours and a glow of its own.
+    #[test]
+    fn a_theme_draft_reads_back_from_its_file_as_shown() {
+        for palette in [Palette::dark(), Palette::light()] {
+            let mut draft = draft(palette);
+            assert_eq!(draft.palette(), palette, "a copy looks the same");
+            let read = fastframe_theme::parse_palette::<Palette>(&draft.to_json());
+            assert_eq!(read, Ok(palette));
+
+            draft.change("window", Color32::from_rgb(0x1d, 0x14, 0x28));
+            draft.change("accent", Color32::from_rgb(0xff, 0x6f, 0xa5));
+            draft.change("tint", Color32::from_rgb(0x40, 0x80, 0xc0));
+            let read = fastframe_theme::parse_palette::<Palette>(&draft.to_json());
+            assert_eq!(read, Ok(draft.palette()));
+            assert!(draft.to_json().contains("#4080c055"));
+        }
+    }
+
+    /// The colours that follow from the background change with it, and one
+    /// set by hand stays.
+    #[test]
+    fn a_draft_background_carries_the_shades_not_set_by_hand() {
+        let mut draft = draft(Palette::dark());
+        let cards = Color32::from_rgb(0x33, 0x22, 0x44);
+        draft.change("surface", cards);
+        draft.change("window", Color32::from_rgb(0xf6, 0xf3, 0xee));
+        assert_eq!(draft.base(), fastframe_theme::Base::Light);
+        let palette = draft.palette();
+        assert!(!palette.dark);
+        assert_eq!(palette.surface, cards);
+        assert_eq!(palette.text, Color32::from_rgb(0x14, 0x17, 0x1a));
+        assert_eq!(palette.overlay, palette.panel, "menus follow the bars");
+        assert!(contrast(palette.text, palette.surface_hover) > 4.5);
+        draft.change("accent", Color32::from_rgb(0xff, 0xe0, 0x66));
+        assert_eq!(draft.color("on_accent"), Color32::BLACK);
+    }
+
+    #[test]
+    fn a_draft_that_is_hard_to_read_says_so_and_can_be_fixed() {
+        let mut dark = draft(Palette::dark());
+        assert_eq!(dark.warning(), None);
+        dark.change("text", Color32::from_rgb(0x30, 0x30, 0x30));
+        assert_eq!(dark.warning(), Some(ThemeWarning::TextOnWindow));
+        dark.fix(ThemeWarning::TextOnWindow);
+        assert_eq!(dark.warning(), None);
+
+        dark.change("panel", Color32::WHITE);
+        assert_eq!(dark.warning(), Some(ThemeWarning::TextOnBars));
+        dark.fix(ThemeWarning::TextOnBars);
+        assert_eq!(dark.warning(), None);
+
+        dark.change("secondary", Color32::from_rgb(0x20, 0x20, 0x20));
+        assert_eq!(dark.warning(), Some(ThemeWarning::QuietText));
+        dark.fix(ThemeWarning::QuietText);
+        assert_eq!(dark.warning(), None);
+
+        dark.change("accent", Color32::from_rgb(0x18, 0x18, 0x18));
+        assert_eq!(dark.warning(), Some(ThemeWarning::Accent));
+    }
+
+    /// A theme is never saved over another one's file, under a name a system
+    /// refuses, or outside the themes folder.
+    #[test]
+    fn a_draft_gets_a_safe_file_of_its_own() {
+        let taken = |filename: &str| filename.eq_ignore_ascii_case("night sky.json");
+        let named = |name: &str| {
+            let mut draft = draft(Palette::dark());
+            draft.name = name.into();
+            draft.filename("My theme", taken)
+        };
+        for (name, filename) in [
+            ("Sea", "Sea.json"),
+            ("Night Sky", "Night Sky 2.json"),
+            ("../../etc/Sea", "etcSea.json"),
+            ("C:\\Sea", "CSea.json"),
+            (" .Sea. ", "Sea.json"),
+            ("  ", "My theme.json"),
+            ("con", "Theme con.json"),
+            ("COM1.old", "Theme COM1.old.json"),
+            ("Come", "Come.json"),
+            ("Omarchy", "Omarchy 2.json"),
+            ("nord", "nord 2.json"),
+        ] {
+            assert_eq!(named(name), filename, "{name:?}");
+        }
+
+        let mut edited = ThemeDraft::edit("Night Sky.json", &Palette::dark());
+        assert_eq!(edited.filename("My theme", taken), "Night Sky.json");
+        edited.name = "Night Sky at sea".into();
+        assert_eq!(
+            edited.filename("My theme", taken),
+            "Night Sky at sea.json",
+            "a new name leaves the old file alone"
+        );
+    }
 
     #[test]
     fn floating_scroll_bars_show_only_the_translucent_handle() {

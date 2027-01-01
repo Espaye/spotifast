@@ -4962,3 +4962,114 @@ msgstr "Bilah pemutar"
 
 msgid "All skins"
 msgstr "Semua skin"
+
+msgid "Background"
+msgstr "Latar belakang"
+
+msgid "Bars"
+msgstr "Bilah"
+
+msgid "Cards"
+msgstr "Kartu"
+
+msgid "Under the pointer"
+msgstr "Di bawah penunjuk"
+
+msgid "Selected"
+msgstr "Dipilih"
+
+msgid "Lines"
+msgstr "Garis"
+
+msgid "Text"
+msgstr "Teks"
+
+msgid "Quiet text"
+msgstr "Teks redup"
+
+msgid "Faint text"
+msgstr "Teks samar"
+
+msgid "Accent"
+msgstr "Aksen"
+
+msgid "Accent under the pointer"
+msgstr "Aksen di bawah penunjuk"
+
+msgid "Icons on the accent"
+msgstr "Ikon di atas aksen"
+
+msgid "Errors"
+msgstr "Kesalahan"
+
+msgid "Warnings"
+msgstr "Peringatan"
+
+msgid "Glow at the top"
+msgstr "Cahaya di bagian atas"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Seluruh aplikasi menampilkan tema Anda selagi Anda membuatnya. Lihat-lihatlah lalu kembali: tidak ada yang hilang."
+
+msgid "Start from"
+msgstr "Mulai dari"
+
+msgid "Replaces the colours below."
+msgstr "Mengganti warna di bawah."
+
+msgid "Play button, switches and what's on."
+msgstr "Tombol putar, sakelar, dan yang sedang aktif."
+
+msgid "The other shades follow along."
+msgstr "Corak lainnya ikut menyesuaikan."
+
+msgid "The frame around the panels."
+msgstr "Bingkai di sekitar panel."
+
+msgid "All colours"
+msgstr "Semua warna"
+
+msgid "Save theme"
+msgstr "Simpan tema"
+
+msgid "Theme name"
+msgstr "Nama tema"
+
+msgid "My theme"
+msgstr "Tema saya"
+
+msgid "{name} code"
+msgstr "Kode {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Teks sulit dibaca di latar belakang ini."
+
+msgid "Text is hard to read on the bars."
+msgstr "Teks sulit dibaca di bilah."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Teks redup sulit dibaca di latar belakang ini."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Aksen hampir tidak terlihat beda dari latar belakang."
+
+msgid "Fix it"
+msgstr "Perbaiki"
+
+msgid "Trying out “{name}”"
+msgstr "Mencoba “{name}”"
+
+msgid "Back to the theme maker"
+msgstr "Kembali ke pembuat tema"
+
+msgid "Make your own"
+msgstr "Buat sendiri"
+
+msgid "Edit"
+msgstr "Edit"
+
+msgid "From your themes folder"
+msgstr "Dari folder tema Anda"
+
+msgid "The theme could not be saved."
+msgstr "Tema tidak dapat disimpan."

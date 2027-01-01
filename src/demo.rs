@@ -13860,6 +13860,71 @@ mod tests {
 
     #[cfg(feature = "demo")]
     #[test]
+    fn both_bars_and_the_picker_keep_the_device_icon_through_play_and_pause() {
+        use crate::theme::Icon;
+        use egui::accesskit::Role;
+
+        let (ctx, mut app) = accessible_app("output-icons");
+        app.backend.set_offline(true);
+        app.show_devices = true;
+        let check = |app: &mut App, icon: Icon, badge: &str, row: &str| {
+            accessible_frame(&ctx, app, vec![]);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let textures = ctx.tex_manager();
+            let textures = textures.read();
+            for label in ["Connect to a device", badge, row] {
+                let id = accessible_node(&tree, label, Role::Button);
+                let (_, node) = tree.nodes.iter().find(|(node, _)| *node == id).unwrap();
+                let bounds = node.bounds().unwrap();
+                // Check the SVG actually painted inside each control.
+                let drawn = output.shapes.iter().find_map(|shape| {
+                    let id = match &shape.shape {
+                        egui::Shape::Rect(rect) => rect.brush.as_ref()?.fill_texture_id,
+                        egui::Shape::Mesh(mesh) => mesh.texture_id,
+                        _ => return None,
+                    };
+                    let center = shape.shape.visual_bounding_rect().center();
+                    if (bounds.x0..=bounds.x1).contains(&f64::from(center.x))
+                        && (bounds.y0..=bounds.y1).contains(&f64::from(center.y))
+                    {
+                        return Some(textures.meta(id)?.name.as_str());
+                    }
+                    None
+                });
+                assert_eq!(drawn, Some(icon.uri()), "{label}");
+            }
+        };
+
+        let here = "Playback on this computer";
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Playing;
+        check(&mut app, Icon::Laptop, here, "Spotifast (this computer)");
+        app.local = crate::player::LocalState::default();
+        check(
+            &mut app,
+            Icon::Speaker,
+            "Playing on Kitchen speaker",
+            "Kitchen speaker",
+        );
+
+        // Our Soloist reports itself to Spotify as a speaker.
+        apply_flags(&mut app, None, Some("soloist-playing,devices"));
+        for playing in [true, false, true] {
+            app.remote.as_mut().unwrap().state.is_playing = playing;
+            check(&mut app, Icon::Laptop, here, "This computer");
+            assert_eq!(app.believed_playing(), playing);
+        }
+        let phone = app.devices[2].clone();
+        app.selected_device = phone.id.clone();
+        app.remote.as_mut().unwrap().state.device = Some(phone);
+        check(&mut app, Icon::Smartphone, "Playing on Pixel 9", "Pixel 9");
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
     fn soloist_local_presentation_keeps_remote_routing_and_other_devices() {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("soloist-local-ui");

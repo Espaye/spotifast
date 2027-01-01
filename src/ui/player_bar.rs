@@ -1235,14 +1235,9 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     ui.add_space(4.0);
     let output = app.play_output();
     let remote = matches!(output, crate::app::PlayOutput::Remote { .. });
-    let icon = match &output {
-        crate::app::PlayOutput::Remote { device, .. } => super::devices::device_icon(&device.kind),
-        crate::app::PlayOutput::Local(_) if !app.believed_playing() => Icon::Laptop,
-        _ => Icon::Speaker,
-    };
     let devices = theme::toggle_icon_button(
         ui,
-        icon,
+        super::devices::output_icon(&output),
         18.0,
         if remote || app.show_devices {
             palette.accent

@@ -464,7 +464,8 @@ fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
     let height = (ui.ctx().content_rect().height() - 210.0).max(100.0);
     let area = egui::ScrollArea::vertical().max_height(height);
     let edge = super::widgets::EdgeList::new(ui, PADDING).height(height);
-    let field = edge.show(ui, area, |ui| {
+    let field = edge
+        .show(ui, area, |ui| {
             // The cover is picked now and uploaded once the playlist exists.
             ui.horizontal(|ui| {
                 if let Some(selected) = &cover.selection {
@@ -629,126 +630,121 @@ fn edit_playlist(app: &mut App, ui: &mut egui::Ui) {
     let area = egui::ScrollArea::vertical().max_height(height);
     let edge = super::widgets::EdgeList::new(ui, PADDING).height(height);
     edge.show(ui, area, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(selected) = &cover.selection {
-                    ui.ctx()
-                        .include_bytes(selected.uri.clone(), selected.jpeg.clone());
-                    ui.add(
-                        egui::Image::new(selected.uri.clone())
-                            .texture_options(crate::images::COVER_TEXTURE)
-                            .fit_to_exact_size(egui::vec2(72.0, 72.0))
-                            .alt_text(gettext(locale, "Selected playlist cover")),
-                    );
-                } else if let Some(url) = &existing_image {
-                    ui.add(
-                        egui::Image::new(url)
-                            .texture_options(crate::images::COVER_TEXTURE)
-                            .fit_to_exact_size(egui::vec2(72.0, 72.0))
-                            .alt_text(gettext(locale, "Current playlist cover")),
-                    );
-                }
-                ui.vertical(|ui| {
-                    if cover.request.is_some() || cover.uploading.is_some() {
-                        theme::spinner(ui, 18.0, palette.accent);
-                        theme::text(
-                            ui,
-                            if cover.uploading.is_some() {
-                                gettext(locale, "Uploading cover…")
-                            } else {
-                                gettext(locale, "Choosing cover…")
-                            },
-                            theme::regular(13.0),
-                            palette.secondary,
-                        );
-                    } else {
-                        if theme::pill_button(ui, &palette, &gettext(locale, "Change cover"), false)
-                            .clicked()
-                        {
-                            app.actions.push(Action::ChoosePlaylistCover(id.clone()));
-                        }
-                        if cover.selection.is_some()
-                            && theme::pill_button(
-                                ui,
-                                &palette,
-                                &gettext(locale, "Upload cover"),
-                                true,
-                            )
-                            .clicked()
-                        {
-                            app.actions.push(Action::UploadPlaylistCover(id.clone()));
-                        }
-                    }
-                });
-            });
-            if let Some(error) = &cover.error {
-                ui.add(egui::Label::new(egui::RichText::new(error).color(palette.text)).wrap());
-            }
-            ui.add_space(10.0);
-            theme::text(
-                ui,
-                gettext(locale, "Name"),
-                theme::medium(13.0),
-                palette.secondary,
-            );
-            text_field(
-                ui,
-                &palette,
-                locale,
-                "edit-name",
-                name,
-                &gettext(locale, "Playlist name"),
-                true,
-            );
-            ui.add_space(10.0);
-            theme::text(
-                ui,
-                gettext(locale, "Description"),
-                theme::medium(13.0),
-                palette.secondary,
-            );
-            Frame::new()
-                .fill(palette.surface)
-                .corner_radius(CornerRadius::same(theme::RADIUS))
-                .inner_margin(Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    super::widgets::text_edit(
-                        ui,
-                        locale,
-                        egui::TextEdit::multiline(description)
-                            .id(egui::Id::unique("edit-description"))
-                            .hint_text(
-                                egui::RichText::new(gettext(locale, "Optional description"))
-                                    .color(palette.dim),
-                            )
-                            .font(theme::regular(14.0))
-                            .frame(egui::Frame::NONE)
-                            .desired_rows(3)
-                            .desired_width(f32::INFINITY),
-                    );
-                });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                // Unknown shows as off; only a change of the switch is sent, so
-                // a playlist nothing has described keeps whatever it was.
-                let mut shown = public.unwrap_or(false);
-                if super::widgets::switch(
-                    ui,
-                    &palette,
-                    &gettext(locale, "Public playlist"),
-                    &mut shown,
-                )
-                .changed()
-                {
-                    *public = Some(shown);
-                }
-                theme::text(
-                    ui,
-                    gettext(locale, "Public playlist"),
-                    theme::regular(14.0),
-                    palette.text,
+        ui.horizontal(|ui| {
+            if let Some(selected) = &cover.selection {
+                ui.ctx()
+                    .include_bytes(selected.uri.clone(), selected.jpeg.clone());
+                ui.add(
+                    egui::Image::new(selected.uri.clone())
+                        .texture_options(crate::images::COVER_TEXTURE)
+                        .fit_to_exact_size(egui::vec2(72.0, 72.0))
+                        .alt_text(gettext(locale, "Selected playlist cover")),
                 );
+            } else if let Some(url) = &existing_image {
+                ui.add(
+                    egui::Image::new(url)
+                        .texture_options(crate::images::COVER_TEXTURE)
+                        .fit_to_exact_size(egui::vec2(72.0, 72.0))
+                        .alt_text(gettext(locale, "Current playlist cover")),
+                );
+            }
+            ui.vertical(|ui| {
+                if cover.request.is_some() || cover.uploading.is_some() {
+                    theme::spinner(ui, 18.0, palette.accent);
+                    theme::text(
+                        ui,
+                        if cover.uploading.is_some() {
+                            gettext(locale, "Uploading cover…")
+                        } else {
+                            gettext(locale, "Choosing cover…")
+                        },
+                        theme::regular(13.0),
+                        palette.secondary,
+                    );
+                } else {
+                    if theme::pill_button(ui, &palette, &gettext(locale, "Change cover"), false)
+                        .clicked()
+                    {
+                        app.actions.push(Action::ChoosePlaylistCover(id.clone()));
+                    }
+                    if cover.selection.is_some()
+                        && theme::pill_button(ui, &palette, &gettext(locale, "Upload cover"), true)
+                            .clicked()
+                    {
+                        app.actions.push(Action::UploadPlaylistCover(id.clone()));
+                    }
+                }
             });
         });
+        if let Some(error) = &cover.error {
+            ui.add(egui::Label::new(egui::RichText::new(error).color(palette.text)).wrap());
+        }
+        ui.add_space(10.0);
+        theme::text(
+            ui,
+            gettext(locale, "Name"),
+            theme::medium(13.0),
+            palette.secondary,
+        );
+        text_field(
+            ui,
+            &palette,
+            locale,
+            "edit-name",
+            name,
+            &gettext(locale, "Playlist name"),
+            true,
+        );
+        ui.add_space(10.0);
+        theme::text(
+            ui,
+            gettext(locale, "Description"),
+            theme::medium(13.0),
+            palette.secondary,
+        );
+        Frame::new()
+            .fill(palette.surface)
+            .corner_radius(CornerRadius::same(theme::RADIUS))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                super::widgets::text_edit(
+                    ui,
+                    locale,
+                    egui::TextEdit::multiline(description)
+                        .id(egui::Id::unique("edit-description"))
+                        .hint_text(
+                            egui::RichText::new(gettext(locale, "Optional description"))
+                                .color(palette.dim),
+                        )
+                        .font(theme::regular(14.0))
+                        .frame(egui::Frame::NONE)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            // Unknown shows as off; only a change of the switch is sent, so
+            // a playlist nothing has described keeps whatever it was.
+            let mut shown = public.unwrap_or(false);
+            if super::widgets::switch(
+                ui,
+                &palette,
+                &gettext(locale, "Public playlist"),
+                &mut shown,
+            )
+            .changed()
+            {
+                *public = Some(shown);
+            }
+            theme::text(
+                ui,
+                gettext(locale, "Public playlist"),
+                theme::regular(14.0),
+                palette.text,
+            );
+        });
+    });
     ui.add_space(20.0);
     let id = id.clone();
     let busy = busy || cover.uploading.is_some() || cover.request.is_some();

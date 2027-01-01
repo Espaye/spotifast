@@ -96,7 +96,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
 
             // Discography.
             ui.add_space(SECTION_GAP);
-            theme::section_title(            // Discography.
             heading(ui, &palette, &gettext(locale, "Discography"));
             ui.add_space(4.0);
             let labels: Vec<_> = DiscographyFilter::ALL
@@ -1466,7 +1465,7 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         if follow_pill(ui, &palette, &follow_label(locale, following)).clicked() {
             app.actions.push(Action::ToggleSaved(artist.uri.clone()));
         }
-        let more = theme::icon_button(        let more = theme::icon_button(
+        let more = theme::icon_button(
             ui,
             Icon::Ellipsis,
             24.0,

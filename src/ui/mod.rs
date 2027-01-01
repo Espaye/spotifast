@@ -529,7 +529,11 @@ fn round_pane(ui: &egui::Ui, pane: Rect) {
 /// the foot of the hero, where the page's own colour starts to come through.
 /// The light theme takes less of it, so dark text stays readable over it.
 fn artist_wash(palette: &theme::Palette, art: Option<Color32>) -> Option<(Color32, Color32)> {
-    let (top, foot) = if palette.dark { (0.85, 0.5) } else { (0.5, 0.3) };
+    let (top, foot) = if palette.dark {
+        (0.85, 0.5)
+    } else {
+        (0.5, 0.3)
+    };
     art.map(|art| {
         (
             blend(palette.window, art, top),
@@ -636,13 +640,7 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                 wash.max.y = wash.top() + 420.0;
                 vec![(wash, blend(palette.window, art, strength), palette.window)]
             } else {
-                page_washes(
-                    &palette,
-                    &page,
-                    overview,
-                    tint,
-                    header_rect(rect, scrolled),
-                )
+                page_washes(&palette, &page, overview, tint, header_rect(rect, scrolled))
             };
             for (wash, top, bottom) in &washes {
                 widgets::paint_vertical_gradient(ui, *wash, *top, *bottom);

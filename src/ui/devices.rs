@@ -239,9 +239,8 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     let palette = app.palette;
     let activating = app.activating_receiver.as_deref() == Some(receiver.name.as_str());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, !activating, &receiver.name)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !activating, &receiver.name));
     let hovered = response.hovered() && !activating;
     paint_row_hover(ui, &response, palette.surface_hover, hovered);
     let icon_rect =
@@ -656,11 +655,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
                     let hovered = response.hovered();
                     paint_row_hover(ui, &response, palette.surface_hover, hovered);
-                    let color = if active {
-                        palette.accent
-                    } else {
-                        palette.text
-                    };
+                    let color = if active { palette.accent } else { palette.text };
                     let icon_rect = Rect::from_center_size(
                         pos2(rect.left() + 24.0, rect.center().y),
                         egui::Vec2::splat(22.0),

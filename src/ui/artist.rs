@@ -995,9 +995,8 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, tint: Option<C
             Sense::click(),
         );
         let label = gettext(locale, "Enlarge cover");
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref())
-        });
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
         theme::focus_ring(ui, &response);
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1218,7 +1217,7 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
 
     let width = ui.available_width();
     let inner = (width - 48.0).max(1.0);
-    let base = if look.about.is_some() { 420.0 } else { 320.0 };
+    let base: f32 = if look.about.is_some() { 420.0 } else { 320.0 };
     let key = egui::Id::unique(("artist-biography", &artist.uri));
     let expanded = ui.data(|data| data.get_temp::<bool>(key).unwrap_or(false));
     let words = biography.as_deref().map(|text| {
@@ -1487,9 +1486,9 @@ pub(super) fn follow_pill(
     label: &str,
 ) -> egui::Response {
     const HEIGHT: f32 = 32.0;
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), theme::semibold(14.0), palette.text);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::semibold(14.0), palette.text);
     let (rect, response) =
         ui.allocate_exact_size(vec2(galley.size().x + 32.0, HEIGHT), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));

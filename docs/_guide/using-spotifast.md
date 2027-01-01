@@ -1152,8 +1152,9 @@ Now Playing opens on the right by default. Click the microphone in the
 player bar to hide or reopen it. The arrow beside the playlist or song
 title collapses the panel. The small player cover and the song title
 both open the album or show. Drag the cover to add the song to a playlist.
-Queue and Devices take its place until you close them. If you hid Now
-Playing, it stays hidden when you close those panels and when you restart.
+Queue and Devices take its place. The arrow in their heading closes the whole
+side; their buttons in the player bar bring Now Playing back. If you hid Now
+Playing, it stays hidden when you restart.
 
 Black dividers meet the rounded corners of the page and side panels. Drag an edge
 to resize a panel. Only the translucent handle of a scroll bar appears,

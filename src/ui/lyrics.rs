@@ -605,11 +605,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
         app.actions.push(Action::ShowPanelTab(tab));
     }
     if close {
-        // Toggling the tab on show closes the panel.
-        app.actions.push(match tab {
-            SongTab::Lyrics => Action::ToggleLyricsPanel,
-            SongTab::Info => Action::ToggleInfoPanel,
-        });
+        app.actions.push(Action::CloseSidePanel);
     }
     if expand {
         app.actions.push(Action::SetLyricsFullscreen(true));

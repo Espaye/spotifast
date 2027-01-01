@@ -54,7 +54,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
         },
     );
     if widgets::panel_title(ui, &palette, app.locale, &title, |_| {}) {
-        app.actions.push(Action::ToggleInfoPanel);
+        app.actions.push(Action::CloseSidePanel);
     }
     let Some(now) = now else {
         widgets::empty_state(

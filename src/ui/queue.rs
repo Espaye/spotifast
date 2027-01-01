@@ -78,7 +78,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             app.actions.push(Action::ShowPanelTab(tab));
         }
         if close {
-            app.actions.push(Action::ToggleQueuePanel);
+            app.actions.push(Action::CloseSidePanel);
         }
         if save {
             app.actions.push(Action::SaveQueueAsPlaylist);
@@ -343,7 +343,7 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
         app.actions.push(Action::SetQueueTab(tab));
     }
     if close {
-        app.actions.push(Action::ToggleQueuePanel);
+        app.actions.push(Action::CloseSidePanel);
     }
     if save {
         app.actions.push(Action::SaveQueueAsPlaylist);

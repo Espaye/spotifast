@@ -24980,6 +24980,17 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
                 } else {
                     // winit retains the original Windows placement, including
+            Action::CloseSidePanel => {
+                self.show_devices = false;
+                self.show_queue_panel = false;
+                self.session_dirty = true;
+                // Beside full-screen lyrics only the queue's column closes.
+                if self.lyrics_fullscreen.is_none() {
+                    self.show_lyrics_panel = false;
+                    self.show_friends_panel = false;
+                    self.now_playing_open = false;
+                }
+            }
                     // maximization. See window::fullscreen_size.
                     crate::ui::player_bar::toggle_fullscreen(ctx, full);
                 }
@@ -49354,6 +49365,39 @@ mod tests {
                 .commands
                 .contains(&egui::ViewportCommand::Fullscreen(true))
         );
+    /// A panel's own close button closes the side, even when Now Playing
+    /// waits behind it.
+    #[test]
+    fn a_panels_close_button_leaves_no_panel_open() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("close-side-panel");
+        for open in [
+            Action::ToggleInfoPanel,
+            Action::ToggleQueuePanel,
+            Action::ToggleDevicesPopup,
+            Action::ToggleFriendsPanel,
+        ] {
+            app.show_lyrics_panel = false;
+            app.now_playing_open = false;
+            app.apply(Action::ToggleInfoPanel, &ctx);
+            assert!(app.show_lyrics_panel && app.now_playing_open);
+            if !matches!(open, Action::ToggleInfoPanel) {
+                app.apply(open, &ctx);
+            }
+            app.apply(Action::CloseSidePanel, &ctx);
+            assert!(!app.show_lyrics_panel && !app.show_queue_panel);
+            assert!(!app.show_devices && !app.show_friends_panel);
+            assert!(!app.now_playing_open);
+        }
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        app.apply(Action::SetLyricsFullscreen(true), &ctx);
+        app.show_queue_panel = true;
+        app.apply(Action::CloseSidePanel, &ctx);
+        assert!(!app.show_queue_panel);
+        assert!(app.lyrics_fullscreen.is_some() && app.now_playing_open);
+        app.backend.shutdown();
+    }
+
         assert!(app.lyrics_fullscreen.is_none());
         let mut input = egui::RawInput::default();
         input

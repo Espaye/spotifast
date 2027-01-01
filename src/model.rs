@@ -1938,6 +1938,9 @@ pub enum Action {
     /// Keep the open sidebar's width for when the strip opens again.
     RememberSidebarWidth,
     ToggleQueuePanel,
+    /// Closes the panel at the right, whichever it shows, for its own close
+    /// button. The player bar's buttons go back to Now Playing instead.
+    CloseSidePanel,
     ToggleLyricsPanel,
     /// Opens the song panel on Info, switches to it, or closes it.
     ToggleInfoPanel,

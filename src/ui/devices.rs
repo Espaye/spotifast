@@ -512,7 +512,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
         ui.add_space(4.0);
     } else {
         if super::widgets::panel_title(ui, &palette, locale, &title, controls) {
-            app.actions.push(Action::ToggleDevicesPopup);
+            app.actions.push(Action::CloseSidePanel);
         }
     }
     let local_id = app.local_device_id.clone();

@@ -289,16 +289,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
-    // Balance the visible Windows header, including the gap below the
-    // control row.
-    let top_padding = if cfg!(windows) && fastframe_titlebar::enabled() {
-        4.0
-    } else {
-        0.0
-    };
-    ui.add_space(window_controls.topbar_top + top_padding);
+    ui.add_space(window_controls.topbar_top);
     ui.allocate_ui_with_layout(
-        vec2(width, content_height - top_padding),
+        vec2(width, content_height),
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(super::widgets::PAGE_PADDING);

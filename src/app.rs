@@ -3857,6 +3857,13 @@ impl App {
 
     /// As `expect_track`, for a request sent to `target`.
     fn expect_track_on(&mut self, target: &Target, uri: String, position_ms: u32) {
+        // A skip to a separate copy of the streamed release must show that
+        // copy's own album, even before the device answers.
+        if let Some(release) = &mut self.played_playlist_release
+            && release.reported_uri.as_deref() == Some(uri.as_str())
+        {
+            release.reported_uri = None;
+        }
         // Another song asked for: no skip is on its way anymore.
         self.queue_skip = None;
         self.queue_skip_passed = None;
@@ -3958,14 +3965,39 @@ impl App {
 
     /// The local engine is the playback authority. A real track change wins
     /// even when the queue's optimistic guess named a different track.
-    fn reconcile_local_track_intent(&mut self, track_changed: bool, reported: Option<&str>) {
+    fn reconcile_local_track_intent(
+        &mut self,
+        track_changed: bool,
+        reported: Option<&crate::player::LocalTrack>,
+    ) {
         let settled = self.intent_track.as_ref().is_some_and(|intent| {
             matches!(intent.confirmation, TrackConfirmation::Local)
-                && (track_changed || reported == Some(intent.uri.as_str()))
+                && (track_changed || reported.is_some_and(|track| track.uri == intent.uri))
         });
-        if settled {
-            self.intent_track = None;
+        if !settled {
+            return;
         }
+        // The built-in player names the release it loaded. Match the new
+        // track itself, even before its details have reached the cache.
+        if track_changed
+            && let Some(track) = reported
+            && track.uri.starts_with("spotify:track:")
+            && let Some((_, played)) = self.requested_playlist_replacement(&track.uri)
+            && self.playback_release_matches(
+                &played.uri,
+                &Track {
+                    uri: track.uri.clone(),
+                    name: track.title.clone(),
+                    artists: track.artists.clone(),
+                    duration_ms: track.duration_ms,
+                    ..Default::default()
+                },
+            )
+            && let Some(release) = &mut self.played_playlist_release
+        {
+            release.reported_uri = Some(track.uri.clone());
+        }
+        self.intent_track = None;
     }
 
     /// A Next up click's skip is still passing the songs above its own.
@@ -4337,15 +4369,27 @@ impl App {
         Some(self.with_selected_playlist_release(now))
     }
 
-    /// A matching replacement must follow the clicked row's request. The
-    /// previous song or a change to another playlist cannot confirm that play.
+    /// Only a fresh request for this particular row can identify a different
+    /// track ID as the release being played in its place.
+    fn requested_playlist_replacement(&self, uri: &str) -> Option<(&TrackIntent, &PlayedRow)> {
+        let intent = self.intent_track.as_ref()?;
+        let played = self.played_row.as_ref()?;
+        let release = self.played_playlist_release.as_ref()?;
+        (intent.playlist_play
+            && intent.uri == release.uri
+            && played.uri == release.uri
+            && uri != release.uri
+            && intent.at.elapsed() < PLAYBACK_HOLD)
+            .then_some((intent, played))
+    }
+
+    /// The previous song or a change to another playlist cannot confirm a
+    /// remote play.
     fn confirmed_playlist_release(&self, reported: Option<&str>) -> bool {
-        let (Some(uri), Some(intent), Some(played), Some(release)) = (
-            reported,
-            self.intent_track.as_ref(),
-            self.played_row.as_ref(),
-            self.played_playlist_release.as_ref(),
-        ) else {
+        let Some(uri) = reported else {
+            return false;
+        };
+        let Some((intent, played)) = self.requested_playlist_replacement(uri) else {
             return false;
         };
         // A replay can resolve to the release already playing. Its position
@@ -4365,12 +4409,7 @@ impl App {
                                 reported.saturating_add(1_000) >= previous
                             })
                 });
-        intent.playlist_play
-            && intent.uri == release.uri
-            && played.uri == release.uri
-            && uri != release.uri
-            && intent.at.elapsed() < PLAYBACK_HOLD
-            && !previous_unchanged
+        !previous_unchanged
             && self
                 .remote
                 .as_ref()
@@ -4380,25 +4419,52 @@ impl App {
                 })
             && self
                 .playback_track(uri)
-                .is_some_and(|track| self.playback_release_matches(&release.uri, track))
+                .is_some_and(|track| self.playback_release_matches(&played.uri, track))
     }
 
-    /// Keep the clicked row's album and artwork when its play is confirmed.
+    /// The album belongs to this play, never to the other release in the
+    /// track cache or to a later copy in the queue.
+    fn selected_playlist_album(&self, uri: &str) -> Option<&Album> {
+        let release = self.played_playlist_release.as_ref()?;
+        (self.played_row.as_ref()?.uri == release.uri
+            && (uri == release.uri || release.reported_uri.as_deref() == Some(uri)))
+            .then_some(&release.album)
+    }
+
     fn with_selected_playlist_release(&self, mut now: NowPlaying) -> NowPlaying {
-        if let Some(release) = &self.played_playlist_release
-            && (now.uri == release.uri || release.reported_uri.as_deref() == Some(now.uri.as_str()))
-            && self
-                .played_row
-                .as_ref()
-                .is_some_and(|played| played.uri == release.uri)
-        {
-            let album = &release.album;
+        if let Some(album) = self.selected_playlist_album(&now.uri) {
             now.album_id = Some(album.id.clone());
             now.album_name = album.name.clone();
             now.art_url = crate::api::models::pick_image(&album.images, 640).map(str::to_string);
             now.art_small = crate::api::models::pick_image(&album.images, 64).map(str::to_string);
         }
         now
+    }
+
+    /// The queue can arrive before the player confirms a replacement or
+    /// still name the song before a skip. Resolve the album on the displayed
+    /// row so both cases follow the player bar without rewriting the queue.
+    pub(crate) fn queue_now_playing(&self) -> Option<PlayableItem> {
+        let queued = self.queue.get()?.currently_playing.as_ref();
+        let Some(now) = self.now_playing() else {
+            return queued
+                .filter(|item| !crate::dj::is_dj_line(item.uri()))
+                .cloned();
+        };
+        if crate::dj::is_dj_line(&now.uri) {
+            return None;
+        }
+        let mut current = queued
+            .filter(|item| item.uri() == now.uri)
+            .cloned()
+            .or_else(|| self.now_playing_item())?;
+        if let PlayableItem::Track(track) = &mut current
+            && let Some(album) = self.selected_playlist_album(&now.uri)
+        {
+            track.album = Some(album.clone());
+            track.duration_ms = now.duration_ms;
+        }
+        Some(current)
     }
 
     fn select_playlist_release(&mut self, context: &str, uri: &str) {
@@ -6852,10 +6918,15 @@ impl App {
             .track
             .as_ref()
             .filter(|_| !passing && (track_changed || skipping_to.is_none()));
-        self.reconcile_local_track_intent(
-            track_changed && !passing,
-            settles_on.map(|track| track.uri.as_str()),
-        );
+        // Even the same URI can now be a separately queued copy.
+        if self.local.is_active()
+            && state.track_sequence != self.local.track_sequence
+            && state.repeat != RepeatMode::Track
+            && let Some(release) = &mut self.played_playlist_release
+        {
+            release.reported_uri = None;
+        }
+        self.reconcile_local_track_intent(track_changed && !passing, settles_on);
         let held_volume = self.held_local_volume(state.volume);
         if held_volume.is_none() && state.volume != self.settings.volume {
             self.settings.volume = state.volume;
@@ -62464,6 +62535,21 @@ mod tests {
         assert_eq!(shown.album_id.as_deref(), Some("celebration"));
         assert_eq!(shown.art_url.as_deref(), Some("yellow"));
         assert!(app.intent_track.is_none());
+        // The Move names the streamed release in the queue, too.
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(PlayableItem::Track(blue.clone())),
+                queue: Vec::new(),
+                manual_count: None,
+            }),
+        });
+        let current = app.queue_now_playing().unwrap();
+        assert_eq!(current.uri(), blue.uri);
+        assert_eq!(current.image(64), Some("yellow"));
+        assert_eq!(current.duration_ms(), blue.duration_ms);
+        app.show_playing_in_recents();
+        assert_eq!(app.recents_view[0].track.image(64), Some("yellow"));
         assert!(app.row_matches_playing_release(
             &pl1_row(),
             0,
@@ -62489,6 +62575,142 @@ mod tests {
             0,
             &PlayableItem::Track(very_different),
         ));
+    }
+
+    #[test]
+    fn a_playlist_click_keeps_its_album_in_the_queue_and_saved_history() {
+        for local in [true, false] {
+            let (ctx, mut app) = if local {
+                let mut app = test_app("local-playlist-cover");
+                app.backend.set_offline(true);
+                app.local_ready = true;
+                app.local.connected = true;
+                (egui::Context::default(), app)
+            } else {
+                let (ctx, mut app) = listening_on_soloist("soloist-playlist-cover");
+                app.selected_device = Some("own".into());
+                (ctx, app)
+            };
+            let yellow = listed("yellow", "Vogue", 316_813, Some("USWB10903600"));
+            let blue = listed("blue", "Vogue", 317_080, Some("USWB19903855"));
+            open_whole_playlist(&mut app, "pl1", std::slice::from_ref(&yellow));
+            app.apply(
+                Action::PlayFromRow {
+                    context: pl1_row(),
+                    uri: yellow.uri.clone(),
+                    index: 0,
+                },
+                &ctx,
+            );
+            app.show_playing_in_recents();
+            assert_eq!(app.recents_view[0].track.image(64), yellow.image(64));
+            let local_play = |track_sequence| LocalState {
+                connected: true,
+                playback: Playback::Playing,
+                track_sequence,
+                track: Some(crate::player::LocalTrack {
+                    uri: blue.uri.clone(),
+                    title: blue.name.clone(),
+                    artists: blue.artists.clone(),
+                    duration_ms: blue.duration_ms,
+                    art_url: Some("cover-blue".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            if local {
+                app.handle_local(local_play(1));
+            } else {
+                app.remote_poll_seq += 1;
+                app.handle_api(ApiResponse::PlaybackState {
+                    seq: app.remote_poll_seq,
+                    result: Ok(Some(PlaybackState {
+                        device: Some(app.devices[0].clone()),
+                        is_playing: true,
+                        item: Some(PlayableItem::Track(blue.clone())),
+                        ..Default::default()
+                    })),
+                });
+            }
+            let now = app.now_playing().unwrap();
+            assert_eq!(now.uri, blue.uri);
+            assert_eq!(now.art_url.as_deref(), yellow.image(640));
+            assert_eq!(now.album_id.as_deref(), Some("album-yellow"));
+
+            // Until the queue catches up the row comes from the cache.
+            app.track_cache.insert("blue".into(), blue.clone());
+            app.queue = loaded_queue("spotify:track:before", &[]);
+            let current = app.queue_now_playing().unwrap();
+            assert_eq!(current.image(64), yellow.image(64));
+            app.handle_api(ApiResponse::Queue {
+                seq: app.queue_seq,
+                result: Ok(Queue {
+                    currently_playing: Some(PlayableItem::Track(blue.clone())),
+                    queue: vec![PlayableItem::Track(blue.clone())],
+                    manual_count: Some(1),
+                }),
+            });
+            let PlayableItem::Track(current) = app.queue_now_playing().unwrap() else {
+                panic!("expected a track");
+            };
+            assert_eq!(current.uri, blue.uri);
+            assert_eq!(current.duration_ms, blue.duration_ms);
+            assert_eq!(current.album, yellow.album);
+            assert_eq!(app.queue.get().unwrap().queue[0].image(64), blue.image(64));
+            assert_eq!(app.track_cache["blue"].album, blue.album);
+
+            app.show_playing_in_recents();
+            assert_eq!(app.recents_view[0].track.image(64), yellow.image(64));
+            app.note_listening();
+            app.listening.as_mut().unwrap().listened = Duration::from_secs(31);
+            app.note_listening();
+            assert!(app.flush_files());
+            let saved = crate::history::History::load(&app.dirs.history_file());
+            assert_eq!(saved.plays()[0].track.image(64), yellow.image(64));
+            if local {
+                app.handle_local(local_play(2));
+            } else {
+                app.play_queue_item(0, blue.uri.clone());
+            }
+            let next = app.now_playing().unwrap();
+            assert_eq!(next.art_url.as_deref(), blue.image(640));
+            assert_eq!(app.queue_now_playing().unwrap().image(64), blue.image(64));
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_different_version_starting_here_keeps_its_own_cover() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.local.connected = true;
+        let song = listed("yellow", "Vogue", 316_813, None);
+        open_whole_playlist(&mut app, "pl1", std::slice::from_ref(&song));
+        app.apply(
+            Action::PlayFromRow {
+                context: pl1_row(),
+                uri: song.uri,
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+        app.handle_local(LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track_sequence: 1,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:extended".into(),
+                title: song.name,
+                artists: song.artists,
+                duration_ms: song.duration_ms + 30_000,
+                art_url: Some("extended".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let now = app.now_playing().unwrap();
+        assert_eq!(now.art_url.as_deref(), Some("extended"));
+        app.backend.shutdown();
     }
 
     #[test]

@@ -1435,6 +1435,9 @@ pub struct App {
     pub(crate) info_artists: HashMap<String, Loadable<Artist>>,
     /// Biographies read with artists' monthly listeners, by artist URI.
     pub artist_biographies: HashMap<String, String>,
+    /// Banners, biography photos and ranks read in the same answer, by
+    /// artist URI.
+    pub artist_looks: HashMap<String, crate::session_reads::ArtistLook>,
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
     pub show_friends_panel: bool,
@@ -2494,6 +2497,7 @@ impl App {
             },
             info_artists: HashMap::new(),
             artist_biographies: HashMap::new(),
+            artist_looks: HashMap::new(),
             show_friends_panel: false,
             sidebar_full_width: None,
             friends: Loadable::NotLoaded,
@@ -6580,6 +6584,7 @@ impl App {
         self.artist_metadata_reads.clear();
         self.play_counts.clear();
         self.artist_biographies.clear();
+        self.artist_looks.clear();
         self.info_artists.clear();
         self.album_unplayable.clear();
         self.play_count_reads.clear();
@@ -13954,6 +13959,7 @@ impl App {
             } else {
                 self.artist_biographies.remove(&uri);
             }
+            self.artist_looks.insert(uri.clone(), data.look.clone());
             if let Some(upcoming) = &data.upcoming {
                 self.artist_prereleases
                     .insert(uri.clone(), upcoming.clone());
@@ -48934,6 +48940,32 @@ mod tests {
         assert!(app.info_artists.is_empty());
         app.receive_play_counts(uri.into(), 0, Ok(data(Some("Old account"))));
         assert!(app.artist_biographies.is_empty());
+        app.backend.shutdown();
+    }
+
+    /// The banner, photo and rank come with the same answer, last through a
+    /// read that fails and go with the account.
+    #[test]
+    fn an_artists_look_is_kept_with_their_overview() {
+        let mut app = headless_app();
+        let uri = "spotify:artist:a";
+        let data = |rank: Option<u64>| crate::session_reads::PageMetadata {
+            look: crate::session_reads::ArtistLook {
+                banner: Some("https://i.scdn.co/image/wide".into()),
+                about: None,
+                rank,
+            },
+            ..Default::default()
+        };
+        app.receive_play_counts(uri.into(), 0, Ok(data(Some(357))));
+        assert_eq!(app.artist_looks[uri].rank, Some(357));
+        app.receive_play_counts(uri.into(), 0, Err("offline".into()));
+        assert_eq!(app.artist_looks[uri].rank, Some(357));
+        app.receive_play_counts(uri.into(), 0, Ok(data(None)));
+        assert_eq!(app.artist_looks[uri].rank, None);
+        assert!(app.artist_looks[uri].banner.is_some());
+        app.reset_data();
+        assert!(app.artist_looks.is_empty());
         app.backend.shutdown();
     }
 

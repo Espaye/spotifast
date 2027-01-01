@@ -210,6 +210,18 @@ impl ArtLoader {
             )
     }
 
+    /// Whether artwork was asked for and could not be had.
+    pub fn has_failed(&self, url: &str) -> bool {
+        matches!(
+            self.inner
+                .entries
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(url),
+            Some(Entry::Failed(_))
+        )
+    }
+
     /// Marks artwork as visible so size-based eviction keeps it stable.
     pub fn touch(&self, url: &str) {
         if let Some(Entry::Ready { last_used, .. }) = self

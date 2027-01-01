@@ -71,6 +71,10 @@ top mixes. If a refresh fails, the mixes already on screen remain.
 six months, or year. Spotify calculates each ranking from your listening
 activity and includes new activity as it processes it.
 
+**Recommended stations** offers the radio of songs you play most and of artists
+on them. **Albums you love** lists the albums you played most over the last
+half year and lately.
+
 **New releases** shows the latest albums, EPs and singles from the artists
 you follow, newest first. A card opens its release. The shelf's title opens
 the **New releases** page, which lists every song of those releases, newest

@@ -37,6 +37,15 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
     if images.is_empty() {
         images.clone_from(&page.images);
     }
+    // Spotify's radio cover, as on its card on Home, unless it has none.
+    if let Some(url) =
+        util::radio_cover(seed).filter(|cover| !app.backend.art().has_failed(cover))
+    {
+        images = vec![crate::api::models::Image {
+            url,
+            ..Default::default()
+        }];
+    }
     let generation = page.generation;
     let refreshing = page.refreshing;
     let state = match &page.songs {

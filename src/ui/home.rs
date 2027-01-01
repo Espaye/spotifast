@@ -784,44 +784,123 @@ fn albums_you_love(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
-/// A radio station for each of the top artists. A card opens its page.
+/// A radio station Home offers: an artist's, or a song's.
+#[derive(Clone, Debug, PartialEq)]
+struct Station {
+    uri: String,
+    name: String,
+    /// The song the station is for, or the one that suggested the artist.
+    song: Track,
+}
+
+impl Station {
+    fn is_song(&self) -> bool {
+        self.uri == self.song.uri
+    }
+}
+
+/// Stations from the songs played most, one per artist, in turn with other
+/// artists on them than `shown`, the ones Home already lists.
+fn station_picks<'a>(songs: impl Iterator<Item = &'a Track>, shown: &[Artist]) -> Vec<Station> {
+    const EACH: usize = 10;
+    let mut for_songs: Vec<Station> = Vec::new();
+    let mut for_artists: Vec<Station> = Vec::new();
+    let mut led = std::collections::HashSet::new();
+    let mut seen = std::collections::HashSet::new();
+    for song in songs {
+        let lead = song.artists.first().map(|artist| artist.name.clone());
+        if for_songs.len() < EACH
+            && crate::util::station_uri(&song.uri).is_some()
+            && led.insert(lead)
+        {
+            for_songs.push(Station {
+                uri: song.uri.clone(),
+                name: song.name.clone(),
+                song: song.clone(),
+            });
+        }
+        for artist in &song.artists {
+            let Some(uri) = &artist.uri else { continue };
+            if for_artists.len() < EACH
+                && crate::util::station_uri(uri).is_some()
+                && !shown.iter().any(|known| known.uri == *uri)
+                && seen.insert(uri.clone())
+            {
+                for_artists.push(Station {
+                    uri: uri.clone(),
+                    name: artist.name.clone(),
+                    song: song.clone(),
+                });
+            }
+        }
+    }
+    let (mut songs, mut artists) = (for_songs.into_iter(), for_artists.into_iter());
+    let mut picks = Vec::new();
+    loop {
+        let (song, artist) = (songs.next(), artists.next());
+        if song.is_none() && artist.is_none() {
+            return picks;
+        }
+        picks.extend(song);
+        picks.extend(artist);
+    }
+}
+
+/// Radio stations to try, with Spotify's own radio covers. A card opens its
+/// station's page.
 fn stations(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let artists: Vec<Artist> = app
+    let songs = app
         .home
-        .top_artists
-        .get()
-        .into_iter()
-        .flatten()
-        .filter(|artist| crate::util::station_uri(&artist.uri).is_some())
-        .cloned()
-        .collect();
-    if artists.is_empty() {
+        .top_tracks_by_period
+        .iter()
+        .filter_map(Loadable::get)
+        .flatten();
+    let shown = app.home.top_artists.get().map_or(&[][..], Vec::as_slice);
+    let stations = station_picks(songs, shown);
+    if stations.is_empty() {
         return;
     }
     let title = gettext(app.locale, "Recommended stations");
     home_shelf(ui, &palette, app.locale, false, "stations", &title, |ui| {
-        for artist in &artists {
+        for station in &stations {
             let card_art = app.art_px(widgets::CARD_ART);
-            let card = widgets::card(
+            // Without a radio cover, the artist's portrait or the song's own.
+            let cover = crate::util::radio_cover(&station.uri)
+                .filter(|cover| !app.backend.art().has_failed(cover))
+                .or_else(|| {
+                    let id = crate::util::uri_id(&station.uri)?;
+                    let artist = app.known_artist(id).filter(|_| !station.is_song())?;
+                    pick_image(&artist.images, card_art).map(str::to_string)
+                })
+                .or_else(|| station.song.image(card_art).map(str::to_string));
+            let card = home_card(
                 ui,
                 app,
-                pick_image(&artist.images, card_art),
-                &artist.name,
+                cover.as_deref(),
+                &station.name,
                 &gettext(app.locale, "Radio"),
-                widgets::CardCover {
-                    circular: true,
-                    ..widgets::CardCover::default()
-                },
+                widgets::CardCover::default(),
             );
             if card.clicked {
-                app.actions
-                    .push(Action::Open(Page::Radio(artist.uri.clone())));
+                app.actions.push(if station.is_song() {
+                    Action::OpenSongRadio {
+                        uri: station.uri.clone(),
+                        track: Box::new(station.song.clone()),
+                    }
+                } else {
+                    Action::Open(Page::Radio(station.uri.clone()))
+                });
             }
             fastframe_ui::Menu::new()
-                .id(ui.make_persistent_id(("home-stations-menu", &artist.uri)))
+                .id(ui.make_persistent_id(("home-stations-menu", &station.uri)))
                 .show_context(&card.response, |ui| {
-                    widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None);
+                    if station.is_song() {
+                        let song = PlayableItem::Track(station.song.clone());
+                        widgets::item_menu(ui, app, &song, None, None);
+                    } else {
+                        widgets::context_menu_items(ui, app, &station.uri, &station.name, None);
+                    }
                 });
         }
     });
@@ -880,6 +959,39 @@ fn top_mixes(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
+/// How many of `count` new releases show as large cards, each `large` wide
+/// with `gap` after it, in a row `width` wide. The large card never grows:
+/// another one takes the room that the small cards leave empty.
+fn large_releases(count: usize, width: f32, large: f32, gap: f32) -> usize {
+    let small = widgets::CARD_WIDTH + widgets::CARD_GAP / 2.0;
+    let mut best = (1, f32::INFINITY);
+    for cards in 1..=count {
+        let used = cards as f32 * (large + gap) - gap;
+        let rest = width - used;
+        if rest < 0.0 {
+            break;
+        }
+        let others = (count - cards) as f32;
+        let empty = if others > 0.0 {
+            // The small cards need a column at least one of them wide.
+            if rest - gap < widgets::CARD_WIDTH {
+                continue;
+            }
+            (rest - gap - others * small).max(0.0)
+        } else {
+            rest
+        };
+        if empty < best.1 {
+            best = (cards, empty);
+        }
+        // Less than half a card is no gap to fill.
+        if empty < small / 2.0 {
+            break;
+        }
+    }
+    best.0
+}
+
 /// The latest releases from followed artists. A card opens its release;
 /// the title opens the page that plays all their songs, newest first.
 fn new_releases(app: &mut App, ui: &mut egui::Ui) {
@@ -911,6 +1023,19 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(12.0);
         }
         return;
+    }
+    let gap = 32.0;
+    let large = ((width - gap) / 2.5).max(330.0);
+    let featured = large_releases(albums.len(), width, large, gap);
+    let title = gettext(app.locale, "New releases");
+    // Without small cards beside them, the title goes over the large ones.
+    if featured == albums.len() {
+        ui.add_space(8.0);
+        let font = theme::bold(widgets::SHELF_TITLE);
+        if theme::link(ui, &*title, font, palette.text).clicked() {
+            app.actions.push(Action::Open(Page::NewReleases));
+        }
+        ui.add_space(6.0);
     }
     let (rect, _) = ui.allocate_exact_size(
         vec2(width, FEATURE_HEAD + 6.0 + card_height),
@@ -964,39 +1089,6 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(12.0);
-/// How many of `count` new releases show as large cards, each `large` wide
-/// with `gap` after it, in a row `width` wide. The large card never grows:
-/// another one takes the room that the small cards leave empty.
-fn large_releases(count: usize, width: f32, large: f32, gap: f32) -> usize {
-    let small = widgets::CARD_WIDTH + widgets::CARD_GAP / 2.0;
-    let mut best = (1, f32::INFINITY);
-    for cards in 1..=count {
-        let used = cards as f32 * (large + gap) - gap;
-        let rest = width - used;
-        if rest < 0.0 {
-            break;
-        }
-        let others = (count - cards) as f32;
-        let empty = if others > 0.0 {
-            // The small cards need a column at least one of them wide.
-            if rest - gap < widgets::CARD_WIDTH {
-                continue;
-            }
-            (rest - gap - others * small).max(0.0)
-        } else {
-            rest
-        };
-        if empty < best.1 {
-            best = (cards, empty);
-        }
-        // Less than half a card is no gap to fill.
-        if empty < small / 2.0 {
-            break;
-        }
-    }
-    best.0
-}
-
 }
 
 /// The height of the line over the large new release and the shelf beside it.
@@ -1029,19 +1121,6 @@ fn release_shelf(
             for album in albums {
                 release_card(app, ui, "home-new-releases-menu", album);
             }
-    let gap = 32.0;
-    let large = ((width - gap) / 2.5).max(330.0);
-    let featured = large_releases(albums.len(), width, large, gap);
-    let title = gettext(app.locale, "New releases");
-    // Without small cards beside them, the title goes over the large ones.
-    if featured == albums.len() {
-        ui.add_space(8.0);
-        let font = theme::bold(widgets::SHELF_TITLE);
-        if theme::link(ui, &*title, font, palette.text).clicked() {
-            app.actions.push(Action::Open(Page::NewReleases));
-        }
-        ui.add_space(6.0);
-    }
         },
     );
     if open {
@@ -1139,6 +1218,9 @@ fn feature(app: &mut App, ui: &mut egui::Ui, album: &Album, rect: Rect) {
     let mut acted = false;
     if ui.is_rect_visible(card) {
         let hovered = ui.rect_contains_pointer(card);
+        if hovered && let Some(image) = &image {
+            hover_hue(ui, HomeHue::Cover(image.clone()));
+        }
         let warm = crate::motion::hover(ui.ctx(), id, hovered);
         let tone = tone(app, image.as_deref());
         let mix = |share: f32| crate::motion::blend(palette.window, tone, share);
@@ -1218,9 +1300,6 @@ fn feature(app: &mut App, ui: &mut egui::Ui, album: &Album, rect: Rect) {
         .clicked()
         {
             acted = true;
-        if hovered && let Some(image) = &image {
-            hover_hue(ui, HomeHue::Cover(image.clone()));
-        }
             app.actions.push(Action::ToggleSaved(album.uri.clone()));
         }
         let playing = plays_here(app, &album.uri);
@@ -2146,6 +2225,128 @@ mod tests {
         assert_eq!(tiles.len(), TILES);
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn listened(album: &str, kind: &str) -> Track {
+        Track {
+            uri: format!("spotify:track:{album}-song"),
+            name: format!("{album} song"),
+            album: Some(Album {
+                id: album.into(),
+                name: album.into(),
+                album_type: Some(kind.into()),
+                images: vec![crate::api::models::Image {
+                    url: format!("https://i.scdn.co/image/{album}"),
+                    ..Default::default()
+                }],
+                ..Album::default()
+            }),
+            ..Track::default()
+        }
+    }
+
+    #[test]
+    fn albums_you_love_are_the_ones_played_most() {
+        let half_year = ["half", "both", "Merry Christmas"].map(|name| listened(name, "album"));
+        let month = [listened("both", "album"), listened("one-song", "single")];
+        let recent = [PlayHistory {
+            track: listened("lately", "album"),
+            played_at: None,
+            context: None,
+        }];
+        let names = |december| {
+            loved_albums(&half_year, &month, &recent, december)
+                .into_iter()
+                .map(|album| album.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), ["both", "half", "lately"]);
+        assert_eq!(names(true), ["both", "half", "Merry Christmas", "lately"]);
+    }
+
+    #[test]
+    fn stations_mix_songs_with_artists_home_does_not_list_yet() {
+        let artist = |name: &str| crate::api::models::ArtistRef {
+            id: Some(name.into()),
+            name: name.into(),
+            uri: Some(format!("spotify:artist:{name}")),
+        };
+        let song = |name: &str, artists: &[&str]| Track {
+            uri: format!("spotify:track:{name}"),
+            name: name.into(),
+            artists: artists.iter().map(|name| artist(name)).collect(),
+            ..Track::default()
+        };
+        let songs = [
+            song("one", &["known", "guest"]),
+            song("two", &["known"]),
+            song("three", &["other"]),
+        ];
+        let shown = [Artist {
+            uri: "spotify:artist:known".into(),
+            ..Artist::default()
+        }];
+        let picks: Vec<_> = station_picks(songs.iter(), &shown)
+            .into_iter()
+            .map(|station| station.name)
+            .collect();
+        assert_eq!(picks, ["one", "guest", "three", "other"]);
+    }
+
+    /// The row at the top of Home has no empty end, and its large card keeps
+    /// its size.
+    #[test]
+    fn another_large_release_fills_what_the_small_ones_leave() {
+        let gap = 32.0;
+        let small = widgets::CARD_WIDTH + widgets::CARD_GAP / 2.0;
+        for width in [820.0_f32, 1000.0, 1300.0, 1700.0, 2400.0] {
+            let large = ((width - gap) / 2.5).max(330.0);
+            for count in 2..=8 {
+                let featured = large_releases(count, width, large, gap);
+                let used = featured as f32 * (large + gap) - gap;
+                assert!((1..=count).contains(&featured) && used <= width);
+                if featured == count {
+                    continue;
+                }
+                let column = width - used - gap;
+                assert!(column >= widgets::CARD_WIDTH, "{count} at {width}");
+                // One large card was enough only when the others fill it.
+                if featured == 1 && count >= 3 && width >= 1000.0 {
+                    let empty = column - (count - 1) as f32 * small;
+                    assert!(empty < small, "{count} at {width}: {empty}");
+                }
+            }
+        }
+        let large = (1300.0 - gap) / 2.5;
+        assert_eq!(large_releases(8, 1300.0, large, gap), 1);
+        assert_eq!(large_releases(2, 1300.0, large, gap), 2);
+        assert_eq!(large_releases(3, 1300.0, large, gap), 2);
+    }
+
+    #[test]
+    fn a_hovered_cover_keeps_the_page_a_moment_after_the_pointer_leaves() {
+        let ctx = egui::Context::default();
+        let hue = HomeHue::Cover("cover".into());
+        let at = |time: f64, over: bool| {
+            let mut shown = None;
+            let input = egui::RawInput {
+                time: Some(time),
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                shown = hovered_hue(ui.ctx());
+                if over {
+                    hover_hue(ui, hue.clone());
+                }
+            });
+            output.textures_delta.clear();
+            shown
+        };
+        assert_eq!(at(1.0, true), None);
+        // The pointer rests without a frame for a while, then leaves.
+        assert_eq!(at(9.0, false), Some(hue.clone()));
+        assert_eq!(at(9.1, false), Some(hue.clone()));
+        assert_eq!(at(9.3, false), None);
     }
 
     fn today() -> jiff::civil::Date {

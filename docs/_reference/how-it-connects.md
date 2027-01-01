@@ -440,6 +440,11 @@ uses `DJ-Beta-CoverArt-640.jpg` from the same host through the normal artwork
 cache and proxy. The original image remains the thumbnail and serves as a
 fallback if the larger download fails.
 
+The stations on Home and their pages show the radio cover that Spotify makes
+for a song or an artist, read from `pickasso.spotifycdn.com` through the same
+artwork cache and proxy. When it cannot be downloaded, the artist's picture or
+the song's album cover stands in.
+
 A cover whose colour could not be read, because its thumbnail did not
 download, did not decode or the read did not finish, is read again after five
 seconds, then ten, three reads in all, and once more when the network comes

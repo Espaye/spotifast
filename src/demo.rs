@@ -10319,19 +10319,21 @@ mod tests {
             App::frame_ui,
         );
         let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
-        let menu_y = |name: &str| {
+        // The menu is painted over the page, whose previews carry the same
+        // names.
+        let menu = |name: &str| {
             painted
                 .iter()
-                .filter(|(text, rect)| text == name && rect.center().y > picker.y)
-                .map(|(_, rect)| rect.center().y)
-                .next()
+                .rfind(|(text, rect)| text == name && rect.center().y > picker.y)
+                .map(|(_, rect)| rect.center())
                 .expect("theme menu entry")
         };
+        let menu_y = |name: &str| menu(name).y;
         assert!(menu_y("Follow system") < menu_y("Light"));
         assert!(menu_y("Light") < menu_y("Dark"));
         // Listed by name, without `.json`.
         assert!(menu_y("Dark") < menu_y("local"));
-        let custom = sidebar_text(&painted, "local").center();
+        let custom = menu("local");
         view_frame(
             &ctx,
             &mut app,
@@ -10413,6 +10415,46 @@ mod tests {
         );
     }
 
+    /// The previews choose a theme like the list does, and say which one is
+    /// on.
+    #[test]
+    fn a_theme_preview_chooses_its_theme() {
+        use egui::accesskit::{Action as AccessibleAction, Role, Toggled};
+        let (ctx, mut app) = accessible_app("theme-previews");
+        app.settings.theme = crate::settings::ThemeChoice::Dark;
+        app.custom_themes = crate::theme::Catalog::preview(
+            vec![crate::theme::CustomTheme {
+                filename: "Latte.json".into(),
+                palette: crate::theme::Palette::light(),
+            }],
+            false,
+        );
+        app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Appearance);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let toggled = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            let id = accessible_node(tree, name, Role::RadioButton);
+            tree.nodes
+                .iter()
+                .find(|(node_id, _)| *node_id == id)
+                .and_then(|(_, node)| node.toggled())
+        };
+        assert_eq!(toggled(&tree, "Dark"), Some(Toggled::True));
+        assert_eq!(toggled(&tree, "Latte"), Some(Toggled::False));
+        let latte = accessible_node(&tree, "Latte", Role::RadioButton);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(latte, AccessibleAction::Click, None)],
+        );
+        assert_eq!(app.settings.custom_theme.as_deref(), Some("Latte.json"));
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(toggled(&tree, "Latte"), Some(Toggled::True));
+        assert_eq!(toggled(&tree, "Dark"), Some(Toggled::False));
+        app.backend.shutdown();
+    }
+
     /// Follow system offers a light and a dark theme, each listing only the
     /// palettes of its base; a fixed choice hides them (#619).
     #[test]
@@ -10458,11 +10500,16 @@ mod tests {
             App::frame_ui,
         );
         let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        // The preview under the dark row may name it, and nothing else.
         assert!(
-            painted.iter().all(|(text, _)| text != "Mocha"),
+            painted.iter().filter(|(text, _)| text == "Mocha").count() <= 1,
             "a dark palette is not offered for light mode"
         );
-        let latte = sidebar_text(&painted, "Latte").center();
+        let latte = painted
+            .iter()
+            .rfind(|(text, _)| text == "Latte")
+            .map(|(_, rect)| rect.center())
+            .expect("the light theme in the menu");
         view_frame(
             &ctx,
             &mut app,

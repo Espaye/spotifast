@@ -27,6 +27,11 @@ const SECTIONS_BESIDE_MIN: f32 = 640.0;
 const PANE_MAX_WIDTH: f32 = 740.0;
 /// The space between a row's text and its control.
 const ROW_GAP: f32 = 20.0;
+/// The width an equalizer slider takes, its label included.
+const EQ_SLIDER_WIDTH: f32 = 30.0;
+/// The size of a theme's preview, and the space between two.
+const THEME_TILE: Vec2 = vec2(130.0, 82.0);
+const THEME_TILE_GAP: f32 = 12.0;
 /// The narrowest a row's text gets beside its control, before the control
 /// goes on a line of its own.
 const ROW_TEXT_MIN_WIDTH: f32 = 140.0;
@@ -1633,13 +1638,17 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
         && section_matches(needle, &equalizer, &equalizer_rows)
     {
         any_visible = true;
-        section(ui, &palette, &heading(Section::Equalizer), |ui| {
-            filtered_row(ui, &palette, needle, &equalizer, &equalizer_rows[0], |ui| {
-                let mut on = app.settings.eq_on;
-                if widgets::switch(ui, &palette, &equalizer, &mut on).changed() {
-                    app.actions.push(Action::ToggleEq);
-                }
+        if equalizer_rows[0].matches(needle, &equalizer) {
+            section(ui, &palette, &heading(Section::Equalizer), |ui| {
+                filtered_row(ui, &palette, needle, &equalizer, &equalizer_rows[0], |ui| {
+                    let mut on = app.settings.eq_on;
+                    if widgets::switch(ui, &palette, &equalizer, &mut on).changed() {
+                        app.actions.push(Action::ToggleEq);
+                    }
+                });
             });
+        }
+        if equalizer_rows[1].matches(needle, &equalizer) {
             // The built-in presets, then the ones saved here (#702), which
             // carry their preamp too and are the current one when both match.
             let built_in = crate::eq::PRESETS.len();
@@ -1662,9 +1671,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                         .position(|preset| preset.bands_db == app.settings.eq_bands_db)
                 })
                 .unwrap_or(usize::MAX);
-            let eq_extra_visible = equalizer_rows[1].matches(needle, &equalizer);
-            if eq_extra_visible {
+            section(ui, &palette, &gettext(locale, "Presets"), |ui| {
                 card_row(ui, &palette, |ui| {
+                    ui.add_space(6.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     if let Some(picked) = widgets::wrapped_chips(ui, &palette, &names, current) {
                         app.actions.push(match picked.checked_sub(built_in) {
                             Some(user) => {
@@ -1673,17 +1683,25 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                             None => Action::ApplyEqPreset(picked),
                         });
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(4.0);
                     eq_preset_controls(
                         app,
                         ui,
                         current_user.map(|index| user_presets[index].name.as_str()),
                     );
-                    ui.add_space(10.0);
+                    ui.add_space(6.0);
+                });
+            });
+            section(ui, &palette, &gettext(locale, "Bands"), |ui| {
+                card_row(ui, &palette, |ui| {
+                    ui.add_space(6.0);
                     eq_curve(ui, &palette, &crate::app::eq_settings(&app.settings));
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 14.0;
+                    ui.add_space(14.0);
+                    let sliders = crate::eq::BANDS.len() + 1;
+                    let spare = ui.available_width() - sliders as f32 * EQ_SLIDER_WIDTH;
+                    let gap = (spare / (sliders - 1) as f32).max(2.0);
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
                         let on = app.settings.eq_on;
                         let mut preamp = app.settings.eq_preamp_db;
                         if eq_slider(
@@ -1703,9 +1721,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                             }
                         }
                     });
+                    ui.add_space(4.0);
                 });
-            }
-        });
+            });
+        }
     }
 
     let theme_rows = [0, 11, 12, 13, 2].map(|index| &appearance_rows[index]);
@@ -1770,6 +1789,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                     });
                 },
             );
+            // Follow system has a grid under each of its two rows instead.
+            if !show_pair && appearance_rows[0].matches(needle, &theme_group) {
+                theme_grid(app, ui, None);
+            }
             for (row, base) in [
                 (&appearance_rows[11], fastframe_theme::Base::Light),
                 (&appearance_rows[12], fastframe_theme::Base::Dark),
@@ -1777,6 +1800,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                 filtered_row(ui, &palette, needle, &theme_group, row, |ui| {
                     pair_picker(app, ui, base, &row.title);
                 });
+                if row.matches(needle, &theme_group) {
+                    theme_grid(app, ui, Some(base));
+                }
             }
             // The guide to writing a theme sits beside the folder it goes in,
             // and above it when both do not fit.
@@ -3221,6 +3247,158 @@ fn start_with_computer_row(
     });
 }
 
+/// One theme to choose by its picture.
+struct ThemeTile {
+    label: String,
+    palette: Palette,
+    chosen: bool,
+    action: Action,
+}
+
+/// The themes of one base for Follow system, or every theme for a fixed
+/// choice, Spotifast's own first.
+fn theme_tiles(app: &App, base: Option<fastframe_theme::Base>) -> Vec<ThemeTile> {
+    let locale = app.locale;
+    let own = |choice: ThemeChoice, palette: Palette| ThemeTile {
+        label: choice.label(locale).into_owned(),
+        palette,
+        chosen: match base {
+            Some(base) => app.settings.theme_pair.filename(base).is_none(),
+            None => app.settings.custom_theme.is_none() && app.settings.theme == choice,
+        },
+        action: match base {
+            Some(base) => Action::SetPairTheme(base, None),
+            None => Action::SetTheme(choice),
+        },
+    };
+    let mut tiles = Vec::new();
+    if base != Some(fastframe_theme::Base::Dark) {
+        tiles.push(own(ThemeChoice::Light, Palette::light()));
+    }
+    if base != Some(fastframe_theme::Base::Light) {
+        tiles.push(own(ThemeChoice::Dark, Palette::dark()));
+    }
+    let custom = |theme: &theme::CustomTheme| {
+        let filename = theme.filename.clone();
+        let current = match base {
+            Some(base) => app.settings.theme_pair.filename(base),
+            None => app.settings.custom_theme.as_deref(),
+        };
+        ThemeTile {
+            label: fastframe_theme::display_name(&filename).to_owned(),
+            palette: theme.palette,
+            chosen: current == Some(filename.as_str()),
+            action: match base {
+                Some(base) => Action::SetPairTheme(base, Some(filename)),
+                None => Action::SetCustomTheme(filename),
+            },
+        }
+    };
+    match base {
+        Some(base) => tiles.extend(app.custom_themes.pair_themes(base).map(custom)),
+        None => tiles.extend(app.custom_themes.picker_themes().map(custom)),
+    }
+    tiles
+}
+
+/// A grid of theme previews, as many in a row as fit. A click chooses one.
+fn theme_grid(app: &mut App, ui: &mut egui::Ui, base: Option<fastframe_theme::Base>) {
+    let palette = app.palette;
+    let tiles = theme_tiles(app, base);
+    card_row(ui, &palette, |ui| {
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing = Vec2::splat(THEME_TILE_GAP);
+        let width = ui.available_width();
+        let columns = ((width + THEME_TILE_GAP) / (THEME_TILE.x + THEME_TILE_GAP))
+            .floor()
+            .max(1.0);
+        let tile_width = (width - (columns - 1.0) * THEME_TILE_GAP) / columns;
+        for row in tiles.chunks(columns as usize) {
+            ui.horizontal(|ui| {
+                for tile in row {
+                    if theme_tile(ui, &palette, tile, tile_width).clicked() && !tile.chosen {
+                        app.actions.push(tile.action.clone());
+                    }
+                }
+            });
+        }
+        ui.add_space(6.0);
+    });
+}
+
+/// A theme drawn small in its own colours: the panel colour around the two
+/// columns of the window, and the player bar with its accent.
+fn theme_tile(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    tile: &ThemeTile,
+    width: f32,
+) -> egui::Response {
+    let (cell, response) =
+        ui.allocate_exact_size(vec2(width, THEME_TILE.y + 7.0 + 18.0), Sense::click());
+    response.widget_info(|| {
+        let role = egui::Role::RadioButton;
+        egui::WidgetInfo::selected(role, ui.is_enabled(), tile.chosen, &tile.label)
+    });
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    if ui.is_rect_visible(cell) {
+        let picture = Rect::from_min_size(cell.min, vec2(width, THEME_TILE.y));
+        let radius = f32::from(theme::RADIUS);
+        let painter = ui.painter();
+        painter.rect_filled(picture, radius, tile.palette.panel);
+        let inside = picture.shrink(5.0);
+        let (gap, bar) = (3.0, 14.0);
+        let rows = inside.bottom() - bar - gap;
+        let side = inside.left() + 26.0;
+        let window = tile.palette.window;
+        painter.rect_filled(
+            Rect::from_min_max(inside.min, pos2(side, rows)),
+            3.0,
+            window,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(pos2(side + gap, inside.top()), pos2(inside.right(), rows)),
+            3.0,
+            window,
+        );
+        let player = Rect::from_min_max(pos2(inside.left(), rows + gap), inside.max);
+        painter.rect_filled(player, 3.0, window);
+        let played = player.with_max_x(player.left() + player.width() * 0.4);
+        let corners = CornerRadius {
+            nw: 3,
+            sw: 3,
+            ne: 0,
+            se: 0,
+        };
+        painter.rect_filled(played, corners, tile.palette.accent);
+        let hover = crate::motion::hover(ui.ctx(), response.id, response.hovered());
+        let edge = if tile.chosen {
+            Stroke::new(2.0, palette.accent)
+        } else {
+            Stroke::new(1.0, palette.text.gamma_multiply(0.13 + 0.22 * hover))
+        };
+        painter.rect_stroke(picture, radius, edge, egui::StrokeKind::Outside);
+        let galley = crate::bidi::layout(
+            painter,
+            &tile.label,
+            theme::regular(13.0),
+            palette.text,
+            width,
+            1,
+            Some('…'),
+        );
+        let at = pos2(
+            cell.center().x - galley.size().x / 2.0,
+            picture.bottom() + 7.0,
+        );
+        painter.galley(at, galley, palette.text);
+        theme::focus_ring(ui, &response);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A band's frequency the short way: 60, 170, 1K, 16K.
 /// The interface language: System first, then each language by its own name,
 /// so a reader can find theirs whatever language the app is showing.
@@ -3326,11 +3504,12 @@ fn hertz(hz: f32) -> String {
 /// 0 dB, the handle in the middle when flat, a double-click to put it
 /// back there. Returns whether it moved.
 fn eq_slider(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &mut f32, on: bool) -> bool {
-    use egui::{Rect, Stroke, pos2, vec2};
     let range = crate::eq::RANGE_DB;
-    ui.vertical(|ui| {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(30.0, 118.0), egui::Sense::click_and_drag());
+    let column = Layout::top_down(Align::Center);
+    ui.allocate_ui_with_layout(vec2(EQ_SLIDER_WIDTH, 0.0), column, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let size = vec2(EQ_SLIDER_WIDTH, 150.0);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let track = Rect::from_center_size(rect.center(), vec2(4.0, rect.height() - 20.0));
         let y_of = |db: f32| track.bottom() - (db + range) / (2.0 * range) * track.height();
         let mut changed = false;
@@ -3383,11 +3562,10 @@ fn eq_slider(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &mut f32,
 /// The equalizer's response over the audible range, the bands marked on
 /// it: the shape says what a row of numbers cannot.
 fn eq_curve(ui: &mut egui::Ui, palette: &Palette, settings: &crate::eq::EqSettings) {
-    use egui::{Shape, Stroke, pos2, vec2};
-    let width = ui.available_width().min(720.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 120.0), egui::Sense::hover());
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 120.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, theme::RADIUS as f32, palette.surface);
+    painter.rect_filled(rect, f32::from(theme::RADIUS), palette.window);
     let plot = rect.shrink2(vec2(10.0, 12.0));
     let (low, high) = (20f32.log10(), 20_000f32.log10());
     let x_of = |hz: f32| plot.left() + (hz.log10() - low) / (high - low) * plot.width();
@@ -3421,7 +3599,7 @@ fn eq_curve(ui: &mut egui::Ui, palette: &Palette, settings: &crate::eq::EqSettin
     } else {
         palette.dim
     };
-    painter.add(Shape::line(points, Stroke::new(2.0, color)));
+    painter.add(egui::Shape::line(points, Stroke::new(2.5, color)));
     for (hz, db) in crate::eq::BANDS.iter().zip(settings.bands_db) {
         painter.circle_filled(pos2(x_of(*hz), y_of(db + settings.preamp_db)), 3.0, color);
     }

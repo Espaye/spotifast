@@ -531,7 +531,9 @@ fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Col
 fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option<&NowPlaying>) {
     let palette = app.palette;
     let cy = region.center().y;
-    let cover_rect = Rect::from_min_size(pos2(region.left() + 4.0, cy - 28.0), Vec2::splat(56.0));
+    // In line with the cards beside the window's edge above it.
+    let left = region.left() - f32::from(SIDE_MARGIN) + f32::from(theme::SIDE_PANEL_PADDING);
+    let cover_rect = Rect::from_min_size(pos2(left, cy - 28.0), Vec2::splat(56.0));
 
     let Some(now) = now else {
         super::widgets::paint_cover(

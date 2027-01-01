@@ -12294,7 +12294,7 @@ mod tests {
     /// artist's words.
     #[cfg(feature = "demo")]
     #[test]
-    fn now_playing_opens_the_title_and_artist_without_an_underline() {
+    fn now_playing_underlines_the_title_and_artist_only_under_the_pointer() {
         use egui::accesskit::Role;
         for artist in [false, true] {
             let (ctx, mut app) = accessible_app("info-links");
@@ -12307,18 +12307,24 @@ mod tests {
             } else {
                 (&now.title, Page::Album(now.album_id.clone().unwrap()))
             };
-            let mut output = ctx.run_ui(
-                egui::RawInput {
+            let mut time = 10.0;
+            let mut frame = |app: &mut App, events| {
+                time += 0.5;
+                let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         egui::vec2(1280.0, 800.0),
                     )),
+                    time: Some(time),
+                    events,
                     ..Default::default()
-                },
-                |ui| app.frame_ui(ui),
-            );
-            output.textures_delta.clear();
-            let tree = output.platform_output.accesskit_update.unwrap();
+                };
+                let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                output.textures_delta.clear();
+                output
+            };
+            let output = frame(&mut app, Vec::new());
+            let tree = output.platform_output.accesskit_update.as_ref().unwrap();
             let bounds = tree
                 .nodes
                 .iter()
@@ -12329,25 +12335,25 @@ mod tests {
                 .filter(|rect| rect.x0 > 920.0 && rect.y0 > 200.0)
                 .min_by(|a, b| a.y0.total_cmp(&b.y0))
                 .expect("link under the cover");
-            let underlined = output.shapes.iter().any(|shape| {
-                let egui::Shape::LineSegment { points, .. } = &shape.shape else {
-                    return false;
-                };
-                (points[0].x - bounds.x0 as f32).abs() < 1.0
-                    && (points[1].x - bounds.x1 as f32).abs() < 1.0
-                    && (points[0].y - bounds.y1 as f32 + 1.0).abs() < 1.0
-            });
-            assert!(!underlined, "{label}");
+            let underlined = |output: &egui::FullOutput| {
+                output.shapes.iter().any(|shape| {
+                    let egui::Shape::LineSegment { points, .. } = &shape.shape else {
+                        return false;
+                    };
+                    (points[0].x - bounds.x0 as f32).abs() < 2.0
+                        && (points[1].x - bounds.x1 as f32).abs() < 2.0
+                        && (points[0].y - bounds.y1 as f32 + 1.0).abs() < 2.0
+                })
+            };
+            assert!(!underlined(&output), "{label}");
             let at = egui::pos2(
                 ((bounds.x0 + bounds.x1) / 2.0) as f32,
                 ((bounds.y0 + bounds.y1) / 2.0) as f32,
             );
-            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
-            accessible_frame(
-                &ctx,
-                &mut app,
-                pointer_click(at, egui::PointerButton::Primary),
-            );
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            frame(&mut app, Vec::new());
+            assert!(underlined(&frame(&mut app, Vec::new())), "{label}");
+            frame(&mut app, pointer_click(at, egui::PointerButton::Primary));
             assert_eq!(app.page(), &page);
             app.backend.shutdown();
         }

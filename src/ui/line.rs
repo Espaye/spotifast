@@ -136,6 +136,7 @@ impl<'u> Line<'u> {
         let response = self.label(text, font, color, Some(sense));
         let ui = &*self.ui;
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), text));
+        theme::underline(ui, &response, response.rect, color);
         theme::focus_ring(ui, &response);
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }

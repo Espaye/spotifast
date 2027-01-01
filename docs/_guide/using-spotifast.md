@@ -1166,8 +1166,8 @@ artwork.
 
 The panel shows the following when available.
 
-- The cover and underlined title open the album or show. Select an underlined
-  artist name to open their page. The Like button sits beside the song title.
+- The cover and title open the album or show. Select an artist's name to open
+  their page. Names are underlined while you point at them. The Like button sits beside the song title.
 - Timed lyrics follow the song. Use the small chevron at the bottom to expand
   or collapse the preview. Click the words to open full-screen lyrics.
 - **About the artist** shows the first artist's picture, name, monthly listeners,

@@ -1353,8 +1353,7 @@ fn text_with_sense(
     )
 }
 
-/// The colour of a link, which brightens under the pointer instead of taking
-/// an underline. A link already as bright as its theme goes rests a little
+/// The colour of a link, which brightens under the pointer. A link already as bright as its theme goes rests a little
 /// below that, so there is room to brighten. An accent keeps its hue.
 pub fn link_color(ui: &egui::Ui, id: egui::Id, color: Color32) -> Color32 {
     let over = ui
@@ -1372,6 +1371,20 @@ pub fn link_color_at(ui: &egui::Ui, color: Color32, t: f32) -> Color32 {
     let bright = if dark { Color32::WHITE } else { Color32::BLACK };
     if high - low > 60 {
         return crate::motion::blend(color, color.lerp_to_gamma(bright, 0.35), t);
+/// The line under a link's text, in `rect`, which fades in under the pointer.
+/// egui underlines a label with keyboard focus itself.
+pub fn underline(ui: &egui::Ui, response: &Response, rect: Rect, color: Color32) {
+    let over = response.hovered() && !response.has_focus();
+    let t = crate::motion::hover(ui.ctx(), response.id.with("underline"), over);
+    if t > 0.0 {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom() - 1.0,
+            Stroke::new(1.0, color.gamma_multiply(t)),
+        );
+    }
+}
+
     }
     let full = if dark { low > 232 } else { high < 56 };
     let rest = if full {
@@ -1382,7 +1395,8 @@ pub fn link_color_at(ui: &egui::Ui, color: Color32, t: f32) -> Color32 {
     crate::motion::blend(rest, bright, t)
 }
 
-/// Single-line text that acts like a link: brightens on hover, clickable.
+/// Single-line text that acts like a link: brightens and takes an underline
+/// on hover, clickable.
 pub fn link(
     ui: &mut egui::Ui,
     text: impl Into<String>,
@@ -1438,6 +1452,7 @@ pub fn section_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Respo
     text(ui, label, bold(17.0), palette.text)
 }
 
+    underline(ui, &response, response.rect, color);
 pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
     text(ui, label, regular(13.0), palette.secondary)
 }

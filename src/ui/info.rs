@@ -186,6 +186,12 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let response = response.on_hover_text(&now.title);
     if let Some(page) = page {
         response.widget_info(|| WidgetInfo::labeled(Role::Link, true, &now.title));
+    if page.is_some() {
+        for row in &title.rows {
+            let row = row.rect().translate(at.to_vec2());
+            theme::underline(&labels, &response, row, color);
+        }
+    }
         theme::focus_ring(&labels, &response);
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)

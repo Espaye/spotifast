@@ -143,7 +143,7 @@ fn covers(app: &mut App, ui: &mut egui::Ui, current_page: &Page) {
                 });
                 let rect = rect.translate(vec2(0.0, drag.shift(ui, index)));
                 if ui.is_rect_visible(rect) {
-                    paint_row(app, ui, entry, rect, &response, active, (&drag, index));
+                    paint_row(app, ui, entry, rect, &response, (&drag, index));
                     drag.paint_over(ui, &palette, entry, rect);
                     if drag.is_over(index) {
                         drop_name(ui, &entry.name, rect);
@@ -165,7 +165,7 @@ fn covers(app: &mut App, ui: &mut egui::Ui, current_page: &Page) {
     );
 }
 
-/// One cover, lit from behind when its page is open. Only a folder carries a
+/// One cover, lit from behind under the pointer. Only a folder carries a
 /// badge: the open Library marks what plays and what is pinned.
 fn paint_row(
     app: &App,
@@ -173,7 +173,6 @@ fn paint_row(
     entry: &Entry,
     rect: Rect,
     response: &egui::Response,
-    active: bool,
     (drag, index): (&RowDrag, usize),
 ) {
     let palette = app.palette;
@@ -183,14 +182,13 @@ fn paint_row(
     } else {
         f32::from(theme::RADIUS)
     };
-    if active || response.hovered() {
-        let fill = if active {
-            palette.surface_hover
-        } else {
-            palette.surface_hover.gamma_multiply(0.6)
-        };
-        ui.painter()
-            .rect_filled(cover.expand(4.0), CornerRadius::same(theme::RADIUS), fill);
+    let t = crate::motion::hover(ui.ctx(), response.id, response.hovered());
+    if t > 0.0 {
+        ui.painter().rect_filled(
+            cover.expand(4.0),
+            CornerRadius::same(theme::RADIUS),
+            palette.surface_hover.gamma_multiply(0.6 * t),
+        );
     }
     drag.paint_target(ui, &palette, index, rect);
     if entry.folder.is_some() {

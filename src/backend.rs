@@ -10983,6 +10983,7 @@ mod authorization_tests {
             address: "127.0.0.1".parse().unwrap(),
             port: 1400,
             path: "/spotifyzc".into(),
+            kind: String::new(),
             cast: false,
         }]);
         assert_eq!(worker.connect.restricted_target(None), None);
@@ -14157,6 +14158,7 @@ mod tests {
             address: "127.0.0.1".parse().unwrap(),
             port: 1400,
             path: "/spotifyzc".into(),
+            kind: String::new(),
             cast: false,
         }]);
         let transfer = ApiRequest::Transfer {
@@ -14404,6 +14406,7 @@ mod tests {
             address: "127.0.0.1".parse().unwrap(),
             port: 1400,
             path: "/spotifyzc".into(),
+            kind: String::new(),
             cast: false,
         }]);
         let _entered = runtime.enter();

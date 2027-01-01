@@ -104,7 +104,7 @@ fn receiver_is_listed(receiver: &crate::zeroconf::Receiver, devices: &[Device]) 
         })
 }
 
-fn name_devices(devices: &mut [Device], receivers: &[crate::zeroconf::Receiver]) {
+fn apply_receiver_info(devices: &mut [Device], receivers: &[crate::zeroconf::Receiver]) {
     for device in devices {
         if device.id.is_some()
             && let Some(receiver) = receivers
@@ -112,21 +112,30 @@ fn name_devices(devices: &mut [Device], receivers: &[crate::zeroconf::Receiver])
                 .find(|receiver| receiver.device_id == device.id)
         {
             device.name.clone_from(&receiver.name);
+            if device.kind.is_empty() {
+                device.kind.clone_from(&receiver.kind);
+            }
         }
     }
 }
 
 pub fn device_icon(kind: &str) -> Icon {
-    match kind.to_ascii_lowercase().as_str() {
-        "computer" => Icon::Laptop,
+    // The same console can arrive as GAMECONSOLE from getInfo,
+    // GameConsole from the Web API and GAME_CONSOLE from Connect.
+    let mut kind = kind.to_ascii_lowercase();
+    kind.retain(|c| !matches!(c, '_' | ' ' | '-'));
+    match kind.as_str() {
+        "computer" | "chromebook" => Icon::Laptop,
         "smartphone" => Icon::Smartphone,
         "tablet" => Icon::Tablet,
-        "tv" => Icon::Tv,
-        "game_console" => Icon::Gamepad,
-        "automobile" => Icon::Car,
-        "cast_video" | "cast_audio" | "castaudio" | "castvideo" => Icon::Cast,
+        "tv" | "stb" => Icon::Tv,
+        "gameconsole" => Icon::Gamepad,
+        "automobile" | "carthing" => Icon::Car,
+        "castaudio" | "castvideo" => Icon::Cast,
         "smartwatch" => Icon::Watch,
-        "avr" | "stb" | "audio_dongle" => Icon::Monitor,
+        "avr" => Icon::Stereo,
+        "audiodongle" => Icon::AudioPlug,
+        "homething" => Icon::House,
         _ => Icon::Speaker,
     }
 }
@@ -252,7 +261,7 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     let icon = if receiver.cast {
         Icon::Cast
     } else {
-        Icon::Speaker
+        device_icon(&receiver.kind)
     };
     let size = theme::hover_size(ui.ctx(), response.id, 22.0, hovered);
     theme::paint_icon(ui, icon, icon_rect, size, palette.text);
@@ -557,7 +566,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
             devices.push(row);
         }
     }
-    name_devices(&mut devices, &app.receivers);
+    apply_receiver_info(&mut devices, &app.receivers);
     let mut seen = std::collections::HashSet::new();
     devices.retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
 
@@ -734,6 +743,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn device_icons_match_across_discovery_and_spotify() {
+        for (kind, expected) in [
+            ("GAMECONSOLE", Icon::Gamepad),
+            ("GameConsole", Icon::Gamepad),
+            ("GAME_CONSOLE", Icon::Gamepad),
+            ("Game Console", Icon::Gamepad),
+            ("Chromebook", Icon::Laptop),
+            ("CarThing", Icon::Car),
+            ("CAR_THING", Icon::Car),
+            ("AudioDongle", Icon::AudioPlug),
+            ("AUDIO_DONGLE", Icon::AudioPlug),
+            ("AVR", Icon::Stereo),
+            ("STB", Icon::Tv),
+            ("HOME_THING", Icon::House),
+            ("CastVideo", Icon::Cast),
+            ("CAST_AUDIO", Icon::Cast),
+            ("SPEAKER", Icon::Speaker),
+            ("Unknown", Icon::Speaker),
+            ("", Icon::Speaker),
+        ] {
+            assert_eq!(device_icon(kind), expected, "{kind}");
+        }
+    }
+
+    #[test]
     fn picker_includes_an_unlisted_phone_and_only_matches_unique_speakers() {
         let mut devices = Vec::new();
         let mut output = Device {
@@ -751,6 +785,7 @@ mod tests {
             address: "127.0.0.1".parse().unwrap(),
             port: 1400,
             path: "/spotifyzc".into(),
+            kind: String::new(),
             cast: false,
         };
         devices.push(crate::sonos::device_row(&receiver, false).unwrap());
@@ -770,6 +805,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         history.record("alice", &cast.preference_key().unwrap());
@@ -806,6 +842,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         let other = crate::zeroconf::Receiver {
@@ -839,6 +876,7 @@ mod tests {
             address: "127.0.0.1".parse().unwrap(),
             port: 80,
             path: "/".into(),
+            kind: "GAMECONSOLE".into(),
             cast: false,
         };
         let mut device = Device {
@@ -851,8 +889,9 @@ mod tests {
             name: "unnamed".into(),
             ..device.clone()
         }];
-        name_devices(&mut named, std::slice::from_ref(&receiver));
+        apply_receiver_info(&mut named, std::slice::from_ref(&receiver));
         assert_eq!(named[0].name, receiver.name);
+        assert_eq!(named[0].kind, receiver.kind);
         assert_eq!(
             named[0].id, device.id,
             "renaming preserves the transfer target"

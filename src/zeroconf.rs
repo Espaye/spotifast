@@ -64,6 +64,8 @@ type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
 pub struct Receiver {
     /// The name it advertises, e.g. "House Spotify".
     pub name: String,
+    /// Device type reported by getInfo, for display before Spotify lists it.
+    pub kind: String,
     /// The receiver's stable Connect identity, after `getInfo` answers.
     pub device_id: Option<String>,
     pub address: std::net::IpAddr,
@@ -312,6 +314,7 @@ fn collect_events(
                 }
                 let receiver = Receiver {
                     name,
+                    kind: String::new(),
                     device_id,
                     address,
                     port: service.get_port(),
@@ -511,6 +514,7 @@ fn probe_during(
                         continue;
                     }
                     receiver.name = info.remote_name;
+                    receiver.kind = info.device_type;
                     receiver.device_id = Some(info.device_id);
                     let mut scan = probes.scan.lock().unwrap_or_else(|p| p.into_inner());
                     if scan.live.values().any(|&current| current == job) {
@@ -744,6 +748,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         let connect = Receiver {
@@ -835,6 +840,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 1234,
             path: "/zc".into(),
+            kind: String::new(),
             cast: false,
         };
         let publish = |rows| {
@@ -846,7 +852,7 @@ mod tests {
             Instant::now() + wait,
             |_, _| {
                 Ok(serde_json::from_str(
-                    r#"{"deviceID":"amp","remoteName":"Amp"}"#,
+                    r#"{"deviceID":"amp","remoteName":"Amp","deviceType":"AVR"}"#,
                 )?)
             },
             |probes| {
@@ -863,6 +869,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rows.len(), 2);
+        let amp = rows.iter().find(|row| !row.cast).unwrap();
+        assert_eq!(amp.kind, "AVR");
         assert_eq!(updates.take().unwrap(), rows);
         assert!(ready.try_recv().is_err());
     }
@@ -879,6 +887,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8000,
             path: "/".into(),
+            kind: String::new(),
             cast: false,
         };
         let rows = probe_during(
@@ -918,6 +927,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 80,
             path: "/".into(),
+            kind: String::new(),
             cast: false,
         };
         let mut known = vec![connect.clone()];
@@ -1148,6 +1158,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         let other = Receiver {
@@ -1190,6 +1201,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         assert_eq!(resolve_receivers(vec![device.clone()]).unwrap(), [device]);
@@ -1243,6 +1255,7 @@ mod tests {
             address: "192.168.8.166".parse().unwrap(),
             port: 5907,
             path: "/".into(),
+            kind: String::new(),
             cast: false,
         };
         assert_eq!(
@@ -1345,6 +1358,7 @@ mod tests {
                 address: "127.0.0.1".parse().unwrap(),
                 port,
                 path: format!("/{path}"),
+                kind: String::new(),
                 cast: false,
             })
             .into();
@@ -1357,6 +1371,7 @@ mod tests {
                 address: address.parse().unwrap(),
                 port: 8009,
                 path: "/".into(),
+                kind: String::new(),
                 cast: true,
             });
         }

@@ -766,6 +766,7 @@ pub fn populate(app: &mut App) {
         address: std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 42)),
         port: 5555,
         path: "/zc".into(),
+        kind: String::new(),
         cast: false,
     }];
     app.remote = Some(RemoteSnapshot {
@@ -801,6 +802,7 @@ fn cast_devices(app: &mut App, connecting: bool) {
         address: "192.168.1.43".parse().unwrap(),
         port: 8009,
         path: "/".into(),
+        kind: String::new(),
         cast: true,
     });
     if connecting {
@@ -841,6 +843,7 @@ fn sonos_devices(app: &mut App, active: bool) {
         address: "192.168.1.10".parse().unwrap(),
         port: 1400,
         path: "/spotifyzc".into(),
+        kind: String::new(),
         cast: false,
     }];
     app.devices
@@ -13867,14 +13870,14 @@ mod tests {
         let (ctx, mut app) = accessible_app("output-icons");
         app.backend.set_offline(true);
         app.show_devices = true;
-        let check = |app: &mut App, icon: Icon, badge: &str, row: &str| {
+        let check_icons = |app: &mut App, icons: &[(&str, Icon)]| {
             accessible_frame(&ctx, app, vec![]);
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.frame_ui(ui));
             output.textures_delta.clear();
             let tree = output.platform_output.accesskit_update.unwrap();
             let textures = ctx.tex_manager();
             let textures = textures.read();
-            for label in ["Connect to a device", badge, row] {
+            for &(label, icon) in icons {
                 let id = accessible_node(&tree, label, Role::Button);
                 let (_, node) = tree.nodes.iter().find(|(node, _)| *node == id).unwrap();
                 let bounds = node.bounds().unwrap();
@@ -13895,6 +13898,12 @@ mod tests {
                 });
                 assert_eq!(drawn, Some(icon.uri()), "{label}");
             }
+        };
+        let check = |app: &mut App, icon: Icon, badge: &str, row: &str| {
+            check_icons(
+                app,
+                &[("Connect to a device", icon), (badge, icon), (row, icon)],
+            );
         };
 
         let here = "Playback on this computer";
@@ -13920,6 +13929,27 @@ mod tests {
         app.selected_device = phone.id.clone();
         app.remote.as_mut().unwrap().state.device = Some(phone);
         check(&mut app, Icon::Smartphone, "Playing on Pixel 9", "Pixel 9");
+
+        // A PS5 appears on the network before it joins the account.
+        let name = "PS5-Lounge";
+        let receiver = &mut app.receivers[0];
+        receiver.name = name.into();
+        receiver.kind = "GAMECONSOLE".into();
+        let mut console = Device {
+            id: receiver.device_id.clone(),
+            name: receiver.name.clone(),
+            ..Default::default()
+        };
+        check_icons(&mut app, &[(name, Icon::Gamepad)]);
+        app.devices.push(console.clone());
+        app.selected_device = console.id.clone();
+        check(&mut app, Icon::Gamepad, "Play on PS5-Lounge", name);
+
+        // Once playing, Spotify can supply the type without discovery.
+        app.receivers.clear();
+        console.kind = "GameConsole".into();
+        app.remote.as_mut().unwrap().state.device = Some(console);
+        check(&mut app, Icon::Gamepad, "Playing on PS5-Lounge", name);
         app.backend.shutdown();
     }
 

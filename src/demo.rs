@@ -6036,7 +6036,8 @@ mod tests {
         }
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.page(), &Page::Home, "there is no page of recents");
-        let heading = |(_, node): &(_, egui::accesskit::Node)| node.value() == Some("Recent searches");
+        let heading =
+            |(_, node): &(_, egui::accesskit::Node)| node.value() == Some("Recent searches");
         assert!(tree.nodes.iter().any(heading));
         accessible_node(&tree, &format!("{}, Artist", singer.name), Role::Button);
         accessible_node(&tree, "Khruangbin, Search", Role::Button);
@@ -8048,15 +8049,19 @@ mod tests {
             assert_eq!((bounds.y1 - bounds.y0).round(), height, "{name}");
         }
 
-        // The popup has faded in.
-        for _ in 0..30 {
-            accessible_frame(&ctx, &mut app, vec![]);
-        }
         let accent = app.palette.accent;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
-            crate::ui::devices::popup(&mut app, &ctx);
-        });
-        output.textures_delta.clear();
+        // These frames move the clock on, so the popup ends faded in.
+        let mut draw = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+                crate::ui::devices::popup(&mut app, &ctx);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        for _ in 0..30 {
+            draw();
+        }
+        let output = draw();
         let dots = output.shapes.iter().filter(|shape| {
             matches!(&shape.shape, egui::epaint::Shape::Circle(dot)
                 if dot.radius == 4.0 && dot.fill == accent)

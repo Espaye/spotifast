@@ -1,7 +1,7 @@
 //! A listener's profile and the two lists behind its counts.
 use crate::api::models::pick_image;
 use crate::app::App;
-use crate::i18n::{gettext, ngettext};
+use crate::i18n::{gettext, ngettext, pgettext};
 use crate::model::{Action, Dialog, Loadable, Page, ProfilePage};
 use crate::session_reads::{FriendActivity, ProfileEntry, ProfileView};
 use crate::theme::{self, Icon};
@@ -72,9 +72,8 @@ fn profile_hero(
     if let Some(url) = image {
         let response = ui.interact(face, ui.unique_id().with("profile-picture"), Sense::click());
         let label = gettext(locale, "Enlarge cover");
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref())
-        });
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
         theme::focus_ring(ui, &response);
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)

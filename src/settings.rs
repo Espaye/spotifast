@@ -1262,8 +1262,8 @@ mod tests {
         assert_eq!(restored.queue_width, 300.0);
     }
 
-    fn recent_item(uri: &str) -> RecentItem {
-        RecentItem {
+    fn recent_item(uri: &str) -> super::RecentItem {
+        super::RecentItem {
             uri: uri.into(),
             name: format!("Name of {uri}"),
             byline: "Someone".into(),
@@ -1278,8 +1278,8 @@ mod tests {
             .recent_searches()
             .into_iter()
             .map(|recent| match recent {
-                RecentSearch::Query(query) => query,
-                RecentSearch::Item(item) => item.uri,
+                super::RecentSearch::Query(query) => query,
+                super::RecentSearch::Item(item) => item.uri,
             })
             .collect()
     }

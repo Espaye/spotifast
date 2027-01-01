@@ -3140,7 +3140,10 @@ mod tests {
         let sizeless = read(serde_json::json!({
             "headerImage": {"data": {"sources": [{"url": "https://i.scdn.co/image/a"}]}}
         }));
-        assert_eq!(sizeless.banner.as_deref(), Some("https://i.scdn.co/image/a"));
+        assert_eq!(
+            sizeless.banner.as_deref(),
+            Some("https://i.scdn.co/image/a")
+        );
     }
 
     /// Pathfinder's counts arrive as strings of digits; rows without a

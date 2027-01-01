@@ -396,7 +396,12 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                         text_rect.width().max(1.0),
                         2,
                     );
-                    paint_text(ui, &galley, text_rect, rect.center().y - galley.size().y / 2.0);
+                    paint_text(
+                        ui,
+                        &galley,
+                        text_rect,
+                        rect.center().y - galley.size().y / 2.0,
+                    );
                     if shown > 0.0
                         && let Some(uri) = uri
                     {
@@ -577,9 +582,17 @@ fn your_playlists(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let title = gettext(app.locale, "Your playlists");
-    home_shelf(ui, &palette, app.locale, false, "your-playlists", &title, |ui| {
-        playlist_cards(app, ui, "home-your_playlists-menu", &playlists);
-    });
+    home_shelf(
+        ui,
+        &palette,
+        app.locale,
+        false,
+        "your-playlists",
+        &title,
+        |ui| {
+            playlist_cards(app, ui, "home-your_playlists-menu", &playlists);
+        },
+    );
 }
 
 /// The albums saved in the Library, last added first.
@@ -606,11 +619,19 @@ fn saved_albums(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let title = gettext(app.locale, "Albums you love");
-    home_shelf(ui, &palette, app.locale, false, "saved-albums", &title, |ui| {
-        for album in &albums {
-            release_card(app, ui, "home-saved_albums-menu", album);
-        }
-    });
+    home_shelf(
+        ui,
+        &palette,
+        app.locale,
+        false,
+        "saved-albums",
+        &title,
+        |ui| {
+            for album in &albums {
+                release_card(app, ui, "home-saved_albums-menu", album);
+            }
+        },
+    );
 }
 
 /// A radio station for each of the top artists. A card opens its page.
@@ -802,18 +823,26 @@ fn release_shelf(
 ) {
     let palette = app.palette;
     let title = gettext(app.locale, "New releases");
-    let open = home_shelf(ui, &palette, app.locale, true, "new-releases", &title, |ui| {
-        if albums.is_empty() && loading {
-            widgets::loading_row(ui, &palette, app.locale);
-        } else if albums.is_empty()
-            && let Some(message) = failure
-        {
-            widgets::error_row(ui, app, message, Some(Page::Home));
-        }
-        for album in albums {
-            release_card(app, ui, "home-new-releases-menu", album);
-        }
-    });
+    let open = home_shelf(
+        ui,
+        &palette,
+        app.locale,
+        true,
+        "new-releases",
+        &title,
+        |ui| {
+            if albums.is_empty() && loading {
+                widgets::loading_row(ui, &palette, app.locale);
+            } else if albums.is_empty()
+                && let Some(message) = failure
+            {
+                widgets::error_row(ui, app, message, Some(Page::Home));
+            }
+            for album in albums {
+                release_card(app, ui, "home-new-releases-menu", album);
+            }
+        },
+    );
     if open {
         app.actions.push(Action::Open(Page::NewReleases));
     }
@@ -1335,11 +1364,7 @@ fn podcast_shelves(app: &mut App, ui: &mut egui::Ui) {
             gettext(app.locale, "Continue listening"),
             going,
         ),
-        (
-            "podcasts-new",
-            gettext(app.locale, "Episodes for you"),
-            new,
-        ),
+        ("podcasts-new", gettext(app.locale, "Episodes for you"), new),
     ] {
         if episodes.is_empty() {
             continue;
@@ -1711,14 +1736,7 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
     let more = gettext(app.locale, "Show more top songs");
 
     ui.add_space(widgets::SHELF_GAP);
-    if theme::link(
-        ui,
-        &*title,
-        theme::bold(widgets::SHELF_TITLE),
-        palette.text,
-    )
-    .clicked()
-    {
+    if theme::link(ui, &*title, theme::bold(widgets::SHELF_TITLE), palette.text).clicked() {
         app.actions.push(Action::Open(Page::TopSongs));
     }
     ui.add_space(4.0);

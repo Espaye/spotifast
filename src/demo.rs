@@ -11016,31 +11016,31 @@ mod tests {
     fn home_cards_open_item_menus() {
         for (section, title, uri, labels) in [
             (
-                "".into(),
+                "",
                 playlist(1).name,
                 playlist(1).uri,
                 vec!["Edit details", "Delete"],
             ),
             (
-                "".into(),
+                "",
                 playlist(0).name,
                 playlist(0).uri,
                 vec!["Remove from Your Library"],
             ),
             (
-                "Made for you".into(),
+                "Made for you",
                 playlist(0).name,
                 playlist(0).uri,
                 vec!["Remove from Your Library"],
             ),
             (
-                "Recently played".into(),
+                "Recently played",
                 track(5).name,
                 track(5).uri,
                 vec!["Add to queue", "Add to playlist", "Go to song radio"],
             ),
             (
-                "Your top artists".into(),
+                "Your top artists",
                 artist(1).name,
                 artist(1).uri,
                 vec!["Follow"],
@@ -11051,7 +11051,7 @@ mod tests {
                 &mut app,
                 &ctx,
                 crate::ui::home::show,
-                &section,
+                section,
                 &title,
                 &uri,
                 &labels,

@@ -1,6 +1,5 @@
 //! Small helpers shared across the application.
 
-use std::borrow::Cow;
 
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
 

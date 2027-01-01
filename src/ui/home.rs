@@ -830,7 +830,7 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
     }
     let card_height = widgets::card_row_height(ui);
     let width = ui.available_width();
-    // The newest one large, beside the rest where there is room.
+    // The newest ones large, beside the rest where there is room.
     if albums.len() < 2 || width < 820.0 {
         let (rect, _) = ui.allocate_exact_size(
             vec2(width, FEATURE_HEAD + 12.0 + card_height),
@@ -848,11 +848,16 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
         vec2(width, FEATURE_HEAD + 6.0 + card_height),
         Sense::hover(),
     );
-    let gap = 32.0;
-    let left = ((width - gap) / 2.5).max(330.0);
-    feature(app, ui, &albums[0], rect.with_max_x(rect.left() + left));
-    let column = rect.with_min_x(rect.left() + left + gap);
-    let title = gettext(app.locale, "New releases");
+    for (index, album) in albums[..featured].iter().enumerate() {
+        let left = rect.left() + index as f32 * (large + gap);
+        let at = rect.with_min_x(left).with_max_x(left + large);
+        feature(app, ui, album, at);
+    }
+    if featured == albums.len() {
+        ui.add_space(12.0);
+        return;
+    }
+    let column = rect.with_min_x(rect.left() + featured as f32 * (large + gap));
     let mut head = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("new-releases-head")
@@ -886,7 +891,7 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     widgets::shelf_cards(&mut cards, &palette, app.locale, "new-releases", |ui| {
-        for album in &albums[1..] {
+        for album in &albums[featured..] {
             release_card(app, ui, "home-new-releases-menu", album);
         }
     });
@@ -930,7 +935,7 @@ fn release_shelf(
     }
 }
 
-/// The newest release as one large card in its cover's colour, under the
+/// A new release as one large card in its cover's colour, under the
 /// name of the artist it is from.
 fn feature(app: &mut App, ui: &mut egui::Ui, album: &Album, rect: Rect) {
     const PAD: f32 = 12.0;
@@ -959,7 +964,40 @@ fn feature(app: &mut App, ui: &mut egui::Ui, album: &Album, rect: Rect) {
     }
     let mut head = ui.new_child(
         egui::UiBuilder::new()
-            .id_salt("feature-head")
+/// How many of `count` new releases show as large cards, each `large` wide
+/// with `gap` after it, in a row `width` wide. The large card never grows:
+/// another one takes the room that the small cards leave empty.
+fn large_releases(count: usize, width: f32, large: f32, gap: f32) -> usize {
+    let small = widgets::CARD_WIDTH + widgets::CARD_GAP / 2.0;
+    let mut best = (1, f32::INFINITY);
+    for cards in 1..=count {
+        let used = cards as f32 * (large + gap) - gap;
+        let rest = width - used;
+        if rest < 0.0 {
+            break;
+        }
+        let others = (count - cards) as f32;
+        let empty = if others > 0.0 {
+            // The small cards need a column at least one of them wide.
+            if rest - gap < widgets::CARD_WIDTH {
+                continue;
+            }
+            (rest - gap - others * small).max(0.0)
+        } else {
+            rest
+        };
+        if empty < best.1 {
+            best = (cards, empty);
+        }
+        // Less than half a card is no gap to fill.
+        if empty < small / 2.0 {
+            break;
+        }
+    }
+    best.0
+}
+
+            .id_salt(("feature-head", &album.uri))
             .max_rect(Rect::from_min_max(
                 pos2(left, rect.top()),
                 pos2(rect.right(), rect.top() + FEATURE_HEAD),
@@ -991,6 +1029,19 @@ fn feature(app: &mut App, ui: &mut egui::Ui, album: &Album, rect: Rect) {
     let card = Rect::from_min_max(
         pos2(rect.left(), rect.top() + FEATURE_HEAD + 12.0),
         pos2(rect.right(), rect.bottom() - 6.0),
+    let gap = 32.0;
+    let large = ((width - gap) / 2.5).max(330.0);
+    let featured = large_releases(albums.len(), width, large, gap);
+    let title = gettext(app.locale, "New releases");
+    // Without small cards beside them, the title goes over the large ones.
+    if featured == albums.len() {
+        ui.add_space(8.0);
+        let font = theme::bold(widgets::SHELF_TITLE);
+        if theme::link(ui, &*title, font, palette.text).clicked() {
+            app.actions.push(Action::Open(Page::NewReleases));
+        }
+        ui.add_space(6.0);
+    }
     );
     let image = pick_image(&album.images, app.art_px(176.0)).map(str::to_string);
     let id = ui.make_persistent_id(("feature", &album.uri));
@@ -1163,6 +1214,9 @@ fn release_card(app: &mut App, ui: &mut egui::Ui, menu: &str, album: &Album) {
         &subtitle,
         widgets::CardCover::square(playing_here),
     );
+        if hovered && let Some(image) = &image {
+            hover_hue(ui, HomeHue::Cover(image.clone()));
+        }
     widgets::set_album_drag(
         ui.ctx(),
         &card.response,
@@ -1214,9 +1268,6 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
         let card_art = app.art_px(widgets::CARD_ART);
         let card = home_card(
             ui,
-        if hovered && let Some(image) = &image {
-            hover_hue(ui, HomeHue::Cover(image.clone()));
-        }
             app,
             pick_image(&playlist.images, card_art),
             &playlist.name,

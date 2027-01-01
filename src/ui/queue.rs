@@ -629,25 +629,7 @@ fn rows(
             return None;
         }
     };
-    let now = app.now_playing();
-    // Prefer the player's current track because the Web API can lag after a
-    // skip.
-    let current: Option<PlayableItem> = match &now {
-        // While the DJ speaks no song plays: the song it introduces shows
-        // once it starts.
-        Some(now) if crate::dj::is_dj_line(&now.uri) => None,
-        Some(now) => app
-            .queue
-            .get()
-            .and_then(|queue| queue.currently_playing.clone())
-            .filter(|item| item.uri() == now.uri)
-            .or_else(|| app.now_playing_item()),
-        None => app
-            .queue
-            .get()
-            .and_then(|queue| queue.currently_playing.clone()),
-    }
-    .filter(|item| !crate::dj::is_dj_line(item.uri()));
+    let current = app.queue_now_playing();
     let row_height = if compact {
         theme::COMPACT_ROW_HEIGHT
     } else {

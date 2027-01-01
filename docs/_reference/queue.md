@@ -20,6 +20,11 @@ On another device, Spotify's Connect state says which of its upcoming songs
 were queued by hand, and **Next in queue** follows it, so every queued song
 stays there however Spotify's queue list orders them.
 
+When you play a playlist row and the player reports another release of
+the same song, the player bar, Now Playing, the queue's current row and
+Recent keep the album and cover you chose. The duration follows the
+recording you hear. A separate copy waiting in the queue keeps its own cover.
+
 While Spotify's DJ plays, on this computer, on Soloist or on another
 device, the queue lists none of the songs the DJ lines up, as Spotify's
 apps do: the DJ chooses them as it goes and speaks between them, and some

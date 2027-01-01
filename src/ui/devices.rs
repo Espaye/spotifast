@@ -1,6 +1,6 @@
 //! The Spotify Connect device picker.
 
-use egui::{Align, CornerRadius, Layout, Rect, Sense, pos2, vec2};
+use egui::{Align, Layout, Rect, Sense, pos2, vec2};
 use fastframe_audio::DeviceInfo;
 
 use crate::api::models::Device;
@@ -160,6 +160,13 @@ pub(super) fn output_badge(app: &App) -> Option<(Icon, String)> {
     }
 }
 
+/// The ground a row takes under the pointer. It keeps its own clock, apart
+/// from the one that grows the row's icon.
+fn paint_row_hover(ui: &egui::Ui, response: &egui::Response, fill: egui::Color32, hovered: bool) {
+    let id = response.id.with("row");
+    super::widgets::paint_hover_fill(ui, id, response.rect, fill, hovered);
+}
+
 /// A row offering to authorize local playback on this computer.
 fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
     use egui::{Rect, Sense, Vec2, pos2, vec2};
@@ -171,28 +178,21 @@ fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
             | crate::backend::LocalPlayback::WaitingForNetwork
     );
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
-    if response.hovered() && !authorizing {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(theme::RADIUS),
-            palette.surface_hover,
-        );
-    }
+    // Translators: {name} is the name this computer uses in Spotify Connect.
+    let name =
+        gettext(app.locale, "{name} (this computer)").replace("{name}", &app.settings.device_name);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !authorizing, &name));
+    let hovered = response.hovered() && !authorizing;
+    paint_row_hover(ui, &response, palette.surface_hover, hovered);
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
-    let size = theme::hover_size(
-        ui.ctx(),
-        response.id,
-        22.0,
-        response.hovered() && !authorizing,
-    );
+    let size = theme::hover_size(ui.ctx(), response.id, 22.0, hovered);
     theme::paint_icon(ui, Icon::Laptop, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     painter.text(
         pos2(rect.left() + 48.0, rect.center().y - 9.0),
         egui::Align2::LEFT_CENTER,
-        // Translators: {name} is the name this computer uses in Spotify Connect.
-        gettext(app.locale, "{name} (this computer)").replace("{name}", &app.settings.device_name),
+        &name,
         theme::medium(14.0),
         palette.text,
     );
@@ -239,13 +239,11 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     let palette = app.palette;
     let activating = app.activating_receiver.as_deref() == Some(receiver.name.as_str());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
-    if response.hovered() && !activating {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(theme::RADIUS),
-            palette.surface_hover,
-        );
-    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, !activating, &receiver.name)
+    });
+    let hovered = response.hovered() && !activating;
+    paint_row_hover(ui, &response, palette.surface_hover, hovered);
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
     let icon = if receiver.cast {
@@ -253,18 +251,13 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     } else {
         Icon::Speaker
     };
-    let size = theme::hover_size(
-        ui.ctx(),
-        response.id,
-        22.0,
-        response.hovered() && !activating,
-    );
+    let size = theme::hover_size(ui.ctx(), response.id, 22.0, hovered);
     theme::paint_icon(ui, icon, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     crate::bidi::paint_line(
         &painter,
         rect.left() + 48.0,
-        rect.right() - 12.0,
+        rect.right() - if activating { 36.0 } else { 12.0 },
         rect.center().y - 9.0,
         &receiver.name,
         theme::medium(14.0),
@@ -332,13 +325,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
         .map(|saved| saved_output_name(saved, listed).to_string());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
-    if response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(theme::RADIUS),
-            palette.surface_hover,
-        );
-    }
+    paint_row_hover(ui, &response, palette.surface_hover, response.hovered());
     let paint = |icon, x, size| {
         let size = theme::hover_size(ui.ctx(), response.id, size, response.hovered());
         let center = pos2(x, rect.center().y);
@@ -351,8 +338,8 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
         pos2(rect.left() + 48.0, rect.center().y - 8.0),
         egui::Align2::LEFT_CENTER,
         label.as_ref(),
-        theme::medium(13.0),
-        palette.text,
+        theme::medium(14.0),
+        palette.secondary,
     );
     crate::bidi::paint_line(
         &painter,
@@ -667,14 +654,9 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                         ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
                     response
                         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-                    if response.hovered() {
-                        ui.painter().rect_filled(
-                            rect,
-                            CornerRadius::same(theme::RADIUS),
-                            palette.surface_hover,
-                        );
-                    }
-                    let color = if active && !is_soloist {
+                    let hovered = response.hovered();
+                    paint_row_hover(ui, &response, palette.surface_hover, hovered);
+                    let color = if active {
                         palette.accent
                     } else {
                         palette.text
@@ -688,13 +670,13 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                     } else {
                         device_icon(&device.kind)
                     };
-                    let size = theme::hover_size(ui.ctx(), response.id, 22.0, response.hovered());
+                    let size = theme::hover_size(ui.ctx(), response.id, 22.0, hovered);
                     theme::paint_icon(ui, icon, icon_rect, size, color);
                     let painter = ui.painter().with_clip_rect(rect);
                     crate::bidi::paint_line(
                         &painter,
                         rect.left() + 48.0,
-                        rect.right() - 12.0,
+                        rect.right() - if active { 36.0 } else { 12.0 },
                         rect.center().y - 9.0,
                         &name,
                         theme::medium(14.0),
@@ -718,21 +700,15 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                         egui::Align2::LEFT_CENTER,
                         status,
                         theme::regular(12.0),
-                        if active && !is_soloist {
+                        if active {
                             palette.accent
                         } else {
                             palette.secondary
                         },
                     );
                     if active {
-                        let dot = pos2(rect.right() - 16.0, rect.center().y);
-                        if is_soloist {
-                            Icon::Check
-                                .image(palette.secondary, 16.0)
-                                .paint_at(ui, Rect::from_center_size(dot, egui::Vec2::splat(16.0)));
-                        } else {
-                            ui.painter().circle_filled(dot, 4.0, palette.accent);
-                        }
+                        let dot = pos2(rect.right() - 20.0, rect.center().y);
+                        ui.painter().circle_filled(dot, 4.0, palette.accent);
                     }
                     // While a speaker connects, this computer still
                     // plays, and choosing it keeps playback here.

@@ -7971,6 +7971,44 @@ mod tests {
         }
     }
 
+    /// The playing device stands out in the accent with one dot, and a
+    /// speaker found on the network has a name for a screen reader.
+    #[test]
+    fn the_device_picker_marks_the_playing_device_and_names_every_row() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("device-rows");
+        app.backend.set_offline(true);
+        app.show_devices = true;
+        app.local_ready = true;
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let active = app.devices[1].name.clone();
+        for (name, height) in [
+            (active.as_str(), 52.0),
+            ("House Spotify", 52.0),
+            ("Audio output", 44.0),
+        ] {
+            let id = accessible_node(&tree, name, Role::Button);
+            let (_, node) = tree.nodes.iter().find(|(node, _)| *node == id).unwrap();
+            let bounds = node.bounds().expect("the row's place");
+            assert_eq!((bounds.y1 - bounds.y0).round(), height, "{name}");
+        }
+
+        let accent = app.palette.accent;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+            crate::ui::devices::popup(&mut app, &ctx);
+        });
+        output.textures_delta.clear();
+        let dots = output.shapes.iter().filter(|shape| {
+            matches!(&shape.shape, egui::epaint::Shape::Circle(dot)
+                if dot.radius == 4.0 && dot.fill == accent)
+        });
+        assert_eq!(dots.count(), 1, "one device plays");
+        app.backend.shutdown();
+    }
+
     #[test]
     fn a_long_device_list_stays_in_the_window_and_scrolls_to_the_last_speaker() {
         let (ctx, mut app) = accessible_app("long-device-list");

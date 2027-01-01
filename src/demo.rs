@@ -4933,7 +4933,7 @@ mod tests {
         app.sidebar_full_width = None;
         accessible_frame(&ctx, &mut app, vec![]);
         accessible_frame(&ctx, &mut app, vec![]);
-        assert_eq!(width(&ctx), 88.0);
+        assert_eq!(width(&ctx), crate::ui::SIDEBAR_STRIP_WIDTH);
         // After a restart nothing remembers the expanded width, so the default serves.
         press(&ctx, &mut app, "Expand Library");
         assert_eq!(
@@ -4950,7 +4950,9 @@ mod tests {
         for _ in 0..3 {
             accessible_frame(&ctx, &mut app, vec![]);
         }
-        let at = |x: f32| egui::pos2(x, 400.0);
+        // The Library starts after the line down the window's side.
+        let edge = crate::ui::pane_gap(&app.palette);
+        let at = |x: f32| egui::pos2(edge + x, 400.0);
         let button = |x: f32, pressed: bool| egui::Event::PointerButton {
             pos: at(x),
             button: egui::PointerButton::Primary,
@@ -5019,7 +5021,7 @@ mod tests {
             app.library.filter = "matches nothing".into();
             sidebar_frame(&ctx, &mut app, vec![]);
             let tree = sidebar_frame(&ctx, &mut app, vec![]);
-            assert_eq!(rows_of_height(&tree, 64.0), list, "{shelf}");
+            assert_eq!(rows_of_height(&tree, 56.0), list, "{shelf}");
             assert_eq!(app.library.filter, "matches nothing");
         }
         app.backend.shutdown();
@@ -5336,7 +5338,9 @@ mod tests {
         for _ in 0..3 {
             accessible_frame(&ctx, &mut app, vec![]);
         }
-        let at = |x: f32| egui::pos2(x, 400.0);
+        // The Library starts after the line down the window's side.
+        let edge = crate::ui::pane_gap(&app.palette);
+        let at = |x: f32| egui::pos2(edge + x, 400.0);
         let button = |x: f32, pressed: bool| egui::Event::PointerButton {
             pos: at(x),
             button: egui::PointerButton::Primary,
@@ -11922,7 +11926,7 @@ mod tests {
     /// artist's words.
     #[cfg(feature = "demo")]
     #[test]
-    fn now_playing_underlines_and_opens_the_title_and_artist() {
+    fn now_playing_opens_the_title_and_artist_without_an_underline() {
         use egui::accesskit::Role;
         for artist in [false, true] {
             let (ctx, mut app) = accessible_app("info-links");
@@ -11965,7 +11969,7 @@ mod tests {
                     && (points[1].x - bounds.x1 as f32).abs() < 1.0
                     && (points[0].y - bounds.y1 as f32 + 1.0).abs() < 1.0
             });
-            assert!(underlined, "{label}");
+            assert!(!underlined, "{label}");
             let at = egui::pos2(
                 ((bounds.x0 + bounds.x1) / 2.0) as f32,
                 ((bounds.y0 + bounds.y1) / 2.0) as f32,
@@ -11996,7 +12000,7 @@ mod tests {
         for button in ["Close", "Following", "See more"] {
             accessible_node(&tree, button, Role::Button);
         }
-        accessible_node(&tree, "See more", Role::Link);
+        accessible_node(&tree, "See more", Role::Button);
         for label in ["Info", "Lyrics", "Queue", "Recent"] {
             assert!(panel_header_button(&tree, label, 360.0).is_none());
         }
@@ -12023,7 +12027,6 @@ mod tests {
             .expect("the lyrics card")
             .0;
 
-        let expand = accessible_node(&tree, "See more", Role::Button);
         let bounds = |id| {
             tree.nodes
                 .iter()
@@ -12034,7 +12037,14 @@ mod tests {
                 .unwrap()
         };
         let card_rect = bounds(card);
-        let toggle = bounds(expand);
+        // The biography has a button of the same name further down.
+        let (expand, toggle) = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some("See more"))
+            .filter_map(|(id, node)| Some((*id, node.bounds()?)))
+            .min_by(|a, b| a.1.y0.total_cmp(&b.1.y0))
+            .expect("the lyrics card's button");
         assert!(((toggle.x0 + toggle.x1) - (card_rect.x0 + card_rect.x1)).abs() < 2.0);
         assert!((card_rect.y1 - toggle.y1).abs() < 1.0);
         assert_eq!(toggle.y1 - toggle.y0, 30.0);
@@ -12841,7 +12851,7 @@ mod tests {
         }
         assert!((last - 800.0).abs() < 0.1, "in the middle: {last}");
         let (.., opacity, _) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
-        assert_eq!(opacity, Some(255), "the title is whole again");
+        assert_eq!(opacity, Some(WHOLE_TITLE), "the title is whole again");
         app.backend.shutdown();
     }
 
@@ -12867,7 +12877,7 @@ mod tests {
             track.name = late.into();
         }
         let (_, opacity, _) = full_screen_frame(&ctx, &mut app, time + 1.05, late, vec![]);
-        assert_eq!(opacity, Some(255), "the same song");
+        assert_eq!(opacity, Some(WHOLE_TITLE), "the same song");
         app.backend.shutdown();
     }
 
@@ -12912,7 +12922,7 @@ mod tests {
         for frame in 0..20 {
             let time = time + 1.0 + f64::from(frame) / 20.0;
             let (_, whole, output) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
-            assert_eq!(whole, Some(255));
+            assert_eq!(whole, Some(WHOLE_TITLE));
             resting |= delay(&output) > std::time::Duration::from_millis(100);
         }
         assert!(resting, "no frames are asked for at rest");
@@ -13043,7 +13053,10 @@ mod tests {
         };
         let first = app.now_playing().unwrap().title;
         let whole = shown(&mut app, time, &first);
-        assert_eq!((whole.0.as_slice(), whole.1), ([255].as_slice(), 255));
+        assert_eq!(
+            (whole.0.as_slice(), whole.1),
+            ([255].as_slice(), WHOLE_TITLE)
+        );
         assert!(whole.2 > 0, "the words are drawn");
 
         let lyrics = || Loadable::Loaded(Some(sample_lyrics()));
@@ -13144,6 +13157,11 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The opacity of a white title at rest: it has room left to brighten
+    /// under the pointer.
+    #[cfg(feature = "demo")]
+    const WHOLE_TITLE: u8 = 224;
+
     /// With less motion asked for, the next song is in place at once.
     #[cfg(feature = "demo")]
     #[test]
@@ -13152,7 +13170,7 @@ mod tests {
         let title = change_song(&mut app, 1, Loadable::Loaded(None));
         let (cover, opacity, _) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
         assert!((cover - 800.0).abs() < 0.1, "in the middle: {cover}");
-        assert_eq!(opacity, Some(255));
+        assert_eq!(opacity, Some(WHOLE_TITLE));
         app.backend.shutdown();
     }
 
@@ -18132,7 +18150,10 @@ mod tests {
                     (bounds.x0 + bounds.x1) as f32 / 2.0,
                     (bounds.y0 + bounds.y1) as f32 / 2.0,
                 );
-                frame(vec![egui::Event::PointerMoved(centre)]);
+                // The colour eases in over a few frames.
+                for _ in 0..15 {
+                    frame(vec![egui::Event::PointerMoved(centre)]);
+                }
                 let output = frame(vec![egui::Event::PointerMoved(centre)]);
                 // Icons are textured rects tinted by their fill.
                 let icons = |output: &egui::FullOutput| -> Vec<(egui::Color32, f32)> {
@@ -18204,6 +18225,7 @@ mod tests {
                 if let egui::Shape::Rect(r) = &shape.shape
                     && r.rect.height() > 500.0
                     && r.stroke_kind == egui::StrokeKind::Outside
+                    && r.stroke.width == 5.0
                     && r.corner_radius == egui::CornerRadius::same(8)
                 {
                     assert!(r.rect.contains_rect(shape.clip_rect));
@@ -18225,6 +18247,10 @@ mod tests {
                     .unwrap()
                     .outer_rect
             };
+            // The same line runs down both sides of the window.
+            let sides = edges.len();
+            edges.retain(|edge| edge.left() > 0.0 && edge.right() < 1280.0);
+            assert_eq!(sides - edges.len(), 2);
             assert_eq!(edges.len(), usize::from(left) + usize::from(right));
             assert_eq!(rounded.len(), edges.len() + 1);
             for (edge, panes) in edges.iter().zip(rounded.windows(2)) {
@@ -18279,7 +18305,7 @@ mod tests {
                 .expect("the Library was drawn")
                 .outer_rect
                 .right();
-        for (name, edge) in [("Library", f64::from(library)), ("page", 1280.0)] {
+        for (name, edge) in [("Library", f64::from(library)), ("page", 1274.0)] {
             assert!(
                 bars.iter().any(|bar| (bar - edge).abs() < 0.1),
                 "the {name}'s bar must end at {edge}: {bars:?}"
@@ -18298,6 +18324,7 @@ mod tests {
         for heart in [true, false] {
             let (ctx, mut app) = accessible_app(&format!("picker-scroll-bar-{heart}"));
             app.backend.set_offline(true);
+            crate::look::apply(&ctx, &app.palette);
             let owner = app.user_id().unwrap().to_string();
             app.library.playlists = Loadable::Loaded(
                 (0..60)
@@ -19282,7 +19309,13 @@ mod tests {
                     app.show_lyrics_panel = false;
                     app.apply(Action::ShowPanelTab(*tab), &ctx);
                     app.lyrics_following = false;
-                    accessible_frame(&ctx, &mut app, Vec::new());
+                    // The button that closes the panel slides in under the
+                    // pointer.
+                    let over = egui::pos2(1280.0 - width / 2.0, 500.0);
+                    for _ in 0..15 {
+                        let moved = egui::Event::PointerMoved(over);
+                        accessible_frame(&ctx, &mut app, vec![moved]);
+                    }
                     let tree = accessible_frame(&ctx, &mut app, Vec::new());
                     let mut buttons: Vec<String> =
                         names.iter().map(|(_, name)| name.clone()).collect();

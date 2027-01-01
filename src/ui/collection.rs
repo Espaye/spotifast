@@ -154,7 +154,11 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                 }));
             }
         }
-        let radius = if hero.round { cover_size / 2.0 } else { 6.0 };
+        let radius = if hero.round {
+            cover_size / 2.0
+        } else {
+            f32::from(theme::RADIUS)
+        };
         widgets::paint_shadow(ui, &palette, rect, radius);
         if hero.liked {
             super::sidebar::liked_cover(ui, rect, radius);
@@ -1186,7 +1190,7 @@ impl fastframe_ui::TableStyle for SongTableStyle {
             return;
         };
         row.painter()
-            .rect_filled(row.row_rect, egui::CornerRadius::same(6), fill);
+            .rect_filled(row.row_rect, egui::CornerRadius::same(theme::RADIUS), fill);
     }
 
     fn paint_header(&self, header: &fastframe_ui::TableHeaderConfiguration<'_>) {
@@ -1765,7 +1769,12 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 } else {
                     palette.secondary
                 };
-                let size = theme::hover_size(15.0, ui.rect_contains_pointer(clock));
+                let size = theme::hover_size(
+                    ui.ctx(),
+                    ui.scope_id().with("clock"),
+                    15.0,
+                    ui.rect_contains_pointer(clock),
+                );
                 theme::paint_icon(ui, Icon::Clock, clock, size, color);
                 if let Some(sort) = active {
                     sort_arrow(
@@ -8563,7 +8572,12 @@ mod tests {
         };
 
         draw(vec![]);
-        let tints = draw(vec![egui::Event::PointerMoved(egui::pos2(87.0, 28.0))]);
+        let over = || vec![egui::Event::PointerMoved(egui::pos2(87.0, 28.0))];
+        // The colour eases in over a few frames.
+        for _ in 0..15 {
+            draw(over());
+        }
+        let tints = draw(over());
 
         assert!(
             tints.contains(&app.palette.accent_hover),

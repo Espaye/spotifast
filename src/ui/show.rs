@@ -293,7 +293,7 @@ pub fn episode_row(
     if hovered {
         ui.painter().rect_filled(
             rect,
-            CornerRadius::same(6),
+            CornerRadius::same(theme::RADIUS),
             palette
                 .surface_hover
                 .gamma_multiply(if palette.dark { 0.7 } else { 1.0 }),
@@ -307,7 +307,7 @@ pub fn episode_row(
         &palette,
         image,
         cover_rect,
-        6.0,
+        f32::from(theme::RADIUS),
         Icon::Mic,
         Some(app.backend.art()),
     );

@@ -18,7 +18,7 @@ use super::widgets;
 const BIOGRAPHY_LINES: usize = 4;
 const SECTION_GAP: f32 = 14.0;
 const CARD_PAD: i8 = 14;
-const RADIUS: u8 = 8;
+const RADIUS: u8 = theme::RADIUS;
 
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -53,20 +53,9 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
                 .map_or_else(|| now.title.clone(), |from| from.name)
         },
     );
-    widgets::panel_title(ui, &palette, &title, |ui| {
-        if theme::icon_button(
-            ui,
-            Icon::ChevronRight,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext(app.locale, "Close"),
-        )
-        .clicked()
-        {
-            app.actions.push(Action::ToggleInfoPanel);
-        }
-    });
+    if widgets::panel_title(ui, &palette, app.locale, &title, |_| {}) {
+        app.actions.push(Action::ToggleInfoPanel);
+    }
     let Some(now) = now else {
         widgets::empty_state(
             ui,
@@ -172,27 +161,32 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let height = title.size().y + subtitle.size().y + 3.0;
     let (meta, _) = ui.allocate_exact_size(vec2(side, height), Sense::hover());
     let top = meta.min;
+    let risen = widgets::arrival(ui, egui::Id::unique("info-song"), &now.uri, 0.19);
+    let rise = vec2(0.0, 5.0 * (1.0 - risen));
     let mut labels = ui.new_child(
         UiBuilder::new()
-            .max_rect(Rect::from_min_size(top, vec2(text_width, height)))
+            .max_rect(Rect::from_min_size(top + rise, vec2(text_width, height)))
             .layout(Layout::top_down(Align::Min)),
     );
     labels.spacing_mut().item_spacing.y = 3.0;
-    let response = labels
-        .add(
-            egui::Label::new(title.clone())
-                .selectable(false)
-                .sense(sense),
-        )
-        .on_hover_text(&now.title);
+    labels.multiply_opacity(risen);
+    let (title_rect, response) = labels.allocate_exact_size(title.size(), sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &now.title));
+    let color = if page.is_some() {
+        let over = response.hovered() || response.has_focus();
+        let t = crate::motion::hover(labels.ctx(), response.id, over);
+        theme::link_color_at(&labels, palette.text, t)
+    } else {
+        palette.text
+    };
+    let at = crate::bidi::galley_pos(title_rect, &title);
+    labels
+        .painter()
+        .galley_with_override_text_color(at, title, color);
+    let response = response.on_hover_text(&now.title);
     if let Some(page) = page {
         response.widget_info(|| WidgetInfo::labeled(Role::Link, true, &now.title));
         theme::focus_ring(&labels, &response);
-        let origin = crate::bidi::galley_pos(response.rect, &title).to_vec2();
-        for row in &title.rows {
-            let bounds = row.rect().translate(origin);
-            super::line::underline(&labels, &response, bounds, palette.text);
-        }
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
@@ -223,7 +217,6 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         labels.set_clip_rect(labels.clip_rect().intersect(row));
         let mut line =
             super::line::Line::new(&mut labels, ui.scope_id().with("info-artists"), row, 0.0);
-        line.underline_links();
         widgets::artist_links(
             &mut line,
             app,
@@ -585,7 +578,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
             Icon::ChevronDown
         },
         hit.with_min_y(rect.bottom() - FOOT),
-        theme::hover_size(16.0, button.hovered()),
+        theme::hover_size(ui.ctx(), button.id, 18.0, button.hovered()),
         white,
     );
     theme::focus_ring(ui, &button);
@@ -790,7 +783,7 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
     let galley = widgets::ellipsized(
         ui,
         biography,
-        theme::regular(14.0),
+        theme::regular(13.0),
         palette.secondary,
         ui.available_width(),
         rows,
@@ -802,7 +795,31 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
     } else {
         gettext(app.locale, "See more")
     };
-    if longer && theme::link(ui, label, theme::semibold(13.0), palette.text).clicked() {
+    if !longer {
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let hit = Rect::from_center_size(rect.center(), vec2(54.0, 24.0));
+    let button = ui.interact(hit, key.with("toggle"), Sense::click());
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.as_ref()));
+    let t = crate::motion::hover(ui.ctx(), button.id, button.hovered());
+    theme::paint_icon(
+        ui,
+        if expanded {
+            Icon::ChevronUp
+        } else {
+            Icon::ChevronDown
+        },
+        hit,
+        18.0 * (1.0 + 0.1 * t),
+        crate::motion::blend(palette.secondary, palette.text, t),
+    );
+    theme::focus_ring(ui, &button);
+    if button
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+        .clicked()
+    {
         ui.data_mut(|data| data.insert_temp(key, !expanded));
     }
 }

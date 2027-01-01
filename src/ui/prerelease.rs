@@ -258,7 +258,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
                 Icon::CirclePlus
             },
             icon_rect,
-            theme::hover_size(16.0, enabled && save_button.hovered()),
+            theme::hover_size(
+                ui.ctx(),
+                save_button.id,
+                16.0,
+                enabled && save_button.hovered(),
+            ),
             if saved { green } else { ink },
         );
         if save_button.clicked() {
@@ -368,7 +373,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
                 ui.make_persistent_id(("prerelease-play", &data.uri, index)),
                 Sense::click(),
             );
-            let size = theme::hover_size(16.0, play.hovered());
+            let size = theme::hover_size(ui.ctx(), play.id, 16.0, play.hovered());
             theme::paint_icon(ui, Icon::PlayFilled, button, size, palette.text);
             play.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, gettext(locale, "Play"))

@@ -605,13 +605,13 @@ fn top_result(
             .rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
         let image_rect =
             Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(TOP_RESULT_ART));
-        widgets::paint_shadow(ui, &palette, image_rect, if round { 48.0 } else { 6.0 });
+        widgets::paint_shadow(ui, &palette, image_rect, if round { 48.0 } else { 8.0 });
         widgets::paint_cover(
             ui,
             &palette,
             image,
             image_rect,
-            if round { 48.0 } else { 6.0 },
+            if round { 48.0 } else { 8.0 },
             if round { Icon::User } else { Icon::Music },
             Some(app.backend.art()),
         );

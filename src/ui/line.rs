@@ -15,17 +15,6 @@ use crate::theme;
 /// Where a piece sits in its frame: left, and centred across.
 const ALIGN: Align2 = Align2::LEFT_CENTER;
 
-/// Underline one row of a persistent link, brightening it on hover or focus.
-pub(super) fn underline(ui: &Ui, response: &Response, row: Rect, color: Color32) {
-    let ink = if response.hovered() || response.has_focus() {
-        color
-    } else {
-        color.gamma_multiply(0.45)
-    };
-    ui.painter()
-        .hline(row.x_range(), row.bottom() - 1.0, Stroke::new(1.0, ink));
-}
-
 /// Places the pieces of one line, left to right, in `ui`.
 pub(crate) struct Line<'u> {
     ui: &'u mut Ui,
@@ -35,7 +24,6 @@ pub(crate) struct Line<'u> {
     min_rect: Rect,
     cursor: Rect,
     spacing_x: f32,
-    underline_links: bool,
 }
 
 impl<'u> Line<'u> {
@@ -53,16 +41,10 @@ impl<'u> Line<'u> {
             min_rect: Rect::NOTHING,
             cursor,
             spacing_x,
-            underline_links: false,
         };
         let seed = line.widget_space(Vec2::ZERO).center();
         line.min_rect = Rect::from_center_size(seed, Vec2::ZERO);
         line
-    }
-
-    /// Leave a faint cue under links even before the pointer reaches them.
-    pub(crate) fn underline_links(&mut self) {
-        self.underline_links = true;
     }
 
     /// The width left for the next piece, as `Ui::available_width`.
@@ -150,17 +132,11 @@ impl<'u> Line<'u> {
         color: Color32,
         sense: Sense,
     ) -> Response {
+        let color = theme::link_color(self.ui, self.id.with(self.count), color);
         let response = self.label(text, font, color, Some(sense));
         let ui = &*self.ui;
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), text));
         theme::focus_ring(ui, &response);
-        if self.underline_links {
-            underline(ui, &response, response.rect, color);
-        } else if response.hovered() {
-            let rect = response.rect;
-            ui.painter()
-                .hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, color));
-        }
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 

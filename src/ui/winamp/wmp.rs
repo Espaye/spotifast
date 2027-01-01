@@ -292,7 +292,7 @@ fn pane_full_screen(
     ui.painter()
         .with_clip_rect(rect)
         .rect_filled(button, 4.0, Color32::from_black_alpha(150));
-    let size = crate::theme::hover_size(14.0, response.hovered());
+    let size = crate::theme::hover_size(ui.ctx(), response.id, 14.0, response.hovered());
     crate::theme::paint_icon(ui, crate::theme::Icon::Expand, button, size, Color32::WHITE);
     if response.clicked() {
         app.actions.push(Action::MilkdropFullscreen);

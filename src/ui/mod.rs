@@ -126,6 +126,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 topbar::show(app, ui);
             });
+        // A thin line down both sides of the window gives the outer rounded
+        // corners the same gutter to meet as the inner ones.
+        for panel in [
+            egui::Panel::left("edge-left"),
+            egui::Panel::right("edge-right"),
+        ] {
+            panel
+                .exact_size(pane_gap(&app.palette))
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::new().fill(Color32::BLACK))
+                .show(ui, |_| {});
+        }
         let panels = ui.available_rect_before_wrap();
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
@@ -192,7 +205,13 @@ fn main_min_width(page: f32, sidebar: f32, right_panel: bool, monitor: Option<f3
 pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 const SIDEBAR_MAX_WIDTH: f32 = 600.0;
 /// The collapsed sidebar: one cover and its margins.
-pub(crate) const SIDEBAR_STRIP_WIDTH: f32 = 88.0;
+pub(crate) const SIDEBAR_STRIP_WIDTH: f32 = 60.0;
+
+/// The gutter between two panes, and between a pane and the window's side.
+pub(crate) fn pane_gap(palette: &theme::Palette) -> f32 {
+    if palette.dark { 6.0 } else { 2.0 }
+}
+
 /// Dragged narrower than this, the sidebar collapses to the strip.
 const SIDEBAR_SNAP_WIDTH: f32 = 140.0;
 /// The strip opens only past this, so a pointer resting on the line does
@@ -251,7 +270,7 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
         && app.user.is_some()
         && app.soloist_view() == crate::app::SoloistView::App;
     let width = main_min_width(
-        topbar::least_width(ctx),
+        topbar::least_width(ctx) + 2.0 * pane_gap(&app.palette),
         if panels {
             sidebar_least_width(app)
         } else {
@@ -493,24 +512,16 @@ fn page_tint(app: &mut App) -> Option<Color32> {
 
 /// Clip an outside stroke back to the pane. Only the four curved corners
 /// survive, even over scrolling artwork, with no border or extra hit area.
-fn round_pane(ui: &egui::Ui, pane: Rect, left: Color32, right: Color32) {
+fn round_pane(ui: &egui::Ui, pane: Rect) {
     if !pane.is_positive() {
         return;
     }
-    let paint = |clip, color| {
-        ui.painter().with_clip_rect(clip).rect_stroke(
-            pane,
-            theme::RADIUS,
-            Stroke::new(5.0, color),
-            egui::StrokeKind::Outside,
-        );
-    };
-    if left == right {
-        paint(pane, left);
-    } else {
-        paint(pane.with_max_x(pane.center().x), left);
-        paint(pane.with_min_x(pane.center().x), right);
-    }
+    ui.painter().with_clip_rect(pane).rect_stroke(
+        pane,
+        theme::RADIUS,
+        Stroke::new(5.0, Color32::BLACK),
+        egui::StrokeKind::Outside,
+    );
 }
 
 fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
@@ -518,7 +529,7 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
     let tint = page_tint(app);
     // Reserve the gaps on the page side of each resize handle. Nothing
     // covers the Library's scrollbar or the page's own floating thumb.
-    let gap = if palette.dark { 6 } else { 2 };
+    let gap = pane_gap(&palette) as i8;
     let right =
         app.show_devices || app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel;
     let margin = Margin {
@@ -581,17 +592,23 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
             if let Some((_, offset)) = app.restore_scroll.take().filter(|(at, _)| *at == page_key) {
                 area = area.vertical_scroll_offset(offset);
             }
+            let arrived = widgets::arrival(ui, Id::unique("page-arrival"), &page_key, 0.16);
+            let room = ui.available_rect_before_wrap();
+            let bar = widgets::linger_scroll_bar(ui, Id::unique("page-bar"), room, true);
+            area = area.scroll_bar_rect(bar);
             let scroll = crate::autoscroll::show(
                 ui,
                 ("page", &page_key),
                 area,
                 egui::Vec2b::new(false, true),
                 |ui| {
+                    // A page rises into place as it opens.
+                    ui.multiply_opacity(arrived);
                     Frame::new()
                         .inner_margin(Margin {
                             left: widgets::PAGE_PADDING as i8,
                             right: widgets::PAGE_PADDING as i8,
-                            top: 4,
+                            top: 4 + (10.0 * (1.0 - arrived)).round() as i8,
                             bottom: 48,
                         })
                         .show(ui, |ui| {
@@ -636,24 +653,15 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
         })
         .inner;
 
-    // Meet the black gutters on both sides, and the bar colour at the
-    // window edges. Use the root painter so the page clip cannot cut off
-    // the neighbouring corners.
-    let bar = palette.panel;
-    let black = Color32::BLACK;
+    // Every corner meets the black gutter beside it. Use the root painter so
+    // the page clip cannot cut off the neighbouring corners.
     let outer = page + margin;
-    let left = app.settings.sidebar_visible;
-    if left {
-        round_pane(ui, panels.with_max_x(outer.left()), bar, black);
+    if app.settings.sidebar_visible {
+        round_pane(ui, panels.with_max_x(outer.left()));
     }
-    round_pane(
-        ui,
-        page,
-        if left { black } else { bar },
-        if right { black } else { bar },
-    );
+    round_pane(ui, page);
     if right {
-        round_pane(ui, panels.with_min_x(outer.right()), black, bar);
+        round_pane(ui, panels.with_min_x(outer.right()));
     }
 }
 

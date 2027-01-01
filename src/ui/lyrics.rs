@@ -587,18 +587,8 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     let locale = app.locale;
     let tab = app.song_tab;
     let lyrics = tab == SongTab::Lyrics;
-    let mut close = false;
     let mut expand = false;
-    let picked = super::queue::panel_tabs(ui, &palette, locale, tab.into(), |ui| {
-        close = theme::icon_button(
-            ui,
-            Icon::X,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Close"),
-        )
-        .clicked();
+    let (picked, close) = super::queue::panel_tabs(ui, &palette, locale, tab.into(), |ui| {
         if lyrics {
             expand = theme::icon_button(
                 ui,
@@ -1439,7 +1429,7 @@ fn big_cover(
 /// The playing song's title and artists under the cover, clickable as on
 /// the player bar: the title opens the album (or the show, for a podcast),
 /// an artist opens their page. The labels keep the sizes and colours the
-/// view already had; the hover underline is the only sign they are links.
+/// view already had; brightening on hover is the only sign they are links.
 pub(super) fn clickable_track_text(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -1450,7 +1440,7 @@ pub(super) fn clickable_track_text(
     align: Align,
 ) {
     // A title with nowhere to go reads as plain text: only a real
-    // destination earns the link's underline, as with the artists below.
+    // destination brightens like a link, as with the artists below.
     let title = if now.album_id.is_some() || now.show_id.is_some() {
         theme::link(ui, &now.title, title_font, title_color)
     } else {

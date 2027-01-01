@@ -260,13 +260,13 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
         rect.min + vec2(PADDING, BAR + if cover < COVER { 0.0 } else { 4.0 }),
         Vec2::splat(cover),
     );
-    super::widgets::paint_shadow(ui, &palette, cover_rect, 6.0);
+    super::widgets::paint_shadow(ui, &palette, cover_rect, 8.0);
     super::widgets::paint_cover(
         ui,
         &palette,
         art.as_deref(),
         cover_rect,
-        6.0,
+        8.0,
         Icon::Music,
         Some(app.backend.art()),
     );
@@ -379,7 +379,7 @@ fn body(app: &mut App, ui: &mut egui::Ui, view: &View) {
     let locale = app.locale;
     match &view.result {
         Loadable::NotLoaded | Loadable::Loading => {
-            skeletons(ui, &palette, 4, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
+            skeletons(ui, &palette, 4, CARD_MIN, 2, CARD_HEIGHT, 56.0, 8.0);
             ui.add_space(28.0);
             skeletons(
                 ui,
@@ -433,7 +433,7 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
     let locale = app.locale;
     if !connections.has_samples() && connections.covers.is_empty() {
         if connections.searching {
-            skeletons(ui, &palette, 2, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
+            skeletons(ui, &palette, 2, CARD_MIN, 2, CARD_HEIGHT, 56.0, 8.0);
         } else if connections.incomplete {
             // Not that there are none: nobody knows yet.
             unread(app, ui, view);

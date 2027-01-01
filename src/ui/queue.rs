@@ -70,18 +70,8 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         }
         let tab = app.queue_tab;
         let offer_save = tab == QueueTab::Queue && !app.queue_playlist_uris().is_empty();
-        let mut close = false;
         let mut save = false;
-        let picked = panel_tabs(ui, &palette, app.locale, tab.into(), |ui| {
-            close = theme::icon_button(
-                ui,
-                Icon::X,
-                18.0,
-                palette.secondary,
-                palette.text,
-                &gettext(app.locale, "Close"),
-            )
-            .clicked();
+        let (picked, close) = panel_tabs(ui, &palette, app.locale, tab.into(), |ui| {
             save = save_button(ui, &palette, offer_save, app.locale);
         });
         if let Some(tab) = picked {
@@ -142,15 +132,18 @@ fn tab_labels(locale: Locale) -> [(PanelTab, Cow<'static, str>); 2] {
 /// The two tabs with the current one selected,
 /// and at the right the `buttons` of the tab on show, added right to left.
 /// Tabs that do not fit beside the buttons wrap onto another row. Returns the
-/// tab chosen, `current` included: choosing it again asks for it afresh.
+/// tab chosen, `current` included: choosing it again asks for it afresh, and
+/// whether the button that closes the panel was pressed.
 pub(super) fn panel_tabs(
     ui: &mut egui::Ui,
     palette: &crate::theme::Palette,
     locale: Locale,
     current: PanelTab,
     buttons: impl FnOnce(&mut egui::Ui),
-) -> Option<PanelTab> {
-    let row = widgets::panel_header(ui);
+) -> (Option<PanelTab>, bool) {
+    let full = widgets::panel_header(ui);
+    let mut row = full;
+    let closed = widgets::panel_collapse(ui, palette, locale, &mut row);
     let height = row.height();
     // The buttons are measured first, so the tabs take what is left.
     let mut end = ui.new_child(
@@ -204,8 +197,8 @@ pub(super) fn panel_tabs(
         }
     }
     let used = buttons.union(tabs.min_rect());
-    ui.advance_cursor_after_rect(row.union(used));
-    picked
+    ui.advance_cursor_after_rect(full.union(used));
+    (picked, closed)
 }
 
 /// Fullscreen queue column width bounds, shared with the lyrics layout

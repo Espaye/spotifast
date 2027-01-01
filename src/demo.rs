@@ -12038,12 +12038,12 @@ mod tests {
         };
         let card_rect = bounds(card);
         // The biography has a button of the same name further down.
-        let toggle = tree
+        let (expand, toggle) = tree
             .nodes
             .iter()
             .filter(|(_, node)| node.label() == Some("See more"))
-            .filter_map(|(_, node)| node.bounds())
-            .min_by(|a, b| a.y0.total_cmp(&b.y0))
+            .filter_map(|(id, node)| Some((*id, node.bounds()?)))
+            .min_by(|a, b| a.1.y0.total_cmp(&b.1.y0))
             .expect("the lyrics card's button");
         assert!(((toggle.x0 + toggle.x1) - (card_rect.x0 + card_rect.x1)).abs() < 2.0);
         assert!((card_rect.y1 - toggle.y1).abs() < 1.0);
@@ -13053,7 +13053,10 @@ mod tests {
         };
         let first = app.now_playing().unwrap().title;
         let whole = shown(&mut app, time, &first);
-        assert_eq!((whole.0.as_slice(), whole.1), ([255].as_slice(), WHOLE_TITLE));
+        assert_eq!(
+            (whole.0.as_slice(), whole.1),
+            ([255].as_slice(), WHOLE_TITLE)
+        );
         assert!(whole.2 > 0, "the words are drawn");
 
         let lyrics = || Loadable::Loaded(Some(sample_lyrics()));

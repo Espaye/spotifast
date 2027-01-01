@@ -31,10 +31,13 @@ pub(super) fn panel_header(ui: &Ui) -> Rect {
 pub(super) fn panel_title(
     ui: &mut Ui,
     palette: &Palette,
+    locale: Locale,
     title: &str,
     buttons: impl FnOnce(&mut Ui),
-) {
-    let row = panel_header(ui);
+) -> bool {
+    let mut row = panel_header(ui);
+    let full = row;
+    let closed = panel_collapse(ui, palette, locale, &mut row);
     let mut end = ui.new_child(
         UiBuilder::new()
             .max_rect(row)
@@ -55,8 +58,48 @@ pub(super) fn panel_title(
     start
         .add(egui::Label::new(text).selectable(false))
         .on_hover_text(title);
-    ui.advance_cursor_after_rect(row);
+    ui.advance_cursor_after_rect(full);
     ui.add_space(8.0);
+    closed
+}
+
+/// The button that closes a side panel, at the left of its header. It slides
+/// in while the pointer or the keyboard is in the panel and takes its room
+/// from `row`; true when it was pressed.
+pub(super) fn panel_collapse(
+    ui: &mut Ui,
+    palette: &Palette,
+    locale: Locale,
+    row: &mut Rect,
+) -> bool {
+    const WIDTH: f32 = 30.0;
+    let id = ui.id().with("panel-collapse");
+    let panel = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
+    let shown = ui.rect_contains_pointer(panel) || ui.memory(|memory| memory.has_focus(id));
+    let t = ui.ctx().animate_bool_with_time(
+        id.with("shown"),
+        shown,
+        crate::motion::seconds(ui.ctx(), 0.13),
+    );
+    let t = egui::emath::easing::cubic_out(t);
+    let cell = Rect::from_center_size(
+        pos2(row.left() + WIDTH / 2.0, row.center().y),
+        Vec2::splat(WIDTH),
+    );
+    row.min.x += WIDTH * t;
+    let color = |color: Color32| color.gamma_multiply(t);
+    theme::icon_button_in_cell(
+        ui,
+        id,
+        cell,
+        Icon::PanelRightClose,
+        18.0,
+        color(palette.secondary),
+        color(palette.text),
+        t <= 0.0,
+        &gettext(locale, "Close"),
+    )
+    .clicked()
 }
 
 /// Draws an image (or a placeholder) in a square.
@@ -341,6 +384,7 @@ pub fn playing_cover(
     let now = ui.input(|input| input.time);
     let shown = ui.ctx().data(|data| data.get_temp::<ShownCover>(id));
     let previous = stand_in(shown.as_ref(), url, now);
+    let last = shown.as_ref().map(|shown| shown.url.clone());
     paint_cover_with_thumbnail(
         ui,
         palette,
@@ -362,9 +406,97 @@ pub fn playing_cover(
             Some(shown) if *shown.url == *url => shown.url,
             _ => std::sync::Arc::from(url),
         };
+        // The last song's cover fades away over the new one.
+        let fade = id.with("fade");
+        let leaving = match last {
+            Some(last) if *last != *url => Some((last, now)),
+            _ => kept::<(std::sync::Arc<str>, f64)>(ui, fade),
+        };
+        if let Some((last, since)) = leaving {
+            let t = eased_since(ui, since, SMALL_COVER_FADE);
+            if t < 1.0
+                && let Some(texture) = nearest_copy(ui, &last, rect.size(), art)
+            {
+                let corner = CornerRadius::same(radius.min(127.0) as u8);
+                fitted_cover(texture, rect, corner, false)
+                    .tint(Color32::WHITE.gamma_multiply(1.0 - t))
+                    .paint_at(ui, rect);
+                keep(ui, fade, (last, since));
+            }
+        }
         ui.ctx()
             .data_mut(|data| data.insert_temp(id, ShownCover { url, seen: now }));
     }
+}
+
+/// How long the player bar's and Now Playing's covers take to change, in
+/// seconds.
+const SMALL_COVER_FADE: f32 = 0.24;
+
+/// How far what shows `what` at the place `id` has arrived since it came to
+/// show that, from 0 to 1 over `seconds`. What a place shows when it first
+/// appears is there at once.
+pub(super) fn arrival(ui: &Ui, id: egui::Id, what: &str, seconds: f32) -> f32 {
+    let (shown, since) = match kept::<(std::sync::Arc<str>, f64)>(ui, id) {
+        Some((shown, since)) if *shown == *what => (shown, since),
+        Some(_) => (what.into(), ui.input(|input| input.time)),
+        None => (what.into(), f64::NEG_INFINITY),
+    };
+    keep(ui, id, (shown, since));
+    eased_since(ui, since, seconds)
+}
+
+/// A row's or card's fill under the pointer, which fades in and out. `id` is
+/// the row's own.
+pub(super) fn paint_hover_fill(ui: &Ui, id: egui::Id, rect: Rect, fill: Color32, hovered: bool) {
+    let t = crate::motion::hover(ui.ctx(), id, hovered);
+    if t > 0.0 {
+        let corner = CornerRadius::same(theme::RADIUS);
+        ui.painter().rect_filled(rect, corner, fill.gamma_multiply(t));
+    }
+}
+
+/// How long a scroll bar stays once the pointer has left its list, and how
+/// long it then takes to fade, in seconds.
+const BAR_STAY: f64 = 0.35;
+const BAR_FADE: f64 = 0.4;
+
+/// Keeps the next scroll area's bar for a moment after the pointer has left
+/// its `room`, then fades it, and answers where the bar runs: clear of the
+/// pane's rounded corners, `top` among them. `id` names the list.
+pub(super) fn linger_scroll_bar(ui: &mut Ui, id: egui::Id, room: Rect, top: bool) -> Rect {
+    let now = ui.input(|input| input.time);
+    let over = ui.rect_contains_pointer(room);
+    let last = ui.data(|data| data.get_temp::<f64>(id));
+    if over {
+        ui.data_mut(|data| data.insert_temp(id, now));
+    }
+    let gone = match last {
+        _ if over => 0.0,
+        Some(last) => now - last,
+        None => f64::INFINITY,
+    };
+    let left = (1.0 - (gone - BAR_STAY) / BAR_FADE).clamp(0.0, 1.0) as f32;
+    let left = if crate::motion::reduced(ui.ctx()) {
+        0.0
+    } else {
+        left
+    };
+    if !over && left > 0.0 {
+        if gone < BAR_STAY {
+            let wait = std::time::Duration::from_secs_f64(BAR_STAY - gone);
+            ui.ctx().request_repaint_after(wait);
+        } else {
+            ui.ctx().request_repaint();
+        }
+    } else if !over && last.is_some() {
+        ui.data_mut(|data| data.remove::<f64>(id));
+    }
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.dormant_handle_opacity = scroll.active_handle_opacity * left;
+    let corner = f32::from(theme::RADIUS);
+    let bar = room.with_max_y(room.max.y - corner);
+    if top { bar.with_min_y(bar.min.y + corner) } else { bar }
 }
 
 /// What the place `id` kept on the last frame it drew, `None` once a frame
@@ -917,7 +1049,11 @@ impl EdgeList {
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> egui::scroll_area::ScrollAreaOutput<R> {
         let area = area.content_margin(self.margin());
-        self.place(ui, |ui| area.show(ui, contents))
+        let bar = ui.id().with("edge-list-bar");
+        self.place(ui, |ui| {
+            let room = linger_scroll_bar(ui, bar, ui.max_rect(), false);
+            area.scroll_bar_rect(room).show(ui, contents)
+        })
     }
 
     /// Draws the vertical `area` with `contents` in the room, through
@@ -931,8 +1067,10 @@ impl EdgeList {
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> egui::scroll_area::ScrollAreaOutput<R> {
         let area = area.content_margin(self.margin());
+        let bar = ui.id().with("edge-list-bar");
         self.place(ui, |ui| {
-            crate::autoscroll::show(ui, id_salt, area, axes, contents)
+            let room = linger_scroll_bar(ui, bar, ui.max_rect(), false);
+            crate::autoscroll::show(ui, id_salt, area.scroll_bar_rect(room), axes, contents)
         })
     }
 
@@ -1167,7 +1305,7 @@ fn menu_item_response(
 ) -> (egui::Response, bool) {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width, 28.0),
+        vec2(width, 34.0),
         if enabled {
             Sense::click()
         } else {
@@ -1177,7 +1315,7 @@ fn menu_item_response(
     if ui.is_rect_visible(rect) {
         if (response.hovered() || highlighted) && enabled {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+                .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
         }
         let color = if enabled { palette.text } else { palette.dim };
         let mut x = rect.left() + 10.0;
@@ -1189,7 +1327,7 @@ fn menu_item_response(
             } else {
                 palette.dim
             };
-            let size = theme::hover_size(16.0, enabled && response.hovered());
+            let size = theme::hover_size(ui.ctx(), response.id, 16.0, enabled && response.hovered());
             theme::paint_icon(ui, icon, icon_rect, size, tint);
             x += 26.0;
         }
@@ -1874,7 +2012,7 @@ pub(crate) fn playlist_picker(
                         ui,
                         &palette,
                         |ui, rect| {
-                            paint_cover(ui, &palette, image, rect, 4.0, Icon::Music, Some(&art))
+                            paint_cover(ui, &palette, image, rect, f32::from(theme::RADIUS), Icon::Music, Some(&art))
                         },
                         name,
                         false,
@@ -1914,7 +2052,7 @@ fn liked_picker_row(
         let (row, clicked) = picker_row(
             ui,
             palette,
-            |ui, rect| super::sidebar::liked_cover(ui, rect, 4.0),
+            |ui, rect| super::sidebar::liked_cover(ui, rect, f32::from(theme::RADIUS)),
             name,
             true,
             highlighted,
@@ -1958,7 +2096,7 @@ pub(crate) fn menu_check_item(ui: &mut Ui, palette: &Palette, label: &str, check
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+                .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
         }
         let x = rect.left() + 10.0;
         let right = rect.right() - 38.0;
@@ -2063,7 +2201,7 @@ fn picker_row(
     if ui.is_rect_visible(rect) {
         if response.hovered() || highlighted {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+                .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
         }
         let cover_rect =
             Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(40.0));
@@ -3368,14 +3506,14 @@ pub(crate) fn paint_row_fill(
         // color so selecting a song does not mark it as playing.
         ui.painter().rect_filled(
             rect,
-            CornerRadius::same(6),
+            CornerRadius::same(theme::RADIUS),
             palette
                 .secondary
                 .gamma_multiply(if hovered { 0.30 } else { 0.20 }),
         );
     } else if hovered && hover {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), row_hover_fill(palette));
+            .rect_filled(rect, CornerRadius::same(theme::RADIUS), row_hover_fill(palette));
     }
 }
 
@@ -3495,7 +3633,7 @@ pub(crate) fn number_cell(
         } else {
             Icon::PlayFilled
         };
-        let size = theme::hover_size(14.0, ui.rect_contains_pointer(cell));
+        let size = 14.0 * if ui.rect_contains_pointer(cell) { 1.1 } else { 1.0 };
         theme::paint_icon(ui, icon, cell, size, palette.text);
     } else if look.playing {
         playing_bars(ui, cell, 16.0, palette.accent, app.budget);
@@ -3542,7 +3680,7 @@ pub(crate) fn cover_cell(
         &palette,
         app.item_image(row.item, app.art_px(size)).as_deref(),
         cover_rect,
-        4.0,
+        f32::from(theme::RADIUS),
         if row.item.is_track() {
             Icon::Music
         } else {
@@ -3555,7 +3693,7 @@ pub(crate) fn cover_cell(
         let scrim = |alpha: u8| {
             painter.rect_filled(
                 cover_rect,
-                CornerRadius::same(4),
+                CornerRadius::same(theme::RADIUS),
                 Color32::from_black_alpha(alpha),
             );
         };
@@ -3570,7 +3708,12 @@ pub(crate) fn cover_cell(
             } else {
                 Icon::PlayFilled
             };
-            let size = theme::hover_size(16.0, ui.rect_contains_pointer(cover_rect));
+            let size = 16.0
+                * if ui.rect_contains_pointer(cover_rect) {
+                    1.1
+                } else {
+                    1.0
+                };
             theme::paint_icon(ui, icon, cover_rect, size, Color32::WHITE);
         } else if look.playing {
             scrim(110);
@@ -4525,17 +4668,17 @@ pub fn card(
     let mut play = false;
     if ui.is_rect_visible(rect) {
         let hovered = ui.rect_contains_pointer(rect);
-        if hovered {
-            ui.painter().rect_filled(
-                rect,
-                CornerRadius::same(theme::RADIUS),
-                palette
-                    .surface_hover
-                    .gamma_multiply(if palette.dark { 0.8 } else { 1.0 }),
-            );
-        }
+        let fill = palette
+            .surface_hover
+            .gamma_multiply(if palette.dark { 0.8 } else { 1.0 });
+        let card = response.id.with("card");
+        paint_hover_fill(ui, card, rect, fill, hovered);
         let image_rect = Rect::from_min_size(rect.min + vec2(PAD, PAD), Vec2::splat(image_size));
-        let radius = if circular { image_size / 2.0 } else { 6.0 };
+        let radius = if circular {
+            image_size / 2.0
+        } else {
+            f32::from(theme::RADIUS)
+        };
         paint_shadow(ui, &palette, image_rect, radius);
         paint_cover(
             ui,
@@ -4578,11 +4721,17 @@ pub fn card(
         ui.painter()
             .galley(subtitle_pos, subtitle_galley, palette.secondary);
 
-        if playable && hovered {
+        let shown = crate::motion::hover(ui.ctx(), card.with("play"), hovered);
+        if playable && shown > 0.0 {
+            // It rises into place as it comes in.
             let button_rect = Rect::from_center_size(
-                pos2(image_rect.right() - 26.0, image_rect.bottom() - 26.0),
+                pos2(
+                    image_rect.right() - 26.0,
+                    image_rect.bottom() - 26.0 + 8.0 * (1.0 - shown),
+                ),
                 Vec2::splat(44.0),
             );
+            let faint = |color: Color32| color.gamma_multiply(shown);
             // Under its own id: the cards after this one keep theirs, and so
             // the drag that goes on while the pointer passes over this card.
             play = theme::circle_button_in_cell(
@@ -4594,10 +4743,10 @@ pub fn card(
                 } else {
                     Icon::PlayFilled
                 },
-                44.0,
-                palette.accent,
-                palette.accent_hover,
-                palette.on_accent,
+                44.0 * (0.9 + 0.1 * shown),
+                faint(palette.accent),
+                faint(palette.accent_hover),
+                faint(palette.on_accent),
                 &gettext(app.locale, if playing { "Pause" } else { "Play" }),
             )
             .clicked();
@@ -4935,7 +5084,7 @@ pub fn skeleton_rows(ui: &mut Ui, palette: &Palette, locale: Locale, count: usiz
             pos2(rect.left() + 12.0, top + (theme::ROW_HEIGHT - 40.0) / 2.0),
             Vec2::splat(40.0),
         );
-        painter.rect_filled(cover, CornerRadius::same(4), fill);
+        painter.rect_filled(cover, CornerRadius::same(theme::RADIUS), fill);
         let room = (rect.right() - cover.right() - 32.0).clamp(0.0, 420.0);
         for (line, (y, height)) in [(top + 18.0, 10.0), (top + 34.0, 8.0)]
             .into_iter()
@@ -5002,7 +5151,11 @@ fn skeleton_cards_sized(
         }
         let painter = ui.painter();
         let art = Rect::from_min_size(rect.min + vec2(PAD, PAD), Vec2::splat(CARD_ART));
-        let radius = if round { CARD_ART / 2.0 } else { 6.0 };
+        let radius = if round {
+            CARD_ART / 2.0
+        } else {
+            f32::from(theme::RADIUS)
+        };
         painter.rect_filled(art, CornerRadius::same(radius as u8), fill);
         let title = Rect::from_min_size(
             pos2(art.left(), art.bottom() + 12.0),
@@ -5235,15 +5388,17 @@ pub fn thin_slider_at(
             let preview_color = Color32::from_gray(if palette.dark { 138 } else { 180 });
             ui.painter().rect_filled(preview, 2.0, preview_color);
         }
-        let fill = if active { palette.accent } else { palette.text };
+        let t = crate::motion::hover(ui.ctx(), response.id, active);
+        let fill = crate::motion::blend(palette.text, palette.accent, t);
         ui.painter().rect_filled(filled, 2.0, fill);
-        if active {
+        if t > 0.0 {
             let (radius, color) = match kind {
                 ThinSliderKind::Seek => ((rect.width() / 24.0).clamp(3.5, 6.0), palette.text),
                 ThinSliderKind::Volume => (6.0, Color32::WHITE),
             };
+            let knob = pos2(filled.right(), bar.center().y);
             ui.painter()
-                .circle_filled(pos2(filled.right(), bar.center().y), radius, color);
+                .circle_filled(knob, radius * (0.3 + 0.7 * t), color);
         }
     }
     event
@@ -5441,7 +5596,12 @@ pub fn search_field(
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
-    let size = theme::hover_size(16.0, ui.rect_contains_pointer(icon_rect));
+    let size = theme::hover_size(
+        ui.ctx(),
+        id.with("search-icon"),
+        16.0,
+        ui.rect_contains_pointer(icon_rect),
+    );
     theme::paint_icon(ui, Icon::Search, icon_rect, size, palette.secondary);
     let field_rect = Rect::from_min_max(
         pos2(rect.left() + 34.0, rect.top() + 1.0),
@@ -5978,7 +6138,7 @@ pub fn copyable_text(
     let body = |ui: &mut egui::Ui, room: Option<f32>| {
         Frame::new()
             .fill(palette.surface)
-            .corner_radius(CornerRadius::same(6))
+            .corner_radius(CornerRadius::same(theme::RADIUS))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 let label = egui::Label::new(
@@ -7236,7 +7396,7 @@ mod tests {
                         {
                             shape.stroke == Stroke::NONE
                                 && (shape.rect != rect
-                                    || shape.corner_radius == CornerRadius::same(6))
+                                    || shape.corner_radius == CornerRadius::same(theme::RADIUS))
                         }
                         _ => true,
                     }),

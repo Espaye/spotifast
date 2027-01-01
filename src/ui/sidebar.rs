@@ -98,7 +98,7 @@ fn cover_play_button(
         let radius = if entry.round {
             (cover_rect.width() / 2.0).min(127.0) as u8
         } else {
-            6
+            theme::RADIUS
         };
         ui.painter().rect_filled(
             cover_rect,
@@ -116,7 +116,7 @@ fn cover_play_button(
         } else {
             egui::Color32::WHITE
         };
-        let size = theme::hover_size(icon_size, play_hover);
+        let size = theme::hover_size(ui.ctx(), play.id, icon_size, play_hover);
         theme::paint_icon(ui, icon, cover_rect, size, color);
     }
     if !play.clicked() {
@@ -201,7 +201,7 @@ fn grid_play_button(
         } else {
             Icon::PlayFilled
         };
-        let icon_size = theme::hover_size(size * 0.42, button.hovered());
+        let icon_size = theme::hover_size(ui.ctx(), button.id, size * 0.42, button.hovered());
         theme::paint_icon(ui, icon, rect, icon_size, app.palette.on_accent);
     }
     if !button.clicked() {
@@ -621,8 +621,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .size_range(fit.range.clone())
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.pane()).inner_margin(Margin {
-            left: if strip { 8 } else { 12 },
-            right: RIGHT_PADDING,
+            left: if strip { 2 } else { 12 },
+            right: if strip { 2 } else { RIGHT_PADDING },
             top,
             bottom: 0,
         }));
@@ -767,7 +767,7 @@ fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
             10.0,
             palette.panel.gamma_multiply(0.9),
         );
-        let size = theme::hover_size(14.0, chevron.hovered());
+        let size = theme::hover_size(ui.ctx(), chevron.id, 14.0, chevron.hovered());
         theme::paint_icon(ui, Icon::ChevronDown, chevron_rect, size, palette.text);
         if chevron.clicked() {
             app.settings.art_expanded = false;
@@ -1354,12 +1354,12 @@ impl RowDrag {
         if self.target == Some(index) {
             ui.painter().rect_filled(
                 rect,
-                CornerRadius::same(6),
+                CornerRadius::same(theme::RADIUS),
                 palette.accent.gamma_multiply(0.18),
             );
             ui.painter().rect_stroke(
                 rect,
-                CornerRadius::same(6),
+                CornerRadius::same(theme::RADIUS),
                 egui::Stroke::new(1.5, palette.accent),
                 egui::StrokeKind::Inside,
             );
@@ -1372,7 +1372,7 @@ impl RowDrag {
         if self.adding && !accepts_playlist_add_drop(ui.ctx(), entry) {
             ui.painter().rect_filled(
                 rect,
-                CornerRadius::same(6),
+                CornerRadius::same(theme::RADIUS),
                 palette.panel.gamma_multiply(0.5),
             );
         }
@@ -1432,7 +1432,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             ui.spacing_mut().item_spacing.x = 2.0;
             if theme::icon_button(
                 ui,
-                Icon::PanelLeft,
+                Icon::PanelLeftClose,
                 theme::NAV_ICON,
                 palette.secondary,
                 palette.text,
@@ -1679,12 +1679,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 if ui.is_rect_visible(rect) {
                     if active {
                         ui.painter()
-                            .rect_filled(rect, CornerRadius::same(6), palette.surface);
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(
+                            .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface);
+                    } else {
+                        super::widgets::paint_hover_fill(
+                            ui,
+                            response.id,
                             rect,
-                            CornerRadius::same(6),
                             palette.surface_hover.gamma_multiply(0.6),
+                            response.hovered(),
                         );
                     }
                     drag.paint_target(ui, &palette, index, rect);
@@ -1703,7 +1705,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                         let left = rect.left() + LIBRARY_ITEM_PADDING + indent;
                         let folder_icon = |icon: Icon, x, size| {
                             let center = pos2(left + x, rect.center().y);
-                            let size = theme::hover_size(size, response.hovered());
+                            let size = theme::hover_size(ui.ctx(), response.id, size, response.hovered());
                             let bounds = Rect::from_center_size(center, Vec2::splat(size));
                             theme::paint_icon(ui, icon, bounds, size, palette.secondary);
                         };
@@ -1765,14 +1767,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             Vec2::splat(ROW_ART),
                         );
                         if entry.liked {
-                            liked_cover(ui, cover_rect, 6.0);
+                            liked_cover(ui, cover_rect, f32::from(theme::RADIUS));
                         } else {
                             super::widgets::paint_cover(
                                 ui,
                                 &palette,
                                 entry.image.as_deref(),
                                 cover_rect,
-                                if entry.round { 22.0 } else { 6.0 },
+                                if entry.round { 22.0 } else { f32::from(theme::RADIUS) },
                                 if entry.round { Icon::User } else { Icon::Music },
                                 Some(app.backend.art()),
                             );
@@ -1992,22 +1994,22 @@ fn library_grid(
                             if active {
                                 ui.painter().rect_filled(
                                     rect,
-                                    CornerRadius::same(6),
+                                    CornerRadius::same(theme::RADIUS),
                                     palette.surface,
                                 );
                             } else if response.hovered() {
                                 ui.painter().rect_filled(
                                     rect,
-                                    CornerRadius::same(6),
+                                    CornerRadius::same(theme::RADIUS),
                                     palette.surface_hover.gamma_multiply(0.6),
                                 );
                             }
                             if entry.liked {
-                                liked_cover(ui, cover_rect, 6.0);
+                                liked_cover(ui, cover_rect, f32::from(theme::RADIUS));
                             } else if entry.folder.is_some() {
                                 ui.painter().rect_filled(
                                     cover_rect,
-                                    CornerRadius::same(6),
+                                    CornerRadius::same(theme::RADIUS),
                                     palette.surface,
                                 );
                                 let size = layout.card_width * 0.3;
@@ -2015,7 +2017,7 @@ fn library_grid(
                                     ui,
                                     Icon::Library,
                                     cover_rect,
-                                    theme::hover_size(size, response.hovered()),
+                                    theme::hover_size(ui.ctx(), response.id, size, response.hovered()),
                                     palette.secondary,
                                 );
                             } else {
@@ -2027,7 +2029,7 @@ fn library_grid(
                                     if entry.round {
                                         layout.card_width / 2.0
                                     } else {
-                                        6.0
+                                        f32::from(theme::RADIUS)
                                     },
                                     if entry.round { Icon::User } else { Icon::Music },
                                     Some(app.backend.art()),
@@ -2085,7 +2087,7 @@ fn library_grid(
                             if dragging_addition && !droppable {
                                 ui.painter().rect_filled(
                                     rect,
-                                    CornerRadius::same(6),
+                                    CornerRadius::same(theme::RADIUS),
                                     palette.panel.gamma_multiply(0.5),
                                 );
                             } else if dragging_addition
@@ -2094,7 +2096,7 @@ fn library_grid(
                             {
                                 ui.painter().rect_stroke(
                                     cover_rect,
-                                    CornerRadius::same(6),
+                                    CornerRadius::same(theme::RADIUS),
                                     egui::Stroke::new(2.0, palette.accent),
                                     egui::StrokeKind::Inside,
                                 );

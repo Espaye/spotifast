@@ -13,7 +13,7 @@ use fastframe_ui::{
     ShadowColors, ShadowShape, Size, Theme, Tokens,
 };
 
-use crate::theme::{Icon, Palette, RADIUS, RADIUS_SMALL};
+use crate::theme::{Icon, Palette, RADIUS};
 
 /// fastframe-ui's colours from a Spotifast palette.
 pub fn colors(palette: &Palette) -> Colors {
@@ -62,8 +62,8 @@ pub fn look(palette: &Palette) -> Look {
         .named("Spotifast")
         .with_theme(Theme::uniform("Spotifast", colors))
         .with_shape(|shape| {
-            // Controls round at 6, cards and menus at 8 (theme.rs RADIUS).
-            shape.radius = f32::from(RADIUS_SMALL + 2);
+            // Controls, cards and menus share one corner (theme.rs RADIUS).
+            shape.radius = f32::from(RADIUS);
             shape.radius_lg = f32::from(RADIUS);
             let [xsmall, small, medium, large] = HEIGHTS;
             shape.controls = ControlSizes {
@@ -81,16 +81,16 @@ pub fn look(palette: &Palette) -> Look {
             // Descriptions under a setting's title, at 12.5.
             shape.type_scale.subheadline.size = 12.5;
             let metrics = &mut shape.metrics;
-            // Menus: 28-point rows, text 10 in, the icon's 16 and 10 to the
-            // label, 6 around the rows (widgets.rs before fastframe-ui).
-            metrics.menu.row_height = 28.0;
+            // Menus: 34-point rows, text 10 in, the icon's 16 and 10 to the
+            // label, 4 around the rows.
+            metrics.menu.row_height = 34.0;
             metrics.menu.padding = f32::from(crate::theme::MENU_PADDING);
             metrics.menu.inset = 10.0;
             metrics.menu.icon = 16.0;
             metrics.menu.icon_gap = 10.0;
             metrics.menu.separator = 9.0;
             metrics.popover.radius = fastframe_ui::metrics::Corner::Points(f32::from(RADIUS));
-            metrics.dialog.radius = fastframe_ui::metrics::Corner::Points(f32::from(RADIUS + 2));
+            metrics.dialog.radius = fastframe_ui::metrics::Corner::Points(f32::from(RADIUS));
             // Settings rows sit back to back with their text at the top, as
             // Spotifast's did; the space between them is the caller's.
             metrics.settings.row_height = 0.0;
@@ -126,17 +126,17 @@ pub struct IconStyle {
 impl ButtonStyle for IconStyle {
     fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
         let state = button.state;
+        let t = crate::motion::hover(ui.ctx(), button.id, state.enabled && state.hovered);
         let tint = if !state.enabled {
             self.color.gamma_multiply(0.5)
-        } else if state.hovered || state.focused {
-            self.hover.unwrap_or(self.color)
         } else {
-            self.color
+            let lit = if state.focused { 1.0 } else { t };
+            crate::motion::blend(self.color, self.hover.unwrap_or(self.color), lit)
         };
         let size = if state.pressed {
-            self.size * 0.92
+            self.size * 0.94
         } else {
-            crate::theme::hover_size(self.size, state.enabled && state.hovered)
+            self.size * (1.0 + 0.1 * t)
         };
         crate::theme::paint_icon(ui, self.icon, button.rect, size, tint);
         focus_ring(ui, button);
@@ -157,10 +157,12 @@ impl ButtonStyle for SoftStyle {
         let state = button.state;
         let fill = if state.selected {
             theme.foreground
-        } else if state.hovered {
-            theme.secondary.hover
         } else {
-            theme.secondary.background
+            crate::motion::blend(
+                theme.secondary.background,
+                theme.secondary.hover,
+                crate::motion::hover(ui.ctx(), button.id, state.hovered),
+            )
         };
         let text = if state.selected {
             theme.background

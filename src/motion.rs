@@ -12,6 +12,11 @@ const RECHECK: Duration = Duration::from_secs(1);
 /// egui's easing time for hover, expansion and similar state changes.
 pub const ANIMATION_TIME: f32 = 0.12;
 
+/// How long a control takes to light up under the pointer, and to settle
+/// again once the pointer has left, in seconds.
+const HOVER_IN: f32 = 0.05;
+const HOVER_OUT: f32 = 0.13;
+
 /// The system's preference, asked at most once a second.
 #[derive(Default)]
 pub struct Motion {
@@ -98,6 +103,26 @@ pub fn reduced(ctx: &egui::Context) -> bool {
 /// for, so it shows where it ends at once.
 pub fn seconds(ctx: &egui::Context, seconds: f32) -> f32 {
     if reduced(ctx) { 0.0 } else { seconds }
+}
+
+/// How far a control has come to its state under the pointer, from 0 to 1:
+/// quick to answer, slower to let go. `id` is the control's own. A control
+/// seen for the first time starts where it is.
+pub fn hover(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    let time = if on { HOVER_IN } else { HOVER_OUT };
+    let t = ctx.animate_bool_with_time(id.with("hover"), on, seconds(ctx, time));
+    t * (2.0 - t)
+}
+
+/// `from` on the way to `to`, exact at both ends.
+pub fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
+    if t <= 0.0 {
+        from
+    } else if t >= 1.0 {
+        to
+    } else {
+        from.lerp_to_gamma(to, t)
+    }
 }
 
 /// A scroll to a place over `seconds`, or at once when less motion is asked

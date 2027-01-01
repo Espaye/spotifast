@@ -4933,7 +4933,7 @@ mod tests {
         app.sidebar_full_width = None;
         accessible_frame(&ctx, &mut app, vec![]);
         accessible_frame(&ctx, &mut app, vec![]);
-        assert_eq!(width(&ctx), 88.0);
+        assert_eq!(width(&ctx), crate::ui::SIDEBAR_STRIP_WIDTH);
         // After a restart nothing remembers the expanded width, so the default serves.
         press(&ctx, &mut app, "Expand Library");
         assert_eq!(
@@ -11922,7 +11922,7 @@ mod tests {
     /// artist's words.
     #[cfg(feature = "demo")]
     #[test]
-    fn now_playing_underlines_and_opens_the_title_and_artist() {
+    fn now_playing_opens_the_title_and_artist_without_an_underline() {
         use egui::accesskit::Role;
         for artist in [false, true] {
             let (ctx, mut app) = accessible_app("info-links");
@@ -11965,7 +11965,7 @@ mod tests {
                     && (points[1].x - bounds.x1 as f32).abs() < 1.0
                     && (points[0].y - bounds.y1 as f32 + 1.0).abs() < 1.0
             });
-            assert!(underlined, "{label}");
+            assert!(!underlined, "{label}");
             let at = egui::pos2(
                 ((bounds.x0 + bounds.x1) / 2.0) as f32,
                 ((bounds.y0 + bounds.y1) / 2.0) as f32,
@@ -11996,7 +11996,7 @@ mod tests {
         for button in ["Close", "Following", "See more"] {
             accessible_node(&tree, button, Role::Button);
         }
-        accessible_node(&tree, "See more", Role::Link);
+        accessible_node(&tree, "See more", Role::Button);
         for label in ["Info", "Lyrics", "Queue", "Recent"] {
             assert!(panel_header_button(&tree, label, 360.0).is_none());
         }

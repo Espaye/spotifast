@@ -12,7 +12,7 @@ use crate::model::{Action, DragAlbum, DragEntry, DragTrack, Page};
 use crate::settings::LibraryShelf;
 use crate::theme::{self, Icon, Palette};
 
-pub(super) const ROW_ART: f32 = 56.0;
+pub(super) const ROW_ART: f32 = 48.0;
 
 /// A row holds one cover and the space around it.
 const ROW_HEIGHT: f32 = ROW_ART + 8.0;
@@ -27,7 +27,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     if icon_row(
         ui,
         &palette,
-        Icon::PanelLeft,
+        Icon::PanelLeftOpen,
         &gettext(locale, "Expand Library"),
         None,
     )
@@ -55,7 +55,7 @@ fn icon_row(
         } else {
             palette.secondary
         };
-        let size = theme::hover_size(theme::NAV_ICON, response.hovered());
+        let size = theme::hover_size(ui.ctx(), response.id, theme::NAV_ICON, response.hovered());
         theme::paint_icon(ui, icon, rect, size, color);
     }
     response.widget_info(|| match selected {
@@ -178,7 +178,7 @@ fn paint_row(
 ) {
     let palette = app.palette;
     let cover = Rect::from_center_size(rect.center(), Vec2::splat(ROW_ART));
-    let radius: f32 = if entry.round { ROW_ART / 2.0 } else { 6.0 };
+    let radius: f32 = if entry.round { ROW_ART / 2.0 } else { f32::from(theme::RADIUS) };
     if active || response.hovered() {
         let fill = if active {
             palette.surface_hover
@@ -186,13 +186,13 @@ fn paint_row(
             palette.surface_hover.gamma_multiply(0.6)
         };
         ui.painter()
-            .rect_filled(cover.expand(4.0), CornerRadius::same(8), fill);
+            .rect_filled(cover.expand(4.0), CornerRadius::same(theme::RADIUS), fill);
     }
     drag.paint_target(ui, &palette, index, rect);
     if entry.folder.is_some() {
         ui.painter()
-            .rect_filled(cover, CornerRadius::same(6), palette.surface);
-        let size = theme::hover_size(22.0, response.hovered());
+            .rect_filled(cover, CornerRadius::same(theme::RADIUS), palette.surface);
+        let size = theme::hover_size(ui.ctx(), response.id, 22.0, response.hovered());
         theme::paint_icon(ui, Icon::Library, cover, size, palette.secondary);
     } else if entry.liked {
         liked_cover(ui, cover, radius);

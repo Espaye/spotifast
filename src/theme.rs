@@ -265,7 +265,7 @@ fn status_detail(status: Option<fastframe_theme::Status>, locale: Locale) -> Cow
 }
 
 /// The room a menu leaves around its rows.
-pub const MENU_PADDING: i8 = 6;
+pub const MENU_PADDING: i8 = 4;
 pub const RADIUS: u8 = 8;
 pub const RADIUS_SMALL: u8 = 4;
 pub const ROW_HEIGHT: f32 = 52.0;
@@ -473,7 +473,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         spread: 0,
         color: palette.shadow,
     };
-    let corner = CornerRadius::same(RADIUS_SMALL + 2);
+    let corner = CornerRadius::same(RADIUS);
     for widget in [
         &mut visuals.widgets.inactive,
         &mut visuals.widgets.hovered,
@@ -617,7 +617,9 @@ fastframe_icons::icons! {
         Music => "music",
         Pause => lucide "pause",
         PauseFilled => "pause-filled",
-        PanelLeft => lucide "panel-left",
+        PanelLeftClose => "panel-left-close",
+        PanelLeftOpen => "panel-left-open",
+        PanelRightClose => "panel-right-close",
         PictureInPicture => "picture-in-picture",
         Pin => lucide "pin",
         PinOff => lucide "pin-off",
@@ -665,9 +667,10 @@ pub fn icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> Respons
     ui.add(icon.image(color, size))
 }
 
-/// Enlarge only the painted glyph, keeping the hit box and its neighbours fixed.
-pub fn hover_size(size: f32, hovered: bool) -> f32 {
-    if hovered { size * 1.1 } else { size }
+/// Enlarge only the painted glyph, keeping the hit box and its neighbours
+/// fixed. `id` is the control's, so its glyph eases there and back.
+pub fn hover_size(ctx: &egui::Context, id: egui::Id, size: f32, hovered: bool) -> f32 {
+    size * (1.0 + 0.1 * crate::motion::hover(ctx, id, hovered))
 }
 
 /// Paints an icon centred in `rect` without allocating space.
@@ -993,11 +996,16 @@ fn paint_circle_button(
         // A row of cards takes the drag of a press on a card's button.
         let hovered = response.hovered()
             || (response.is_pointer_button_down_on() && response.contains_pointer());
-        let grow = if hovered { 1.05 } else { 1.0 };
-        let radius = diameter / 2.0 * grow;
-        let fill = if hovered { fill_hover } else { fill };
+        let t = crate::motion::hover(ui.ctx(), response.id, hovered);
+        let press = if response.is_pointer_button_down_on() {
+            0.94
+        } else {
+            1.0
+        };
+        let radius = diameter / 2.0 * (1.0 + 0.05 * t) * press;
+        let fill = crate::motion::blend(fill, fill_hover, t);
         ui.painter().circle_filled(rect.center(), radius, fill);
-        let icon_size = hover_size(diameter * 0.46, hovered);
+        let icon_size = diameter * 0.46 * (1.0 + 0.1 * t) * press;
         paint_icon(ui, icon, rect, icon_size, icon_color);
     }
     focus_ring(ui, &response);
@@ -1154,12 +1162,11 @@ fn soft_button_inner(
         .is_some_and(|dismiss| dismiss.hovered() || dismiss.has_focus());
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered() || over_dismiss;
+        let t = crate::motion::hover(ui.ctx(), response.id, hovered);
         let fill = if active {
             palette.text
-        } else if hovered {
-            palette.surface_hover
         } else {
-            palette.surface
+            crate::motion::blend(palette.surface, palette.surface_hover, t)
         };
         ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
         let mut x = rect.left() + padding.x;
@@ -1169,7 +1176,7 @@ fn soft_button_inner(
             } else {
                 icon
             };
-            paint_icon(ui, icon, icon_rect, hover_size(icon_size, hovered), color);
+            paint_icon(ui, icon, icon_rect, icon_size * (1.0 + 0.1 * t), color);
             x += icon_width;
         }
         let pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
@@ -1314,7 +1321,32 @@ fn text_with_sense(
     )
 }
 
-/// Single-line text that acts like a link: underlines on hover, clickable.
+/// The colour of a link, which brightens under the pointer instead of taking
+/// an underline. A link already as bright as its theme goes rests a little
+/// below that, so there is room to brighten. An accent keeps its hue.
+pub fn link_color(ui: &egui::Ui, id: egui::Id, color: Color32) -> Color32 {
+    let over = ui
+        .ctx()
+        .read_response(id)
+        .is_some_and(|link| link.hovered() || link.has_focus());
+    link_color_at(ui, color, crate::motion::hover(ui.ctx(), id, over))
+}
+
+/// [`link_color`] for a link `t` of the way to its state under the pointer.
+pub fn link_color_at(ui: &egui::Ui, color: Color32, t: f32) -> Color32 {
+    let [r, g, b, _] = color.to_array();
+    let (low, high) = (r.min(g).min(b), r.max(g).max(b));
+    let dark = ui.visuals().dark_mode;
+    let bright = if dark { Color32::WHITE } else { Color32::BLACK };
+    if high - low > 60 {
+        return crate::motion::blend(color, color.lerp_to_gamma(bright, 0.35), t);
+    }
+    let full = if dark { low > 232 } else { high < 56 };
+    let rest = if full { color.gamma_multiply(0.88) } else { color };
+    crate::motion::blend(rest, bright, t)
+}
+
+/// Single-line text that acts like a link: brightens on hover, clickable.
 pub fn link(
     ui: &mut egui::Ui,
     text: impl Into<String>,
@@ -1341,6 +1373,7 @@ fn link_with_sense(
     sense: Sense,
 ) -> Response {
     let text = text.into();
+    let color = link_color(ui, ui.next_auto_id(), color);
     let response = if crate::bidi::is_rtl(&text) {
         let galley = crate::bidi::layout(
             ui.painter(),
@@ -1362,11 +1395,6 @@ fn link_with_sense(
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &text));
     focus_ring(ui, &response);
-    if response.hovered() {
-        let rect = response.rect;
-        ui.painter()
-            .hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, color));
-    }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -1405,7 +1433,7 @@ pub(crate) mod tests {
         for kind in ["button", "toggle", "play", "disc"] {
             let ctx = egui::Context::default();
             install(&ctx);
-            let frame = |pointer| {
+            let once = |pointer| {
                 let input = egui::RawInput {
                     events: vec![egui::Event::PointerMoved(pointer)],
                     ..Default::default()
@@ -1427,6 +1455,13 @@ pub(crate) mod tests {
                     _ => None,
                 });
                 (hit, glyph.expect("painted icon"))
+            };
+            // The glyph eases to its size: look once it has arrived.
+            let frame = |pointer| {
+                for _ in 0..15 {
+                    once(pointer);
+                }
+                once(pointer)
             };
             let away = egui::pos2(300.0, 300.0);
             let (hit, rest) = frame(away);
@@ -1601,7 +1636,7 @@ pub(crate) mod tests {
         let cell = Rect::from_min_size(egui::pos2(40.0, 30.0), Vec2::splat(44.0));
         let (row, button) = (egui::Id::unique("row"), egui::Id::unique("play"));
         let (dark, lit) = (Color32::GRAY, Color32::WHITE);
-        let frame = |events| {
+        let once = |events| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
@@ -1628,6 +1663,14 @@ pub(crate) mod tests {
                     egui::Shape::Circle(disc) => Some(disc.fill),
                     _ => None,
                 })
+        };
+        // The fill eases to its colour: look once it has arrived.
+        let frame = |events| {
+            once(events);
+            for _ in 0..15 {
+                once(vec![]);
+            }
+            once(vec![])
         };
         let at = cell.center();
         frame(vec![egui::Event::PointerMoved(at)]);
@@ -1852,7 +1895,7 @@ pub(crate) mod tests {
             assert!(style.visuals.dark_mode);
             assert_eq!(
                 style.visuals.widgets.inactive.corner_radius,
-                CornerRadius::same(RADIUS_SMALL + 2)
+                CornerRadius::same(RADIUS)
             );
             assert_eq!(
                 style.visuals.selection.stroke,

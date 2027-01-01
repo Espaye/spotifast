@@ -534,7 +534,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let cover_rect = Rect::from_min_size(pos2(region.left() + 4.0, cy - 28.0), Vec2::splat(56.0));
 
     let Some(now) = now else {
-        super::widgets::paint_cover(ui, &palette, None, cover_rect, 6.0, Icon::Music, None);
+        super::widgets::paint_cover(ui, &palette, None, cover_rect, f32::from(theme::RADIUS), Icon::Music, None);
         let text_left = cover_rect.right() + 12.0;
         let text_rect = Rect::from_min_size(
             pos2(text_left, cy - 17.0),
@@ -568,7 +568,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         "player-bar",
         app.small_art(now, cover_rect.width()),
         cover_rect,
-        6.0,
+        f32::from(theme::RADIUS),
     );
     let song = app.now_playing_item();
     let drag_sense = if song.is_some() {
@@ -621,8 +621,13 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             .min(text_width)
     };
     let text_height = if format.is_some() { 53.0 } else { 36.0 };
+    // A new song's name rises into place.
+    let risen = super::widgets::arrival(ui, egui::Id::unique("bar-song"), &now.uri, 0.19);
     let info_rect = Rect::from_min_size(
-        pos2(text_left, cy - text_height / 2.0),
+        pos2(
+            text_left,
+            cy - text_height / 2.0 + 5.0 * (1.0 - risen),
+        ),
         vec2(text_width, text_height),
     );
 
@@ -632,6 +637,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             .layout(Layout::top_down(Align::Min)),
     );
     text_ui.set_clip_rect(info_rect.intersect(ui.clip_rect()));
+    text_ui.multiply_opacity(risen);
     text_ui.spacing_mut().item_spacing.y = 2.0;
     // The DJ speaking is nothing to open: its name and what it says it is
     // doing are plain words, not links.

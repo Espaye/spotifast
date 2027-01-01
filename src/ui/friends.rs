@@ -42,34 +42,12 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         let window_controls =
             super::window_controls_reservation(ui.ctx(), true, false, ui.available_width());
         ui.add_space(window_controls.queue_top);
-        let mut close = false;
-        egui::Sides::new().shrink_left().show(
-            ui,
-            |ui| {
-                ui.add_space(4.0);
-                theme::text(
-                    ui,
-                    gettext(locale, "Listening activity"),
-                    theme::bold(16.0),
-                    palette.text,
-                );
-            },
-            |ui| {
-                close = theme::icon_button(
-                    ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(locale, "Close"),
-                )
-                .clicked();
-            },
-        );
+        let title = gettext(locale, "Listening activity");
+        let close = widgets::panel_title(ui, &palette, locale, &title, |_| {});
         if close {
             app.actions.push(Action::ToggleFriendsPanel);
         }
-        ui.add_space(12.0);
+        ui.add_space(4.0);
         // The scroll bar runs along the window's edge, clear of the rows.
         let area = egui::ScrollArea::vertical()
             .id_salt("friends-panel-scroll")
@@ -196,7 +174,7 @@ fn row(
                 } else {
                     Icon::PlayFilled
                 };
-                let size = theme::hover_size(16.0, true);
+                let size = 16.0 * 1.1;
                 theme::paint_icon(ui, icon, rect, size, egui::Color32::WHITE);
             }
             if friend.playing {

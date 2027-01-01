@@ -173,11 +173,11 @@ fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     if response.hovered() && !authorizing {
         ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(6), palette.surface_hover);
+            .rect_filled(rect, egui::CornerRadius::same(theme::RADIUS), palette.surface_hover);
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
-    let size = theme::hover_size(22.0, response.hovered() && !authorizing);
+    let size = theme::hover_size(ui.ctx(), response.id, 22.0, response.hovered() && !authorizing);
     theme::paint_icon(ui, Icon::Laptop, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     painter.text(
@@ -233,7 +233,7 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     if response.hovered() && !activating {
         ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(6), palette.surface_hover);
+            .rect_filled(rect, egui::CornerRadius::same(theme::RADIUS), palette.surface_hover);
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
@@ -242,7 +242,7 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     } else {
         Icon::Speaker
     };
-    let size = theme::hover_size(22.0, response.hovered() && !activating);
+    let size = theme::hover_size(ui.ctx(), response.id, 22.0, response.hovered() && !activating);
     theme::paint_icon(ui, icon, icon_rect, size, palette.text);
     let painter = ui.painter().with_clip_rect(rect);
     crate::bidi::paint_line(
@@ -318,10 +318,10 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, docked: bool) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
     if response.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+            .rect_filled(rect, CornerRadius::same(theme::RADIUS), palette.surface_hover);
     }
     let paint = |icon, x, size| {
-        let size = theme::hover_size(size, response.hovered());
+        let size = theme::hover_size(ui.ctx(), response.id, size, response.hovered());
         let center = pos2(x, rect.center().y);
         let bounds = Rect::from_center_size(center, egui::Vec2::splat(size));
         theme::paint_icon(ui, icon, bounds, size, palette.secondary);
@@ -469,19 +469,6 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
     let locale = app.locale;
     let title = gettext(locale, "Connect to a device");
     let controls = |ui: &mut egui::Ui| {
-        if popup_limit.is_none()
-            && theme::icon_button(
-                ui,
-                Icon::X,
-                18.0,
-                palette.secondary,
-                palette.text,
-                &gettext(locale, "Close"),
-            )
-            .clicked()
-        {
-            app.actions.push(Action::ToggleDevicesPopup);
-        }
         if app.devices_loading {
             theme::spinner(ui, 16.0, palette.accent);
         } else if theme::icon_button(
@@ -506,7 +493,9 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
         });
         ui.add_space(4.0);
     } else {
-        super::widgets::panel_title(ui, &palette, &title, controls);
+        if super::widgets::panel_title(ui, &palette, locale, &title, controls) {
+            app.actions.push(Action::ToggleDevicesPopup);
+        }
     }
     let local_id = app.local_device_id.clone();
     let soloist_id = app.soloist_device_id.clone();
@@ -662,7 +651,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                     if response.hovered() {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(6),
+                            CornerRadius::same(theme::RADIUS),
                             palette.surface_hover,
                         );
                     }
@@ -680,7 +669,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                     } else {
                         device_icon(&device.kind)
                     };
-                    let size = theme::hover_size(22.0, response.hovered());
+                    let size = theme::hover_size(ui.ctx(), response.id, 22.0, response.hovered());
                     theme::paint_icon(ui, icon, icon_rect, size, color);
                     let painter = ui.painter().with_clip_rect(rect);
                     crate::bidi::paint_line(

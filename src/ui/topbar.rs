@@ -197,7 +197,7 @@ fn badge(
     } else {
         rect.center()
     };
-    let size = theme::hover_size(13.0, response.hovered());
+    let size = theme::hover_size(ui.ctx(), response.id, 13.0, response.hovered());
     let bounds = egui::Rect::from_center_size(icon_center, Vec2::splat(size));
     theme::paint_icon(ui, icon, bounds, size, palette.accent);
     if labels {
@@ -244,7 +244,7 @@ fn nav_button(
         } else {
             palette.secondary
         };
-        let size = theme::hover_size(theme::NAV_ICON, enabled && response.hovered());
+        let size = theme::hover_size(ui.ctx(), response.id, theme::NAV_ICON, enabled && response.hovered());
         theme::paint_icon(ui, icon, rect, size, color);
     }
     theme::focus_ring(ui, &response);
@@ -302,7 +302,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if nav_button(
                     ui,
                     &palette,
-                    Icon::PanelLeft,
+                    Icon::PanelLeftOpen,
                     true,
                     super::keys::platform_shortcut(
                         &gettext(locale, "Show sidebar (Ctrl+B)"),
@@ -509,7 +509,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         palette.surface
                     };
-                    let scale = theme::hover_size(1.0, response.hovered());
+                    let scale = theme::hover_size(ui.ctx(), response.id, 1.0, response.hovered());
                     ui.painter()
                         .circle_filled(rect.center(), 18.0 * scale, fill);
                     let size = Vec2::splat(28.0 * scale);
@@ -643,7 +643,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             Icon::WifiOff,
                             rect,
-                            theme::hover_size(ICON_BUTTON_ICON, response.hovered()),
+                            theme::hover_size(ui.ctx(), response.id, ICON_BUTTON_ICON, response.hovered()),
                             egui::Color32::WHITE,
                         );
                     }

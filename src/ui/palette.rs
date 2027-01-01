@@ -412,7 +412,7 @@ fn field(
     let text_color = palette.text;
     let response = egui::Frame::new()
         .fill(palette.surface)
-        .corner_radius(egui::CornerRadius::same(6))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS))
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -524,7 +524,7 @@ fn row_button(
         // The keyboard's choice wears the same tint a menu item takes under
         // the pointer, with the accent as a bar down its leading edge so the
         // highlight is unmistakable in light and in dark alike.
-        let band = egui::CornerRadius::same(theme::RADIUS_SMALL + 2);
+        let band = egui::CornerRadius::same(theme::RADIUS);
         if selected || response.hovered() {
             ui.painter().rect_filled(rect, band, palette.surface_hover);
         }

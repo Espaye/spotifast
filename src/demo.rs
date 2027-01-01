@@ -12367,7 +12367,7 @@ mod tests {
         apply_flags(&mut app, None, Some("info"));
         let now = app.now_playing().unwrap();
         for art in [now.art_small, now.art_url].into_iter().flatten() {
-            app.accents.insert(art, Color32::from_rgb(180, 60, 60));
+            app.accents.insert(art, egui::Color32::from_rgb(180, 60, 60));
         }
         app.settings.accent_from_art = false;
         assert_eq!(app.now_playing_tint(), None);

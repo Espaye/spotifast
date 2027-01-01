@@ -820,7 +820,9 @@ from your phone. Before you start a song, the top bar shows where Play will
 send it, even when the last song is paused. **Play on Kitchen** means the
 next song will go to Kitchen. **Playing on Kitchen** means playback is
 already there. Click the badge to choose another device. In a narrow window,
-hover over the icon to read the name.
+hover over the icon to read the name. The top bar, player bar and device
+picker all show a laptop when you listen on this computer, including with
+Soloist. Pausing or resuming keeps the same icon.
 
 Since 0.8.0, the top bar reserves room for the device and update
 badges beside Search. In narrow windows those badges show only their icons.

@@ -202,6 +202,8 @@ before and after. A seek on another device triggers a refresh; the position
 updates Spotify sends as a song plays on cause no requests. Regular polling
 remains the fallback.
 
+The device button in the player bar shows a laptop while this computer is
+selected, both during playback and while paused.
 The device picker checks local Spotify Connect receivers as it finds them.
 A speaker appears as soon as it replies with its name and device ID, while
 the search for other speakers continues.

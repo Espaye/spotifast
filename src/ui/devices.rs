@@ -131,33 +131,37 @@ pub fn device_icon(kind: &str) -> Icon {
     }
 }
 
-/// Keep the same destination in the top bar and beside the volume control,
-/// even with only the saved song (or no song at all) in the player bar.
+/// The destination decides the icon. Starting or pausing a song never
+/// turns this computer (including its own Soloist) into a speaker.
+pub(super) fn output_icon(output: &PlayOutput) -> Icon {
+    match output {
+        PlayOutput::Local(_) => Icon::Laptop,
+        PlayOutput::Remote { device, .. } => device_icon(&device.kind),
+        PlayOutput::Checking | PlayOutput::Unavailable => Icon::Speaker,
+    }
+}
+
 pub(super) fn output_badge(app: &App) -> Option<(Icon, String)> {
     let locale = app.locale;
-    match app.play_output() {
-        PlayOutput::Checking => Some((Icon::Speaker, gettext(locale, "Checking…").into_owned())),
-        PlayOutput::Local(_) if !app.believed_playing() => Some((
-            Icon::Laptop,
-            gettext(locale, "Playback on this computer").into_owned(),
-        )),
-        PlayOutput::Local(_) | PlayOutput::Unavailable => None,
-        PlayOutput::Remote { device, playing } => {
-            let label = match (playing, device.name.is_empty()) {
-                (true, false) => {
-                    // Translators: {device} is the name of the device playing the music.
-                    gettext(locale, "Playing on {device}").replace("{device}", &device.name)
-                }
-                (false, false) => {
-                    // Translators: {device} is where the next song will play.
-                    gettext(locale, "Play on {device}").replace("{device}", &device.name)
-                }
-                (true, true) => gettext(locale, "Playing on another device").into_owned(),
-                (false, true) => gettext(locale, "Play on another device").into_owned(),
-            };
-            Some((device_icon(&device.kind), label))
-        }
-    }
+    let output = app.play_output();
+    let label = match &output {
+        PlayOutput::Checking => gettext(locale, "Checking…").into_owned(),
+        PlayOutput::Local(_) => gettext(locale, "Playback on this computer").into_owned(),
+        PlayOutput::Unavailable => return None,
+        PlayOutput::Remote { device, playing } => match (*playing, device.name.is_empty()) {
+            (true, false) => {
+                // Translators: {device} is the name of the device playing the music.
+                gettext(locale, "Playing on {device}").replace("{device}", &device.name)
+            }
+            (false, false) => {
+                // Translators: {device} is where the next song will play.
+                gettext(locale, "Play on {device}").replace("{device}", &device.name)
+            }
+            (true, true) => gettext(locale, "Playing on another device").into_owned(),
+            (false, true) => gettext(locale, "Play on another device").into_owned(),
+        },
+    };
+    Some((output_icon(&output), label))
 }
 
 /// The ground a row takes under the pointer. It keeps its own clock, apart
@@ -530,6 +534,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
         );
     }
     let output = app.play_output();
+    let active_icon = output_icon(&output);
     let playing = match &output {
         PlayOutput::Remote { playing, .. } => *playing,
         PlayOutput::Local(_) => app.believed_playing(),
@@ -660,7 +665,9 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                         pos2(rect.left() + 24.0, rect.center().y),
                         egui::Vec2::splat(22.0),
                     );
-                    let icon = if is_soloist {
+                    let icon = if active {
+                        active_icon
+                    } else if is_soloist || is_local {
                         Icon::Laptop
                     } else {
                         device_icon(&device.kind)

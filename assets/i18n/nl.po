@@ -4970,3 +4970,177 @@ msgstr "Nummer {rank} van de wereld"
 
 msgid "Your liked songs"
 msgstr "Je gelikete nummers"
+
+msgid "Playback"
+msgstr "Afspelen"
+
+msgid "Window and startup"
+msgstr "Venster en opstarten"
+
+msgid "Visualiser"
+msgstr "Visualisatie"
+
+msgid "Network"
+msgstr "Netwerk"
+
+msgid "Updates and about"
+msgstr "Updates en over"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Wie is ingelogd en hoe Spotifast Spotify bereikt."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Wat er speelt, hoe goed het klinkt en waar."
+
+msgid "Theme, colour and size."
+msgstr "Thema, kleur en grootte."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Hoe Spotifast zich op je bureaublad gedraagt."
+
+msgid "Moving pictures for your music."
+msgstr "Bewegend beeld bij je muziek."
+
+msgid "A small player with skins."
+msgstr "Een kleine speler met skins."
+
+msgid "Play music you already have on this computer."
+msgstr "Speel muziek die je al op deze computer hebt."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Wat Spotifast op deze computer bewaart."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proxy voor de netwerkverzoeken van Spotifast."
+
+msgid "Results"
+msgstr "Resultaten"
+
+msgid "Size and language"
+msgstr "Grootte en taal"
+
+msgid "Lists"
+msgstr "Lijsten"
+
+msgid "Themes folder"
+msgstr "Themamap"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Elk thema is een klein bestand. Zet er een van iemand anders in of deel dat van jou."
+
+msgid "Player bar"
+msgstr "Spelerbalk"
+
+msgid "All skins"
+msgstr "Alle skins"
+
+msgid "Background"
+msgstr "Achtergrond"
+
+msgid "Bars"
+msgstr "Balken"
+
+msgid "Cards"
+msgstr "Kaarten"
+
+msgid "Under the pointer"
+msgstr "Onder de aanwijzer"
+
+msgid "Selected"
+msgstr "Geselecteerd"
+
+msgid "Lines"
+msgstr "Lijnen"
+
+msgid "Text"
+msgstr "Tekst"
+
+msgid "Quiet text"
+msgstr "Rustige tekst"
+
+msgid "Faint text"
+msgstr "Vage tekst"
+
+msgid "Accent"
+msgstr "Accent"
+
+msgid "Accent under the pointer"
+msgstr "Accent onder de aanwijzer"
+
+msgid "Icons on the accent"
+msgstr "Pictogrammen op het accent"
+
+msgid "Errors"
+msgstr "Fouten"
+
+msgid "Warnings"
+msgstr "Waarschuwingen"
+
+msgid "Glow at the top"
+msgstr "Gloed bovenaan"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "De hele app toont je thema terwijl je het maakt. Kijk gerust rond en kom terug: er gaat niets verloren."
+
+msgid "Start from"
+msgstr "Beginnen met"
+
+msgid "Replaces the colours below."
+msgstr "Vervangt de kleuren hieronder."
+
+msgid "Play button, switches and what's on."
+msgstr "Afspeelknop, schakelaars en wat aanstaat."
+
+msgid "The other shades follow along."
+msgstr "De andere tinten gaan mee."
+
+msgid "The frame around the panels."
+msgstr "Het kader rond de panelen."
+
+msgid "All colours"
+msgstr "Alle kleuren"
+
+msgid "Save theme"
+msgstr "Thema opslaan"
+
+msgid "Theme name"
+msgstr "Naam van het thema"
+
+msgid "My theme"
+msgstr "Mijn thema"
+
+msgid "{name} code"
+msgstr "Code van {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Tekst is moeilijk te lezen op deze achtergrond."
+
+msgid "Text is hard to read on the bars."
+msgstr "Tekst is moeilijk te lezen op de balken."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Rustige tekst is moeilijk te lezen op deze achtergrond."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Het accent valt nauwelijks op tegen de achtergrond."
+
+msgid "Fix it"
+msgstr "Herstellen"
+
+msgid "Trying out “{name}”"
+msgstr "‘{name}’ uitproberen"
+
+msgid "Back to the theme maker"
+msgstr "Terug naar de themamaker"
+
+msgid "Make your own"
+msgstr "Zelf maken"
+
+msgid "Edit"
+msgstr "Bewerken"
+
+msgid "From your themes folder"
+msgstr "Uit je themamap"
+
+msgid "The theme could not be saved."
+msgstr "Het thema kon niet worden opgeslagen."

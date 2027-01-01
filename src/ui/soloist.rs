@@ -3,7 +3,7 @@
 //! Setup is one card, one job at a time. After setup the app never comes back
 //! here by itself: `banner` reports on the player over the working app, and
 //! `settings` holds what stays true of it.
-use super::settings::{RowText, filtered_note, filtered_row};
+use super::settings::{RowText, card_row, filtered_note, filtered_row};
 use crate::{
     app::App,
     i18n::gettext,
@@ -988,17 +988,18 @@ pub(super) fn settings(
         }
     });
     if needle.is_empty() {
-        if theme::link(
-            ui,
-            gettext(locale, "Setup, privacy and limitations"),
-            theme::regular(13.0),
-            palette.secondary,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::OpenUrl(GUIDE_URL.into()));
-        }
-        ui.add_space(10.0);
+        card_row(ui, &palette, |ui| {
+            if theme::link(
+                ui,
+                gettext(locale, "Setup, privacy and limitations"),
+                theme::regular(13.0),
+                palette.secondary,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::OpenUrl(GUIDE_URL.into()));
+            }
+        });
     }
 }
 

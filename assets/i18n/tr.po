@@ -4961,3 +4961,177 @@ msgstr "Dünyada {rank}. sırada"
 
 msgid "Your liked songs"
 msgstr "Beğendiğin şarkılar"
+
+msgid "Playback"
+msgstr "Oynatma"
+
+msgid "Window and startup"
+msgstr "Pencere ve başlangıç"
+
+msgid "Visualiser"
+msgstr "Görselleştirici"
+
+msgid "Network"
+msgstr "Ağ"
+
+msgid "Updates and about"
+msgstr "Güncellemeler ve hakkında"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Kimin oturum açtığı ve Spotifast'ın Spotify'a nasıl ulaştığı."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Ne çaldığı, sesin ne kadar iyi olduğu ve nerede çaldığı."
+
+msgid "Theme, colour and size."
+msgstr "Tema, renk ve boyut."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Spotifast'ın masaüstünüzdeki davranışı."
+
+msgid "Moving pictures for your music."
+msgstr "Müziğiniz için hareketli görüntüler."
+
+msgid "A small player with skins."
+msgstr "Kaplamaları olan küçük bir oynatıcı."
+
+msgid "Play music you already have on this computer."
+msgstr "Bu bilgisayarda zaten bulunan müzikleri çalın."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast'ın bu bilgisayarda sakladıkları."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast'ın ağ istekleri için proxy."
+
+msgid "Results"
+msgstr "Sonuçlar"
+
+msgid "Size and language"
+msgstr "Boyut ve dil"
+
+msgid "Lists"
+msgstr "Listeler"
+
+msgid "Themes folder"
+msgstr "Tema klasörü"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Her tema küçük bir dosyadır. Başkasının temasını ekleyin veya kendinizinkini paylaşın."
+
+msgid "Player bar"
+msgstr "Oynatıcı çubuğu"
+
+msgid "All skins"
+msgstr "Tüm kaplamalar"
+
+msgid "Background"
+msgstr "Arka plan"
+
+msgid "Bars"
+msgstr "Çubuklar"
+
+msgid "Cards"
+msgstr "Kartlar"
+
+msgid "Under the pointer"
+msgstr "İmlecin altında"
+
+msgid "Selected"
+msgstr "Seçili"
+
+msgid "Lines"
+msgstr "Çizgiler"
+
+msgid "Text"
+msgstr "Metin"
+
+msgid "Quiet text"
+msgstr "Sakin metin"
+
+msgid "Faint text"
+msgstr "Soluk metin"
+
+msgid "Accent"
+msgstr "Vurgu"
+
+msgid "Accent under the pointer"
+msgstr "İmlecin altındaki vurgu"
+
+msgid "Icons on the accent"
+msgstr "Vurgu üzerindeki simgeler"
+
+msgid "Errors"
+msgstr "Hatalar"
+
+msgid "Warnings"
+msgstr "Uyarılar"
+
+msgid "Glow at the top"
+msgstr "Üstteki parıltı"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Siz hazırlarken uygulamanın tamamı temanızı gösterir. Etrafa bakıp geri gelin: hiçbir şey kaybolmaz."
+
+msgid "Start from"
+msgstr "Başlangıç teması"
+
+msgid "Replaces the colours below."
+msgstr "Aşağıdaki renklerin yerini alır."
+
+msgid "Play button, switches and what's on."
+msgstr "Çal düğmesi, anahtarlar ve açık olanlar."
+
+msgid "The other shades follow along."
+msgstr "Diğer tonlar buna uyar."
+
+msgid "The frame around the panels."
+msgstr "Panellerin çevresindeki çerçeve."
+
+msgid "All colours"
+msgstr "Tüm renkler"
+
+msgid "Save theme"
+msgstr "Temayı kaydet"
+
+msgid "Theme name"
+msgstr "Tema adı"
+
+msgid "My theme"
+msgstr "Temam"
+
+msgid "{name} code"
+msgstr "{name} kodu"
+
+msgid "Text is hard to read on this background."
+msgstr "Metin bu arka planda zor okunuyor."
+
+msgid "Text is hard to read on the bars."
+msgstr "Metin çubuklarda zor okunuyor."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Sakin metin bu arka planda zor okunuyor."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Vurgu arka plandan zor ayırt ediliyor."
+
+msgid "Fix it"
+msgstr "Düzelt"
+
+msgid "Trying out “{name}”"
+msgstr "“{name}” deneniyor"
+
+msgid "Back to the theme maker"
+msgstr "Tema oluşturucuya dön"
+
+msgid "Make your own"
+msgstr "Kendinizinkini yapın"
+
+msgid "Edit"
+msgstr "Düzenle"
+
+msgid "From your themes folder"
+msgstr "Temalar klasörünüzden"
+
+msgid "The theme could not be saved."
+msgstr "Tema kaydedilemedi."

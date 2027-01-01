@@ -4994,3 +4994,177 @@ msgstr "{rank}. miejsce na świecie"
 
 msgid "Your liked songs"
 msgstr "Twoje polubione utwory"
+
+msgid "Playback"
+msgstr "Odtwarzanie"
+
+msgid "Window and startup"
+msgstr "Okno i uruchamianie"
+
+msgid "Visualiser"
+msgstr "Wizualizacja"
+
+msgid "Network"
+msgstr "Sieć"
+
+msgid "Updates and about"
+msgstr "Aktualizacje i informacje"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Kto jest zalogowany i jak Spotifast łączy się ze Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Co jest odtwarzane, w jakiej jakości i gdzie."
+
+msgid "Theme, colour and size."
+msgstr "Motyw, kolor i rozmiar."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Jak Spotifast zachowuje się na pulpicie."
+
+msgid "Moving pictures for your music."
+msgstr "Ruchome obrazy do muzyki."
+
+msgid "A small player with skins."
+msgstr "Mały odtwarzacz ze skórkami."
+
+msgid "Play music you already have on this computer."
+msgstr "Odtwarzaj muzykę, którą masz już na tym komputerze."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Co Spotifast przechowuje na tym komputerze."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Serwer proxy dla żądań sieciowych Spotifast."
+
+msgid "Results"
+msgstr "Wyniki"
+
+msgid "Size and language"
+msgstr "Rozmiar i język"
+
+msgid "Lists"
+msgstr "Listy"
+
+msgid "Themes folder"
+msgstr "Folder motywów"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Każdy motyw to mały plik. Dodaj motyw od kogoś innego albo udostępnij swój."
+
+msgid "Player bar"
+msgstr "Pasek odtwarzacza"
+
+msgid "All skins"
+msgstr "Wszystkie skórki"
+
+msgid "Background"
+msgstr "Tło"
+
+msgid "Bars"
+msgstr "Paski"
+
+msgid "Cards"
+msgstr "Karty"
+
+msgid "Under the pointer"
+msgstr "Pod wskaźnikiem"
+
+msgid "Selected"
+msgstr "Wybrane"
+
+msgid "Lines"
+msgstr "Linie"
+
+msgid "Text"
+msgstr "Tekst"
+
+msgid "Quiet text"
+msgstr "Stonowany tekst"
+
+msgid "Faint text"
+msgstr "Blady tekst"
+
+msgid "Accent"
+msgstr "Akcent"
+
+msgid "Accent under the pointer"
+msgstr "Akcent pod wskaźnikiem"
+
+msgid "Icons on the accent"
+msgstr "Ikony na akcencie"
+
+msgid "Errors"
+msgstr "Błędy"
+
+msgid "Warnings"
+msgstr "Ostrzeżenia"
+
+msgid "Glow at the top"
+msgstr "Poświata u góry"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Cała aplikacja pokazuje twój motyw, gdy go tworzysz. Rozejrzyj się i wróć: nic nie przepadnie."
+
+msgid "Start from"
+msgstr "Zacznij od"
+
+msgid "Replaces the colours below."
+msgstr "Zastępuje kolory poniżej."
+
+msgid "Play button, switches and what's on."
+msgstr "Przycisk odtwarzania, przełączniki i to, co włączone."
+
+msgid "The other shades follow along."
+msgstr "Pozostałe odcienie się dopasują."
+
+msgid "The frame around the panels."
+msgstr "Ramka wokół paneli."
+
+msgid "All colours"
+msgstr "Wszystkie kolory"
+
+msgid "Save theme"
+msgstr "Zapisz motyw"
+
+msgid "Theme name"
+msgstr "Nazwa motywu"
+
+msgid "My theme"
+msgstr "Mój motyw"
+
+msgid "{name} code"
+msgstr "Kod: {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Tekst jest słabo czytelny na tym tle."
+
+msgid "Text is hard to read on the bars."
+msgstr "Tekst jest słabo czytelny na paskach."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Stonowany tekst jest słabo czytelny na tym tle."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Akcent ledwo odróżnia się od tła."
+
+msgid "Fix it"
+msgstr "Napraw"
+
+msgid "Trying out “{name}”"
+msgstr "Wypróbowujesz „{name}”"
+
+msgid "Back to the theme maker"
+msgstr "Wróć do kreatora motywów"
+
+msgid "Make your own"
+msgstr "Stwórz własny"
+
+msgid "Edit"
+msgstr "Edytuj"
+
+msgid "From your themes folder"
+msgstr "Z twojego folderu motywów"
+
+msgid "The theme could not be saved."
+msgstr "Nie udało się zapisać motywu."

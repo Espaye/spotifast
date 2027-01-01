@@ -4977,3 +4977,177 @@ msgstr "N. {rank} nel mondo"
 
 msgid "Your liked songs"
 msgstr "I brani che ti piacciono"
+
+msgid "Playback"
+msgstr "Riproduzione"
+
+msgid "Window and startup"
+msgstr "Finestra e avvio"
+
+msgid "Visualiser"
+msgstr "Visualizzatore"
+
+msgid "Network"
+msgstr "Rete"
+
+msgid "Updates and about"
+msgstr "Aggiornamenti e informazioni"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Chi ha effettuato l'accesso e come Spotifast raggiunge Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Cosa viene riprodotto, con quale qualità e dove."
+
+msgid "Theme, colour and size."
+msgstr "Tema, colore e dimensioni."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Come si comporta Spotifast sul desktop."
+
+msgid "Moving pictures for your music."
+msgstr "Immagini in movimento per la tua musica."
+
+msgid "A small player with skins."
+msgstr "Un piccolo lettore con le skin."
+
+msgid "Play music you already have on this computer."
+msgstr "Riproduci la musica che hai già su questo computer."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Cosa conserva Spotifast su questo computer."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proxy per le richieste di rete di Spotifast."
+
+msgid "Results"
+msgstr "Risultati"
+
+msgid "Size and language"
+msgstr "Dimensioni e lingua"
+
+msgid "Lists"
+msgstr "Elenchi"
+
+msgid "Themes folder"
+msgstr "Cartella dei temi"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Ogni tema è un piccolo file. Aggiungi quello di qualcun altro o condividi il tuo."
+
+msgid "Player bar"
+msgstr "Barra di riproduzione"
+
+msgid "All skins"
+msgstr "Tutte le skin"
+
+msgid "Background"
+msgstr "Sfondo"
+
+msgid "Bars"
+msgstr "Barre"
+
+msgid "Cards"
+msgstr "Schede"
+
+msgid "Under the pointer"
+msgstr "Sotto il puntatore"
+
+msgid "Selected"
+msgstr "Selezionato"
+
+msgid "Lines"
+msgstr "Linee"
+
+msgid "Text"
+msgstr "Testo"
+
+msgid "Quiet text"
+msgstr "Testo discreto"
+
+msgid "Faint text"
+msgstr "Testo tenue"
+
+msgid "Accent"
+msgstr "Accento"
+
+msgid "Accent under the pointer"
+msgstr "Accento sotto il puntatore"
+
+msgid "Icons on the accent"
+msgstr "Icone sull'accento"
+
+msgid "Errors"
+msgstr "Errori"
+
+msgid "Warnings"
+msgstr "Avvisi"
+
+msgid "Glow at the top"
+msgstr "Bagliore in alto"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Tutta l'app mostra il tuo tema mentre lo crei. Dai un'occhiata in giro e torna: non si perde nulla."
+
+msgid "Start from"
+msgstr "Parti da"
+
+msgid "Replaces the colours below."
+msgstr "Sostituisce i colori qui sotto."
+
+msgid "Play button, switches and what's on."
+msgstr "Pulsante di riproduzione, interruttori e ciò che è attivo."
+
+msgid "The other shades follow along."
+msgstr "Le altre sfumature si adattano."
+
+msgid "The frame around the panels."
+msgstr "La cornice attorno ai pannelli."
+
+msgid "All colours"
+msgstr "Tutti i colori"
+
+msgid "Save theme"
+msgstr "Salva tema"
+
+msgid "Theme name"
+msgstr "Nome del tema"
+
+msgid "My theme"
+msgstr "Il mio tema"
+
+msgid "{name} code"
+msgstr "Codice di {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Il testo si legge male su questo sfondo."
+
+msgid "Text is hard to read on the bars."
+msgstr "Il testo si legge male sulle barre."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Il testo discreto si legge male su questo sfondo."
+
+msgid "The accent hardly stands out from the background."
+msgstr "L'accento si distingue appena dallo sfondo."
+
+msgid "Fix it"
+msgstr "Correggi"
+
+msgid "Trying out “{name}”"
+msgstr "Stai provando “{name}”"
+
+msgid "Back to the theme maker"
+msgstr "Torna al creatore di temi"
+
+msgid "Make your own"
+msgstr "Crea il tuo"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "From your themes folder"
+msgstr "Dalla tua cartella dei temi"
+
+msgid "The theme could not be saved."
+msgstr "Impossibile salvare il tema."

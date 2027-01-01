@@ -4881,3 +4881,177 @@ msgstr "전 세계 {rank}위"
 
 msgid "Your liked songs"
 msgstr "내가 좋아요 표시한 곡"
+
+msgid "Playback"
+msgstr "재생"
+
+msgid "Window and startup"
+msgstr "창 및 시작"
+
+msgid "Visualiser"
+msgstr "비주얼라이저"
+
+msgid "Network"
+msgstr "네트워크"
+
+msgid "Updates and about"
+msgstr "업데이트 및 정보"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "로그인한 계정과 Spotifast가 Spotify에 연결하는 방식입니다."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "무엇을, 어떤 음질로, 어디에서 재생할지 정합니다."
+
+msgid "Theme, colour and size."
+msgstr "테마, 색상, 크기."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "데스크톱에서 Spotifast가 동작하는 방식입니다."
+
+msgid "Moving pictures for your music."
+msgstr "음악에 맞춰 움직이는 화면입니다."
+
+msgid "A small player with skins."
+msgstr "스킨을 쓸 수 있는 작은 플레이어입니다."
+
+msgid "Play music you already have on this computer."
+msgstr "이 컴퓨터에 이미 있는 음악을 재생합니다."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast가 이 컴퓨터에 보관하는 항목입니다."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast의 네트워크 요청에 쓰는 프록시입니다."
+
+msgid "Results"
+msgstr "결과"
+
+msgid "Size and language"
+msgstr "크기 및 언어"
+
+msgid "Lists"
+msgstr "목록"
+
+msgid "Themes folder"
+msgstr "테마 폴더"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "테마는 작은 파일입니다. 다른 사람의 테마를 넣거나 내 테마를 공유하세요."
+
+msgid "Player bar"
+msgstr "플레이어 바"
+
+msgid "All skins"
+msgstr "모든 스킨"
+
+msgid "Background"
+msgstr "배경"
+
+msgid "Bars"
+msgstr "막대"
+
+msgid "Cards"
+msgstr "카드"
+
+msgid "Under the pointer"
+msgstr "포인터 아래"
+
+msgid "Selected"
+msgstr "선택됨"
+
+msgid "Lines"
+msgstr "선"
+
+msgid "Text"
+msgstr "텍스트"
+
+msgid "Quiet text"
+msgstr "차분한 텍스트"
+
+msgid "Faint text"
+msgstr "흐린 텍스트"
+
+msgid "Accent"
+msgstr "강조 색"
+
+msgid "Accent under the pointer"
+msgstr "포인터 아래 강조 색"
+
+msgid "Icons on the accent"
+msgstr "강조 색 위 아이콘"
+
+msgid "Errors"
+msgstr "오류"
+
+msgid "Warnings"
+msgstr "경고"
+
+msgid "Glow at the top"
+msgstr "상단의 은은한 빛"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "테마를 만드는 동안 앱 전체에 적용되어 보입니다. 둘러보고 돌아와도 아무것도 사라지지 않습니다."
+
+msgid "Start from"
+msgstr "시작할 테마"
+
+msgid "Replaces the colours below."
+msgstr "아래 색상을 바꿉니다."
+
+msgid "Play button, switches and what's on."
+msgstr "재생 버튼, 스위치, 켜진 항목."
+
+msgid "The other shades follow along."
+msgstr "다른 색조도 함께 바뀝니다."
+
+msgid "The frame around the panels."
+msgstr "패널을 둘러싼 테두리."
+
+msgid "All colours"
+msgstr "모든 색상"
+
+msgid "Save theme"
+msgstr "테마 저장"
+
+msgid "Theme name"
+msgstr "테마 이름"
+
+msgid "My theme"
+msgstr "내 테마"
+
+msgid "{name} code"
+msgstr "{name} 코드"
+
+msgid "Text is hard to read on this background."
+msgstr "이 배경에서는 텍스트를 읽기 어렵습니다."
+
+msgid "Text is hard to read on the bars."
+msgstr "막대에서는 텍스트를 읽기 어렵습니다."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "이 배경에서는 차분한 텍스트를 읽기 어렵습니다."
+
+msgid "The accent hardly stands out from the background."
+msgstr "강조 색이 배경과 거의 구분되지 않습니다."
+
+msgid "Fix it"
+msgstr "고치기"
+
+msgid "Trying out “{name}”"
+msgstr "“{name}” 사용해 보는 중"
+
+msgid "Back to the theme maker"
+msgstr "테마 만들기로 돌아가기"
+
+msgid "Make your own"
+msgstr "직접 만들기"
+
+msgid "Edit"
+msgstr "편집"
+
+msgid "From your themes folder"
+msgstr "내 테마 폴더에서"
+
+msgid "The theme could not be saved."
+msgstr "테마를 저장할 수 없습니다."

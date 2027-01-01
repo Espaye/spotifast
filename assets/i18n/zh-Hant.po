@@ -4791,3 +4791,177 @@ msgstr "全球第 {rank} 名"
 
 msgid "Your liked songs"
 msgstr "你按讚的歌曲"
+
+msgid "Playback"
+msgstr "播放"
+
+msgid "Window and startup"
+msgstr "視窗與啟動"
+
+msgid "Visualiser"
+msgstr "視覺化效果"
+
+msgid "Network"
+msgstr "網路"
+
+msgid "Updates and about"
+msgstr "更新與關於"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "目前登入的帳戶，以及 Spotifast 連線至 Spotify 的方式。"
+
+msgid "What plays, how good it sounds, and where."
+msgstr "播放什麼、音質如何、在哪裡播放。"
+
+msgid "Theme, colour and size."
+msgstr "主題、色彩與大小。"
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Spotifast 在桌面上的顯示方式。"
+
+msgid "Moving pictures for your music."
+msgstr "隨音樂變化的動態畫面。"
+
+msgid "A small player with skins."
+msgstr "支援面板的小型播放器。"
+
+msgid "Play music you already have on this computer."
+msgstr "播放這部電腦上已有的音樂。"
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast 保存在這部電腦上的內容。"
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast 網路請求使用的 Proxy。"
+
+msgid "Results"
+msgstr "結果"
+
+msgid "Size and language"
+msgstr "大小與語言"
+
+msgid "Lists"
+msgstr "清單"
+
+msgid "Themes folder"
+msgstr "主題資料夾"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "每個主題都是一個小檔案。可以放入別人的主題，也可以分享你的主題。"
+
+msgid "Player bar"
+msgstr "播放列"
+
+msgid "All skins"
+msgstr "所有面板"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "Bars"
+msgstr "列"
+
+msgid "Cards"
+msgstr "卡片"
+
+msgid "Under the pointer"
+msgstr "指標下方"
+
+msgid "Selected"
+msgstr "已選取"
+
+msgid "Lines"
+msgstr "線條"
+
+msgid "Text"
+msgstr "文字"
+
+msgid "Quiet text"
+msgstr "柔和文字"
+
+msgid "Faint text"
+msgstr "淡色文字"
+
+msgid "Accent"
+msgstr "強調色"
+
+msgid "Accent under the pointer"
+msgstr "指標下方的強調色"
+
+msgid "Icons on the accent"
+msgstr "強調色上的圖示"
+
+msgid "Errors"
+msgstr "錯誤"
+
+msgid "Warnings"
+msgstr "警告"
+
+msgid "Glow at the top"
+msgstr "頂部光暈"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "製作主題時，整個應用程式都會顯示它。四處看看再回來，什麼都不會遺失。"
+
+msgid "Start from"
+msgstr "起始主題"
+
+msgid "Replaces the colours below."
+msgstr "取代下方的顏色。"
+
+msgid "Play button, switches and what's on."
+msgstr "播放按鈕、開關和已開啟的項目。"
+
+msgid "The other shades follow along."
+msgstr "其他色調會隨之變化。"
+
+msgid "The frame around the panels."
+msgstr "面板周圍的邊框。"
+
+msgid "All colours"
+msgstr "所有顏色"
+
+msgid "Save theme"
+msgstr "儲存主題"
+
+msgid "Theme name"
+msgstr "主題名稱"
+
+msgid "My theme"
+msgstr "我的主題"
+
+msgid "{name} code"
+msgstr "{name}代碼"
+
+msgid "Text is hard to read on this background."
+msgstr "文字在此背景上難以閱讀。"
+
+msgid "Text is hard to read on the bars."
+msgstr "文字在列上難以閱讀。"
+
+msgid "Quiet text is hard to read on this background."
+msgstr "柔和文字在此背景上難以閱讀。"
+
+msgid "The accent hardly stands out from the background."
+msgstr "強調色與背景幾乎沒有區別。"
+
+msgid "Fix it"
+msgstr "修正"
+
+msgid "Trying out “{name}”"
+msgstr "正在試用「{name}」"
+
+msgid "Back to the theme maker"
+msgstr "返回主題製作"
+
+msgid "Make your own"
+msgstr "自己製作"
+
+msgid "Edit"
+msgstr "編輯"
+
+msgid "From your themes folder"
+msgstr "來自你的主題資料夾"
+
+msgid "The theme could not be saved."
+msgstr "無法儲存主題。"

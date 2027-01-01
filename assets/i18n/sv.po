@@ -4932,3 +4932,177 @@ msgstr "Nummer {rank} i världen"
 
 msgid "Your liked songs"
 msgstr "Dina gillade låtar"
+
+msgid "Playback"
+msgstr "Uppspelning"
+
+msgid "Window and startup"
+msgstr "Fönster och start"
+
+msgid "Visualiser"
+msgstr "Visualiserare"
+
+msgid "Network"
+msgstr "Nätverk"
+
+msgid "Updates and about"
+msgstr "Uppdateringar och om"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Vem som är inloggad och hur Spotifast når Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Vad som spelas, hur bra det låter och var."
+
+msgid "Theme, colour and size."
+msgstr "Tema, färg och storlek."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Hur Spotifast beter sig på skrivbordet."
+
+msgid "Moving pictures for your music."
+msgstr "Rörliga bilder till din musik."
+
+msgid "A small player with skins."
+msgstr "En liten spelare med skal."
+
+msgid "Play music you already have on this computer."
+msgstr "Spela musik som du redan har på den här datorn."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Vad Spotifast sparar på den här datorn."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proxy för Spotifasts nätverksförfrågningar."
+
+msgid "Results"
+msgstr "Resultat"
+
+msgid "Size and language"
+msgstr "Storlek och språk"
+
+msgid "Lists"
+msgstr "Listor"
+
+msgid "Themes folder"
+msgstr "Temamapp"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Varje tema är en liten fil. Lägg till ett från någon annan eller dela ditt eget."
+
+msgid "Player bar"
+msgstr "Spelarfält"
+
+msgid "All skins"
+msgstr "Alla skal"
+
+msgid "Background"
+msgstr "Bakgrund"
+
+msgid "Bars"
+msgstr "Fält"
+
+msgid "Cards"
+msgstr "Kort"
+
+msgid "Under the pointer"
+msgstr "Under pekaren"
+
+msgid "Selected"
+msgstr "Markerat"
+
+msgid "Lines"
+msgstr "Linjer"
+
+msgid "Text"
+msgstr "Text"
+
+msgid "Quiet text"
+msgstr "Dämpad text"
+
+msgid "Faint text"
+msgstr "Svag text"
+
+msgid "Accent"
+msgstr "Accent"
+
+msgid "Accent under the pointer"
+msgstr "Accent under pekaren"
+
+msgid "Icons on the accent"
+msgstr "Ikoner på accenten"
+
+msgid "Errors"
+msgstr "Fel"
+
+msgid "Warnings"
+msgstr "Varningar"
+
+msgid "Glow at the top"
+msgstr "Sken högst upp"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "Hela appen visar ditt tema medan du skapar det. Se dig omkring och kom tillbaka: inget går förlorat."
+
+msgid "Start from"
+msgstr "Utgå från"
+
+msgid "Replaces the colours below."
+msgstr "Ersätter färgerna nedan."
+
+msgid "Play button, switches and what's on."
+msgstr "Uppspelningsknapp, reglage och det som är på."
+
+msgid "The other shades follow along."
+msgstr "De andra nyanserna följer med."
+
+msgid "The frame around the panels."
+msgstr "Ramen runt panelerna."
+
+msgid "All colours"
+msgstr "Alla färger"
+
+msgid "Save theme"
+msgstr "Spara tema"
+
+msgid "Theme name"
+msgstr "Temats namn"
+
+msgid "My theme"
+msgstr "Mitt tema"
+
+msgid "{name} code"
+msgstr "Kod för {name}"
+
+msgid "Text is hard to read on this background."
+msgstr "Text är svår att läsa på den här bakgrunden."
+
+msgid "Text is hard to read on the bars."
+msgstr "Text är svår att läsa på fälten."
+
+msgid "Quiet text is hard to read on this background."
+msgstr "Dämpad text är svår att läsa på den här bakgrunden."
+
+msgid "The accent hardly stands out from the background."
+msgstr "Accenten syns knappt mot bakgrunden."
+
+msgid "Fix it"
+msgstr "Åtgärda"
+
+msgid "Trying out “{name}”"
+msgstr "Provar ”{name}”"
+
+msgid "Back to the theme maker"
+msgstr "Tillbaka till temaskaparen"
+
+msgid "Make your own"
+msgstr "Skapa ditt eget"
+
+msgid "Edit"
+msgstr "Redigera"
+
+msgid "From your themes folder"
+msgstr "Från din temamapp"
+
+msgid "The theme could not be saved."
+msgstr "Temat kunde inte sparas."

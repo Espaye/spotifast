@@ -4943,3 +4943,177 @@ msgstr "世界{rank}位"
 
 msgid "Your liked songs"
 msgstr "あなたのお気に入りの曲"
+
+msgid "Playback"
+msgstr "再生"
+
+msgid "Window and startup"
+msgstr "ウィンドウと起動"
+
+msgid "Visualiser"
+msgstr "ビジュアライザー"
+
+msgid "Network"
+msgstr "ネットワーク"
+
+msgid "Updates and about"
+msgstr "アップデートと情報"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "サインイン中のアカウントと、Spotify への接続方法。"
+
+msgid "What plays, how good it sounds, and where."
+msgstr "再生する内容、音質、再生する場所。"
+
+msgid "Theme, colour and size."
+msgstr "テーマ、色、サイズ。"
+
+msgid "How Spotifast sits on your desktop."
+msgstr "デスクトップでの Spotifast の動作。"
+
+msgid "Moving pictures for your music."
+msgstr "音楽に合わせて動く映像。"
+
+msgid "A small player with skins."
+msgstr "スキンを使える小さなプレーヤー。"
+
+msgid "Play music you already have on this computer."
+msgstr "このコンピューターにある音楽を再生します。"
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast がこのコンピューターに保存するもの。"
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast のネットワーク通信に使うプロキシ。"
+
+msgid "Results"
+msgstr "検索結果"
+
+msgid "Size and language"
+msgstr "サイズと言語"
+
+msgid "Lists"
+msgstr "リスト"
+
+msgid "Themes folder"
+msgstr "テーマフォルダ"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "テーマは小さなファイルです。ほかの人のテーマを入れたり、自分のテーマを共有したりできます。"
+
+msgid "Player bar"
+msgstr "プレーヤーバー"
+
+msgid "All skins"
+msgstr "すべてのスキン"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "Bars"
+msgstr "バー"
+
+msgid "Cards"
+msgstr "カード"
+
+msgid "Under the pointer"
+msgstr "ポインターの下"
+
+msgid "Selected"
+msgstr "選択中"
+
+msgid "Lines"
+msgstr "線"
+
+msgid "Text"
+msgstr "テキスト"
+
+msgid "Quiet text"
+msgstr "控えめなテキスト"
+
+msgid "Faint text"
+msgstr "薄いテキスト"
+
+msgid "Accent"
+msgstr "アクセント"
+
+msgid "Accent under the pointer"
+msgstr "ポインターの下のアクセント"
+
+msgid "Icons on the accent"
+msgstr "アクセント上のアイコン"
+
+msgid "Errors"
+msgstr "エラー"
+
+msgid "Warnings"
+msgstr "警告"
+
+msgid "Glow at the top"
+msgstr "上部の光"
+
+msgid "The whole app shows your theme while you make it. Have a look around and come back: nothing is lost."
+msgstr "作成中はアプリ全体にテーマが表示されます。見て回ってから戻っても、何も失われません。"
+
+msgid "Start from"
+msgstr "元にするテーマ"
+
+msgid "Replaces the colours below."
+msgstr "下の色を置き換えます。"
+
+msgid "Play button, switches and what's on."
+msgstr "再生ボタン、スイッチ、オンになっているもの。"
+
+msgid "The other shades follow along."
+msgstr "他の色合いも合わせて変わります。"
+
+msgid "The frame around the panels."
+msgstr "パネルを囲む枠。"
+
+msgid "All colours"
+msgstr "すべての色"
+
+msgid "Save theme"
+msgstr "テーマを保存"
+
+msgid "Theme name"
+msgstr "テーマ名"
+
+msgid "My theme"
+msgstr "マイテーマ"
+
+msgid "{name} code"
+msgstr "{name}のコード"
+
+msgid "Text is hard to read on this background."
+msgstr "この背景ではテキストが読みにくくなります。"
+
+msgid "Text is hard to read on the bars."
+msgstr "バーの上のテキストが読みにくくなります。"
+
+msgid "Quiet text is hard to read on this background."
+msgstr "この背景では控えめなテキストが読みにくくなります。"
+
+msgid "The accent hardly stands out from the background."
+msgstr "アクセントが背景からほとんど目立ちません。"
+
+msgid "Fix it"
+msgstr "修正"
+
+msgid "Trying out “{name}”"
+msgstr "「{name}」を試しています"
+
+msgid "Back to the theme maker"
+msgstr "テーマ作成に戻る"
+
+msgid "Make your own"
+msgstr "自分で作る"
+
+msgid "Edit"
+msgstr "編集"
+
+msgid "From your themes folder"
+msgstr "テーマフォルダーから"
+
+msgid "The theme could not be saved."
+msgstr "テーマを保存できませんでした。"

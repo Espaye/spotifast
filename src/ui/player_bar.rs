@@ -1222,12 +1222,13 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         ));
     }
     ui.add_space(4.0);
-    let remote = now.is_some_and(|now| !now.local) && !app.targets_own_soloist();
-    // Playing elsewhere, the button shows that device's own icon.
-    let icon = now
-        .filter(|_| remote)
-        .and_then(|now| now.device_kind.as_deref())
-        .map_or(Icon::Speaker, super::devices::device_icon);
+    let output = app.play_output();
+    let remote = matches!(output, crate::app::PlayOutput::Remote { .. });
+    let icon = match &output {
+        crate::app::PlayOutput::Remote { device, .. } => super::devices::device_icon(&device.kind),
+        crate::app::PlayOutput::Local(_) if !app.believed_playing() => Icon::Laptop,
+        _ => Icon::Speaker,
+    };
     let devices = theme::toggle_icon_button(
         ui,
         icon,

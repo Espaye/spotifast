@@ -13455,6 +13455,28 @@ mod tests {
 
     #[cfg(feature = "demo")]
     #[test]
+    fn the_top_bar_names_the_output_before_play() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("output-before-play");
+        app.backend.set_offline(true);
+        sonos_devices(&mut app, false);
+        app.show_devices = false;
+        app.local = crate::player::LocalState::default();
+        app.remote = None;
+        app.selected_device = Some("office".into());
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Play on Office", Role::Button);
+
+        app.selected_device = None;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Playback on this computer", Role::Button);
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
     fn soloist_local_presentation_keeps_remote_routing_and_other_devices() {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("soloist-local-ui");

@@ -757,6 +757,15 @@ pub enum Target {
     Remote(Option<String>),
 }
 
+/// What Play would use. Display information never selects an output.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PlayOutput {
+    Checking,
+    Local(Option<String>),
+    Remote { device: Device, playing: bool },
+    Unavailable,
+}
+
 /// The way a Next up click's skip took through the queue. Spotify's queue
 /// can lag the song it reports, so for as long as a skip may take, a queue
 /// listing this way again shows an earlier copy of the song.
@@ -1113,6 +1122,8 @@ pub struct App {
     pub(crate) soloist_setup_optional: bool,
     pub local: LocalState,
     pub remote: Option<RemoteSnapshot>,
+    connect_devices: Option<tokio::sync::watch::Receiver<librespot_connect::ClusterState>>,
+    awaiting_first_playback: bool,
     remote_polled_at: Instant,
     /// The next poll is due now, whatever the interval.
     remote_poll_wanted: bool,
@@ -2297,6 +2308,8 @@ impl App {
             soloist_setup_optional: false,
             local: LocalState::default(),
             remote: None,
+            connect_devices: None,
+            awaiting_first_playback: false,
             remote_polled_at: Instant::now(),
             remote_poll_wanted: true,
             remote_poll_pending: false,
@@ -3189,8 +3202,85 @@ impl App {
         })
     }
 
-    pub(crate) fn remote_output(&self) -> Option<&Device> {
-        self.remote_elsewhere()?.state.device.as_ref()
+    /// A remembered song has artwork and a position, but says nothing
+    /// about where Play goes. Use the same target as starting a new song.
+    pub(crate) fn play_output(&self) -> PlayOutput {
+        // While the first read is out, a just-bound Soloist or an idle
+        // built-in player is only a fallback. A manual switch wins at once.
+        if self.awaiting_first_playback
+            && self.transfer_away.is_none()
+            && !self.local_transfer_in_flight()
+            && !self.local.is_active()
+            && !self.any_play_pending()
+            && (self.selected_device.is_none() || self.selected_device == self.soloist_device_id)
+        {
+            return PlayOutput::Checking;
+        }
+        let id = match self.play_target() {
+            Target::Local => return PlayOutput::Local(self.local_device_id.clone()),
+            Target::Remote(Some(id)) if self.soloist_device_id.as_ref() == Some(&id) => {
+                return PlayOutput::Local(Some(id));
+            }
+            Target::Remote(id) => id,
+        };
+        let remote = self.remote_elsewhere();
+        if id.is_none() && remote.is_none() {
+            return if self.local_player_coming() || self.soloist_waiting() {
+                PlayOutput::Checking
+            } else {
+                PlayOutput::Unavailable
+            };
+        }
+        let reported = remote.and_then(|remote| remote.state.device.as_ref());
+        // Connect knows names even when the Web API omits a Sonos. An
+        // unnamed command follows the active device. Never substitute that
+        // device for a specific choice, or turn a display hint into a route.
+        let cluster = self
+            .connect_devices
+            .as_ref()
+            .filter(|devices| devices.has_changed().is_ok())
+            .map(|devices| devices.borrow());
+        let active = cluster
+            .as_ref()
+            .and_then(|state| state.active_device_id.as_ref())
+            .filter(|active| Some(*active) != self.local_device_id.as_ref());
+        let same_id = reported.and_then(|device| device.id.as_ref()) == id.as_ref();
+        let mut device = reported.filter(|_| same_id).cloned().unwrap_or_default();
+        if let Some(key) = id.as_ref().or(active) {
+            let listed = self.devices.iter().find(|row| row.id.as_ref() == Some(key));
+            let connected = cluster.as_ref().and_then(|state| state.devices.get(key));
+            if device.name.is_empty() {
+                let discovered = self
+                    .receivers
+                    .iter()
+                    .find(|row| row.device_id.as_ref() == Some(key))
+                    .map(|row| &row.name);
+                let names = [
+                    discovered,
+                    connected.map(|row| &row.device_alias),
+                    listed.map(|row| &row.name),
+                ];
+                if let Some(name) = names.into_iter().flatten().find(|name| !name.is_empty()) {
+                    device.name.clone_from(name);
+                }
+            }
+            if device.kind.is_empty() {
+                if let Some(row) = connected {
+                    device.kind = format!("{:?}", row.device_type);
+                } else if let Some(row) = listed {
+                    device.kind.clone_from(&row.kind);
+                }
+            }
+        }
+        let same_output = same_id
+            || (active == id.as_ref() && reported.is_some_and(|row| row.id.is_none()));
+        device.id = id;
+        let playing = same_output
+            && match self.optimistic_playing {
+                Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
+                _ => remote.is_some_and(|remote| remote.state.is_playing),
+            };
+        PlayOutput::Remote { device, playing }
     }
 
     /// Where playback commands go: this computer's player or a remote device.
@@ -5186,6 +5276,7 @@ impl App {
                 Event::Soloist(update) => self.on_soloist(update),
                 Event::Auth(status) => self.handle_auth(status),
                 Event::Playback(status) => self.handle_playback(status),
+                Event::ConnectDevices(devices) => self.connect_devices = Some(devices),
                 Event::NetworkStatus(reachable) => {
                     let became_reachable = !self.network_reachable && reachable;
                     self.network_reachable = reachable;
@@ -5911,7 +6002,7 @@ impl App {
                 self.account_caches_due = true;
                 self.load_playlists();
                 self.ensure_loaded(self.page().clone());
-                self.poll_remote(true);
+                self.awaiting_first_playback = true;
             }
             AuthStatus::WaitingForBrowser { url } => self.sign_in_url = Some(url.clone()),
             AuthStatus::SignedOut => {
@@ -5941,6 +6032,8 @@ impl App {
                 self.local_ready = false;
                 self.local_device_id = None;
                 self.local_playback = LocalPlayback::Unavailable;
+                self.connect_devices = None;
+                self.awaiting_first_playback = false;
                 self.remote = None;
                 // A song asked for, on a Sonos still waking or anywhere
                 // else, went with the session.
@@ -5968,10 +6061,16 @@ impl App {
             _ => {}
         }
         self.auth = status;
+        if self.is_connected() {
+            self.poll_remote(true);
+        }
     }
 
     /// Retries the Home shelf when local playback becomes ready after Home.
     fn handle_playback(&mut self, status: LocalPlayback) {
+        if !matches!(status, LocalPlayback::Ready { .. }) {
+            self.connect_devices = None;
+        }
         match &status {
             LocalPlayback::Ready { device_id } => {
                 self.local_device_id = Some(device_id.clone());
@@ -14408,6 +14507,7 @@ impl App {
                     return;
                 }
                 self.remote_poll_pending = false;
+                self.awaiting_first_playback = false;
                 match result {
                     Ok(mut state) => {
                         // A read already in flight cannot name the destination
@@ -47896,6 +47996,10 @@ mod tests {
             });
             assert_eq!(app.target(), Target::Remote(id.map(str::to_owned)));
             assert!(!app.targets_own_soloist());
+            assert!(matches!(
+                app.play_output(),
+                PlayOutput::Remote { device, playing: true } if device.name == name
+            ));
             let now = app.now_playing().unwrap();
             assert!(!now.local);
             assert_eq!(now.device_name.as_deref(), Some(name));
@@ -47907,6 +48011,7 @@ mod tests {
                 result: Ok(Some(state)),
             });
             assert!(app.targets_own_soloist());
+            assert_eq!(app.play_output(), PlayOutput::Local(Some("own".into())));
             app.backend.shutdown();
         }
     }
@@ -47945,6 +48050,10 @@ mod tests {
         }];
         app.bind_soloist_device();
         assert!(app.selected_device.is_none());
+        assert!(matches!(
+            app.play_output(),
+            PlayOutput::Remote { device, playing: true } if device.name == "Phone"
+        ));
         app.backend.shutdown();
     }
 
@@ -55362,6 +55471,90 @@ mod tests {
         app
     }
 
+    #[test]
+    fn startup_checks_spotify_before_showing_the_fallback_player() {
+        let mut app = test_app("startup-output");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connecting;
+        app.local_ready = true;
+        app.local_device_id = Some("here".into());
+        app.handle_auth(AuthStatus::Connected {
+            username: "listener".into(),
+        });
+        assert!(app.remote_poll_pending);
+        assert_eq!(app.play_output(), PlayOutput::Checking);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq - 1,
+            result: Ok(None),
+        });
+        assert_eq!(app.play_output(), PlayOutput::Checking);
+
+        // While Spotifast was closed the phone left a song paused on a
+        // speaker. Spotify gives the name only over Connect.
+        let mut paused = sonos_playing("spotify:track:now");
+        paused.is_playing = false;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(paused)),
+        });
+        assert!(matches!(app.play_output(), PlayOutput::Remote { .. }));
+        let (sender, devices) = tokio::sync::watch::channel(librespot_connect::ClusterState {
+            active_device_id: Some("move".into()),
+            devices: HashMap::from([(
+                "move".into(),
+                librespot_connect::ClusterDeviceInfo {
+                    device_id: "move".into(),
+                    device_alias: "Sonos Move".into(),
+                    device_type: librespot_protocol::devices::DeviceType::SPEAKER,
+                    volume: 0,
+                    is_active: true,
+                },
+            )]),
+        });
+        app.handle_backend_events(vec![Event::ConnectDevices(devices)]);
+        assert!(matches!(
+            app.play_output(),
+            PlayOutput::Remote { device, playing: false } if device.name == "Sonos Move"
+        ));
+        assert_eq!(app.play_target(), Target::Remote(None));
+        assert!(app.selected_device.is_none());
+
+        // A fresh empty report means Play falls back here. Connect's
+        // remaining device name alone must never pick a speaker.
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(None),
+        });
+        assert_eq!(app.play_output(), PlayOutput::Local(Some("here".into())));
+        drop(sender);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_output_before_a_song_click_matches_the_command_after_a_long_pause() {
+        let mut app = idle_sonos_app();
+        app.settings.autoplay = false;
+        app.resume_track = None;
+        app.remote = Some(RemoteSnapshot {
+            state: playing_on("phone", "spotify:track:old"),
+            received_at: Instant::now() - REMOTE_FRESH,
+        });
+        assert!(app.now_playing().is_none());
+        let PlayOutput::Remote { device, playing } = app.play_output() else {
+            panic!("Play should name the selected speaker before a song is chosen");
+        };
+        assert_eq!(device.name, "Kitchen");
+        assert!(!playing);
+        app.play_request(PlayRequest::tracks(vec!["spotify:track:abc".into()]), false);
+        assert!(matches!(
+            app.backend.take_remote_play_requests().as_slice(),
+            [ApiRequest::Remote { device_id, action: RemoteAction::Play, .. }]
+                if *device_id == device.id && device_id.as_deref() == Some("sonos")
+        ));
+        app.backend.shutdown();
+    }
+
     /// Pause while a remembered song starts on a waking Sonos does not
     /// start it a second time.
     #[test]
@@ -55700,6 +55893,10 @@ mod tests {
     #[test]
     fn play_on_an_idle_sonos_starts_the_remembered_song() {
         let mut app = idle_sonos_app();
+        assert!(matches!(
+            app.play_output(),
+            PlayOutput::Remote { device, playing: false } if device.name == "Kitchen"
+        ));
 
         app.toggle_play();
 

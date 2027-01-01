@@ -815,6 +815,13 @@ Use your desktop's window rule or shortcut instead. In KDE Plasma, configure
 Window Management**. Your saved preference remains available when you use
 Spotifast on Windows, macOS, or X11 again.
 
+When Spotifast opens, it checks Spotify for playback you may have changed
+from your phone. Before you start a song, the top bar shows where Play will
+send it, even when the last song is paused. **Play on Kitchen** means the
+next song will go to Kitchen. **Playing on Kitchen** means playback is
+already there. Click the badge to choose another device. In a narrow window,
+hover over the icon to read the name.
+
 Since 0.8.0, the top bar reserves room for the device and update
 badges beside Search. In narrow windows those badges show only their icons.
 The bar spans the window above the Library, current page and right panel.

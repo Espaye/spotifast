@@ -3898,12 +3898,18 @@ msgid "Forward"
 msgstr "Maju"
 
 #. Translators: {device} is the name of the device playing the music.
-#: src/ui/topbar.rs:362
+#: src/ui/devices.rs:149
 #, rust-format
 msgid "Playing on {device}"
 msgstr "Diputar di {device}"
 
-#: src/ui/topbar.rs:364
+#. Translators: {device} is where the next song will play.
+#: src/ui/devices.rs:153
+#, rust-format
+msgid "Play on {device}"
+msgstr "Putar di {device}"
+
+#: src/ui/devices.rs:155
 msgid "Playing on another device"
 msgstr "Diputar di perangkat lain"
 

@@ -3952,12 +3952,18 @@ msgid "Forward"
 msgstr "Avanti"
 
 #. Translators: {device} is the name of the device playing the music.
-#: src/ui/topbar.rs:362
+#: src/ui/devices.rs:149
 #, rust-format
 msgid "Playing on {device}"
 msgstr "In riproduzione su {device}"
 
-#: src/ui/topbar.rs:364
+#. Translators: {device} is where the next song will play.
+#: src/ui/devices.rs:153
+#, rust-format
+msgid "Play on {device}"
+msgstr "Riproduci su {device}"
+
+#: src/ui/devices.rs:155
 msgid "Playing on another device"
 msgstr "In riproduzione su un altro dispositivo"
 

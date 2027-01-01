@@ -795,7 +795,14 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
         rows,
     );
     let longer = expanded || galley.elided;
-    ui.add(egui::Label::new(galley));
+    // A press anywhere on the words opens or closes them, as the chevron
+    // does. Only the chevron takes the keyboard's focus.
+    let words = ui.add(
+        egui::Label::new(galley)
+            .selectable(false)
+            .show_tooltip_when_elided(false)
+            .sense(if longer { Sense::CLICK } else { Sense::hover() }),
+    );
     let label = if expanded {
         gettext(app.locale, "Show less")
     } else {
@@ -825,12 +832,23 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label)
         .clicked()
+    let top = words.rect.top();
+    let pressed = words
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked();
     {
         ui.data_mut(|data| data.insert_temp(key, !expanded));
     }
 }
+        || pressed
 
 /// The song that plays next, as the queue shows it.
+        if expanded {
+            // The words above the chevron go: keep the name and first lines
+            // in view rather than whatever moves up in their place.
+            let keep = Rect::from_x_y_ranges(rect.x_range(), top - 60.0..=top + 90.0);
+            ui.scroll_to_rect(keep, None);
+        }
 fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
     if app.queue.get().is_none_or(|queue| queue.queue.is_empty()) {
         return;

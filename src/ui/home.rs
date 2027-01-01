@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Rect, Sense, Vec2, pos2, vec2};
 
-use crate::api::models::{Album, Artist, Episode, PlayableItem, Playlist, Show, pick_image};
+use crate::api::models::{
+    Album, Artist, Episode, PlayHistory, PlayableItem, Playlist, Show, Track, pick_image,
+};
 use crate::app::App;
 use crate::i18n::gettext;
 use crate::model::{Action, HomeFilter, Loadable, Page, RowContext, TopPeriod};
@@ -52,11 +54,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if app.settings.home.made_for_you.visible {
             top_mixes(app, ui);
         }
-    }
-    if filter != HomeFilter::Music {
     } else {
         // No tiles to take the page's own colour from.
         ui.ctx().data_mut(|data| data.remove::<HomeHue>(hue_id()));
+    }
+    if filter != HomeFilter::Music {
         podcast_shelves(app, ui);
     }
     if filter != HomeFilter::Podcasts {
@@ -64,7 +66,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         your_playlists(app, ui);
         top_artists(app, ui);
         stations(app, ui);
-        saved_albums(app, ui);
+        albums_you_love(app, ui);
     }
     if filter != HomeFilter::Music {
         podcast_shows(app, ui);
@@ -72,9 +74,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if filter != HomeFilter::Podcasts && app.settings.home.recommendations.visible {
         recommendations(app, ui);
     }
+    let_go_of_hue(ui.ctx());
 }
 
-    let_go_of_hue(ui.ctx());
 /// The chips that narrow Home to its music or podcasts. They stay in place
 /// while the shelves scroll under them.
 pub fn filters(app: &mut App, ui: &mut egui::Ui) {
@@ -677,27 +679,93 @@ fn your_playlists(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
-/// The albums saved in the Library, last added first.
-fn saved_albums(app: &mut App, ui: &mut egui::Ui) {
+/// Whether an album's name marks it as Christmas music.
+fn is_christmas(name: &str) -> bool {
+    const WORDS: [&str; 8] = [
+        "christmas",
+        "xmas",
+        "kerst",
+        "weihnacht",
+        "navidad",
+        "natale",
+        "noël",
+        "santa claus",
+    ];
+    let name = name.to_lowercase();
+    WORDS.iter().any(|word| name.contains(word))
+}
+
+/// The albums the listener plays most: those of the top songs of the last
+/// half year, which count double, and of the last month, and of the songs
+/// played lately. An album only saved long ago is not among them, singles
+/// are left out, and Christmas albums show in December only.
+fn loved_albums(
+    half_year: &[Track],
+    month: &[Track],
+    recent: &[PlayHistory],
+    december: bool,
+) -> Vec<Album> {
     const MOST: usize = 24;
-    let palette = app.palette;
-    // The Library reads them when its Albums open; Home asks once itself.
-    if !app.library.albums.loaded_once {
-        let asked = egui::Id::unique("home-albums-asked");
-        if ui.data(|data| data.get_temp::<bool>(asked)).is_none() {
-            ui.data_mut(|data| data.insert_temp(asked, true));
-            app.ensure_loaded(Page::Albums);
+    let rank = |index: usize| 60_usize.saturating_sub(index).max(1);
+    let ranked = |tracks: &[Track], weight: usize| {
+        let albums = tracks.iter().enumerate();
+        albums
+            .filter_map(|(index, track)| Some((track.album.clone()?, weight * rank(index))))
+            .collect::<Vec<_>>()
+    };
+    let mut plays = ranked(half_year, 2);
+    plays.extend(ranked(month, 1));
+    plays.extend(
+        recent
+            .iter()
+            .filter_map(|play| Some((play.track.album.clone()?, 12))),
+    );
+    let mut albums: Vec<(Album, usize)> = Vec::new();
+    for (album, score) in plays {
+        if album.id.is_empty()
+            || album.images.is_empty()
+            || album.is_single_release()
+            || (!december && is_christmas(&album.name))
+        {
+            continue;
+        }
+        match albums.iter_mut().find(|(known, _)| known.id == album.id) {
+            Some((_, total)) => *total += score,
+            None => albums.push((album, score)),
         }
     }
-    let albums: Vec<Album> = app
-        .library
-        .albums
-        .items
-        .iter()
+    albums.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+    albums
+        .into_iter()
         .take(MOST)
-        .map(|saved| saved.album.clone())
-        .collect();
-    if albums.is_empty() {
+        .map(|(album, _)| album)
+        .collect()
+}
+
+/// The albums played most.
+fn albums_you_love(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    // Home reads only the period its top songs show. Ask for the half year
+    // once as well, which says more about taste than the last weeks do.
+    let asked = egui::Id::unique("home-half-year-asked");
+    if app.user_id().is_some() && ui.data(|data| data.get_temp::<bool>(asked)).is_none() {
+        ui.data_mut(|data| data.insert_temp(asked, true));
+        app.refresh_top_tracks(TopPeriod::MediumTerm);
+    }
+    let top = |period: TopPeriod| {
+        let tracks = app.home.top_tracks_by_period[period.index()].get();
+        tracks.map_or(&[][..], Vec::as_slice)
+    };
+    let albums = loved_albums(
+        top(TopPeriod::MediumTerm),
+        top(TopPeriod::ShortTerm),
+        app.home
+            .recently_played
+            .get()
+            .map_or(&[][..], Vec::as_slice),
+        jiff::ZonedDateTime::now().month() == 12,
+    );
+    if albums.len() < 4 {
         return;
     }
     let title = gettext(app.locale, "Albums you love");
@@ -706,11 +774,11 @@ fn saved_albums(app: &mut App, ui: &mut egui::Ui) {
         &palette,
         app.locale,
         false,
-        "saved-albums",
+        "loved-albums",
         &title,
         |ui| {
             for album in &albums {
-                release_card(app, ui, "home-saved_albums-menu", album);
+                release_card(app, ui, "home-loved_albums-menu", album);
             }
         },
     );
@@ -896,6 +964,39 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(12.0);
+/// How many of `count` new releases show as large cards, each `large` wide
+/// with `gap` after it, in a row `width` wide. The large card never grows:
+/// another one takes the room that the small cards leave empty.
+fn large_releases(count: usize, width: f32, large: f32, gap: f32) -> usize {
+    let small = widgets::CARD_WIDTH + widgets::CARD_GAP / 2.0;
+    let mut best = (1, f32::INFINITY);
+    for cards in 1..=count {
+        let used = cards as f32 * (large + gap) - gap;
+        let rest = width - used;
+        if rest < 0.0 {
+            break;
+        }
+        let others = (count - cards) as f32;
+        let empty = if others > 0.0 {
+            // The small cards need a column at least one of them wide.
+            if rest - gap < widgets::CARD_WIDTH {
+                continue;
+            }
+            (rest - gap - others * small).max(0.0)
+        } else {
+            rest
+        };
+        if empty < best.1 {
+            best = (cards, empty);
+        }
+        // Less than half a card is no gap to fill.
+        if empty < small / 2.0 {
+            break;
+        }
+    }
+    best.0
+}
+
 }
 
 /// The height of the line over the large new release and the shelf beside it.
@@ -928,6 +1029,19 @@ fn release_shelf(
             for album in albums {
                 release_card(app, ui, "home-new-releases-menu", album);
             }
+    let gap = 32.0;
+    let large = ((width - gap) / 2.5).max(330.0);
+    let featured = large_releases(albums.len(), width, large, gap);
+    let title = gettext(app.locale, "New releases");
+    // Without small cards beside them, the title goes over the large ones.
+    if featured == albums.len() {
+        ui.add_space(8.0);
+        let font = theme::bold(widgets::SHELF_TITLE);
+        if theme::link(ui, &*title, font, palette.text).clicked() {
+            app.actions.push(Action::Open(Page::NewReleases));
+        }
+        ui.add_space(6.0);
+    }
         },
     );
     if open {
@@ -964,39 +1078,6 @@ fn feature(app: &mut App, ui: &mut egui::Ui, album: &Album, rect: Rect) {
     }
     let mut head = ui.new_child(
         egui::UiBuilder::new()
-/// How many of `count` new releases show as large cards, each `large` wide
-/// with `gap` after it, in a row `width` wide. The large card never grows:
-/// another one takes the room that the small cards leave empty.
-fn large_releases(count: usize, width: f32, large: f32, gap: f32) -> usize {
-    let small = widgets::CARD_WIDTH + widgets::CARD_GAP / 2.0;
-    let mut best = (1, f32::INFINITY);
-    for cards in 1..=count {
-        let used = cards as f32 * (large + gap) - gap;
-        let rest = width - used;
-        if rest < 0.0 {
-            break;
-        }
-        let others = (count - cards) as f32;
-        let empty = if others > 0.0 {
-            // The small cards need a column at least one of them wide.
-            if rest - gap < widgets::CARD_WIDTH {
-                continue;
-            }
-            (rest - gap - others * small).max(0.0)
-        } else {
-            rest
-        };
-        if empty < best.1 {
-            best = (cards, empty);
-        }
-        // Less than half a card is no gap to fill.
-        if empty < small / 2.0 {
-            break;
-        }
-    }
-    best.0
-}
-
             .id_salt(("feature-head", &album.uri))
             .max_rect(Rect::from_min_max(
                 pos2(left, rect.top()),
@@ -1029,19 +1110,6 @@ fn large_releases(count: usize, width: f32, large: f32, gap: f32) -> usize {
     let card = Rect::from_min_max(
         pos2(rect.left(), rect.top() + FEATURE_HEAD + 12.0),
         pos2(rect.right(), rect.bottom() - 6.0),
-    let gap = 32.0;
-    let large = ((width - gap) / 2.5).max(330.0);
-    let featured = large_releases(albums.len(), width, large, gap);
-    let title = gettext(app.locale, "New releases");
-    // Without small cards beside them, the title goes over the large ones.
-    if featured == albums.len() {
-        ui.add_space(8.0);
-        let font = theme::bold(widgets::SHELF_TITLE);
-        if theme::link(ui, &*title, font, palette.text).clicked() {
-            app.actions.push(Action::Open(Page::NewReleases));
-        }
-        ui.add_space(6.0);
-    }
     );
     let image = pick_image(&album.images, app.art_px(176.0)).map(str::to_string);
     let id = ui.make_persistent_id(("feature", &album.uri));
@@ -1150,6 +1218,9 @@ fn large_releases(count: usize, width: f32, large: f32, gap: f32) -> usize {
         .clicked()
         {
             acted = true;
+        if hovered && let Some(image) = &image {
+            hover_hue(ui, HomeHue::Cover(image.clone()));
+        }
             app.actions.push(Action::ToggleSaved(album.uri.clone()));
         }
         let playing = plays_here(app, &album.uri);
@@ -1214,9 +1285,6 @@ fn release_card(app: &mut App, ui: &mut egui::Ui, menu: &str, album: &Album) {
         &subtitle,
         widgets::CardCover::square(playing_here),
     );
-        if hovered && let Some(image) = &image {
-            hover_hue(ui, HomeHue::Cover(image.clone()));
-        }
     widgets::set_album_drag(
         ui.ctx(),
         &card.response,

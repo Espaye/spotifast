@@ -11015,6 +11015,30 @@ impl App {
         });
     }
 
+    /// Reads a period's top songs again while Home shows another one, for the
+    /// shelves that look further back. What it has stays until then.
+    pub fn refresh_top_tracks(&mut self, period: TopPeriod) {
+        let idx = period.index();
+        if !self.network_reachable
+            || period == self.home.top_period
+            || self.home.top_tracks_by_period[idx].is_loading()
+        {
+            return;
+        }
+        if self.home.top_tracks_by_period[idx].get().is_none() {
+            self.home.top_tracks_by_period[idx] = Loadable::Loading;
+        }
+        let generations = self.home.top_tracks_generations.iter().copied();
+        let generation = generations.max().unwrap_or(0).max(self.home.generation) + 1;
+        self.home.top_tracks_generations[idx] = generation;
+        self.backend.api(ApiRequest::TopTracks {
+            period,
+            offset: 0,
+            full: false,
+            generation,
+        });
+    }
+
     pub fn set_top_period(&mut self, period: TopPeriod) {
         self.home.top_period_selected = true;
         if self.home.top_period == period {
@@ -24956,6 +24980,17 @@ impl App {
                     self.show_panel_tab(PanelTab::Info);
                 }
             }
+            Action::CloseSidePanel => {
+                self.show_devices = false;
+                self.show_queue_panel = false;
+                self.session_dirty = true;
+                // Beside full-screen lyrics only the queue's column closes.
+                if self.lyrics_fullscreen.is_none() {
+                    self.show_lyrics_panel = false;
+                    self.show_friends_panel = false;
+                    self.now_playing_open = false;
+                }
+            }
             Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics, ctx),
             Action::ToggleInfoPanel => self.toggle_song_panel(SongTab::Info, ctx),
             Action::SetSongTab(tab) => self.show_song_tab(tab),
@@ -24980,17 +25015,6 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
                 } else {
                     // winit retains the original Windows placement, including
-            Action::CloseSidePanel => {
-                self.show_devices = false;
-                self.show_queue_panel = false;
-                self.session_dirty = true;
-                // Beside full-screen lyrics only the queue's column closes.
-                if self.lyrics_fullscreen.is_none() {
-                    self.show_lyrics_panel = false;
-                    self.show_friends_panel = false;
-                    self.now_playing_open = false;
-                }
-            }
                     // maximization. See window::fullscreen_size.
                     crate::ui::player_bar::toggle_fullscreen(ctx, full);
                 }
@@ -49341,30 +49365,6 @@ mod tests {
         app.backend.shutdown();
     }
 
-    #[test]
-    fn app_fullscreen_and_the_lyrics_view_have_separate_lifetimes() {
-        let mut app = headless_app();
-        let ctx = egui::Context::default();
-        let mut maximized = egui::RawInput::default();
-        maximized
-            .viewports
-            .get_mut(&egui::ViewportId::ROOT)
-            .unwrap()
-            .maximized = Some(true);
-        let mut output = ctx.run_ui(maximized, |ui| {
-            app.apply(Action::ToggleAppFullscreen, ui.ctx());
-        });
-        output.textures_delta.clear();
-        assert!(
-            !output.viewport_output[&egui::ViewportId::ROOT]
-                .commands
-                .contains(&egui::ViewportCommand::Maximized(false))
-        );
-        assert!(
-            output.viewport_output[&egui::ViewportId::ROOT]
-                .commands
-                .contains(&egui::ViewportCommand::Fullscreen(true))
-        );
     /// A panel's own close button closes the side, even when Now Playing
     /// waits behind it.
     #[test]
@@ -49398,6 +49398,30 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[test]
+    fn app_fullscreen_and_the_lyrics_view_have_separate_lifetimes() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        let mut maximized = egui::RawInput::default();
+        maximized
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .maximized = Some(true);
+        let mut output = ctx.run_ui(maximized, |ui| {
+            app.apply(Action::ToggleAppFullscreen, ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Maximized(false))
+        );
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Fullscreen(true))
+        );
         assert!(app.lyrics_fullscreen.is_none());
         let mut input = egui::RawInput::default();
         input

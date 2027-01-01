@@ -3305,6 +3305,34 @@ msgstr "作成者：{owner}"
 msgid "Your podcasts"
 msgstr "あなたのポッドキャスト"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "ミュージック"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "新着リリース"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "続きを聴く"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "もう一度聴く"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "おすすめのラジオ"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "おすすめのエピソード"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "お気に入りのアルバム"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

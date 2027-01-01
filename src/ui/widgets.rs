@@ -16,7 +16,7 @@ use fastframe_ui::{MenuItem, MenuUi};
 
 use super::line::{Flow, Line};
 
-const CARD_PAD: f32 = 6.0;
+pub(super) const CARD_PAD: f32 = 6.0;
 pub const CARD_ART: f32 = 148.0;
 pub const CARD_WIDTH: f32 = CARD_ART + 2.0 * CARD_PAD;
 pub const CARD_GAP: f32 = 8.0;
@@ -180,7 +180,7 @@ struct CardPress {
 
 const CARD_PRESS: &str = "card-press";
 
-fn note_card_press(response: &egui::Response, album: bool) {
+pub(super) fn note_card_press(response: &egui::Response, album: bool) {
     let ctx = &response.ctx;
     if response.is_pointer_button_down_on() && ctx.input(|input| input.pointer.primary_pressed()) {
         let press = CardPress {
@@ -4792,6 +4792,12 @@ pub fn card(
     }
 }
 
+/// The size of a shelf's title, and the room above it.
+pub(super) const SHELF_TITLE: f32 = 21.0;
+pub(super) const SHELF_GAP: f32 = 18.0;
+/// How wide the fade over a shelf's edge with more beyond it is.
+const SHELF_FADE: f32 = 64.0;
+
 /// A horizontal shelf of cards with a title.
 pub fn shelf(
     ui: &mut Ui,
@@ -4801,8 +4807,8 @@ pub fn shelf(
     title: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    ui.add_space(8.0);
-    theme::section_title(ui, palette, title);
+    ui.add_space(SHELF_GAP);
+    theme::text(ui, title, theme::bold(SHELF_TITLE), palette.text);
     shelf_cards(ui, palette, locale, id, add_contents);
 }
 
@@ -4816,8 +4822,8 @@ pub fn linked_shelf(
     title: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
-    ui.add_space(8.0);
-    let clicked = theme::link(ui, title, theme::bold(17.0), palette.text).clicked();
+    ui.add_space(SHELF_GAP);
+    let clicked = theme::link(ui, title, theme::bold(SHELF_TITLE), palette.text).clicked();
     shelf_cards(ui, palette, locale, id, add_contents);
     clicked
 }
@@ -4856,6 +4862,31 @@ pub(super) fn shelf_cards(
     add_contents: impl FnOnce(&mut Ui),
 ) {
     ui.add_space(4.0);
+    // The cards run on to the page's edges, through its padding; the first
+    // cover still lines up with the title.
+    let clip = ui.clip_rect();
+    let column = ui.max_rect();
+    let bleed = |room: f32| {
+        if (1.0..=PAGE_PADDING + 4.0).contains(&room) {
+            room.min(PAGE_PADDING)
+        } else {
+            0.0
+        }
+    };
+    let lead = bleed(column.left() - clip.left());
+    let trail = bleed(clip.right() - column.right());
+    let top = ui.cursor().top();
+    let outer = ui;
+    let mut wide = outer.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("shelf-room", id))
+            .max_rect(Rect::from_min_max(
+                pos2(column.left() - lead, top),
+                pos2(column.right() + trail, column.bottom().max(top)),
+            ))
+            .layout(egui::Layout::top_down(Align::Min)),
+    );
+    let ui = &mut wide;
     let shelf_id = ui.make_persistent_id(("shelf", id));
     let page_key = shelf_id.with("page");
     let paged = ui.ctx().data_mut(|data| data.remove_temp::<f32>(page_key));
@@ -4877,7 +4908,13 @@ pub(super) fn shelf_cards(
             }
             let row = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = CARD_GAP / 2.0;
+                if lead > CARD_PAD {
+                    ui.add_space(lead - CARD_PAD);
+                }
                 add_contents(ui);
+                if trail > CARD_PAD {
+                    ui.add_space(trail - CARD_PAD);
+                }
             });
             shelf_swipe(ui, row.response.rect, area);
         },
@@ -4891,8 +4928,9 @@ pub(super) fn shelf_cards(
     let end = shelf.content_size.x - view.width();
     if end > 1.0 {
         shelf_grab(ui, view, area);
+        let offset = shelf.state.clamped_offset().x;
+        shelf_fade(ui, palette, view, offset, end - offset);
     }
-    // At rest nothing covers the cards.
     if end > 1.0 && (ui.rect_contains_pointer(view) || keyboard_within(ui, view)) {
         let offset = shelf.state.clamped_offset().x;
         // Centre on the complete card, including its title and subtitle.
@@ -4945,7 +4983,121 @@ pub(super) fn shelf_cards(
             }
         }
     }
-    ui.add_space(12.0);
+    let bottom = wide.min_rect().bottom().max(top);
+    outer.advance_cursor_after_rect(Rect::from_min_max(
+        pos2(column.left(), top),
+        pos2(column.right(), bottom),
+    ));
+    outer.add_space(12.0);
+}
+
+/// Fades a shelf's cards into the page at each edge with more beyond it,
+/// coming in over the first points of scrolling.
+fn shelf_fade(ui: &Ui, palette: &Palette, view: Rect, before: f32, after: f32) {
+    let width = SHELF_FADE.min(view.width() / 4.0);
+    let (top, bottom) = (
+        page_fill(ui.ctx(), palette, view.top()),
+        page_fill(ui.ctx(), palette, view.bottom()),
+    );
+    for (edge, inner, hidden) in [
+        (view.left(), view.left() + width, before),
+        (view.right(), view.right() - width, after),
+    ] {
+        let strength = (hidden / 32.0).clamp(0.0, 1.0);
+        if strength <= 0.0 {
+            continue;
+        }
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(pos2(edge, view.top()), top.gamma_multiply(strength));
+        mesh.colored_vertex(pos2(inner, view.top()), Color32::TRANSPARENT);
+        mesh.colored_vertex(pos2(inner, view.bottom()), Color32::TRANSPARENT);
+        mesh.colored_vertex(pos2(edge, view.bottom()), bottom.gamma_multiply(strength));
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
+}
+
+/// The colour wash painted behind the current page, for what fades into it.
+#[derive(Clone, Copy)]
+struct PageWash {
+    rect: Rect,
+    top: Color32,
+    bottom: Color32,
+}
+
+/// Notes the page's wash for this frame, or that it has none.
+pub(super) fn note_page_wash(ctx: &egui::Context, wash: Option<(Rect, Color32, Color32)>) {
+    let id = egui::Id::unique("page-wash");
+    ctx.data_mut(|data| match wash {
+        Some((rect, top, bottom)) => {
+            data.insert_temp(id, PageWash { rect, top, bottom });
+        }
+        None => {
+            data.remove::<PageWash>(id);
+        }
+    });
+}
+
+/// The page's colour at the height `y`, its wash included.
+fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color32 {
+    let Some(wash) = ctx.data(|data| data.get_temp::<PageWash>(egui::Id::unique("page-wash")))
+    else {
+        return palette.window;
+    };
+    if y >= wash.rect.bottom() || wash.rect.height() <= 0.0 {
+        return palette.window;
+    }
+    let t = ((y - wash.rect.top()) / wash.rect.height()).clamp(0.0, 1.0);
+    palette
+        .window
+        .blend(crate::motion::blend(wash.top, wash.bottom, t))
+}
+
+/// A rounded rectangle filled by a straight gradient from `from` to `to`,
+/// along `along` (from the rect's start to its end in that direction), with
+/// its edge softened over a point.
+pub(super) fn rounded_gradient(
+    rect: Rect,
+    radius: f32,
+    along: Vec2,
+    from: Color32,
+    to: Color32,
+) -> egui::Shape {
+    const STEPS: usize = 8;
+    let along = along.normalized();
+    let reach = (rect.width() * along.x.abs() + rect.height() * along.y.abs()) / 2.0;
+    let color = |at: egui::Pos2| {
+        let t = ((at - rect.center()).dot(along) / reach.max(1.0) + 1.0) / 2.0;
+        crate::motion::blend(from, to, t)
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), color(rect.center()));
+    let corners = [
+        (rect.right_bottom(), vec2(-1.0, -1.0), 0.0_f32),
+        (rect.left_bottom(), vec2(1.0, -1.0), 0.25),
+        (rect.left_top(), vec2(1.0, 1.0), 0.5),
+        (rect.right_top(), vec2(-1.0, 1.0), 0.75),
+    ];
+    for (corner, inward, turn) in corners {
+        let center = corner + inward * radius;
+        for step in 0..=STEPS {
+            let angle = std::f32::consts::TAU * (turn + 0.25 * step as f32 / STEPS as f32);
+            let out = Vec2::angled(angle);
+            let inner = center + out * (radius - 0.5).max(0.0);
+            mesh.colored_vertex(inner, color(inner));
+            mesh.colored_vertex(center + out * (radius + 0.5), Color32::TRANSPARENT);
+        }
+    }
+    let ring = (4 * (STEPS + 1)) as u32;
+    for index in 0..ring {
+        let next = (index + 1) % ring;
+        let (a, b) = (1 + 2 * index, 1 + 2 * next);
+        mesh.add_triangle(0, a, b);
+        mesh.add_triangle(a, a + 1, b + 1);
+        mesh.add_triangle(a, b + 1, b);
+    }
+    egui::Shape::mesh(mesh)
 }
 
 /// How far above or below its row the pointer may stray while it drags the

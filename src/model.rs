@@ -766,6 +766,15 @@ pub struct PlaylistEdit {
     pub settled_by: Option<u64>,
 }
 
+/// What Home shows: everything, or only its music or podcasts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HomeFilter {
+    #[default]
+    All,
+    Music,
+    Podcasts,
+}
+
 /// Time range for top tracks affinity rankings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TopPeriod {
@@ -832,6 +841,8 @@ impl TopPeriod {
 
 #[derive(Default)]
 pub struct HomeData {
+    /// The chip chosen over Home's shelves.
+    pub filter: HomeFilter,
     pub recently_played: Loadable<Vec<PlayHistory>>,
     pub top_artists: Loadable<Vec<Artist>>,
     /// Active period selected for top songs.
@@ -1857,6 +1868,7 @@ pub enum Action {
     FilterPeople(Option<bool>),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
+    SetHomeFilter(HomeFilter),
     FocusSearch,
     LoadMore(Page),
     LoadWindow {

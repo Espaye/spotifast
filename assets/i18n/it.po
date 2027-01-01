@@ -3336,6 +3336,34 @@ msgstr "Di {owner}"
 msgid "Your podcasts"
 msgstr "I tuoi podcast"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "Musica"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "Nuova uscita di"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "Continua ad ascoltare"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "Riprendi da qui"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "Radio consigliate"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "Episodi per te"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "Album che ami"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

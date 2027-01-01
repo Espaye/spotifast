@@ -343,18 +343,6 @@ fn mark_rgba(size: usize, polished: bool) -> Vec<u8> {
     rgba
 }
 
-pub fn greeting(locale: Locale) -> Cow<'static, str> {
-    match local_hour() {
-        5..=11 => gettext(locale, "Good morning"),
-        12..=17 => gettext(locale, "Good afternoon"),
-        _ => gettext(locale, "Good evening"),
-    }
-}
-
-fn local_hour() -> u8 {
-    jiff::ZonedDateTime::now().hour() as u8
-}
-
 /// Strips the HTML Spotify embeds in playlist descriptions.
 pub fn strip_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

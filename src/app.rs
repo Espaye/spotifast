@@ -24435,6 +24435,10 @@ impl App {
             }
             Action::SetSearchFilter(filter) => self.search.filter = filter,
             Action::SetTopPeriod(period) => self.set_top_period(period),
+            Action::SetHomeFilter(filter) => {
+                self.home.filter = filter;
+                self.restore_scroll = Some((Page::Home.encode(), 0.0));
+            }
             Action::FocusSearch => {
                 self.search.focus_requested = true;
             }

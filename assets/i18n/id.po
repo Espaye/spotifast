@@ -3287,6 +3287,34 @@ msgstr "Oleh {owner}"
 msgid "Your podcasts"
 msgstr "Podcast Anda"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "Musik"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "Rilisan baru dari"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "Lanjutkan mendengarkan"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "Dengarkan lagi"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "Radio yang direkomendasikan"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "Episode untukmu"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "Album yang kamu sukai"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

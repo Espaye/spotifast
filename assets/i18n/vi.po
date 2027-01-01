@@ -3284,6 +3284,34 @@ msgstr "Bởi {owner}"
 msgid "Your podcasts"
 msgstr "Podcast của bạn"
 
+#: src/ui/home.rs
+msgid "Music"
+msgstr "Nhạc"
+
+#: src/ui/home.rs
+msgid "New release from"
+msgstr "Bản phát hành mới của"
+
+#: src/ui/home.rs
+msgid "Continue listening"
+msgstr "Nghe tiếp"
+
+#: src/ui/home.rs
+msgid "Jump back in"
+msgstr "Nghe lại"
+
+#: src/ui/home.rs
+msgid "Recommended stations"
+msgstr "Radio đề xuất"
+
+#: src/ui/home.rs
+msgid "Episodes for you"
+msgstr "Tập dành cho bạn"
+
+#: src/ui/home.rs
+msgid "Albums you love"
+msgstr "Album bạn yêu thích"
+
 #. Translators: {show} is the podcast's name.
 #: src/ui/home.rs:713
 #, rust-format

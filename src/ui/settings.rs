@@ -652,11 +652,9 @@ fn section_button(
     label: &str,
     on: bool,
 ) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label)
-    });
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label));
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
@@ -1099,66 +1097,94 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
             let mut client_id = ui
                 .data(|data| data.get_temp::<String>(draft_id))
                 .unwrap_or_else(|| app.settings.web_client_id.clone().unwrap_or_default());
-            filtered_row(ui, &palette, needle, &registration_group, &account_rows[0], |ui| {
-                let response = Frame::new()
-                    .fill(palette.surface_hover)
-                    .corner_radius(CornerRadius::same(theme::RADIUS))
-                    .inner_margin(Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        widgets::text_edit(
-                            ui,
-                            app.locale,
-                            egui::TextEdit::singleline(&mut client_id)
-                                .id(egui::Id::unique("personal-web-client-id"))
-                                .hint_text(
-                                    egui::RichText::new(gettext(locale, "Client ID"))
-                                        .color(palette.dim),
-                                )
-                                .font(theme::regular(13.0))
-                                .frame(egui::Frame::NONE)
-                                .desired_width(200.0),
-                        )
-                    })
-                    .inner;
-                if ui
-                    .data_mut(|data| {
-                        data.remove_temp::<bool>(egui::Id::unique(PERSONAL_APP_FOCUS_ID))
-                    })
-                    .unwrap_or(false)
-                {
-                    response.scroll_to_me(Some(Align::Center));
-                    response.request_focus();
-                }
-                if response.changed() {
-                    let trimmed = client_id.trim().to_string();
-                    if trimmed.is_empty() {
-                        ui.data_mut(|data| data.insert_temp(draft_id, client_id.clone()));
-                    } else {
-                        ui.data_mut(|data| data.remove_temp::<String>(draft_id));
-                        app.settings.web_client_id = Some(trimmed);
-                        changed = true;
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &registration_group,
+                &account_rows[0],
+                |ui| {
+                    let response = Frame::new()
+                        .fill(palette.surface_hover)
+                        .corner_radius(CornerRadius::same(theme::RADIUS))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            widgets::text_edit(
+                                ui,
+                                app.locale,
+                                egui::TextEdit::singleline(&mut client_id)
+                                    .id(egui::Id::unique("personal-web-client-id"))
+                                    .hint_text(
+                                        egui::RichText::new(gettext(locale, "Client ID"))
+                                            .color(palette.dim),
+                                    )
+                                    .font(theme::regular(13.0))
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(200.0),
+                            )
+                        })
+                        .inner;
+                    if ui
+                        .data_mut(|data| {
+                            data.remove_temp::<bool>(egui::Id::unique(PERSONAL_APP_FOCUS_ID))
+                        })
+                        .unwrap_or(false)
+                    {
+                        response.scroll_to_me(Some(Align::Center));
+                        response.request_focus();
                     }
-                }
-            });
-            filtered_row(ui, &palette, needle, &registration_group, &account_rows[1], |ui| {
-                if theme::pill_button(ui, &palette, &gettext(locale, "Setup guide"), false)
-                    .clicked()
-                {
-                    app.actions.push(Action::OpenUrl(
-                        "https://spotifast.rocks/getting-started/#make-a-spotify-app".into(),
-                    ));
-                }
-            });
-            if in_use {
-                filtered_row(ui, &palette, needle, &registration_group, &account_rows[2], |_| {});
-            } else if wanted.is_some() {
-                filtered_row(ui, &palette, needle, &registration_group, &account_rows[3], |ui| {
-                    if theme::pill_button(ui, &palette, &gettext(locale, "Authorize"), true)
+                    if response.changed() {
+                        let trimmed = client_id.trim().to_string();
+                        if trimmed.is_empty() {
+                            ui.data_mut(|data| data.insert_temp(draft_id, client_id.clone()));
+                        } else {
+                            ui.data_mut(|data| data.remove_temp::<String>(draft_id));
+                            app.settings.web_client_id = Some(trimmed);
+                            changed = true;
+                        }
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &registration_group,
+                &account_rows[1],
+                |ui| {
+                    if theme::pill_button(ui, &palette, &gettext(locale, "Setup guide"), false)
                         .clicked()
                     {
-                        app.actions.push(Action::ConfigurePersonalWebApp);
+                        app.actions.push(Action::OpenUrl(
+                            "https://spotifast.rocks/getting-started/#make-a-spotify-app".into(),
+                        ));
                     }
-                });
+                },
+            );
+            if in_use {
+                filtered_row(
+                    ui,
+                    &palette,
+                    needle,
+                    &registration_group,
+                    &account_rows[2],
+                    |_| {},
+                );
+            } else if wanted.is_some() {
+                filtered_row(
+                    ui,
+                    &palette,
+                    needle,
+                    &registration_group,
+                    &account_rows[3],
+                    |ui| {
+                        if theme::pill_button(ui, &palette, &gettext(locale, "Authorize"), true)
+                            .clicked()
+                        {
+                            app.actions.push(Action::ConfigurePersonalWebApp);
+                        }
+                    },
+                );
             }
         });
     }
@@ -1854,47 +1880,61 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                     }
                 },
             );
-            filtered_row(ui, &palette, needle, &theme_group, &appearance_rows[2], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &accent_from_art,
-                    &mut app.settings.accent_from_art,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &theme_group,
+                &appearance_rows[2],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &accent_from_art,
+                        &mut app.settings.accent_from_art,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
         });
     }
     let size_rows = [&appearance_rows[5], &appearance_rows[1]];
     if shows(Section::Appearance) && any_matches(needle, &size_group, &size_rows) {
         any_visible = true;
         section(ui, &palette, &size_title, |ui| {
-            filtered_row(ui, &palette, needle, &size_group, &appearance_rows[5], |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let mut zoom = app.settings.zoom;
-                    if theme::soft_button(ui, &palette, None, "+", false).clicked() {
-                        zoom = (zoom + 0.1).min(2.5);
-                    }
-                    theme::text(
-                        ui,
-                        format!("{:.0}%", zoom * 100.0),
-                        theme::medium(13.5),
-                        palette.text,
-                    );
-                    if theme::soft_button(ui, &palette, None, "-", false).clicked() {
-                        zoom = (zoom - 0.1).max(0.5);
-                    }
-                    if (zoom - app.settings.zoom).abs() > 0.001 {
-                        app.settings.zoom = zoom;
-                        ui.ctx().set_zoom_factor(zoom);
-                        app.mark_settings_dirty();
-                    }
-                });
-            });
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &size_group,
+                &appearance_rows[5],
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let mut zoom = app.settings.zoom;
+                        if theme::soft_button(ui, &palette, None, "+", false).clicked() {
+                            zoom = (zoom + 0.1).min(2.5);
+                        }
+                        theme::text(
+                            ui,
+                            format!("{:.0}%", zoom * 100.0),
+                            theme::medium(13.5),
+                            palette.text,
+                        );
+                        if theme::soft_button(ui, &palette, None, "-", false).clicked() {
+                            zoom = (zoom - 0.1).max(0.5);
+                        }
+                        if (zoom - app.settings.zoom).abs() > 0.001 {
+                            app.settings.zoom = zoom;
+                            ui.ctx().set_zoom_factor(zoom);
+                            app.mark_settings_dirty();
+                        }
+                    });
+                },
+            );
             filtered_row(
                 ui,
                 &palette,
@@ -1909,30 +1949,44 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
     if shows(Section::Appearance) && any_matches(needle, &lists_group, &list_rows) {
         any_visible = true;
         section(ui, &palette, &lists_title, |ui| {
-            filtered_row(ui, &palette, needle, &lists_group, &appearance_rows[3], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &sidebar_compact,
-                    &mut app.settings.sidebar_compact,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            filtered_row(ui, &palette, needle, &lists_group, &appearance_rows[4], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &tracklist_compact,
-                    &mut app.settings.tracklist_compact,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &lists_group,
+                &appearance_rows[3],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &sidebar_compact,
+                        &mut app.settings.sidebar_compact,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &lists_group,
+                &appearance_rows[4],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &tracklist_compact,
+                        &mut app.settings.tracklist_compact,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
         });
     }
 
@@ -2141,30 +2195,44 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                     },
                 );
             }
-            filtered_row(ui, &palette, needle, &player_bar_group, &appearance_rows[9], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &player_bar_vis_click,
-                    &mut app.settings.player_bar_vis_click,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            filtered_row(ui, &palette, needle, &player_bar_group, &appearance_rows[10], |ui| {
-                if let Some(rate) = frame_rate_dial(
-                    ui,
-                    &palette,
-                    locale,
-                    app.visualiser_screen_hz(),
-                    app.settings.visualizer_fps,
-                ) {
-                    app.settings.visualizer_fps = rate;
-                    changed = true;
-                }
-            });
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &player_bar_group,
+                &appearance_rows[9],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &player_bar_vis_click,
+                        &mut app.settings.player_bar_vis_click,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &player_bar_group,
+                &appearance_rows[10],
+                |ui| {
+                    if let Some(rate) = frame_rate_dial(
+                        ui,
+                        &palette,
+                        locale,
+                        app.visualiser_screen_hz(),
+                        app.settings.visualizer_fps,
+                    ) {
+                        app.settings.visualizer_fps = rate;
+                        changed = true;
+                    }
+                },
+            );
         });
     }
 
@@ -2988,30 +3056,44 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
     if shows(Section::About) && section_matches(needle, &updates_group, &update_rows) {
         any_visible = true;
         section(ui, &palette, &updates, |ui| {
-            filtered_row(ui, &palette, needle, &updates_group, &update_rows[0], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &update_checks,
-                    &mut app.settings.check_for_updates,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            filtered_row(ui, &palette, needle, &updates_group, &update_rows[1], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &update_automatically_label,
-                    &mut app.settings.update_automatically,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &updates_group,
+                &update_rows[0],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &update_checks,
+                        &mut app.settings.check_for_updates,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                needle,
+                &updates_group,
+                &update_rows[1],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &update_automatically_label,
+                        &mut app.settings.update_automatically,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
         });
     }
 

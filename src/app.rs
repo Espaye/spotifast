@@ -13803,7 +13803,7 @@ impl App {
                 && (query.starts_with(entry.as_str()) || entry.starts_with(query))
                 && self.settings.search_history.first() == Some(&entry)
             {
-                self.settings.search_history.remove(0);
+                self.settings.forget_search(&entry);
             }
             let added = !self
                 .settings
@@ -24436,7 +24436,26 @@ impl App {
             }
             Action::EndSearchRun => self.search.edit_run += 1,
             Action::ForgetSearch(query) => {
-                self.settings.search_history.retain(|entry| entry != &query);
+                self.settings.forget_search(&query);
+                self.settings_dirty = true;
+            }
+            Action::RememberSearchItem(item) => {
+                // What was typed to find it was not the search: the item
+                // takes the place of the prefix this run recorded.
+                if let Some((run, entry)) = self.search.typed_entry.take()
+                    && run == self.search.edit_run
+                {
+                    self.settings.forget_search(&entry);
+                }
+                self.settings.remember_search_item(item);
+                self.settings_dirty = true;
+            }
+            Action::ForgetSearchItem(uri) => {
+                self.settings.forget_search_item(&uri);
+                self.settings_dirty = true;
+            }
+            Action::ClearRecentSearches => {
+                self.settings.clear_recent_searches();
                 self.settings_dirty = true;
             }
             Action::SetSearchFilter(filter) => self.search.filter = filter,
@@ -45612,6 +45631,35 @@ mod tests {
         answer_search(&mut app, "beatles", serial);
         typed_search(&mut app, "beat");
         assert_eq!(app.settings.search_history, ["beat", "beatles"]);
+        app.backend.shutdown();
+    }
+
+    /// Picking a match leaves the match in the recent searches, not the few
+    /// letters that found it; a search of its own stays.
+    #[test]
+    fn a_picked_match_replaces_the_letters_typed_to_find_it() {
+        let mut app = test_app("search-pick-recent");
+        let item = |uri: &str| crate::settings::RecentItem {
+            uri: uri.into(),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        typed_search(&mut app, "beat");
+        app.apply(Action::RememberSearchItem(item("spotify:artist:a")), &ctx);
+        assert!(app.settings.search_history.is_empty());
+        assert_eq!(app.settings.search_items.len(), 1);
+        assert!(app.settings_dirty);
+
+        end_search_run(&mut app);
+        submit_search(&mut app, "queen");
+        let serial = app.search.serial;
+        answer_search(&mut app, "queen", serial);
+        app.apply(Action::RememberSearchItem(item("spotify:album:b")), &ctx);
+        assert_eq!(app.settings.search_history, ["queen"]);
+        app.apply(Action::ForgetSearchItem("spotify:artist:a".into()), &ctx);
+        assert_eq!(app.settings.search_items.len(), 1);
+        app.apply(Action::ClearRecentSearches, &ctx);
+        assert!(app.settings.recent_searches().is_empty());
         app.backend.shutdown();
     }
 

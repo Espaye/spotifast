@@ -242,6 +242,31 @@ fn proxy_mode_is_system(mode: &ProxyMode) -> bool {
     *mode == ProxyMode::System
 }
 
+/// How many recent searches are kept, plain ones and picked items together.
+const RECENT_SEARCHES: usize = 12;
+
+/// Something picked from what a search found.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecentItem {
+    /// Names the item, and through its kind what picking it again does.
+    pub uri: String,
+    pub name: String,
+    /// The artists, owner or publisher. Empty for an artist.
+    pub byline: String,
+    pub image: Option<String>,
+    /// Its place in the whole list of recent searches, from 0.
+    pub place: usize,
+}
+
+/// An entry of the recent searches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecentSearch {
+    /// Text that was searched for.
+    Query(String),
+    Item(RecentItem),
+}
+
 /// How often the banner suggesting a personal app has appeared. It shows at
 /// most once a day, and never again after the listener closed it
 /// [`SlowAppBanner::MAX_DISMISSALS`] times.
@@ -369,7 +394,13 @@ pub struct Settings {
     /// Linux desktops usually paste the primary selection on middle click.
     /// Windows always autoscrolls and macOS never does.
     pub middle_click_autoscroll: bool,
+    /// The recent searches that were plain text, newest first.
     pub search_history: Vec<String>,
+    /// The songs, artists, albums, playlists and podcasts among the recent
+    /// searches, each with its place in the whole list. Kept apart from
+    /// `search_history`, which earlier versions read as plain text.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub search_items: Vec<RecentItem>,
     pub show_shortcut_hints: bool,
     /// An optional personal Spotify Web API application id. The shared
     /// application remains active for coverage when this is present.
@@ -564,6 +595,7 @@ impl Default for Settings {
             track_columns: TrackColumns::default(),
             middle_click_autoscroll: false,
             search_history: Vec::new(),
+            search_items: Vec::new(),
             show_shortcut_hints: true,
             web_client_id: None,
             personal_app_nudge_at: None,
@@ -753,14 +785,71 @@ impl Settings {
         }
     }
 
+    /// The recent searches, newest first: the plain ones with the picked
+    /// items put back in their places. An earlier version may have changed
+    /// the plain ones since, so a place past the end means the end.
+    pub fn recent_searches(&self) -> Vec<RecentSearch> {
+        let mut recents: Vec<_> = self
+            .search_history
+            .iter()
+            .cloned()
+            .map(RecentSearch::Query)
+            .collect();
+        let mut items: Vec<_> = self.search_items.iter().collect();
+        items.sort_by_key(|item| item.place);
+        for item in items {
+            let place = item.place.min(recents.len());
+            recents.insert(place, RecentSearch::Item(item.clone()));
+        }
+        recents.truncate(RECENT_SEARCHES);
+        recents
+    }
+
+    fn set_recent_searches(&mut self, recents: Vec<RecentSearch>) {
+        self.search_history.clear();
+        self.search_items.clear();
+        for (place, recent) in recents.into_iter().take(RECENT_SEARCHES).enumerate() {
+            match recent {
+                RecentSearch::Query(query) => self.search_history.push(query),
+                RecentSearch::Item(item) => self.search_items.push(RecentItem { place, ..item }),
+            }
+        }
+    }
+
     pub fn remember_search(&mut self, query: &str) {
         let query = query.trim();
         if query.is_empty() {
             return;
         }
-        self.search_history.retain(|entry| entry != query);
-        self.search_history.insert(0, query.to_string());
-        self.search_history.truncate(12);
+        self.forget_search(query);
+        let mut recents = self.recent_searches();
+        recents.insert(0, RecentSearch::Query(query.to_string()));
+        self.set_recent_searches(recents);
+    }
+
+    /// Puts a picked item at the top of the recent searches.
+    pub fn remember_search_item(&mut self, item: RecentItem) {
+        self.forget_search_item(&item.uri);
+        let mut recents = self.recent_searches();
+        recents.insert(0, RecentSearch::Item(item));
+        self.set_recent_searches(recents);
+    }
+
+    pub fn forget_search(&mut self, query: &str) {
+        let mut recents = self.recent_searches();
+        recents.retain(|recent| !matches!(recent, RecentSearch::Query(entry) if entry == query));
+        self.set_recent_searches(recents);
+    }
+
+    pub fn forget_search_item(&mut self, uri: &str) {
+        let mut recents = self.recent_searches();
+        recents.retain(|recent| !matches!(recent, RecentSearch::Item(item) if item.uri == uri));
+        self.set_recent_searches(recents);
+    }
+
+    pub fn clear_recent_searches(&mut self) {
+        self.search_history.clear();
+        self.search_items.clear();
     }
 
     /// Forgets the frame rate an earlier version set from Windows's 1 Hz
@@ -1171,6 +1260,95 @@ mod tests {
         let text = serde_json::to_string(&settings).unwrap();
         let restored: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(restored.queue_width, 300.0);
+    }
+
+    fn recent_item(uri: &str) -> RecentItem {
+        RecentItem {
+            uri: uri.into(),
+            name: format!("Name of {uri}"),
+            byline: "Someone".into(),
+            image: Some("https://i.scdn.co/image/cover".into()),
+            place: 0,
+        }
+    }
+
+    /// The recent searches as text: a query, or an item's URI.
+    fn recent_names(settings: &Settings) -> Vec<String> {
+        settings
+            .recent_searches()
+            .into_iter()
+            .map(|recent| match recent {
+                RecentSearch::Query(query) => query,
+                RecentSearch::Item(item) => item.uri,
+            })
+            .collect()
+    }
+
+    /// An older file holds plain searches only, and an older version still
+    /// finds its own list, as text, in a file with picked items.
+    #[test]
+    fn picked_items_join_the_recent_searches_of_an_older_file() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"search_history": ["abba", "queen"]}"#).unwrap();
+        assert_eq!(recent_names(&settings), ["abba", "queen"]);
+        let encoded = serde_json::to_string(&settings).unwrap();
+        assert!(!encoded.contains("search_items"));
+
+        settings.remember_search_item(recent_item("spotify:artist:a"));
+        settings.remember_search("beat");
+        let expected = ["beat", "spotify:artist:a", "abba", "queen"];
+        assert_eq!(recent_names(&settings), expected);
+
+        let encoded = serde_json::to_string(&settings).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            value["search_history"],
+            serde_json::json!(["beat", "abba", "queen"])
+        );
+        let mut restored: Settings = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(recent_names(&restored), expected);
+        assert_eq!(restored.search_items, settings.search_items);
+
+        // An older version may have shortened the plain list since.
+        restored.search_history.clear();
+        restored.search_items[0].place = 7;
+        assert_eq!(recent_names(&restored), ["spotify:artist:a"]);
+    }
+
+    #[test]
+    fn recent_searches_keep_their_order_and_limit_across_kinds() {
+        let mut settings = Settings::default();
+        for index in 0..8 {
+            settings.remember_search(&format!("query {index}"));
+            settings.remember_search_item(recent_item(&format!("spotify:track:{index}")));
+        }
+        let names = recent_names(&settings);
+        assert_eq!(names.len(), 12);
+        assert_eq!(names[..2], ["spotify:track:7", "query 7"]);
+        assert_eq!(names[11], "query 2");
+
+        // Picking or searching again moves the entry up, once.
+        settings.remember_search_item(recent_item("spotify:track:4"));
+        settings.remember_search("query 5");
+        let names = recent_names(&settings);
+        assert_eq!(names.len(), 12);
+        assert_eq!(
+            names[..3],
+            ["query 5", "spotify:track:4", "spotify:track:7"]
+        );
+
+        // Forgetting one leaves the others where they were.
+        settings.forget_search_item("spotify:track:4");
+        settings.forget_search("query 7");
+        let names = recent_names(&settings);
+        assert_eq!(names.len(), 10);
+        assert_eq!(
+            names[..3],
+            ["query 5", "spotify:track:7", "spotify:track:6"]
+        );
+
+        settings.clear_recent_searches();
+        assert!(settings.recent_searches().is_empty());
     }
 
     /// Older files keep the Dock icon; hiding it survives a save (#837).

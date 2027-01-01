@@ -1865,6 +1865,11 @@ pub enum Action {
     /// next query starts a new run of typing.
     EndSearchRun,
     ForgetSearch(String),
+    /// Something picked from what a search found joins the recent searches.
+    RememberSearchItem(crate::settings::RecentItem),
+    /// Forgets the picked item with this URI.
+    ForgetSearchItem(String),
+    ClearRecentSearches,
     FilterPeople(Option<bool>),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),

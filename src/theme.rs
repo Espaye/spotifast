@@ -989,6 +989,31 @@ pub fn circle_button_in_cell(
 fn paint_circle_button(
     ui: &egui::Ui,
     rect: Rect,
+/// The icon of a circle button. Play and Pause change into each other with a
+/// short cross-fade instead of a jump.
+fn paint_glyph(ui: &egui::Ui, id: egui::Id, icon: Icon, rect: Rect, size: f32, color: Color32) {
+    if !matches!(icon, Icon::PlayFilled | Icon::PauseFilled) {
+        paint_icon(ui, icon, rect, size, color);
+        return;
+    }
+    let pause = ui.ctx().animate_bool_with_time(
+        id.with("glyph"),
+        icon == Icon::PauseFilled,
+        crate::motion::seconds(ui.ctx(), 0.1),
+    );
+    for (icon, shown) in [
+        (Icon::PlayFilled, 1.0 - pause),
+        (Icon::PauseFilled, pause),
+    ] {
+        if shown >= 1.0 {
+            paint_icon(ui, icon, rect, size, color);
+        } else if shown > 0.0 {
+            let size = size * (0.8 + 0.2 * shown);
+            paint_icon(ui, icon, rect, size, color.gamma_multiply(shown));
+        }
+    }
+}
+
     response: Response,
     icon: Icon,
     diameter: f32,
@@ -1013,7 +1038,7 @@ fn paint_circle_button(
         let fill = crate::motion::blend(fill, fill_hover, t);
         ui.painter().circle_filled(rect.center(), radius, fill);
         let icon_size = diameter * 0.46 * (1.0 + 0.1 * t) * press;
-        paint_icon(ui, icon, rect, icon_size, icon_color);
+        paint_glyph(ui, response.id, icon, rect, icon_size, icon_color);
     }
     focus_ring(ui, &response);
     if tooltip.is_empty() {

@@ -3326,16 +3326,15 @@ impl App {
         if let Some(key) = id.as_ref().or(active) {
             let listed = self.devices.iter().find(|row| row.id.as_ref() == Some(key));
             let connected = cluster.as_ref().and_then(|state| state.devices.get(key));
+            let discovered = self
+                .receivers
+                .iter()
+                .find(|row| row.device_id.as_ref() == Some(key));
             // A phone can move playback between polls. Without an explicit
             // id, Connect's active device also outranks the old poll's name.
             if id.is_none() || device.name.is_empty() {
-                let discovered = self
-                    .receivers
-                    .iter()
-                    .find(|row| row.device_id.as_ref() == Some(key))
-                    .map(|row| &row.name);
                 let names = [
-                    discovered,
+                    discovered.map(|row| &row.name),
                     connected.map(|row| &row.device_alias),
                     listed.map(|row| &row.name),
                 ];
@@ -3346,8 +3345,12 @@ impl App {
             if id.is_none() || device.kind.is_empty() {
                 if let Some(row) = connected {
                     device.kind = format!("{:?}", row.device_type);
-                } else if let Some(row) = listed {
-                    device.kind.clone_from(&row.kind);
+                } else if let Some(kind) = listed
+                    .map(|row| &row.kind)
+                    .filter(|kind| !kind.is_empty())
+                    .or_else(|| discovered.map(|row| &row.kind))
+                {
+                    device.kind.clone_from(kind);
                 }
             }
         }
@@ -31772,6 +31775,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         let key = receiver.preference_key().unwrap();
@@ -55989,6 +55993,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         let ctx = egui::Context::default();
@@ -56022,6 +56027,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         let ctx = egui::Context::default();
@@ -56057,6 +56063,7 @@ mod tests {
             address: "192.0.2.2".parse().unwrap(),
             port: 1400,
             path: "/spotifyzc".into(),
+            kind: String::new(),
             cast: false,
         }];
         app.selected_device = Some("sonos".into());
@@ -68175,6 +68182,7 @@ mod tests {
             address: "192.168.1.10".parse().unwrap(),
             port: 1400,
             path: "/spotifyzc".into(),
+            kind: String::new(),
             cast: false,
         }];
         app.selected_device = Some("office".into());
@@ -68426,6 +68434,7 @@ mod tests {
                     address: "192.0.2.1".parse().unwrap(),
                     port: 8009,
                     path: "/".into(),
+                    kind: String::new(),
                     cast: true,
                 })),
             };
@@ -68534,6 +68543,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         // Playing at the click, playing at the transfer, and the play flag.
@@ -68608,6 +68618,7 @@ mod tests {
             address: "192.0.2.1".parse().unwrap(),
             port: 8009,
             path: "/".into(),
+            kind: String::new(),
             cast: true,
         };
         app.receivers = vec![speaker.clone()];

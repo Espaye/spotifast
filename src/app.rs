@@ -4428,7 +4428,7 @@ impl App {
         let release = self.played_playlist_release.as_ref()?;
         (self.played_row.as_ref()?.uri == release.uri
             && (uri == release.uri || release.reported_uri.as_deref() == Some(uri)))
-            .then_some(&release.album)
+        .then_some(&release.album)
     }
 
     fn with_selected_playlist_release(&self, mut now: NowPlaying) -> NowPlaying {

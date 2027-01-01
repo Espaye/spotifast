@@ -670,8 +670,8 @@ Supported colors are `window`, `panel`, `surface`, `surface_hover`,
 `accent_hover`, `on_accent`, `danger`, `warning`, `overlay`, `shadow`, and
 `tint`. Values must be `#RRGGBB` or `#RRGGBBAA`.
 
-`tint` is the colour the top of a page fades from when album art does not
-colour it: with **Colour from album art** off, or on a page without a cover.
+`tint` is the colour the top of a page fades from when no album art colours
+it, as on a page without a cover while nothing plays.
 Its alpha is the strength, so `#00000018` is a faint dark wash and `#ffffff20`
 a faint light one. Leave it out for a plain page.
 

@@ -1745,8 +1745,8 @@ msgid ""
 msgstr "「系統」會跟隨電腦的語言。未翻譯的文字會以英文顯示。"
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr "在頁面和播放列中使用目前封面的顏色。"
+msgid "Use the current cover's colour on the player bar."
+msgstr "在播放列中使用目前封面的顏色。"
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

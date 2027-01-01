@@ -54,6 +54,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     if filter != HomeFilter::Music {
+    } else {
+        // No tiles to take the page's own colour from.
+        ui.ctx().data_mut(|data| data.remove::<HomeHue>(hue_id()));
         podcast_shelves(app, ui);
     }
     if filter != HomeFilter::Podcasts {
@@ -71,6 +74,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+    let_go_of_hue(ui.ctx());
 /// The chips that narrow Home to its music or podcasts. They stay in place
 /// while the shelves scroll under them.
 pub fn filters(app: &mut App, ui: &mut egui::Ui) {
@@ -90,8 +94,8 @@ pub fn filters(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// What colours the page behind Home's tiles: the tile under the pointer,
-/// or else the first one.
+/// What colours the page behind Home's tiles: the tile or card under the
+/// pointer, or else the first tile.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum HomeHue {
     Liked,
@@ -102,7 +106,87 @@ fn hue_id() -> egui::Id {
     egui::Id::unique("home-hue")
 }
 
-/// The colour Home's page takes, gliding from one tile's to the next.
+/// The cover the pointer is on, and when it left it. Written by whichever
+/// tile or card the pointer is over, and read by the next frame's [`tint`].
+#[derive(Clone)]
+struct HomeHover {
+    hue: HomeHue,
+    left: Option<f64>,
+}
+
+fn hover_id() -> egui::Id {
+    egui::Id::unique("home-hue-hover")
+}
+
+/// How long a cover's colour stays once the pointer has left it, in seconds.
+const HOVER_LINGER: f64 = 0.15;
+
+/// Gives the page the colour of a cover under the pointer.
+fn hover_hue(ui: &egui::Ui, hue: HomeHue) {
+    let ctx = ui.ctx();
+    // The page behind was drawn before its cards, so it takes a new colour
+    // from the next frame.
+    let shown = ctx.data(|data| data.get_temp::<HomeHue>(hover_id().with("shown")));
+    if shown.as_ref() != Some(&hue) {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|data| {
+        data.insert_temp(hover_id().with("shown"), hue.clone());
+        data.insert_temp(hover_id(), HomeHover { hue, left: None });
+    });
+}
+
+/// The hue under the pointer. It stays a moment after the pointer leaves, so
+/// the gap between two cards does not flash the page's own colour.
+fn hovered_hue(ctx: &egui::Context) -> Option<HomeHue> {
+    let now = ctx.input(|input| input.time);
+    let hover = ctx.data(|data| data.get_temp::<HomeHover>(hover_id()))?;
+    let left = hover.left.unwrap_or(now);
+    let rest = HOVER_LINGER - (now - left);
+    if rest <= 0.0 {
+        ctx.data_mut(|data| data.remove::<HomeHover>(hover_id()));
+        return None;
+    }
+    // A cover still under the pointer clears this again when it is drawn.
+    let gone = HomeHover {
+        left: Some(left),
+        ..hover.clone()
+    };
+    ctx.data_mut(|data| data.insert_temp(hover_id(), gone));
+    Some(hover.hue)
+}
+
+/// Draws again once a cover the pointer has left lets go of the page. Called
+/// after every tile and card had its turn to say it is still pointed at.
+fn let_go_of_hue(ctx: &egui::Context) {
+    let left = ctx
+        .data(|data| data.get_temp::<HomeHover>(hover_id()))
+        .and_then(|hover| hover.left);
+    if let Some(left) = left {
+        let rest = HOVER_LINGER - (ctx.input(|input| input.time) - left);
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(rest.max(0.0)));
+    }
+}
+
+/// A card on Home, whose cover colours the page while the pointer is on it.
+fn home_card(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    image: Option<&str>,
+    title: &str,
+    subtitle: &str,
+    cover: widgets::CardCover,
+) -> widgets::CardResponse {
+    let card = widgets::card(ui, app, image, title, subtitle, cover);
+    if let Some(image) = image
+        && ui.rect_contains_pointer(card.response.rect)
+    {
+        hover_hue(ui, HomeHue::Cover(image.to_string()));
+    }
+    card
+}
+
+/// The colour Home's page takes, gliding from one cover's to the next.
 pub(super) fn tint(app: &mut App, ctx: &egui::Context) -> Option<Color32> {
     #[derive(Clone, Copy)]
     struct Glide {
@@ -111,13 +195,11 @@ pub(super) fn tint(app: &mut App, ctx: &egui::Context) -> Option<Color32> {
         since: f64,
     }
     const GLIDE: f32 = 0.28;
-    if !app.settings.accent_from_art {
-        return None;
-    }
-    let target = match ctx.data(|data| data.get_temp::<HomeHue>(hue_id())) {
+    let hue = hovered_hue(ctx).or_else(|| ctx.data(|data| data.get_temp::<HomeHue>(hue_id())));
+    let target = match hue {
         Some(HomeHue::Liked) => Some(Color32::from_rgb(0x4a, 0x2f, 0xa8)),
         Some(HomeHue::Cover(url)) => app.tint_for(Some(&url)),
-        None => None,
+        None => app.playing_tint(),
     };
     let id = egui::Id::unique("home-hue-glide");
     let now = ctx.input(|input| input.time);
@@ -136,7 +218,7 @@ pub(super) fn tint(app: &mut App, ctx: &egui::Context) -> Option<Color32> {
     };
     // A cover whose colour is still being read keeps the last one.
     let Some(target) = target.or(last.map(|glide| glide.to)) else {
-        return app.now_playing_tint();
+        return app.playing_tint();
     };
     let glide = match last {
         Some(glide) if glide.to == target => glide,
@@ -331,7 +413,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
             tile.image.clone().map(HomeHue::Cover)
         }
     };
-    let mut page_hue = tiles.first().and_then(hue);
+    let page_hue = tiles.first().and_then(hue);
     for row in 0..rows {
         if row > 0 {
             ui.add_space(gap - ui.spacing().item_spacing.y);
@@ -362,7 +444,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                 if ui.is_rect_visible(rect) {
                     let hovered = ui.rect_contains_pointer(rect);
                     if hovered && let Some(hue) = hue(&tiles[row * columns + column]) {
-                        page_hue = Some(hue);
+                        hover_hue(ui, hue);
                     }
                     let shown = crate::motion::hover(ui.ctx(), response.id, hovered);
                     // See-through, so the page's colour shows in the tiles.
@@ -539,7 +621,7 @@ fn jump_back_in(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 widgets::CardCover::square(playing)
             };
-            let card = widgets::card(ui, app, place.image.as_deref(), &place.name, &kind, cover);
+            let card = home_card(ui, app, place.image.as_deref(), &place.name, &kind, cover);
             if card.play {
                 play_context(app, uri);
             }
@@ -1059,11 +1141,7 @@ fn feature(app: &mut App, ui: &mut egui::Ui, album: &Album, rect: Rect) {
 /// A cover's own colour, or the surface colour until it is known.
 fn tone(app: &mut App, image: Option<&str>) -> Color32 {
     let plain = app.palette.surface_active;
-    if app.settings.accent_from_art {
-        app.tint_for(image).unwrap_or(plain)
-    } else {
-        plain
-    }
+    app.tint_for(image).unwrap_or(plain)
 }
 
 fn release_card(app: &mut App, ui: &mut egui::Ui, menu: &str, album: &Album) {
@@ -1077,7 +1155,7 @@ fn release_card(app: &mut App, ui: &mut egui::Ui, menu: &str, album: &Album) {
     let context_here = app.playing_context_uri().as_deref() == Some(album.uri.as_str());
     let playing_here = context_here && app.believed_playing();
     let card_art = app.art_px(widgets::CARD_ART);
-    let card = widgets::card(
+    let card = home_card(
         ui,
         app,
         pick_image(&album.images, card_art),
@@ -1134,8 +1212,11 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                     .is_some_and(crate::dj::is_dj_context));
         let playing_here = context_here && app.believed_playing();
         let card_art = app.art_px(widgets::CARD_ART);
-        let card = widgets::card(
+        let card = home_card(
             ui,
+        if hovered && let Some(image) = &image {
+            hover_hue(ui, HomeHue::Cover(image.clone()));
+        }
             app,
             pick_image(&playlist.images, card_art),
             &playlist.name,
@@ -1230,7 +1311,7 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
             for entry in &tracks {
                 let track = &entry.track;
                 let card_art = app.art_px(widgets::CARD_ART);
-                let card = widgets::card(
+                let card = home_card(
                     ui,
                     app,
                     track.image(card_art),
@@ -1416,7 +1497,7 @@ fn podcast_shows(app: &mut App, ui: &mut egui::Ui) {
     home_shelf(ui, &palette, app.locale, false, "podcasts", &title, |ui| {
         for show in &shows {
             let card_art = app.art_px(widgets::CARD_ART);
-            let card = widgets::card(
+            let card = home_card(
                 ui,
                 app,
                 pick_image(&show.images, card_art),
@@ -1617,7 +1698,7 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
                     app.playing_context_uri().as_deref() == Some(artist.uri.as_str());
                 let playing_here = context_here && app.believed_playing();
                 let card_art = app.art_px(widgets::CARD_ART);
-                let card = widgets::card(
+                let card = home_card(
                     ui,
                     app,
                     pick_image(&artist.images, card_art),

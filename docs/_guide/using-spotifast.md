@@ -1161,9 +1161,9 @@ to resize a panel. Only the translucent handle of a scroll bar appears,
 even when the pointer is over it.
 
 In the Black theme, the player and top bar stay black against slightly
-lighter panes. With **Colour from album art** off, page headings and Now
-Playing use the theme's own tint. Turn it on to pick up colours from the
-artwork.
+lighter panes. Pages and Now Playing take their colour from the artwork, and
+Home follows the cover under the pointer. The player bar keeps the theme's
+own colours unless you turn on **Colour from album art**.
 
 The panel shows the following when available.
 

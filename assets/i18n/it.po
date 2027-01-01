@@ -1809,9 +1809,8 @@ msgstr ""
 "inglese."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr ""
-"Usa il colore della copertina attuale nelle pagine e nella barra del player."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Usa il colore della copertina attuale nella barra del player."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

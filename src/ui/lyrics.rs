@@ -1638,11 +1638,6 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) -> Option<Behind> {
         app.lyrics_backdrop.end_fade();
         return None;
     }
-    if app.neutral_black() {
-        app.lyrics_backdrop.end_fade();
-        widgets::paint_vertical_gradient(ui, rect, app.palette.surface_active, app.palette.window);
-        return None;
-    }
     let art = app
         .now_playing()
         .and_then(|now| preferred_backdrop_art(now.art_small, now.art_url));

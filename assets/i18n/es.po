@@ -1807,10 +1807,8 @@ msgstr ""
 "en inglés."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr ""
-"Usa el color de la carátula actual en las páginas y en la barra del "
-"reproductor."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Usa el color de la carátula actual en la barra del reproductor."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

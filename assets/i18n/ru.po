@@ -1811,8 +1811,8 @@ msgstr ""
 "английском."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr "Цвет текущей обложки на страницах и в панели плеера."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Цвет текущей обложки в панели плеера."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

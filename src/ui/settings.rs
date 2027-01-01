@@ -1557,7 +1557,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
             accent_from_art.clone(),
             gettext(
                 locale,
-                "Use the current cover's colour on pages and the player bar.",
+                "Use the current cover's colour on the player bar.",
             ),
         ),
         RowText::new(

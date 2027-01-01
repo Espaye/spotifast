@@ -12359,6 +12359,24 @@ mod tests {
         }
     }
 
+    /// Pages take the playing cover's colour whether or not the player bar
+    /// does.
+    #[test]
+    fn the_cover_colours_pages_while_the_player_bar_keeps_the_themes_own() {
+        let (_ctx, mut app) = accessible_app("page-tint");
+        apply_flags(&mut app, None, Some("info"));
+        let now = app.now_playing().unwrap();
+        for art in [now.art_small, now.art_url].into_iter().flatten() {
+            app.accents.insert(art, Color32::from_rgb(180, 60, 60));
+        }
+        app.settings.accent_from_art = false;
+        assert_eq!(app.now_playing_tint(), None);
+        assert!(app.playing_tint().is_some());
+        app.settings.accent_from_art = true;
+        assert_eq!(app.now_playing_tint(), app.playing_tint());
+        app.backend.shutdown();
+    }
+
     #[test]
     fn the_info_tab_shows_the_playing_song_and_its_artist() {
         use egui::accesskit::Role;

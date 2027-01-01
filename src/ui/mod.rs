@@ -497,19 +497,13 @@ fn page_tint(app: &mut App) -> Option<Color32> {
         Page::User(id) => profile::image(app, &app.profile, id),
         Page::Radio(seed) => pick_image(&app.radio_images(seed), 64).map(str::to_string),
         Page::LikedSongs => {
-            return app
-                .settings
-                .accent_from_art
-                .then_some(Color32::from_rgb(0x50, 0x38, 0xc8));
+            return Some(Color32::from_rgb(0x50, 0x38, 0xc8));
         }
         _ => None,
     };
-    if !app.settings.accent_from_art && image.is_some() {
-        return None;
-    }
     match image {
-        Some(url) => app.tint_for(Some(&url)).or_else(|| app.now_playing_tint()),
-        None => app.now_playing_tint(),
+        Some(url) => app.tint_for(Some(&url)).or_else(|| app.playing_tint()),
+        None => app.playing_tint(),
     }
 }
 

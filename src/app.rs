@@ -5068,15 +5068,17 @@ impl App {
             small.or(large)
         }
     }
-    pub fn neutral_black(&self) -> bool {
-        self.palette.dark && self.palette.panel == Color32::BLACK && !self.settings.accent_from_art
+    /// The colour to tint the player bar with, from the playing art, unless
+    /// the listener keeps the theme's own colours there.
+    pub fn now_playing_tint(&self) -> Option<Color32> {
+        self.settings
+            .accent_from_art
+            .then(|| self.playing_tint())
+            .flatten()
     }
 
-    /// The colour to tint the interface with, from the playing art.
-    pub fn now_playing_tint(&self) -> Option<Color32> {
-        if !self.settings.accent_from_art {
-            return None;
-        }
+    /// The playing art's colour, for a page without a cover of its own.
+    pub fn playing_tint(&self) -> Option<Color32> {
         let now = self.now_playing()?;
         let url = now.art_small.or(now.art_url)?;
         self.accents.get(&url).copied()
@@ -23604,9 +23606,7 @@ impl App {
             Action::DjJump => self.jump_dj(),
             Action::OpenSongRadio { uri, track } => self.open_song_radio(&uri, &track),
             Action::PrepareTint(url) => {
-                if self.settings.accent_from_art {
-                    self.tint_for(Some(&url));
-                }
+                self.tint_for(Some(&url));
             }
             Action::OpenUri(uri) => {
                 if let Some(page) = Page::from_uri(&uri) {
@@ -49420,18 +49420,12 @@ mod tests {
     }
 
     #[test]
-    fn black_keeps_art_colours_opt_in_and_the_bars_darker_than_the_panes() {
-        let mut app = headless_app();
-        app.settings.accent_from_art = false;
-        app.palette = Palette::dark();
-        assert!(!app.neutral_black());
-        app.palette.panel = Color32::BLACK;
-        app.palette.window = Color32::from_gray(9);
-        assert!(app.neutral_black());
-        assert_eq!(app.palette.pane(), Color32::from_gray(9));
-        app.settings.accent_from_art = true;
-        assert!(!app.neutral_black());
-        app.backend.shutdown();
+    fn black_keeps_the_bars_darker_than_the_panes() {
+        let mut palette = Palette::dark();
+        assert_eq!(palette.pane(), palette.panel);
+        palette.panel = Color32::BLACK;
+        palette.window = Color32::from_gray(9);
+        assert_eq!(palette.pane(), Color32::from_gray(9));
     }
 
     #[test]

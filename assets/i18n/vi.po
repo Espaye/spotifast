@@ -1781,8 +1781,8 @@ msgstr ""
 "Anh."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr "Dùng màu của ảnh bìa hiện tại cho các trang và thanh phát nhạc."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Dùng màu của ảnh bìa hiện tại cho thanh phát nhạc."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

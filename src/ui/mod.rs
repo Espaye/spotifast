@@ -497,19 +497,13 @@ fn page_tint(app: &mut App) -> Option<Color32> {
         Page::User(id) => profile::image(app, &app.profile, id),
         Page::Radio(seed) => pick_image(&app.radio_images(seed), 64).map(str::to_string),
         Page::LikedSongs => {
-            return app
-                .settings
-                .accent_from_art
-                .then_some(Color32::from_rgb(0x50, 0x38, 0xc8));
+            return Some(Color32::from_rgb(0x50, 0x38, 0xc8));
         }
         _ => None,
     };
-    if !app.settings.accent_from_art && image.is_some() {
-        return None;
-    }
     match image {
-        Some(url) => app.tint_for(Some(&url)).or_else(|| app.now_playing_tint()),
-        None => app.now_playing_tint(),
+        Some(url) => app.tint_for(Some(&url)).or_else(|| app.playing_tint()),
+        None => app.playing_tint(),
     }
 }
 
@@ -651,7 +645,7 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             // egui fades a scrolled page's edge into the panel's plain
             // colour, which shows as a pale band over a cover's tint; the
-            // page casts a shadow under the header instead.
+            // page fades into its own colour under the header instead.
             ui.spacing_mut().scroll.fade.strength = 0.0;
             // One banner at a time: a song that will not play matters more
             // than a slow app, which waits its turn.
@@ -669,8 +663,10 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                     .inner_margin(Margin {
                         left: widgets::PAGE_PADDING as i8,
                         right: widgets::PAGE_PADDING as i8,
-                        top: 4,
-                        bottom: 4,
+                        // With the row spacing before the page, as much
+                        // below the chips as above them.
+                        top: 7,
+                        bottom: 1,
                     })
                     .show(ui, |ui| home::filters(app, ui));
             }
@@ -730,11 +726,11 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
             app.page_scroll = Some((page_key, scroll.state.clamped_offset().y));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(scrolled_id, scroll.state.clamped_offset().y));
-            header_shadow(
+            widgets::top_fade(
                 ui,
                 scroll.inner_rect,
                 scroll.state.clamped_offset().y,
-                palette.dark,
+                widgets::page_fill(ui.ctx(), &palette, scroll.inner_rect.top()),
             );
             rect
         })
@@ -929,24 +925,6 @@ fn header_rect(panel: Rect, scrolled: f32) -> Rect {
         panel.min - vec2(0.0, scrolled.max(0.0)),
         vec2(panel.width(), 340.0),
     )
-}
-
-/// The shadow the header casts on a page scrolled under it, deepening over
-/// the first few points of scrolling. Dark in both themes, lighter over a
-/// light page.
-fn header_shadow(ui: &egui::Ui, page: Rect, scrolled: f32, dark: bool) {
-    let depth = (scrolled / 24.0).clamp(0.0, 1.0);
-    if depth <= 0.0 {
-        return;
-    }
-    let strength = if dark { 110.0 } else { 36.0 };
-    let rect = Rect::from_min_size(page.min, vec2(page.width(), 14.0));
-    widgets::paint_vertical_gradient(
-        ui,
-        rect,
-        egui::Color32::from_black_alpha((strength * depth) as u8),
-        egui::Color32::TRANSPARENT,
-    );
 }
 
 /// Without a native title bar, the top of every panel drags the window, not
@@ -1374,15 +1352,15 @@ mod tests {
         );
     }
 
-    /// The header casts a shadow only on a page scrolled under it, and it
-    /// is black in both themes, never the page's own colour.
+    /// A page softens under the header only once it scrolls, and into its own
+    /// colour there, washes included.
     #[test]
-    fn the_header_shadow_appears_once_the_page_scrolls() {
+    fn a_scrolled_page_fades_into_its_own_colour_at_the_top() {
         let ctx = egui::Context::default();
         let page = Rect::from_min_size(egui::pos2(0.0, 80.0), vec2(800.0, 600.0));
-        let shadows = |scrolled: f32, dark: bool| {
+        let fades = |scrolled: f32, fill: Color32| {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                header_shadow(ui, page, scrolled, dark);
+                widgets::top_fade(ui, page, scrolled, fill);
             });
             output.textures_delta.clear();
             output
@@ -1395,18 +1373,20 @@ mod tests {
                 .flatten()
                 .collect::<Vec<_>>()
         };
-        assert!(
-            shadows(0.0, true).is_empty(),
-            "nothing at the top of the page"
-        );
-        for dark in [true, false] {
-            let vertices = shadows(40.0, dark);
-            let top = vertices
-                .iter()
-                .find(|vertex| vertex.pos.y == page.top())
-                .expect("a shadow along the page's top edge");
-            assert!(top.color.a() > 0);
-            assert_eq!((top.color.r(), top.color.g(), top.color.b()), (0, 0, 0));
+        assert!(fades(0.0, Color32::RED).is_empty(), "nothing at the top");
+        for palette in [theme::Palette::dark(), theme::Palette::light()] {
+            let blue = Color32::from_rgb(20, 40, 160);
+            let wash = vec![(page, blue, palette.window)];
+            widgets::note_page_wash(&ctx, wash);
+            let fill = widgets::page_fill(&ctx, &palette, page.top());
+            assert_eq!(fill, blue);
+            let vertices = fades(40.0, fill);
+            let at = |y: f32| {
+                let vertex = vertices.iter().find(|vertex| vertex.pos.y == y);
+                vertex.expect("an edge of the fade").color
+            };
+            assert_eq!(at(page.top()), blue);
+            assert_eq!(at(page.top() + widgets::TOP_FADE), Color32::TRANSPARENT);
         }
     }
 }

@@ -1788,8 +1788,8 @@ msgstr ""
 "語で表示されます。"
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr "現在のカバーの色をページとプレイヤーバーに使います。"
+msgid "Use the current cover's colour on the player bar."
+msgstr "現在のカバーの色をプレイヤーバーに使います。"
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

@@ -7,6 +7,9 @@ use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::{Action, Dialog};
 use crate::theme;
 
+/// The room around what a dialog holds.
+const PADDING: i8 = 24;
+
 pub fn show(app: &mut App, ctx: &egui::Context) {
     // Lent to the view rather than cloned every frame: a song can be sampled
     // by hundreds of others.
@@ -38,7 +41,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let done = std::cell::Cell::new(false);
     let mut builder = fastframe_ui::Dialog::new("dialog")
         .width(420.0 + 48.0)
-        .padding(24.0)
+        .padding(f32::from(PADDING))
         .close_button(false)
         .centered()
         .entrance(fastframe_ui::DialogEntrance::Fade);
@@ -229,7 +232,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     // The list scrolls in the room the dialog's body has
                     // left, above the footer that holds Done.
                     let room = ui.clip_rect().bottom() - ui.cursor().top() - 1.0;
-                    crate::autoscroll::show(
+                    let edge = super::widgets::EdgeList::new(ui, PADDING);
+                    edge.height(room.max(120.0)).autoscroll(
                         ui,
                         // egui's own salt for a scroll area that names none.
                         "scroll_area",
@@ -457,9 +461,10 @@ fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
     let choosing = cover.request.is_some();
     // A long description scrolls; Create and Cancel stay in the window.
-    let field = egui::ScrollArea::vertical()
-        .max_height((ui.ctx().content_rect().height() - 210.0).max(100.0))
-        .show(ui, |ui| {
+    let height = (ui.ctx().content_rect().height() - 210.0).max(100.0);
+    let area = egui::ScrollArea::vertical().max_height(height);
+    let edge = super::widgets::EdgeList::new(ui, PADDING).height(height);
+    let field = edge.show(ui, area, |ui| {
             // The cover is picked now and uploaded once the playlist exists.
             ui.horizontal(|ui| {
                 if let Some(selected) = &cover.selection {
@@ -620,9 +625,10 @@ fn edit_playlist(app: &mut App, ui: &mut egui::Ui) {
         palette.text,
     );
     ui.add_space(12.0);
-    egui::ScrollArea::vertical()
-        .max_height((ui.ctx().content_rect().height() - 210.0).max(100.0))
-        .show(ui, |ui| {
+    let height = (ui.ctx().content_rect().height() - 210.0).max(100.0);
+    let area = egui::ScrollArea::vertical().max_height(height);
+    let edge = super::widgets::EdgeList::new(ui, PADDING).height(height);
+    edge.show(ui, area, |ui| {
             ui.horizontal(|ui| {
                 if let Some(selected) = &cover.selection {
                     ui.ctx()

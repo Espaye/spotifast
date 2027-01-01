@@ -20,6 +20,9 @@ fn state_id() -> egui::Id {
     egui::Id::unique("command-palette")
 }
 
+/// The room around the field and the rows.
+const PADDING: i8 = 8;
+
 /// What the field and the rows are keyed by.
 fn field_id() -> egui::Id {
     state_id().with("field")
@@ -243,7 +246,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let palette = app.palette;
     let locale = app.locale;
     let frame = super::widgets::menu_frame(&palette)
-        .inner_margin(egui::Margin::same(8))
+        .inner_margin(egui::Margin::same(PADDING))
         .corner_radius(egui::CornerRadius::same(theme::RADIUS + 4));
     let response = egui::Modal::new(state_id())
         .frame(frame)
@@ -281,7 +284,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 egui::vec2(ui.available_width(), height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    crate::autoscroll::show(
+                    super::widgets::EdgeList::new(ui, PADDING).autoscroll(
                         ui,
                         "command-palette-rows",
                         area,

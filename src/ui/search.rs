@@ -21,8 +21,8 @@ use super::widgets::{self, TrackRow};
 const LIST_HEIGHT: f32 = 560.0;
 const LIST_MIN_WIDTH: f32 = 280.0;
 /// The list's own space round its rows, and its line.
-const LIST_PADDING: f32 = 6.0;
-const LIST_EDGE: f32 = 2.0 * (LIST_PADDING + 1.0);
+const LIST_PADDING: i8 = 6;
+const LIST_EDGE: f32 = 2.0 * (LIST_PADDING as f32 + 1.0);
 const RECENT_ROW: f32 = 54.0;
 const MATCH_ROW: f32 = 44.0;
 const LIST_HEADING: f32 = 32.0;
@@ -369,7 +369,8 @@ pub(super) fn suggestions(
                     .id_salt(query.as_str())
                     .max_height(height)
                     .auto_shrink([false, false]);
-                list.show(ui, |ui| {
+                let edge = widgets::EdgeList::new(ui, LIST_PADDING).height(height);
+                edge.show(ui, list, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     if !typed {
                         let size = vec2(ui.available_width(), LIST_HEADING);

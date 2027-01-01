@@ -45,7 +45,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         let title = gettext(locale, "Listening activity");
         let close = widgets::panel_title(ui, &palette, locale, &title, |_| {});
         if close {
-            app.actions.push(Action::ToggleFriendsPanel);
+            app.actions.push(Action::CloseSidePanel);
         }
         ui.add_space(4.0);
         // The scroll bar runs along the window's edge, clear of the rows.

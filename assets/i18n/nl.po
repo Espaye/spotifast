@@ -1811,8 +1811,8 @@ msgstr ""
 "“Systeem” volgt de taal van je computer. Onvertaalde tekst blijft Engels."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr "Gebruik de kleur van de huidige cover op pagina's en in de spelerbalk."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Gebruik de kleur van de huidige cover in de spelerbalk."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

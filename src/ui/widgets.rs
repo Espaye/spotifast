@@ -37,7 +37,7 @@ pub(super) fn panel_title(
 ) -> bool {
     let mut row = panel_header(ui);
     let full = row;
-    let closed = panel_collapse(ui, palette, locale, &mut row);
+    let closed = panel_collapse(ui, palette, locale, PanelSide::Right, &mut row);
     let mut end = ui.new_child(
         UiBuilder::new()
             .max_rect(row)
@@ -63,16 +63,28 @@ pub(super) fn panel_title(
     closed
 }
 
-/// The button that closes a side panel, at the left of its header. It slides
-/// in while the pointer or the keyboard is in the panel and takes its room
-/// from `row`; true when it was pressed.
+/// The side of the window a panel stands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PanelSide {
+    Left,
+    Right,
+}
+
+/// How much of its header's row [`panel_collapse`] takes once it shows.
+pub(super) const PANEL_COLLAPSE_WIDTH: f32 = 30.0;
+
+/// The button that closes a side panel, or collapses the Library, at the end
+/// of its header nearest the page. It slides in while the pointer or the
+/// keyboard is in the panel and takes its room from `row`; true when it was
+/// pressed.
 pub(super) fn panel_collapse(
     ui: &mut Ui,
     palette: &Palette,
     locale: Locale,
+    side: PanelSide,
     row: &mut Rect,
 ) -> bool {
-    const WIDTH: f32 = 30.0;
+    const WIDTH: f32 = PANEL_COLLAPSE_WIDTH;
     let id = ui.scope_id().with("panel-collapse");
     let panel = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
     let shown = ui.rect_contains_pointer(panel) || ui.memory(|memory| memory.has_focus(id));
@@ -83,21 +95,36 @@ pub(super) fn panel_collapse(
     );
     let t = egui::emath::easing::cubic_out(t);
     let cell = Rect::from_center_size(
-        pos2(row.left() + WIDTH / 2.0, row.center().y),
+        pos2(
+            match side {
+                PanelSide::Left => row.right() - WIDTH / 2.0,
+                PanelSide::Right => row.left() + WIDTH / 2.0,
+            },
+            row.center().y,
+        ),
         Vec2::splat(WIDTH),
     );
-    row.min.x += WIDTH * t;
+    let (icon, label) = match side {
+        PanelSide::Left => {
+            row.max.x -= WIDTH * t;
+            (Icon::PanelLeftClose, gettext(locale, "Collapse Library"))
+        }
+        PanelSide::Right => {
+            row.min.x += WIDTH * t;
+            (Icon::PanelRightClose, gettext(locale, "Close"))
+        }
+    };
     let color = |color: Color32| color.gamma_multiply(t);
     theme::icon_button_in_cell(
         ui,
         id,
         cell,
-        Icon::PanelRightClose,
+        icon,
         18.0,
         color(palette.secondary),
         color(palette.text),
         t <= 0.0,
-        &gettext(locale, "Close"),
+        &label,
     )
     .clicked()
 }
@@ -1039,6 +1066,13 @@ impl EdgeList {
             room: room.with_max_x(room.max.x + f32::from(reach)),
             reach,
         }
+    }
+
+    /// The list takes this much height, for one in a menu or dialog, which
+    /// is only as tall as what it holds. Its bar ends with it.
+    pub fn height(mut self, height: f32) -> Self {
+        self.room.max.y = self.room.min.y + height;
+        self
     }
 
     /// Where the list goes, its scroll bar included.
@@ -1998,7 +2032,8 @@ pub(crate) fn playlist_picker(
         list = list.vertical_scroll_offset(0.0);
     }
     // Both menus that hold the picker leave this padding on its right.
-    EdgeList::new(ui, theme::MENU_PADDING).autoscroll(
+    let edge = EdgeList::new(ui, theme::MENU_PADDING).height(list_height);
+    edge.autoscroll(
         ui,
         "filtered-playlists",
         list,
@@ -5029,7 +5064,7 @@ pub(super) fn note_page_wash(ctx: &egui::Context, washes: Vec<(Rect, Color32, Co
 }
 
 /// The page's colour at the height `y`, its washes included.
-fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color32 {
+pub(super) fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color32 {
     let washes = ctx.data(|data| data.get_temp::<PageWashes>(egui::Id::unique("page-wash")));
     let Some((rect, top, bottom)) = washes.as_deref().and_then(|washes| {
         washes
@@ -5041,6 +5076,25 @@ fn page_fill(ctx: &egui::Context, palette: &Palette, y: f32) -> Color32 {
     };
     let t = (y - rect.top()) / rect.height();
     palette.window.blend(crate::motion::blend(top, bottom, t))
+}
+
+/// How tall the soft edge is that a scrolled page or panel slides under.
+pub(super) const TOP_FADE: f32 = 16.0;
+
+/// Softens the top edge of scrolled content: it fades into `fill`, the
+/// colour behind it, over the first points below `area`'s top. Nothing at
+/// the top of the page, and whole after a few points of scrolling.
+pub(super) fn top_fade(ui: &Ui, area: Rect, scrolled: f32, fill: Color32) {
+    let depth = (scrolled / 24.0).clamp(0.0, 1.0);
+    if depth <= 0.0 {
+        return;
+    }
+    paint_vertical_gradient(
+        ui,
+        area.with_max_y(area.top() + TOP_FADE.min(area.height())),
+        fill.gamma_multiply(depth),
+        Color32::TRANSPARENT,
+    );
 }
 
 /// A rounded rectangle filled by a straight gradient from `from` to `to`,

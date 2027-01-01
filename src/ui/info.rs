@@ -23,20 +23,17 @@ const RADIUS: u8 = theme::RADIUS;
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let now = app.now_playing();
-    // The top of the panel picks up the cover colour. Honour the same
-    // palette tint as the page when artwork colours are switched off.
-    let art = if app.settings.accent_from_art {
-        now.as_ref()
-            .and_then(|now| app.tint_for(now.art_small.as_deref().or(now.art_url.as_deref())))
-    } else {
-        None
-    };
+    // The top of the panel picks up the cover colour, or the page's own tint
+    // until it is known.
+    let art = now
+        .as_ref()
+        .and_then(|now| app.tint_for(now.art_small.as_deref().or(now.art_url.as_deref())));
     let wash = art.map_or(palette.tint, |color| {
         color.gamma_multiply(if palette.dark { 0.55 } else { 0.24 })
     });
+    let bounds = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
+    let height = (bounds.width() + 70.0).min(bounds.height());
     if now.is_some() && wash.a() > 0 {
-        let bounds = ui.max_rect().expand(f32::from(theme::SIDE_PANEL_PADDING));
-        let height = (bounds.width() + 70.0).min(bounds.height());
         widgets::paint_vertical_gradient(
             ui,
             bounds.with_max_y(bounds.top() + height),
@@ -54,7 +51,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
         },
     );
     if widgets::panel_title(ui, &palette, app.locale, &title, |_| {}) {
-        app.actions.push(Action::ToggleInfoPanel);
+        app.actions.push(Action::CloseSidePanel);
     }
     let Some(now) = now else {
         widgets::empty_state(
@@ -66,7 +63,7 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     };
-    widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING).autoscroll(
+    let scroll = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING).autoscroll(
         ui,
         "info-scroll",
         egui::ScrollArea::vertical().auto_shrink([false, false]),
@@ -91,6 +88,15 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
                 });
         },
     );
+    // What slides under the heading fades into the panel's colour there. The
+    // scroll bar runs beside it, outside the panel's padding.
+    let area = scroll
+        .inner_rect
+        .intersect(Rect::everything_right_of(ui.max_rect().left()))
+        .intersect(Rect::everything_left_of(ui.max_rect().right()));
+    let down = ((area.top() - bounds.top()) / height.max(1.0)).clamp(0.0, 1.0);
+    let fill = palette.pane().blend(wash.gamma_multiply(1.0 - down));
+    widgets::top_fade(ui, area, scroll.state.clamped_offset().y, fill);
 }
 
 /// The cover across the panel, which opens the album or show.
@@ -180,6 +186,12 @@ fn cover(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
         palette.text
     };
     let at = crate::bidi::galley_pos(title_rect, &title);
+    if page.is_some() {
+        for row in &title.rows {
+            let row = row.rect().translate(at.to_vec2());
+            theme::underline(&labels, &response, row, color);
+        }
+    }
     labels
         .painter()
         .galley_with_override_text_color(at, title, color);
@@ -453,8 +465,6 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
         let [r, g, b, alpha] = app.palette.tint.to_srgba_unmultiplied();
         if alpha > 0 {
             Some(Color32::from_rgb(r, g, b))
-        } else if app.neutral_black() {
-            None
         } else {
             Some(app.palette.accent)
         }
@@ -789,7 +799,14 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
         rows,
     );
     let longer = expanded || galley.elided;
-    ui.add(egui::Label::new(galley));
+    // A press anywhere on the words opens or closes them, as the chevron
+    // does. Only the chevron takes the keyboard's focus.
+    let words = ui.add(
+        egui::Label::new(galley)
+            .selectable(false)
+            .show_tooltip_when_elided(false)
+            .sense(if longer { Sense::CLICK } else { Sense::hover() }),
+    );
     let label = if expanded {
         gettext(app.locale, "Show less")
     } else {
@@ -815,12 +832,23 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
         crate::motion::blend(palette.secondary, palette.text, t),
     );
     theme::focus_ring(ui, &button);
+    let top = words.rect.top();
+    let pressed = words
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked();
     if button
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label)
         .clicked()
+        || pressed
     {
         ui.data_mut(|data| data.insert_temp(key, !expanded));
+        if expanded {
+            // The words above the chevron go: keep the name and first lines
+            // in view rather than whatever moves up in their place.
+            let keep = Rect::from_x_y_ranges(rect.x_range(), top - 60.0..=top + 90.0);
+            ui.scroll_to_rect(keep, None);
+        }
     }
 }
 

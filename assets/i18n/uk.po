@@ -1812,9 +1812,8 @@ msgstr ""
 "залишається англійською."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr ""
-"Використовувати колір поточної обкладинки на сторінках і панелі плеєра."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Використовувати колір поточної обкладинки на панелі плеєра."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

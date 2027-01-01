@@ -1814,10 +1814,8 @@ msgstr ""
 "anglais."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr ""
-"Utilise la couleur de la pochette en cours sur les pages et la barre de "
-"lecture."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Utilise la couleur de la pochette en cours sur la barre de lecture."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

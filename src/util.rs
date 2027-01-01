@@ -220,6 +220,17 @@ pub fn station_uri(seed: &str) -> Option<String> {
     .then(|| format!("spotify:station:{kind}:{id}"))
 }
 
+/// Spotify's own cover for the radio of an artist or a song. It makes none
+/// for the radio of a playlist or an album.
+pub fn radio_cover(seed: &str) -> Option<String> {
+    let kind = uri_kind(seed).filter(|kind| matches!(*kind, "artist" | "track"))?;
+    let id = uri_id(seed)?;
+    station_uri(seed)?;
+    Some(format!(
+        "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/radio/{kind}/{id}/en"
+    ))
+}
+
 /// The song, playlist, album, or artist a radio station is seeded by.
 pub fn station_seed(station: &str) -> Option<String> {
     let seed = format!("spotify:{}", station.strip_prefix("spotify:station:")?);

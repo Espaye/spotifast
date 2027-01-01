@@ -5068,15 +5068,17 @@ impl App {
             small.or(large)
         }
     }
-    pub fn neutral_black(&self) -> bool {
-        self.palette.dark && self.palette.panel == Color32::BLACK && !self.settings.accent_from_art
+    /// The colour to tint the player bar with, from the playing art, unless
+    /// the listener keeps the theme's own colours there.
+    pub fn now_playing_tint(&self) -> Option<Color32> {
+        self.settings
+            .accent_from_art
+            .then(|| self.playing_tint())
+            .flatten()
     }
 
-    /// The colour to tint the interface with, from the playing art.
-    pub fn now_playing_tint(&self) -> Option<Color32> {
-        if !self.settings.accent_from_art {
-            return None;
-        }
+    /// The playing art's colour, for a page without a cover of its own.
+    pub fn playing_tint(&self) -> Option<Color32> {
         let now = self.now_playing()?;
         let url = now.art_small.or(now.art_url)?;
         self.accents.get(&url).copied()
@@ -11009,6 +11011,30 @@ impl App {
             period,
             offset: 0,
             full: true,
+            generation,
+        });
+    }
+
+    /// Reads a period's top songs again while Home shows another one, for the
+    /// shelves that look further back. What it has stays until then.
+    pub fn refresh_top_tracks(&mut self, period: TopPeriod) {
+        let idx = period.index();
+        if !self.network_reachable
+            || period == self.home.top_period
+            || self.home.top_tracks_by_period[idx].is_loading()
+        {
+            return;
+        }
+        if self.home.top_tracks_by_period[idx].get().is_none() {
+            self.home.top_tracks_by_period[idx] = Loadable::Loading;
+        }
+        let generations = self.home.top_tracks_generations.iter().copied();
+        let generation = generations.max().unwrap_or(0).max(self.home.generation) + 1;
+        self.home.top_tracks_generations[idx] = generation;
+        self.backend.api(ApiRequest::TopTracks {
+            period,
+            offset: 0,
+            full: false,
             generation,
         });
     }
@@ -23604,9 +23630,7 @@ impl App {
             Action::DjJump => self.jump_dj(),
             Action::OpenSongRadio { uri, track } => self.open_song_radio(&uri, &track),
             Action::PrepareTint(url) => {
-                if self.settings.accent_from_art {
-                    self.tint_for(Some(&url));
-                }
+                self.tint_for(Some(&url));
             }
             Action::OpenUri(uri) => {
                 if let Some(page) = Page::from_uri(&uri) {
@@ -24954,6 +24978,17 @@ impl App {
                     self.open_queue_panel();
                 } else if self.now_playing_open && self.lyrics_fullscreen.is_none() {
                     self.show_panel_tab(PanelTab::Info);
+                }
+            }
+            Action::CloseSidePanel => {
+                self.show_devices = false;
+                self.show_queue_panel = false;
+                self.session_dirty = true;
+                // Beside full-screen lyrics only the queue's column closes.
+                if self.lyrics_fullscreen.is_none() {
+                    self.show_lyrics_panel = false;
+                    self.show_friends_panel = false;
+                    self.now_playing_open = false;
                 }
             }
             Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics, ctx),
@@ -49330,6 +49365,39 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A panel's own close button closes the side, even when Now Playing
+    /// waits behind it.
+    #[test]
+    fn a_panels_close_button_leaves_no_panel_open() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("close-side-panel");
+        for open in [
+            Action::ToggleInfoPanel,
+            Action::ToggleQueuePanel,
+            Action::ToggleDevicesPopup,
+            Action::ToggleFriendsPanel,
+        ] {
+            app.show_lyrics_panel = false;
+            app.now_playing_open = false;
+            app.apply(Action::ToggleInfoPanel, &ctx);
+            assert!(app.show_lyrics_panel && app.now_playing_open);
+            if !matches!(open, Action::ToggleInfoPanel) {
+                app.apply(open, &ctx);
+            }
+            app.apply(Action::CloseSidePanel, &ctx);
+            assert!(!app.show_lyrics_panel && !app.show_queue_panel);
+            assert!(!app.show_devices && !app.show_friends_panel);
+            assert!(!app.now_playing_open);
+        }
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        app.apply(Action::SetLyricsFullscreen(true), &ctx);
+        app.show_queue_panel = true;
+        app.apply(Action::CloseSidePanel, &ctx);
+        assert!(!app.show_queue_panel);
+        assert!(app.lyrics_fullscreen.is_some() && app.now_playing_open);
+        app.backend.shutdown();
+    }
+
     #[test]
     fn app_fullscreen_and_the_lyrics_view_have_separate_lifetimes() {
         let mut app = headless_app();
@@ -49376,18 +49444,12 @@ mod tests {
     }
 
     #[test]
-    fn black_keeps_art_colours_opt_in_and_the_bars_darker_than_the_panes() {
-        let mut app = headless_app();
-        app.settings.accent_from_art = false;
-        app.palette = Palette::dark();
-        assert!(!app.neutral_black());
-        app.palette.panel = Color32::BLACK;
-        app.palette.window = Color32::from_gray(9);
-        assert!(app.neutral_black());
-        assert_eq!(app.palette.pane(), Color32::from_gray(9));
-        app.settings.accent_from_art = true;
-        assert!(!app.neutral_black());
-        app.backend.shutdown();
+    fn black_keeps_the_bars_darker_than_the_panes() {
+        let mut palette = Palette::dark();
+        assert_eq!(palette.pane(), palette.panel);
+        palette.panel = Color32::BLACK;
+        palette.window = Color32::from_gray(9);
+        assert_eq!(palette.pane(), Color32::from_gray(9));
     }
 
     #[test]

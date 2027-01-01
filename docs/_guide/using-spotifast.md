@@ -71,6 +71,10 @@ top mixes. If a refresh fails, the mixes already on screen remain.
 six months, or year. Spotify calculates each ranking from your listening
 activity and includes new activity as it processes it.
 
+**Recommended stations** offers the radio of songs you play most and of artists
+on them. **Albums you love** lists the albums you played most over the last
+half year and lately.
+
 **New releases** shows the latest albums, EPs and singles from the artists
 you follow, newest first. A card opens its release. The shelf's title opens
 the **New releases** page, which lists every song of those releases, newest
@@ -325,7 +329,7 @@ only that category.
 
 ## Collapsing the Library
 
-The button at the right of the Library heading collapses the sidebar to a
+Point at the Library heading for the button that collapses the sidebar to a
 strip with larger covers than the Library list. Point at a cover, or hold
 a drag over it, to see its name. The strip lists what
 the open Library would, with the same section, By You, sort and pins, and its
@@ -1152,22 +1156,23 @@ Now Playing opens on the right by default. Click the microphone in the
 player bar to hide or reopen it. The arrow beside the playlist or song
 title collapses the panel. The small player cover and the song title
 both open the album or show. Drag the cover to add the song to a playlist.
-Queue and Devices take its place until you close them. If you hid Now
-Playing, it stays hidden when you close those panels and when you restart.
+Queue and Devices take its place. The arrow in their heading closes the whole
+side; their buttons in the player bar bring Now Playing back. If you hid Now
+Playing, it stays hidden when you restart.
 
 Black dividers meet the rounded corners of the page and side panels. Drag an edge
 to resize a panel. Only the translucent handle of a scroll bar appears,
 even when the pointer is over it.
 
 In the Black theme, the player and top bar stay black against slightly
-lighter panes. With **Colour from album art** off, page headings and Now
-Playing use the theme's own tint. Turn it on to pick up colours from the
-artwork.
+lighter panes. Pages and Now Playing take their colour from the artwork, and
+Home follows the cover under the pointer. The player bar keeps the theme's
+own colours unless you turn on **Colour from album art**.
 
 The panel shows the following when available.
 
-- The cover and underlined title open the album or show. Select an underlined
-  artist name to open their page. The Like button sits beside the song title.
+- The cover and title open the album or show. Select an artist's name to open
+  their page. Names are underlined while you point at them. The Like button sits beside the song title.
 - Timed lyrics follow the song. Use the small chevron at the bottom to expand
   or collapse the preview. Click the words to open full-screen lyrics.
 - **About the artist** shows the first artist's picture, name, monthly listeners,

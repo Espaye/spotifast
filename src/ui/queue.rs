@@ -78,7 +78,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             app.actions.push(Action::ShowPanelTab(tab));
         }
         if close {
-            app.actions.push(Action::ToggleQueuePanel);
+            app.actions.push(Action::CloseSidePanel);
         }
         if save {
             app.actions.push(Action::SaveQueueAsPlaylist);
@@ -143,7 +143,7 @@ pub(super) fn panel_tabs(
 ) -> (Option<PanelTab>, bool) {
     let full = widgets::panel_header(ui);
     let mut row = full;
-    let closed = widgets::panel_collapse(ui, palette, locale, &mut row);
+    let closed = widgets::panel_collapse(ui, palette, locale, widgets::PanelSide::Right, &mut row);
     let height = row.height();
     // The buttons are measured first, so the tabs take what is left.
     let mut end = ui.new_child(
@@ -343,7 +343,7 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
         app.actions.push(Action::SetQueueTab(tab));
     }
     if close {
-        app.actions.push(Action::ToggleQueuePanel);
+        app.actions.push(Action::CloseSidePanel);
     }
     if save {
         app.actions.push(Action::SaveQueueAsPlaylist);

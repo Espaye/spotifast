@@ -264,6 +264,14 @@ fn status_detail(status: Option<fastframe_theme::Status>, locale: Locale) -> Cow
     }
 }
 
+/// The style of a drop-down whose scroll bar runs along the menu's edge, not
+/// inside the room the menu leaves around its rows.
+pub fn edge_bar_menu() -> egui::style::StyleModifier {
+    egui::style::StyleModifier::new(|style: &mut egui::Style| {
+        style.spacing.scroll.bar_outer_margin = -f32::from(MENU_PADDING);
+    })
+}
+
 /// The room a menu leaves around its rows.
 pub const MENU_PADDING: i8 = 4;
 pub const RADIUS: u8 = 8;
@@ -981,6 +989,31 @@ pub fn circle_button_in_cell(
     )
 }
 
+/// The icon of a circle button. Play and Pause change into each other with a
+/// short cross-fade instead of a jump.
+fn paint_glyph(ui: &egui::Ui, id: egui::Id, icon: Icon, rect: Rect, size: f32, color: Color32) {
+    if !matches!(icon, Icon::PlayFilled | Icon::PauseFilled) {
+        paint_icon(ui, icon, rect, size, color);
+        return;
+    }
+    let pause = ui.ctx().animate_bool_with_time(
+        id.with("glyph"),
+        icon == Icon::PauseFilled,
+        crate::motion::seconds(ui.ctx(), 0.1),
+    );
+    for (icon, shown) in [
+        (Icon::PlayFilled, 1.0 - pause),
+        (Icon::PauseFilled, pause),
+    ] {
+        if shown >= 1.0 {
+            paint_icon(ui, icon, rect, size, color);
+        } else if shown > 0.0 {
+            let size = size * (0.8 + 0.2 * shown);
+            paint_icon(ui, icon, rect, size, color.gamma_multiply(shown));
+        }
+    }
+}
+
 /// Names and paints a circle button at `rect`, sensed by `response`.
 #[allow(
     clippy::too_many_arguments,
@@ -1013,7 +1046,7 @@ fn paint_circle_button(
         let fill = crate::motion::blend(fill, fill_hover, t);
         ui.painter().circle_filled(rect.center(), radius, fill);
         let icon_size = diameter * 0.46 * (1.0 + 0.1 * t) * press;
-        paint_icon(ui, icon, rect, icon_size, icon_color);
+        paint_glyph(ui, response.id, icon, rect, icon_size, icon_color);
     }
     focus_ring(ui, &response);
     if tooltip.is_empty() {
@@ -1328,8 +1361,7 @@ fn text_with_sense(
     )
 }
 
-/// The colour of a link, which brightens under the pointer instead of taking
-/// an underline. A link already as bright as its theme goes rests a little
+/// The colour of a link, which brightens under the pointer. A link already as bright as its theme goes rests a little
 /// below that, so there is room to brighten. An accent keeps its hue.
 pub fn link_color(ui: &egui::Ui, id: egui::Id, color: Color32) -> Color32 {
     let over = ui
@@ -1337,6 +1369,20 @@ pub fn link_color(ui: &egui::Ui, id: egui::Id, color: Color32) -> Color32 {
         .read_response(id)
         .is_some_and(|link| link.hovered() || link.has_focus());
     link_color_at(ui, color, crate::motion::hover(ui.ctx(), id, over))
+}
+
+/// The line under a link's text, in `rect`, which fades in under the pointer.
+/// egui underlines a label with keyboard focus itself.
+pub fn underline(ui: &egui::Ui, response: &Response, rect: Rect, color: Color32) {
+    let over = response.hovered() && !response.has_focus();
+    let t = crate::motion::hover(ui.ctx(), response.id.with("underline"), over);
+    if t > 0.0 {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom() - 1.0,
+            Stroke::new(1.0, color.gamma_multiply(t)),
+        );
+    }
 }
 
 /// [`link_color`] for a link `t` of the way to its state under the pointer.
@@ -1357,7 +1403,8 @@ pub fn link_color_at(ui: &egui::Ui, color: Color32, t: f32) -> Color32 {
     crate::motion::blend(rest, bright, t)
 }
 
-/// Single-line text that acts like a link: brightens on hover, clickable.
+/// Single-line text that acts like a link: brightens and takes an underline
+/// on hover, clickable.
 pub fn link(
     ui: &mut egui::Ui,
     text: impl Into<String>,
@@ -1405,6 +1452,7 @@ fn link_with_sense(
         )
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &text));
+    underline(ui, &response, response.rect, color);
     focus_ring(ui, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -605,11 +605,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
         app.actions.push(Action::ShowPanelTab(tab));
     }
     if close {
-        // Toggling the tab on show closes the panel.
-        app.actions.push(match tab {
-            SongTab::Lyrics => Action::ToggleLyricsPanel,
-            SongTab::Info => Action::ToggleInfoPanel,
-        });
+        app.actions.push(Action::CloseSidePanel);
     }
     if expand {
         app.actions.push(Action::SetLyricsFullscreen(true));
@@ -1640,11 +1636,6 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) -> Option<Behind> {
     #[cfg(feature = "milkdrop")]
     if milkdrop_backdrop(app, ui, rect) {
         app.lyrics_backdrop.end_fade();
-        return None;
-    }
-    if app.neutral_black() {
-        app.lyrics_backdrop.end_fade();
-        widgets::paint_vertical_gradient(ui, rect, app.palette.surface_active, app.palette.window);
         return None;
     }
     let art = app

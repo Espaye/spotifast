@@ -593,7 +593,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let strip = super::sidebar_is_strip(app.settings.sidebar_width);
     let expanded_art = !strip && has_expanded_art(app);
     let floating_art = app.settings.sidebar_grid && expanded_art;
-    let top = 6;
+    // The open Library's header stands level with the right panel's.
+    let top = if strip { 6 } else { theme::SIDE_PANEL_PADDING };
     let beside = if app.show_devices
         || app.show_queue_panel
         || app.show_lyrics_panel
@@ -1424,88 +1425,101 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 
     let mut focus_search = false;
 
-    ui.horizontal(|ui| {
-        ui.add_space(6.0);
-        theme::icon(ui, Icon::Library, 22.0, palette.secondary);
-        ui.add_space(2.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            if theme::icon_button(
-                ui,
-                Icon::PanelLeftClose,
-                theme::NAV_ICON,
-                palette.secondary,
-                palette.text,
-                &gettext(locale, "Collapse Library"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::SetSidebarStrip(true));
-            }
-            let grid = app.settings.sidebar_grid;
-            let (icon, label) = if grid {
-                (Icon::LayoutList, gettext(locale, "Show as list"))
+    // The same row, icon size and arriving button as the right panel's, with
+    // the Library's icon as far from the top as from the window's edge.
+    let full = super::widgets::panel_header(ui);
+    let mut row = full;
+    let side = super::widgets::PanelSide::Left;
+    if super::widgets::panel_collapse(ui, &palette, locale, side, &mut row) {
+        app.actions.push(Action::SetSidebarStrip(true));
+    }
+    let glyph = Rect::from_min_size(
+        pos2(full.left() + 5.0, full.center().y - HEADER_ICON / 2.0),
+        Vec2::splat(HEADER_ICON),
+    );
+    theme::paint_icon(ui, Icon::Library, glyph, HEADER_ICON, palette.secondary);
+    // The heading keeps its size while the button slides in beside it.
+    let to_come = super::widgets::PANEL_COLLAPSE_WIDTH - (full.right() - row.right());
+    {
+        let mut ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("library-header")
+                .max_rect(row.with_min_x(glyph.right() + 10.0))
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        let ui = &mut ui;
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let grid = app.settings.sidebar_grid;
+        let (icon, label) = if grid {
+            (Icon::LayoutList, gettext(locale, "Show as list"))
+        } else {
+            (Icon::LayoutGrid, gettext(locale, "Show as grid"))
+        };
+        if theme::icon_button(
+            ui,
+            icon,
+            HEADER_ICON,
+            palette.secondary,
+            palette.text,
+            &label,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::SetLibraryGrid(!grid));
+        }
+        // One item never deserved a menu: the plus creates directly.
+        if theme::icon_button(
+            ui,
+            Icon::Plus,
+            HEADER_ICON,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Create a playlist"),
+        )
+        .clicked()
+        {
+            app.actions.push(Action::ShowDialog(Dialog::new_playlist(
+                String::new(),
+                Vec::new(),
+            )));
+        }
+        if theme::icon_button(
+            ui,
+            Icon::Search,
+            HEADER_ICON,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Search Your Library"),
+        )
+        .clicked()
+        {
+            show_search = !show_search;
+            if show_search {
+                focus_search = true;
             } else {
-                (Icon::LayoutGrid, gettext(locale, "Show as grid"))
-            };
-            if theme::icon_button(ui, icon, 16.0, palette.secondary, palette.text, &label).clicked()
-            {
-                app.actions.push(Action::SetLibraryGrid(!grid));
+                app.library.filter.clear();
             }
-            // One item never deserved a menu: the plus creates directly.
-            if theme::icon_button(
-                ui,
-                Icon::Plus,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &gettext(locale, "Create a playlist"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::ShowDialog(Dialog::new_playlist(
-                    String::new(),
-                    Vec::new(),
-                )));
-            }
-            if theme::icon_button(
-                ui,
-                Icon::Search,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &gettext(locale, "Search Your Library"),
-            )
-            .clicked()
-            {
-                show_search = !show_search;
-                if show_search {
-                    focus_search = true;
-                } else {
-                    app.library.filter.clear();
-                }
-            }
-            // The buttons come first; the heading takes the space left,
-            // a little smaller where a translation runs long, and gives way
-            // to them in the narrowest sidebar, where the icon still names
-            // the section.
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let heading = gettext(locale, "Library");
-                let room = ui.available_width() - 6.0;
-                let fits = [15.0, 14.0, 13.0].into_iter().find(|&size| {
-                    ui.painter()
-                        .layout_no_wrap(heading.to_string(), theme::bold(size), palette.text)
-                        .size()
-                        .x
-                        <= room
-                });
-                if let Some(size) = fits {
-                    theme::text(ui, heading, theme::bold(size), palette.text);
-                }
+        }
+        // The buttons come first; the heading takes the space left,
+        // a little smaller where a translation runs long, and gives way
+        // to them in the narrowest sidebar, where the icon still names
+        // the section.
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let heading = gettext(locale, "Library");
+            let room = ui.available_width() - 6.0 - to_come;
+            let fits = [15.0, 14.0, 13.0].into_iter().find(|&size| {
+                ui.painter()
+                    .layout_no_wrap(heading.to_string(), theme::bold(size), palette.text)
+                    .size()
+                    .x
+                    <= room
             });
+            if let Some(size) = fits {
+                theme::text(ui, heading, theme::bold(size), palette.text);
+            }
         });
-    });
-    ui.add_space(6.0);
+    }
+    ui.advance_cursor_after_rect(full);
 
     let shelves = [
         (Filter::Playlists, gettext(locale, "Playlists")),
@@ -1859,10 +1873,12 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 }
 
 const EXPANDED_ART_GAP: f32 = 10.0;
-const LIBRARY_ITEM_PADDING: f32 = 7.0;
+const LIBRARY_ITEM_PADDING: f32 = 8.0;
 /// The cover of a list row.
 const ROW_ART: f32 = 44.0;
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;
+/// The size of every icon in the Library's header.
+const HEADER_ICON: f32 = 18.0;
 const GRID_MAX_COLUMNS: usize = 4;
 const GRID_TEXT_HEIGHT: f32 = 44.0;
 

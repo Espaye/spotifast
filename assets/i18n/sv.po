@@ -1789,8 +1789,8 @@ msgid ""
 msgstr "”System” följer datorns språk. Oöversatt text visas på engelska."
 
 #: src/ui/settings.rs:1267
-msgid "Use the current cover's colour on pages and the player bar."
-msgstr "Använd det aktuella omslagets färg på sidor och i spelarfältet."
+msgid "Use the current cover's colour on the player bar."
+msgstr "Använd det aktuella omslagets färg i spelarfältet."
 
 #: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."

@@ -1304,7 +1304,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "artist-look" => {
                 let uri = artist(0).uri;
                 app.play_counts.insert(uri.clone(), 2_418_305);
-                app.artist_biographies.insert(uri.clone(), demo_biography(0));
+                app.artist_biographies
+                    .insert(uri.clone(), demo_biography(0));
                 app.artist_looks.insert(
                     uri,
                     crate::session_reads::ArtistLook {
@@ -9935,7 +9936,8 @@ mod tests {
         assert!(!painted.iter().any(|(text, _)| text == "About the artist"));
 
         app.play_counts.insert(uri.clone(), 2_418_305);
-        app.artist_biographies.insert(uri.clone(), "A long story. ".repeat(60));
+        app.artist_biographies
+            .insert(uri.clone(), "A long story. ".repeat(60));
         app.artist_looks.insert(
             uri,
             crate::session_reads::ArtistLook {

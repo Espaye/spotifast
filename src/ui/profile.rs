@@ -1,13 +1,134 @@
 //! A listener's profile and the two lists behind its counts.
 use crate::api::models::pick_image;
 use crate::app::App;
-use crate::i18n::{gettext, ngettext, pgettext};
-use crate::model::{Action, Loadable, Page, ProfilePage};
-use crate::session_reads::{ProfileEntry, ProfileView};
+use crate::i18n::{gettext, ngettext};
+use crate::model::{Action, Dialog, Loadable, Page, ProfilePage};
+use crate::session_reads::{FriendActivity, ProfileEntry, ProfileView};
 use crate::theme::{self, Icon};
 
-use super::collection::{Hero, HeroImages, hero};
+use egui::{Rect, Sense, Vec2, pos2, vec2};
+
+use super::artist::{SECTION_GAP, follow_label, follow_pill, heading, hero_title};
 use super::widgets::{self, CardCover};
+
+/// The listener's picture, from wherever it was seen first. `page` is the
+/// profile as it was last read.
+pub(super) fn image(app: &App, page: &ProfilePage, id: &str) -> Option<String> {
+    let account = app.user.as_ref().filter(|_| app.is_me(id));
+    (page.id == id)
+        .then(|| page.view.get())
+        .flatten()
+        .and_then(|view| view.user.image_url.as_deref())
+        .or_else(|| account.and_then(|user| pick_image(&user.images, app.art_px(FACE))))
+        .or_else(|| {
+            // Pictures found elsewhere are kept under the raw id.
+            let raw_id = crate::link::shown_user_id(id);
+            app.user_images.get(&*raw_id).and_then(Option::as_deref)
+        })
+        .or_else(|| friend(app, id).and_then(|friend| friend.image_url.as_deref()))
+        .map(str::to_owned)
+}
+
+fn friend<'a>(app: &'a App, id: &str) -> Option<&'a FriendActivity> {
+    app.friends.get().and_then(|friends| {
+        friends
+            .iter()
+            .find(|friend| friend.user_uri.strip_prefix("spotify:user:") == Some(id))
+    })
+}
+
+/// The diameter of the picture in the hero, and where there is less room.
+const FACE: f32 = 200.0;
+const SMALL_FACE: f32 = 140.0;
+
+/// The hero: the round picture, what the page is, the name and the counts,
+/// which open the lists behind them.
+fn profile_hero(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    name: &str,
+    image: Option<&str>,
+    byline: Vec<(String, Option<Page>)>,
+) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let width = ui.available_width();
+    let face_size = if width > 560.0 { FACE } else { SMALL_FACE };
+    // With the page's own margin, 64 above the picture.
+    ui.add_space(60.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, face_size), Sense::hover());
+    let face = Rect::from_min_size(rect.min, Vec2::splat(face_size));
+    widgets::paint_shadow(ui, &palette, face, face_size / 2.0);
+    widgets::paint_cover(
+        ui,
+        &palette,
+        image,
+        face,
+        face_size / 2.0,
+        Icon::User,
+        Some(app.backend.art()),
+    );
+    // Clicking the picture shows it enlarged (#586).
+    if let Some(url) = image {
+        let response = ui.interact(face, ui.unique_id().with("profile-picture"), Sense::click());
+        let label = gettext(locale, "Enlarge cover");
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref())
+        });
+        theme::focus_ring(ui, &response);
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            app.actions.push(Action::ShowDialog(Dialog::CoverArt {
+                url: url.to_owned(),
+                shown: Some(url.to_owned()),
+                title: name.to_owned(),
+            }));
+        }
+    }
+
+    let left = face.right() + 24.0;
+    let room = (rect.right() - left).max(1.0);
+    let title = hero_title(ui, name, width, room, palette.text);
+    let soft = palette.text.gamma_multiply(0.82);
+    let mut height = 18.0 + 4.0 + title.size().y;
+    if !byline.is_empty() {
+        height += 8.0 + 20.0;
+    }
+    let text_rect = Rect::from_min_max(pos2(left, rect.bottom() - height), rect.max);
+    let mut text = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let ui = &mut text;
+    ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+    theme::text(ui, gettext(locale, "Profile"), theme::medium(13.5), soft);
+    ui.add_space(4.0);
+    ui.add(egui::Label::new(title).selectable(false));
+    if byline.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        for (index, (label, open)) in byline.into_iter().enumerate() {
+            if index > 0 {
+                theme::text(ui, "•", theme::regular(13.5), soft);
+            }
+            match open {
+                Some(page) => {
+                    if theme::link(ui, label, theme::semibold(13.5), palette.text).clicked() {
+                        app.actions.push(Action::Open(page));
+                    }
+                }
+                None => {
+                    theme::text(ui, label, theme::regular(13.5), soft);
+                }
+            }
+        }
+    });
+}
 
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
     let page = std::mem::take(&mut app.profile);
@@ -15,28 +136,18 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
     // What was read stays on show while the playback session is away.
     let view = (page.id == id).then(|| page.view.get()).flatten();
     let account = app.user.as_ref().filter(|_| own);
-    // Names and pictures found elsewhere are kept under the raw id.
+    // Names found elsewhere are kept under the raw id.
     let raw_id = crate::link::shown_user_id(id);
-    let friend = app.friends.get().and_then(|friends| {
-        friends
-            .iter()
-            .find(|f| f.user_uri.strip_prefix("spotify:user:") == Some(id))
-    });
     let name = view
         .and_then(|v| v.user.name.as_deref())
         .or_else(|| account.map(|u| u.name()))
         .or_else(|| app.user_names.get(&*raw_id).and_then(Option::as_deref))
-        .or_else(|| friend.map(|f| f.user_name.as_str()))
+        .or_else(|| friend(app, id).map(|friend| friend.user_name.as_str()))
         .map_or_else(
             || crate::link::shown_user_id(id).into_owned(),
             str::to_owned,
         );
-    let image = view
-        .and_then(|v| v.user.image_url.as_deref())
-        .or_else(|| account.and_then(|u| pick_image(&u.images, 320)))
-        .or_else(|| app.user_images.get(&*raw_id).and_then(Option::as_deref))
-        .or_else(|| friend.and_then(|f| f.image_url.as_deref()))
-        .map(str::to_owned);
+    let image = image(app, &page, id);
     let palette = app.palette;
     let locale = app.locale;
     let me = app.user_id().map(str::to_owned);
@@ -95,34 +206,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                     byline.push((gettext(locale, "Follows you").to_string(), None));
                 }
             }
-            hero(
-                app,
-                ui,
-                Hero {
-                    album_uri: None,
-                    images: HeroImages {
-                        image: image.as_deref(),
-                        enlarged: image.as_deref(),
-                        thumbnail: image.as_deref(),
-                        ..Default::default()
-                    },
-                    liked: false,
-                    kind: gettext(locale, "Profile"),
-                    title: &name,
-                    description: None,
-                    byline: byline.into_iter().map(Into::into).collect(),
-                    byline_tooltip: None,
-                    avatar: None,
-                    round: true,
-                },
-            );
+            profile_hero(app, ui, &name, image.as_deref(), byline);
+            ui.add_space(12.0);
             if own {
                 // The page's actions row, as on an artist's page.
                 ui.horizontal(|ui| {
                     let more = theme::icon_button(
                         ui,
                         Icon::Ellipsis,
-                        26.0,
+                        24.0,
                         palette.secondary,
                         palette.text,
                         &gettext(locale, "More"),
@@ -141,7 +233,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                         }
                     });
                 });
-                ui.add_space(12.0);
                 if page.id == id {
                     top_shelves(app, ui, &page);
                 }
@@ -155,19 +246,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                 };
                 // Follow and More, as on an artist's page.
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 18.0;
-                    if theme::pill_button(
-                        ui,
-                        &palette,
-                        &if following {
-                            pgettext(locale, "artist", "Following")
-                        } else {
-                            pgettext(locale, "artist", "Follow")
-                        },
-                        false,
-                    )
-                    .clicked()
-                    {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    if follow_pill(ui, &palette, &follow_label(locale, following)).clicked() {
                         app.actions.push(Action::SetSavedMany {
                             uris: vec![uri.clone()],
                             saved: !following,
@@ -176,7 +256,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                     let more = theme::icon_button(
                         ui,
                         Icon::Ellipsis,
-                        26.0,
+                        24.0,
                         palette.secondary,
                         palette.text,
                         &gettext(locale, "More"),
@@ -192,7 +272,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                         }
                     });
                 });
-                ui.add_space(12.0);
             }
             if let Some(entries) = view.and_then(|v| v.playlists.as_ref()) {
                 shelf(
@@ -233,8 +312,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                 ];
                 for (key, title, entries, failed, open) in lists {
                     if failed && page.rereading {
-                        ui.add_space(8.0);
-                        theme::section_title(ui, &palette, &title);
+                        ui.add_space(SECTION_GAP);
+                        heading(ui, &palette, &title);
                         widgets::loading_row(ui, &palette, locale);
                     } else if failed {
                         // A list that was not read is no empty list.
@@ -306,19 +385,20 @@ fn shelf(
     }
     let palette = app.palette;
     let locale = app.locale;
-    let cards = |ui: &mut egui::Ui| {
-        for entry in entries {
-            entry_card(app, ui, entry);
-        }
-    };
+    ui.add_space(SECTION_GAP);
     match open {
         Some(page) => {
-            if widgets::linked_shelf(ui, &palette, locale, id, title, cards) {
+            if theme::link(ui, title, theme::bold(21.0), palette.text).clicked() {
                 app.actions.push(Action::Open(page));
             }
         }
-        None => widgets::shelf(ui, &palette, locale, id, title, cards),
+        None => heading(ui, &palette, title),
     }
+    widgets::shelf_cards(ui, &palette, locale, id, |ui| {
+        for entry in entries {
+            entry_card(app, ui, entry);
+        }
+    });
 }
 
 /// A person or an artist in a round card, a playlist in a square one; each
@@ -358,7 +438,7 @@ fn entry_card(app: &mut App, ui: &mut egui::Ui, entry: &ProfileEntry) {
     }
 }
 
-/// A shelf only the signed-in listener sees, said so under its title.
+/// A shelf only the signed-in listener sees, said so above its title.
 fn private_shelf(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -367,9 +447,13 @@ fn private_shelf(
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    ui.add_space(8.0);
-    theme::section_title(ui, palette, title);
-    theme::subtle(ui, palette, &gettext(locale, "Only visible to you"));
+    ui.add_space(SECTION_GAP);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let caption = gettext(locale, "Only visible to you");
+        theme::text(ui, caption, theme::regular(12.5), palette.secondary);
+        heading(ui, palette, title);
+    });
     widgets::shelf_cards(ui, palette, locale, id, add_contents);
 }
 
@@ -433,8 +517,8 @@ fn top_shelves(app: &mut App, ui: &mut egui::Ui, page: &ProfilePage) {
 /// offers it again.
 fn failed_shelf(app: &mut App, ui: &mut egui::Ui, id: &str, title: &str, error: &str) {
     let palette = app.palette;
-    ui.add_space(8.0);
-    theme::section_title(ui, &palette, title);
+    ui.add_space(SECTION_GAP);
+    heading(ui, &palette, title);
     widgets::error_row(ui, app, error, Some(Page::User(id.to_owned())));
 }
 
@@ -732,6 +816,50 @@ mod tests {
         );
         let connect = "Connect Spotify to see this profile.";
         assert!(!shown.iter().any(|text| text == connect), "{shown:?}");
+        app.backend.shutdown();
+    }
+
+    /// The colour behind a profile comes from the picture its hero shows:
+    /// the one read with the profile, or one seen elsewhere before that.
+    #[test]
+    fn a_profiles_picture_is_found_before_the_profile_is_read() {
+        let mut app = test_app();
+        app.user_images
+            .insert("zoé".into(), Some("https://i.scdn.co/image/seen".into()));
+        let mut page = ProfilePage {
+            id: "zo%C3%A9".into(),
+            view: Loadable::Loading,
+            ..Default::default()
+        };
+        let found = |app: &App, page: &ProfilePage| image(app, page, "zo%C3%A9");
+        assert_eq!(
+            found(&app, &page).as_deref(),
+            Some("https://i.scdn.co/image/seen")
+        );
+        page.view = Loadable::Loaded(ProfileView {
+            user: crate::session_reads::UserProfile {
+                name: None,
+                image_url: Some("https://i.scdn.co/image/read".into()),
+            },
+            ..Default::default()
+        });
+        assert_eq!(
+            found(&app, &page).as_deref(),
+            Some("https://i.scdn.co/image/read")
+        );
+        assert_eq!(image(&app, &page, "ana"), None, "another listener");
+        app.backend.shutdown();
+    }
+
+    /// The listener's own rankings say who sees them above their title.
+    #[test]
+    fn a_private_shelf_says_so_above_its_title() {
+        let mut app = test_app();
+        let shown = drawn_by(&mut app, |app, ui| {
+            private_shelf(ui, &app.palette, app.locale, "private", "Mine", |_| {});
+        });
+        let at = |wanted: &str| shown.iter().position(|text| text == wanted).unwrap();
+        assert!(at("Only visible to you") < at("Mine"), "{shown:?}");
         app.backend.shutdown();
     }
 

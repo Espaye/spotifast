@@ -341,21 +341,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
             // The badges sit at the right end but grow with their text, so
             // measure them here, before the search field takes its share.
-            let remote_now = app
-                .now_playing()
-                .filter(|now| !now.local && !app.targets_own_soloist());
-            let device_icon = remote_now
-                .as_ref()
-                .and_then(|now| now.device_kind.as_deref())
-                .map_or(Icon::Speaker, crate::ui::devices::device_icon);
-            let device_galley = remote_now.map(|now| {
-                let label = match now.device_name {
-                    Some(device) => {
-                        // Translators: {device} is the name of the device playing the music.
-                        gettext(locale, "Playing on {device}").replace("{device}", &device)
-                    }
-                    None => gettext(locale, "Playing on another device").into_owned(),
-                };
+            let (device_icon, device_label) = super::devices::output_badge(app).unzip();
+            let device_galley = device_label.map(|label| {
                 ui.painter()
                     .layout_no_wrap(label, theme::medium(12.5), palette.accent)
             });
@@ -727,9 +714,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .on_hover_text(hint.as_ref());
                 }
                 // Where playback is.
-                if let Some(galley) = device_galley.filter(|_| shows(Yielding::Device)) {
+                if let (Some(icon), Some(galley)) = (device_icon, device_galley)
+                    && shows(Yielding::Device)
+                {
                     let device = galley.text().to_owned();
-                    let response = badge(ui, &palette, device_icon, galley, fit.labels);
+                    let response = badge(ui, &palette, icon, galley, fit.labels);
                     // Without its label the badge still has to say where
                     // playback went.
                     let response = if fit.labels {

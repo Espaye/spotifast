@@ -4,7 +4,7 @@ use egui::{Align, CornerRadius, Layout, Rect, Sense, pos2, vec2};
 use fastframe_audio::DeviceInfo;
 
 use crate::api::models::Device;
-use crate::app::App;
+use crate::app::{App, PlayOutput};
 use crate::i18n::gettext;
 use crate::model::Action;
 use crate::theme::{self, Icon};
@@ -128,6 +128,35 @@ pub fn device_icon(kind: &str) -> Icon {
         "smartwatch" => Icon::Watch,
         "avr" | "stb" | "audio_dongle" => Icon::Monitor,
         _ => Icon::Speaker,
+    }
+}
+
+/// Keep the same destination in the top bar and beside the volume control,
+/// even with only the saved song (or no song at all) in the player bar.
+pub(super) fn output_badge(app: &App) -> Option<(Icon, String)> {
+    let locale = app.locale;
+    match app.play_output() {
+        PlayOutput::Checking => Some((Icon::Speaker, gettext(locale, "Checking…").into_owned())),
+        PlayOutput::Local(_) if !app.believed_playing() => Some((
+            Icon::Laptop,
+            gettext(locale, "Playback on this computer").into_owned(),
+        )),
+        PlayOutput::Local(_) | PlayOutput::Unavailable => None,
+        PlayOutput::Remote { device, playing } => {
+            let label = match (playing, device.name.is_empty()) {
+                (true, false) => {
+                    // Translators: {device} is the name of the device playing the music.
+                    gettext(locale, "Playing on {device}").replace("{device}", &device.name)
+                }
+                (false, false) => {
+                    // Translators: {device} is where the next song will play.
+                    gettext(locale, "Play on {device}").replace("{device}", &device.name)
+                }
+                (true, true) => gettext(locale, "Playing on another device").into_owned(),
+                (false, true) => gettext(locale, "Play on another device").into_owned(),
+            };
+            Some((device_icon(&device.kind), label))
+        }
     }
 }
 
@@ -506,9 +535,16 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
             },
         );
     }
-    let active_id = match app.target() {
-        crate::app::Target::Local => local_id.clone(),
-        crate::app::Target::Remote(id) => id,
+    let output = app.play_output();
+    let playing = match &output {
+        PlayOutput::Remote { playing, .. } => *playing,
+        PlayOutput::Local(_) => app.believed_playing(),
+        _ => false,
+    };
+    let active_id = match &output {
+        PlayOutput::Local(id) => id.clone(),
+        PlayOutput::Remote { device, .. } => device.id.clone(),
+        PlayOutput::Checking | PlayOutput::Unavailable => None,
     };
     // Spotify leaves a Sonos out of its list; it is offered from
     // the network instead and driven over Connect.
@@ -526,11 +562,11 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
     let mut seen = std::collections::HashSet::new();
     devices.retain(|device| device.id.as_ref().is_none_or(|id| seen.insert(id.clone())));
 
-    let active_id = match app.remote_output() {
-        Some(output)
-            if output.id == active_id && (soloist_id.is_some() || output.is_restricted) =>
+    let active_id = match &output {
+        PlayOutput::Remote { device, .. }
+            if !device.name.is_empty() && (soloist_id.is_some() || device.is_restricted) =>
         {
-            include_output(&mut devices, output)
+            include_output(&mut devices, device)
         }
         _ => active_id,
     };
@@ -658,8 +694,10 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, popup_limit: Option<f32
                     );
                     let status = if is_soloist {
                         "Soloist".to_owned()
-                    } else if active {
+                    } else if active && playing {
                         gettext(locale, "Listening on this device").into_owned()
+                    } else if active {
+                        gettext(locale, "Play here").into_owned()
                     } else if device.is_restricted {
                         gettext(locale, "Restricted").into_owned()
                     } else if is_local {

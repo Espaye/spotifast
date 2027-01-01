@@ -1328,6 +1328,7 @@ pub enum Event {
     },
     Auth(AuthStatus),
     Playback(LocalPlayback),
+    ConnectDevices(watch::Receiver<librespot_connect::ClusterState>),
     /// Receivers seen on the local network that Spotify has not listed.
     Receivers(Vec<crate::zeroconf::Receiver>),
     /// This computer's audio outputs, for the device picker.
@@ -5018,6 +5019,9 @@ impl Worker {
                     });
                 }
                 let device_id = engine.device_id().to_string();
+                if same_account(&engine.session().username(), self.api.account().as_ref()) {
+                    self.emit(Event::ConnectDevices(engine.connect_devices()));
+                }
                 // The engine plays the kept song on now.
                 self.kept_player = None;
                 let engine = Arc::new(engine);

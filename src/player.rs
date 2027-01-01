@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use librespot_connect::{
-    ClusterUpdateEvent, ClusterUpdateReason, ConnectConfig, DjOpenings, LoadContextOptions,
-    LoadRequest, LoadRequestOptions, Options, PlayingTrack, Spirc,
+    ClusterState, ClusterUpdateEvent, ClusterUpdateReason, ConnectConfig, DjOpenings,
+    LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlayingTrack, Spirc,
 };
 use librespot_core::{
     FileId, SpotifyUri,
@@ -2488,15 +2488,17 @@ impl Engine {
         &self.session
     }
 
+    /// Includes device names from registration, before the first change
+    /// arrives. Reading this watch never requests a transfer or a scan.
+    pub(crate) fn connect_devices(&self) -> tokio::sync::watch::Receiver<ClusterState> {
+        self.spirc.watch_cluster_state()
+    }
+
     /// The device Spotify's Connect cluster names as playing. Known from
     /// the moment the session connects, and by its Connect id even for a
     /// Sonos, which the Web API reports without one.
     pub fn active_device(&self) -> Option<String> {
-        self.spirc
-            .watch_cluster_state()
-            .borrow()
-            .active_device_id
-            .clone()
+        self.connect_devices().borrow().active_device_id.clone()
     }
 
     /// Whether `device` has told since `since` that it plays DJ: a song or

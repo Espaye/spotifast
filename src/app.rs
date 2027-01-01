@@ -9261,8 +9261,8 @@ impl App {
             && self.settings.theme == ThemeChoice::System
             && !self.custom_themes.follows_omarchy();
         let shown = fastframe_theme::Base::from_dark(ctx.theme() == egui::Theme::Dark);
-        let in_pair = draft.editing().is_some()
-            && self.settings.theme_pair.filename(base) == draft.editing();
+        let in_pair =
+            draft.editing().is_some() && self.settings.theme_pair.filename(base) == draft.editing();
         let paired = follows
             && (shown == base || in_pair)
             && self.settings.theme_pair.set(base, Some(&saved));
@@ -48998,7 +48998,11 @@ mod tests {
         settle_theme_save(&mut app, &ctx);
         assert!(app.theme_draft.is_some());
         assert_eq!(app.settings.custom_theme, None);
-        assert!(app.toasts.iter().any(|toast| toast.kind == ToastKind::Error));
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Error)
+        );
     }
 
     /// Follow system keeps following when the new theme suits the mode the

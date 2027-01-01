@@ -167,8 +167,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     if draft != before {
         app.actions.push(Action::UpdateThemeDraft(Box::new(draft)));
     }
-    app.actions
-        .extend(restart.map(Action::RestartThemeDraft).into_iter().chain(ending));
+    app.actions.extend(
+        restart
+            .map(Action::RestartThemeDraft)
+            .into_iter()
+            .chain(ending),
+    );
 }
 
 /// The theme's name to type over, and the two ways out.
@@ -349,8 +353,10 @@ fn code_field(
     {
         draft.change(key, color);
     }
+    // Asked first: the closure below holds the context's lock.
+    let editing = response.has_focus();
     ui.data_mut(|data| {
-        if response.has_focus() {
+        if editing {
             data.insert_temp(typed_id, text);
         } else {
             data.remove_temp::<String>(typed_id);
@@ -443,7 +449,13 @@ fn warning_bar(
         .as_ref()
         .map_or(0.0, |fix| theme::soft_button_width(ui, fix));
     let width = ui.available_width();
-    let text_width = width - 32.0 - if fix.is_some() { button_width + 14.0 } else { 0.0 };
+    let text_width = width
+        - 32.0
+        - if fix.is_some() {
+            button_width + 14.0
+        } else {
+            0.0
+        };
     let galley = crate::bidi::layout(
         ui.painter(),
         &text,
@@ -487,7 +499,10 @@ fn warning_bar(
 fn expander(ui: &mut egui::Ui, palette: &Palette, label: &str, open: bool) -> egui::Response {
     let font = theme::semibold(13.5);
     let galley = crate::bidi::layout_line(ui.painter(), label, font, palette.secondary);
-    let size = vec2(2.0 + 16.0 + 6.0 + galley.size().x, galley.size().y.max(24.0));
+    let size = vec2(
+        2.0 + 16.0 + 6.0 + galley.size().x,
+        galley.size().y.max(24.0),
+    );
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), open, label)
@@ -503,7 +518,8 @@ fn expander(ui: &mut egui::Ui, palette: &Palette, label: &str, open: bool) -> eg
     let icon_rect = Rect::from_center_size(center, Vec2::splat(16.0));
     theme::paint_icon(ui, icon, icon_rect, 16.0, color);
     let at = pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley_with_override_text_color(at, galley, color);
+    ui.painter()
+        .galley_with_override_text_color(at, galley, color);
     theme::focus_ring(ui, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -517,9 +533,7 @@ pub(super) fn new_tile(
 ) -> egui::Response {
     let (cell, response) =
         ui.allocate_exact_size(vec2(size.x, size.y + 7.0 + 18.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     if response.gained_focus() {
         response.scroll_to_me(None);
     }

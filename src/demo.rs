@@ -6036,7 +6036,9 @@ mod tests {
         }
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.page(), &Page::Home, "there is no page of recents");
-        assert!(has_label(&tree, "Recent searches"));
+        let heading =
+            |(_, node): &(_, egui::accesskit::Node)| node.value() == Some("Recent searches");
+        assert!(tree.nodes.iter().any(heading));
         accessible_node(&tree, &format!("{}, Artist", singer.name), Role::Button);
         accessible_node(&tree, "Khruangbin, Search", Role::Button);
         accessible_node(&tree, "Clear recent searches", Role::Button);
@@ -6297,7 +6299,9 @@ mod tests {
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let has = |tree: &egui::accesskit::TreeUpdate, name: &str| {
-            tree.nodes.iter().any(|(_, node)| node.label() == Some(name))
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(name))
         };
         assert!(has(&tree, "Gapless playback"), "Playback opens first");
         assert!(!has(&tree, "Compact track list"));
@@ -8046,10 +8050,18 @@ mod tests {
         }
 
         let accent = app.palette.accent;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
-            crate::ui::devices::popup(&mut app, &ctx);
-        });
-        output.textures_delta.clear();
+        // These frames move the clock on, so the popup ends faded in.
+        let mut draw = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+                crate::ui::devices::popup(&mut app, &ctx);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        for _ in 0..30 {
+            draw();
+        }
+        let output = draw();
         let dots = output.shapes.iter().filter(|shape| {
             matches!(&shape.shape, egui::epaint::Shape::Circle(dot)
                 if dot.radius == 4.0 && dot.fill == accent)
@@ -10469,7 +10481,9 @@ mod tests {
         app.open(Page::Settings);
         crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Appearance);
         let has = |tree: &egui::accesskit::TreeUpdate, name: &str| {
-            tree.nodes.iter().any(|(_, node)| node.label() == Some(name))
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(name))
         };
         let click = |app: &mut App, name: &str| {
             accessible_frame(&ctx, app, vec![]);
@@ -11042,7 +11056,7 @@ mod tests {
                 );
             } else {
                 assert!(
-                    matches!(app.actions.as_slice(), [Action::Open(Page::Album(id))] if id == &album_id)
+                    matches!(app.actions.as_slice(), [Action::RememberSearchItem(_), Action::Open(Page::Album(id))] if id == &album_id)
                 );
             }
             app.backend.shutdown();

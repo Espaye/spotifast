@@ -4734,4 +4734,66 @@ msgid "#{rank} in the world"
 msgstr ""
 
 msgid "Your liked songs"
+
+msgid "Playback"
+msgstr ""
+
+msgid "Window and startup"
+msgstr ""
+
+msgid "Visualiser"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Updates and about"
+msgstr ""
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr ""
+
+msgid "What plays, how good it sounds, and where."
+msgstr ""
+
+msgid "Theme, colour and size."
+msgstr ""
+
+msgid "How Spotifast sits on your desktop."
+msgstr ""
+
+msgid "Moving pictures for your music."
+msgstr ""
+
+msgid "A small player with skins."
+msgstr ""
+
+msgid "Play music you already have on this computer."
+msgstr ""
+
+msgid "What Spotifast keeps on this computer."
+msgstr ""
+
+msgid "Proxy for Spotifast's network requests."
+msgstr ""
+
+msgid "Results"
+msgstr ""
+
+msgid "Size and language"
+msgstr ""
+
+msgid "Lists"
+msgstr ""
+
+msgid "Themes folder"
+msgstr ""
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr ""
+
+msgid "Player bar"
+msgstr ""
+
+msgid "All skins"
 msgstr ""

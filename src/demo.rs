@@ -6134,6 +6134,7 @@ mod tests {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("settings-search");
         app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Appearance);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let field = accessible_node(&tree, "Search settings", Role::TextInput);
@@ -6278,6 +6279,58 @@ mod tests {
             .into_iter()
             .map(|(text, _)| text)
             .collect()
+    }
+
+    /// Whether a settings search came up empty. The list beside the results
+    /// always names the sections, so a section's name proves nothing.
+    fn nothing_found(text: &[String]) -> bool {
+        text.iter().any(|text| text.starts_with("No settings for"))
+    }
+
+    /// The list opens one section at a time, and a search looks through all
+    /// of them. Choosing a section ends the search.
+    #[test]
+    fn choosing_a_settings_section_shows_its_rows_alone() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("settings-sections");
+        app.open(Page::Settings);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let has = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            tree.nodes.iter().any(|(_, node)| node.label() == Some(name))
+        };
+        assert!(has(&tree, "Gapless playback"), "Playback opens first");
+        assert!(!has(&tree, "Compact track list"));
+
+        let section = accessible_node(&tree, "Appearance", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(section, AccessibleAction::Click, None)],
+        );
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(has(&tree, "Compact track list"));
+        assert!(!has(&tree, "Gapless playback"));
+
+        let text = settings_text(&ctx, &mut app, "compact");
+        assert!(text.iter().any(|text| text == "Results"));
+        let text = settings_text(&ctx, &mut app, "gapless");
+        assert!(!nothing_found(&text), "a search leaves the open section");
+
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let section = accessible_node(&tree, "Storage", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(section, AccessibleAction::Click, None)],
+        );
+        assert_eq!(settings_filter(&ctx), "");
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(has(&tree, "Clear artwork"));
+        assert!(!has(&tree, "Gapless playback"));
+        app.backend.shutdown();
     }
 
     #[test]
@@ -6550,20 +6603,16 @@ mod tests {
     fn settings_search_never_shows_a_section_for_an_unavailable_row() {
         let (ctx, mut app) = accessible_app("settings-search-availability");
         let text = settings_text(&ctx, &mut app, "Show in taskbar");
-        assert_eq!(text.iter().any(|text| text == "Mini player"), cfg!(windows));
-        if !cfg!(windows) {
-            assert!(text.iter().any(|text| text.starts_with("No settings for")));
-        }
+        assert_eq!(nothing_found(&text), !cfg!(windows));
         app.demo_windows_controls = true;
         let text = settings_text(&ctx, &mut app, "Show in taskbar");
-        assert!(text.iter().any(|text| text == "Mini player"));
+        assert!(!nothing_found(&text));
         assert!(text.iter().any(|text| text == "Show in taskbar"));
 
         app.settings.web_client_id = None;
         app.web_app = None;
         let text = settings_text(&ctx, &mut app, "Spotifast registered");
-        assert!(!text.iter().any(|text| text == "Account"));
-        assert!(text.iter().any(|text| text.starts_with("No settings for")));
+        assert!(nothing_found(&text));
         app.settings.web_client_id = Some("test-client".into());
         app.web_app = Some("test-client".into());
         let text = settings_text(&ctx, &mut app, "Spotifast registered");
@@ -7045,6 +7094,7 @@ mod tests {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("winamp-taskbar-setting");
         app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::MiniPlayer);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         if !cfg!(windows) {
@@ -7087,15 +7137,13 @@ mod tests {
         use egui::accesskit::{Role, Toggled};
         let (ctx, mut app) = accessible_app("autoscroll-setting");
         let text = settings_text(&ctx, &mut app, "Middle-click autoscroll");
-        assert_eq!(
-            text.iter().any(|text| text == "Appearance"),
-            cfg!(target_os = "linux")
-        );
+        assert_eq!(nothing_found(&text), !cfg!(target_os = "linux"));
         if !cfg!(target_os = "linux") {
             app.backend.shutdown();
             return;
         }
         app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Window);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let control = accessible_node(&tree, "Middle-click autoscroll", Role::CheckBox);
@@ -7131,12 +7179,12 @@ mod tests {
         let (ctx, mut app) = accessible_app("x11-taskbar-setting");
         app.taskbar_hiding_supported = true;
         let text = settings_text(&ctx, &mut app, "Show in taskbar");
-        assert!(text.iter().any(|text| text == "Mini player"));
+        assert!(!nothing_found(&text));
         assert!(text.iter().any(|text| text == "Show in taskbar"));
 
         app.taskbar_hiding_supported = false;
         let text = settings_text(&ctx, &mut app, "Show in taskbar");
-        assert_eq!(text.iter().any(|text| text == "Mini player"), cfg!(windows));
+        assert_eq!(nothing_found(&text), !cfg!(windows));
         app.backend.shutdown();
     }
 
@@ -7147,6 +7195,7 @@ mod tests {
         app.window_level_supported = false;
         app.settings.winamp_on_top = true;
         app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::MiniPlayer);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let id = accessible_node(&tree, "Always on top", Role::CheckBox);
@@ -10186,6 +10235,7 @@ mod tests {
         assert_eq!(app.locale, Locale::Spanish);
         // The English search text no longer matches the Spanish row.
         crate::ui::settings::clear_search(&ctx);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Appearance);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, &gettext(Locale::Spanish, "Home"), Role::Button);
@@ -11802,6 +11852,7 @@ mod tests {
         populate(&mut app);
         app.settings.zoom = 1.0;
         app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Appearance);
 
         let mut placed: Vec<(String, f32, f32)> = Vec::new();
         let input = egui::RawInput {
@@ -11888,6 +11939,7 @@ mod tests {
         // the rate MilkDrop reported.
         app.screen_hz = 60;
         app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Visualiser);
 
         // Read labels from the real Settings page.
         let drawn = |app: &mut App, ctx: &egui::Context| -> Vec<String> {
@@ -11970,6 +12022,7 @@ mod tests {
         app.attach(&ctx);
         populate(&mut app);
         app.open(Page::Settings);
+        crate::ui::settings::open_section(&ctx, crate::ui::settings::Section::Visualiser);
 
         // Read labels from the real Settings page.
         let drawn = |app: &mut App, ctx: &egui::Context| -> Vec<String> {

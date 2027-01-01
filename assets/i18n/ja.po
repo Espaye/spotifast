@@ -4943,3 +4943,66 @@ msgstr "世界{rank}位"
 
 msgid "Your liked songs"
 msgstr "あなたのお気に入りの曲"
+
+msgid "Playback"
+msgstr "再生"
+
+msgid "Window and startup"
+msgstr "ウィンドウと起動"
+
+msgid "Visualiser"
+msgstr "ビジュアライザー"
+
+msgid "Network"
+msgstr "ネットワーク"
+
+msgid "Updates and about"
+msgstr "アップデートと情報"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "サインイン中のアカウントと、Spotify への接続方法。"
+
+msgid "What plays, how good it sounds, and where."
+msgstr "再生する内容、音質、再生する場所。"
+
+msgid "Theme, colour and size."
+msgstr "テーマ、色、サイズ。"
+
+msgid "How Spotifast sits on your desktop."
+msgstr "デスクトップでの Spotifast の動作。"
+
+msgid "Moving pictures for your music."
+msgstr "音楽に合わせて動く映像。"
+
+msgid "A small player with skins."
+msgstr "スキンを使える小さなプレーヤー。"
+
+msgid "Play music you already have on this computer."
+msgstr "このコンピューターにある音楽を再生します。"
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast がこのコンピューターに保存するもの。"
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast のネットワーク通信に使うプロキシ。"
+
+msgid "Results"
+msgstr "検索結果"
+
+msgid "Size and language"
+msgstr "サイズと言語"
+
+msgid "Lists"
+msgstr "リスト"
+
+msgid "Themes folder"
+msgstr "テーマフォルダ"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "テーマは小さなファイルです。ほかの人のテーマを入れたり、自分のテーマを共有したりできます。"
+
+msgid "Player bar"
+msgstr "プレーヤーバー"
+
+msgid "All skins"
+msgstr "すべてのスキン"

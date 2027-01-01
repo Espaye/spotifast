@@ -4970,3 +4970,66 @@ msgstr "Nummer {rank} van de wereld"
 
 msgid "Your liked songs"
 msgstr "Je gelikete nummers"
+
+msgid "Playback"
+msgstr "Afspelen"
+
+msgid "Window and startup"
+msgstr "Venster en opstarten"
+
+msgid "Visualiser"
+msgstr "Visualisatie"
+
+msgid "Network"
+msgstr "Netwerk"
+
+msgid "Updates and about"
+msgstr "Updates en over"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Wie is ingelogd en hoe Spotifast Spotify bereikt."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Wat er speelt, hoe goed het klinkt en waar."
+
+msgid "Theme, colour and size."
+msgstr "Thema, kleur en grootte."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Hoe Spotifast zich op je bureaublad gedraagt."
+
+msgid "Moving pictures for your music."
+msgstr "Bewegend beeld bij je muziek."
+
+msgid "A small player with skins."
+msgstr "Een kleine speler met skins."
+
+msgid "Play music you already have on this computer."
+msgstr "Speel muziek die je al op deze computer hebt."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Wat Spotifast op deze computer bewaart."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proxy voor de netwerkverzoeken van Spotifast."
+
+msgid "Results"
+msgstr "Resultaten"
+
+msgid "Size and language"
+msgstr "Grootte en taal"
+
+msgid "Lists"
+msgstr "Lijsten"
+
+msgid "Themes folder"
+msgstr "Themamap"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Elk thema is een klein bestand. Zet er een van iemand anders in of deel dat van jou."
+
+msgid "Player bar"
+msgstr "Spelerbalk"
+
+msgid "All skins"
+msgstr "Alle skins"

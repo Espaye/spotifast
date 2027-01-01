@@ -4899,3 +4899,66 @@ msgstr "#{rank} di dunia"
 
 msgid "Your liked songs"
 msgstr "Lagu yang Anda sukai"
+
+msgid "Playback"
+msgstr "Pemutaran"
+
+msgid "Window and startup"
+msgstr "Jendela dan mulai"
+
+msgid "Visualiser"
+msgstr "Visualisator"
+
+msgid "Network"
+msgstr "Jaringan"
+
+msgid "Updates and about"
+msgstr "Pembaruan dan tentang"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Siapa yang masuk, dan cara Spotifast terhubung ke Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Apa yang diputar, sebagus apa suaranya, dan di mana."
+
+msgid "Theme, colour and size."
+msgstr "Tema, warna, dan ukuran."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Cara Spotifast tampil di desktop Anda."
+
+msgid "Moving pictures for your music."
+msgstr "Gambar bergerak untuk musik Anda."
+
+msgid "A small player with skins."
+msgstr "Pemutar kecil dengan skin."
+
+msgid "Play music you already have on this computer."
+msgstr "Putar musik yang sudah ada di komputer ini."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Yang disimpan Spotifast di komputer ini."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proksi untuk permintaan jaringan Spotifast."
+
+msgid "Results"
+msgstr "Hasil"
+
+msgid "Size and language"
+msgstr "Ukuran dan bahasa"
+
+msgid "Lists"
+msgstr "Daftar"
+
+msgid "Themes folder"
+msgstr "Folder tema"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Setiap tema adalah file kecil. Masukkan tema dari orang lain, atau bagikan milik Anda."
+
+msgid "Player bar"
+msgstr "Bilah pemutar"
+
+msgid "All skins"
+msgstr "Semua skin"

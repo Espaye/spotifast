@@ -4791,3 +4791,66 @@ msgstr "全球第 {rank} 名"
 
 msgid "Your liked songs"
 msgstr "你按讚的歌曲"
+
+msgid "Playback"
+msgstr "播放"
+
+msgid "Window and startup"
+msgstr "視窗與啟動"
+
+msgid "Visualiser"
+msgstr "視覺化效果"
+
+msgid "Network"
+msgstr "網路"
+
+msgid "Updates and about"
+msgstr "更新與關於"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "目前登入的帳戶，以及 Spotifast 連線至 Spotify 的方式。"
+
+msgid "What plays, how good it sounds, and where."
+msgstr "播放什麼、音質如何、在哪裡播放。"
+
+msgid "Theme, colour and size."
+msgstr "主題、色彩與大小。"
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Spotifast 在桌面上的顯示方式。"
+
+msgid "Moving pictures for your music."
+msgstr "隨音樂變化的動態畫面。"
+
+msgid "A small player with skins."
+msgstr "支援面板的小型播放器。"
+
+msgid "Play music you already have on this computer."
+msgstr "播放這部電腦上已有的音樂。"
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast 保存在這部電腦上的內容。"
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast 網路請求使用的 Proxy。"
+
+msgid "Results"
+msgstr "結果"
+
+msgid "Size and language"
+msgstr "大小與語言"
+
+msgid "Lists"
+msgstr "清單"
+
+msgid "Themes folder"
+msgstr "主題資料夾"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "每個主題都是一個小檔案。可以放入別人的主題，也可以分享你的主題。"
+
+msgid "Player bar"
+msgstr "播放列"
+
+msgid "All skins"
+msgstr "所有面板"

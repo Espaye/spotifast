@@ -4960,3 +4960,66 @@ msgstr "Nº {rank} no mundo"
 
 msgid "Your liked songs"
 msgstr "Suas músicas curtidas"
+
+msgid "Playback"
+msgstr "Reprodução"
+
+msgid "Window and startup"
+msgstr "Janela e inicialização"
+
+msgid "Visualiser"
+msgstr "Visualizador"
+
+msgid "Network"
+msgstr "Rede"
+
+msgid "Updates and about"
+msgstr "Atualizações e sobre"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Quem está conectado e como o Spotifast acessa o Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "O que toca, com que qualidade e onde."
+
+msgid "Theme, colour and size."
+msgstr "Tema, cor e tamanho."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Como o Spotifast se comporta na área de trabalho."
+
+msgid "Moving pictures for your music."
+msgstr "Imagens em movimento para a sua música."
+
+msgid "A small player with skins."
+msgstr "Um player pequeno com skins."
+
+msgid "Play music you already have on this computer."
+msgstr "Toque as músicas que você já tem neste computador."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "O que o Spotifast guarda neste computador."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proxy para as solicitações de rede do Spotifast."
+
+msgid "Results"
+msgstr "Resultados"
+
+msgid "Size and language"
+msgstr "Tamanho e idioma"
+
+msgid "Lists"
+msgstr "Listas"
+
+msgid "Themes folder"
+msgstr "Pasta de temas"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Cada tema é um arquivo pequeno. Adicione o de outra pessoa ou compartilhe o seu."
+
+msgid "Player bar"
+msgstr "Barra do player"
+
+msgid "All skins"
+msgstr "Todas as skins"

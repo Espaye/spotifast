@@ -4932,3 +4932,66 @@ msgstr "Nummer {rank} i världen"
 
 msgid "Your liked songs"
 msgstr "Dina gillade låtar"
+
+msgid "Playback"
+msgstr "Uppspelning"
+
+msgid "Window and startup"
+msgstr "Fönster och start"
+
+msgid "Visualiser"
+msgstr "Visualiserare"
+
+msgid "Network"
+msgstr "Nätverk"
+
+msgid "Updates and about"
+msgstr "Uppdateringar och om"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Vem som är inloggad och hur Spotifast når Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Vad som spelas, hur bra det låter och var."
+
+msgid "Theme, colour and size."
+msgstr "Tema, färg och storlek."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Hur Spotifast beter sig på skrivbordet."
+
+msgid "Moving pictures for your music."
+msgstr "Rörliga bilder till din musik."
+
+msgid "A small player with skins."
+msgstr "En liten spelare med skal."
+
+msgid "Play music you already have on this computer."
+msgstr "Spela musik som du redan har på den här datorn."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Vad Spotifast sparar på den här datorn."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proxy för Spotifasts nätverksförfrågningar."
+
+msgid "Results"
+msgstr "Resultat"
+
+msgid "Size and language"
+msgstr "Storlek och språk"
+
+msgid "Lists"
+msgstr "Listor"
+
+msgid "Themes folder"
+msgstr "Temamapp"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Varje tema är en liten fil. Lägg till ett från någon annan eller dela ditt eget."
+
+msgid "Player bar"
+msgstr "Spelarfält"
+
+msgid "All skins"
+msgstr "Alla skal"

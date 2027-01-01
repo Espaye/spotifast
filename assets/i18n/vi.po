@@ -4894,3 +4894,66 @@ msgstr "Hạng {rank} trên thế giới"
 
 msgid "Your liked songs"
 msgstr "Bài hát bạn đã thích"
+
+msgid "Playback"
+msgstr "Phát nhạc"
+
+msgid "Window and startup"
+msgstr "Cửa sổ và khởi động"
+
+msgid "Visualiser"
+msgstr "Trình hiển thị nhạc"
+
+msgid "Network"
+msgstr "Mạng"
+
+msgid "Updates and about"
+msgstr "Cập nhật và giới thiệu"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Ai đang đăng nhập và cách Spotifast kết nối với Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Phát gì, chất lượng ra sao và phát ở đâu."
+
+msgid "Theme, colour and size."
+msgstr "Chủ đề, màu sắc và kích thước."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Cách Spotifast hoạt động trên màn hình của bạn."
+
+msgid "Moving pictures for your music."
+msgstr "Hình ảnh chuyển động theo nhạc của bạn."
+
+msgid "A small player with skins."
+msgstr "Trình phát nhỏ có thể đổi giao diện."
+
+msgid "Play music you already have on this computer."
+msgstr "Phát nhạc bạn đã có trên máy tính này."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Những gì Spotifast lưu trên máy tính này."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Proxy cho các yêu cầu mạng của Spotifast."
+
+msgid "Results"
+msgstr "Kết quả"
+
+msgid "Size and language"
+msgstr "Kích thước và ngôn ngữ"
+
+msgid "Lists"
+msgstr "Danh sách"
+
+msgid "Themes folder"
+msgstr "Thư mục chủ đề"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Mỗi chủ đề là một tệp nhỏ. Thêm chủ đề của người khác hoặc chia sẻ chủ đề của bạn."
+
+msgid "Player bar"
+msgstr "Thanh trình phát"
+
+msgid "All skins"
+msgstr "Tất cả giao diện"

@@ -1,11 +1,13 @@
 //! The Settings page.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke, Vec2, vec2};
+use egui::{
+    Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, UiBuilder, Vec2, pos2, vec2,
+};
 
 use crate::api::models::pick_image;
 use crate::app::App;
 use crate::i18n::{gettext, ngettext, pgettext};
-use crate::model::{Action, Dialog};
+use crate::model::{Action, Dialog, Page};
 use crate::settings::{LanguageChoice, ProxyMode, ThemeChoice};
 use crate::theme::{self, Icon, Palette};
 use crate::winamp::SkinKind;
@@ -15,6 +17,23 @@ use super::widgets;
 const PLAYBACK_DIRTY_ID: &str = "playback-settings-dirty";
 pub(crate) const PERSONAL_APP_FOCUS_ID: &str = "focus-personal-app-setup";
 const SETTINGS_FILTER_ID: &str = "settings-filter";
+const SETTINGS_SECTION_ID: &str = "settings-section";
+
+/// How wide the list of sections is beside the page, with its margins.
+const SECTIONS_WIDTH: f32 = 232.0;
+/// A page narrower than this has its sections as a row of chips on top.
+const SECTIONS_BESIDE_MIN: f32 = 640.0;
+/// The widest the chosen section gets.
+const PANE_MAX_WIDTH: f32 = 740.0;
+/// The space between a row's text and its control.
+const ROW_GAP: f32 = 20.0;
+/// The narrowest a row's text gets beside its control, before the control
+/// goes on a line of its own.
+const ROW_TEXT_MIN_WIDTH: f32 = 140.0;
+/// A row narrower than this always has its control below its text.
+const ROW_STACKED_BELOW: f32 = 420.0;
+/// The room a control may take beside the text when it asks for none.
+const ROW_CONTROL_WIDTH: f32 = 260.0;
 
 use super::skin_cards::{self, Card};
 use crate::skin_previews::BUILT_IN;
@@ -28,6 +47,117 @@ pub(crate) fn row_matches(needle: &str, title: &str, description: &str) -> bool 
         return true;
     }
     title.to_lowercase().contains(&needle) || description.to_lowercase().contains(&needle)
+}
+
+/// The parts of the page, in the order the list shows them. One is open at
+/// a time, and a search looks through all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    Account,
+    Playback,
+    Equalizer,
+    Appearance,
+    Window,
+    Visualiser,
+    MiniPlayer,
+    LocalFiles,
+    Storage,
+    Network,
+    About,
+}
+
+impl Section {
+    const ALL: [Self; 11] = [
+        Self::Account,
+        Self::Playback,
+        Self::Equalizer,
+        Self::Appearance,
+        Self::Window,
+        Self::Visualiser,
+        Self::MiniPlayer,
+        Self::LocalFiles,
+        Self::Storage,
+        Self::Network,
+        Self::About,
+    ];
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Account => Icon::User,
+            Self::Playback => Icon::CirclePlay,
+            Self::Equalizer => Icon::Sliders,
+            Self::Appearance => Icon::Palette,
+            Self::Window => Icon::AppWindow,
+            Self::Visualiser => Icon::AudioLines,
+            Self::MiniPlayer => Icon::PictureInPicture,
+            Self::LocalFiles => Icon::Folder,
+            Self::Storage => Icon::HardDrive,
+            Self::Network => Icon::Globe,
+            Self::About => Icon::Info,
+        }
+    }
+
+    fn title(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Account => gettext(locale, "Account"),
+            Self::Playback => gettext(locale, "Playback"),
+            Self::Equalizer => gettext(locale, "Equalizer"),
+            Self::Appearance => gettext(locale, "Appearance"),
+            Self::Window => gettext(locale, "Window and startup"),
+            Self::Visualiser => gettext(locale, "Visualiser"),
+            Self::MiniPlayer => gettext(locale, "Mini player"),
+            Self::LocalFiles => gettext(locale, "Local files"),
+            Self::Storage => gettext(locale, "Storage"),
+            // Translators: the settings section that holds the proxy.
+            Self::Network => gettext(locale, "Network"),
+            Self::About => gettext(locale, "Updates and about"),
+        }
+    }
+
+    /// The line under the section's title.
+    fn lead(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Account => gettext(
+                locale,
+                "Who is signed in, and how Spotifast reaches Spotify.",
+            ),
+            Self::Playback => gettext(locale, "What plays, how good it sounds, and where."),
+            Self::Equalizer => gettext(
+                locale,
+                "A ten-band equalizer for playback on this computer. It does not affect other devices.",
+            ),
+            Self::Appearance => gettext(locale, "Theme, colour and size."),
+            Self::Window => gettext(locale, "How Spotifast sits on your desktop."),
+            Self::Visualiser => gettext(locale, "Moving pictures for your music."),
+            Self::MiniPlayer => gettext(locale, "A small player with skins."),
+            Self::LocalFiles => gettext(locale, "Play music you already have on this computer."),
+            Self::Storage => gettext(locale, "What Spotifast keeps on this computer."),
+            Self::Network => gettext(locale, "Proxy for Spotifast's network requests."),
+            Self::About => "".into(),
+        }
+    }
+
+    /// Whether the section has anything to show now.
+    fn available(self, app: &App) -> bool {
+        match self {
+            Self::Equalizer => app.audio_processing_available(),
+            Self::Visualiser => app.visualizers_available(),
+            Self::LocalFiles => !app.settings.soloist_enabled,
+            _ => true,
+        }
+    }
+}
+
+/// Opens one section of the page, now or the next time the page shows.
+pub(crate) fn open_section(ctx: &egui::Context, section: Section) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_SECTION_ID), section));
+}
+
+/// The open section: the last one chosen, while it has something to show.
+fn current_section(app: &App, ctx: &egui::Context) -> Section {
+    ctx.data(|data| data.get_temp::<Section>(egui::Id::unique(SETTINGS_SECTION_ID)))
+        .filter(|section| section.available(app))
+        .unwrap_or(Section::Playback)
 }
 
 /// Text shared by section selection and the rendered row. Conditional rows
@@ -75,7 +205,7 @@ fn eq_preset_controls(app: &mut App, ui: &mut egui::Ui, current: Option<&str>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(8.0);
         let field = Frame::new()
-            .fill(palette.surface)
+            .fill(palette.surface_hover)
             .corner_radius(CornerRadius::same(theme::RADIUS))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
@@ -153,7 +283,14 @@ pub(super) fn filtered_row(
     control: impl FnOnce(&mut egui::Ui),
 ) {
     if row.matches(needle, section) {
-        widgets::setting_row(ui, palette, &row.title, &row.description, control);
+        setting_line(
+            ui,
+            palette,
+            &row.title,
+            &row.description,
+            0.0,
+            Some(Box::new(control)),
+        );
     }
 }
 
@@ -166,7 +303,7 @@ pub(super) fn filtered_note(
     row: &RowText<'_>,
 ) {
     if row.matches(needle, section) {
-        widgets::setting_note(ui, palette, &row.title, &row.description);
+        setting_line(ui, palette, &row.title, &row.description, 0.0, None);
     }
 }
 
@@ -181,15 +318,151 @@ fn filtered_row_sized(
     control: impl FnOnce(&mut egui::Ui),
 ) {
     if row.matches(needle, section) {
-        widgets::setting_row_sized(
+        setting_line(
             ui,
             palette,
             &row.title,
             &row.description,
             control_width,
-            control,
+            Some(Box::new(control)),
         );
     }
+}
+
+/// Whether any of `rows` has something to show for the query.
+fn any_matches(needle: &str, section: &str, rows: &[&RowText<'_>]) -> bool {
+    rows.iter().any(|row| row.matches(needle, section))
+}
+
+/// Draws one row of a card: a hairline between it and the row above, and the
+/// card's margins around `add_contents`.
+pub(super) fn card_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let top = ui.cursor().top();
+    if top > ui.max_rect().top() + 0.5 {
+        let line = Stroke::new(1.0, palette.text.gamma_multiply(0.05));
+        ui.painter().hline(ui.max_rect().x_range(), top, line);
+    }
+    Frame::new()
+        .inner_margin(Margin::symmetric(16, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui);
+        });
+}
+
+type Control<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
+
+/// A labelled row: the text on the left and the control on the right, each
+/// centred in the row, or the control below the text where both do not fit.
+/// The control is measured as drawn, and the row laid out again with its
+/// size in the one frame that size changed.
+fn setting_line(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    title: &str,
+    description: &str,
+    control_width: f32,
+    control: Option<Control<'_>>,
+) {
+    card_row(ui, palette, |ui| {
+        let id = ui.unique_id().with(("settings-line", title));
+        let measured = ui
+            .data(|data| data.get_temp::<Vec2>(id))
+            .unwrap_or_default();
+        let width = ui.available_width();
+        let needed = measured.x.max(control_width);
+        let beside = control.is_none()
+            || (width >= ROW_STACKED_BELOW && width - needed - ROW_GAP >= ROW_TEXT_MIN_WIDTH);
+        let text_width = match control {
+            Some(_) if beside => width - needed - ROW_GAP,
+            _ => width,
+        };
+        let line = |text: &str, font: egui::FontId, color: egui::Color32| {
+            crate::bidi::layout(
+                ui.painter(),
+                text,
+                font,
+                color,
+                text_width,
+                usize::MAX,
+                None,
+            )
+        };
+        let title = line(title, theme::medium(14.5), palette.text);
+        let description = (!description.is_empty())
+            .then(|| line(description, theme::regular(12.5), palette.secondary));
+        let text_height = title.size().y
+            + description
+                .as_ref()
+                .map_or(0.0, |description| description.size().y + 3.0);
+        let words = |ui: &mut egui::Ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.add(egui::Label::new(title));
+            if let Some(description) = description {
+                ui.add(egui::Label::new(description));
+            }
+        };
+        let drawn = if beside {
+            let height = text_height.max(measured.y).max(38.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            let text_rect = Rect::from_min_size(
+                pos2(rect.left(), rect.center().y - text_height / 2.0),
+                vec2(text_width, text_height),
+            );
+            words(
+                &mut ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(text_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                ),
+            );
+            let Some(control) = control else {
+                return;
+            };
+            let room = (control_width + 16.0)
+                .max(ROW_CONTROL_WIDTH)
+                .max(measured.x)
+                .min(width - ROW_TEXT_MIN_WIDTH - ROW_GAP);
+            let control_height = if measured.y > 0.0 { measured.y } else { height };
+            let control_rect = Rect::from_center_size(
+                pos2(rect.right() - room / 2.0, rect.center().y),
+                vec2(room, control_height),
+            );
+            let mut child = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(control_rect)
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            child.spacing_mut().item_spacing.x = 8.0;
+            control(&mut child);
+            child.min_size()
+        } else {
+            words(ui);
+            let Some(control) = control else {
+                return;
+            };
+            ui.add_space(10.0);
+            ui.allocate_ui_with_layout(
+                vec2(width, measured.y.max(1.0)),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                    control(ui);
+                },
+            )
+            .response
+            .rect
+            .size()
+        };
+        if (drawn - measured).abs().max_elem() > 0.5 {
+            ui.data_mut(|data| data.insert_temp(id, drawn));
+            ui.ctx().request_discard("a settings control changed size");
+        }
+    });
 }
 
 /// Fills a settings slider's rail up to the handle with the accent. The
@@ -204,8 +477,9 @@ fn slider_rail_style(style: &mut egui::Style, palette: &Palette) {
 /// Shapes a settings slider's value box like the pill-shaped buttons in the
 /// other settings rows.
 fn slider_value_style(style: &mut egui::Style, palette: &Palette) {
-    style.visuals.widgets.inactive.bg_fill = palette.surface;
-    style.visuals.widgets.hovered.bg_fill = palette.surface_hover;
+    // The box sits on a card of `surface`, so it starts a step above it.
+    style.visuals.widgets.inactive.bg_fill = palette.surface_hover;
+    style.visuals.widgets.hovered.bg_fill = palette.surface_active;
     style.visuals.widgets.active.bg_fill = palette.surface_active;
     let pill = CornerRadius::same(14);
     for widget in [
@@ -326,8 +600,8 @@ fn frame_rate_dial(
     }
 }
 
-/// A line of explanation under a skin part's title, wrapped to the width
-/// like a setting row's description.
+/// A line of explanation in a card, wrapped to the width like a row's
+/// description.
 fn skin_note(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     ui.add(
         egui::Label::new(
@@ -339,55 +613,103 @@ fn skin_note(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     );
 }
 
-/// One kind of skin inside the mini player's section: a title that stands
-/// out, and what belongs to it underneath.
-fn skin_part(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    title: &str,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) {
-    ui.horizontal(|ui| {
-        let (bar, _) = ui.allocate_exact_size(vec2(4.0, 22.0), egui::Sense::hover());
-        ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), palette.accent);
-        theme::text(ui, title, theme::bold(18.0), palette.text);
-    });
-    ui.add_space(6.0);
-    add_contents(ui);
-    ui.add_space(14.0);
-}
-
+/// One group of the page: its title, when it has one, and a card with its
+/// rows under it.
 fn section(
     ui: &mut egui::Ui,
     palette: &Palette,
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    ui.add_space(10.0);
-    theme::text(ui, title, theme::bold(18.0), palette.text);
-    ui.add_space(8.0);
+    ui.add_space(if title.is_empty() { 14.0 } else { 22.0 });
+    if !title.is_empty() {
+        ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            theme::text(ui, title, theme::semibold(13.5), palette.secondary);
+        });
+        ui.add_space(8.0);
+    }
     Frame::new()
-        .fill(
-            palette
-                .surface
-                .gamma_multiply(if palette.dark { 0.7 } else { 1.0 }),
-        )
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
-        // Every row leaves 10 points below itself for the next one, so the
-        // bottom margin is that much less than the top one (#1037).
-        .inner_margin(Margin {
-            left: 20,
-            right: 20,
-            top: 16,
-            bottom: 6,
-        })
+        .fill(palette.surface)
+        .corner_radius(CornerRadius::same(theme::RADIUS))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width().min(760.0));
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
             add_contents(ui);
         });
-    ui.add_space(8.0);
+}
+
+/// One section in the list beside the page.
+fn section_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    on: bool,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label)
+    });
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    let hover = crate::motion::hover(ui.ctx(), response.id, response.hovered());
+    let fill = if on { 0.10 } else { 0.05 * hover };
+    ui.painter().rect_filled(
+        rect,
+        f32::from(theme::RADIUS),
+        palette.text.gamma_multiply(fill),
+    );
+    let color = if on { palette.text } else { palette.secondary };
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), Vec2::splat(18.0));
+    let icon_color = if on { palette.accent } else { color };
+    theme::paint_icon(ui, icon, icon_rect, 18.0, icon_color);
+    let galley = crate::bidi::layout(
+        ui.painter(),
+        label,
+        theme::medium(14.0),
+        color,
+        rect.right() - 10.0 - icon_rect.right() - 12.0,
+        1,
+        Some('…'),
+    );
+    let at = pos2(
+        icon_rect.right() + 12.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(at, galley, color);
+    theme::focus_ring(ui, &response);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The button that restarts local playback for what was changed, or the
+/// line that says nothing waits for it.
+fn apply_playback(app: &mut App, ui: &mut egui::Ui, dirty: &mut bool) {
+    let palette = app.palette;
+    let locale = app.locale;
+    card_row(ui, &palette, |ui| {
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 38.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                if *dirty {
+                    let apply = gettext(locale, "Apply and restart playback");
+                    if theme::pill_button(ui, &palette, &apply, true).clicked() {
+                        app.actions.push(Action::RestartEngine);
+                        *dirty = false;
+                    }
+                    let note = gettext(locale, "Restart local playback to apply these settings.");
+                    skin_note(ui, &palette, &note);
+                } else {
+                    theme::subtle(ui, &palette, &gettext(locale, "Playback settings applied."));
+                }
+            },
+        );
+    });
 }
 
 /// What the local files row says: the folder and how many songs it holds,
@@ -465,33 +787,152 @@ pub(super) fn spotify_access_control(app: &mut App, ui: &mut egui::Ui) {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
-    ui.add_space(8.0);
-    theme::text(
-        ui,
-        gettext(locale, "Settings"),
-        theme::bold(28.0),
-        palette.text,
-    );
-    ui.add_space(4.0);
     #[cfg(feature = "demo")]
     if let Some(filter) = app.winamp.demo_settings_filter.take() {
         ui.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_FILTER_ID), filter));
     }
+    // Setting up a personal app lands on its field, which is in Account.
+    if ui
+        .data(|data| data.get_temp::<bool>(egui::Id::unique(PERSONAL_APP_FOCUS_ID)))
+        .unwrap_or(false)
+    {
+        open_section(ui.ctx(), Section::Account);
+    }
     let mut filter = ui
         .data(|data| data.get_temp::<String>(egui::Id::unique(SETTINGS_FILTER_ID)))
         .unwrap_or_default();
-    widgets::search_field(
-        ui,
-        &palette,
-        app.locale,
-        egui::Id::unique("settings-search-field"),
-        &mut filter,
-        &gettext(locale, "Search settings"),
-        ui.available_width().min(400.0),
-    );
+    let before = filter.clone();
+    let chosen = current_section(app, ui.ctx());
+    let sections: Vec<(Section, std::borrow::Cow<'static, str>)> = Section::ALL
+        .into_iter()
+        .filter(|section| section.available(app))
+        .map(|section| (section, section.title(locale)))
+        .collect();
+    let title = gettext(locale, "Settings");
+    let hint = gettext(locale, "Search settings");
+    let field_id = egui::Id::unique("settings-search-field");
+    let full = ui.available_rect_before_wrap();
+    let mut clicked = None;
+    let pane = if full.width() >= SECTIONS_BESIDE_MIN {
+        // The list stays where it is while the section beside it scrolls.
+        let view = ui.clip_rect();
+        let list = Rect::from_min_max(
+            pos2(full.left(), view.top() + 24.0),
+            pos2(full.left() + SECTIONS_WIDTH - 24.0, view.bottom()),
+        );
+        let line = full.left() + SECTIONS_WIDTH - 12.0;
+        ui.painter().vline(
+            line,
+            view.y_range(),
+            Stroke::new(1.0, palette.text.gamma_multiply(0.06)),
+        );
+        let mut ui = ui.new_child(
+            UiBuilder::new()
+                .id_salt("settings-sections")
+                .max_rect(list)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        let ui = &mut ui;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        theme::text(ui, title, theme::bold(24.0), palette.text);
+        ui.add_space(14.0);
+        let width = ui.available_width();
+        widgets::search_field(ui, &palette, locale, field_id, &mut filter, &hint, width);
+        ui.add_space(12.0);
+        egui::ScrollArea::vertical()
+            .id_salt("settings-section-list")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (section, label) in &sections {
+                    let on = filter.trim().is_empty() && *section == chosen;
+                    if section_button(ui, &palette, section.icon(), label, on).clicked() {
+                        clicked = Some(*section);
+                    }
+                }
+                ui.add_space(12.0);
+            });
+        let left = full.left() + SECTIONS_WIDTH + 16.0;
+        Rect::from_min_max(pos2(left, full.top() + 22.0), full.max)
+    } else {
+        ui.add_space(8.0);
+        theme::text(ui, title, theme::bold(24.0), palette.text);
+        ui.add_space(4.0);
+        let width = ui.available_width();
+        widgets::search_field(ui, &palette, locale, field_id, &mut filter, &hint, width);
+        ui.add_space(4.0);
+        let row = egui::Id::unique("settings-section-chips");
+        widgets::chip_row(ui, row, palette.window, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (section, label) in &sections {
+                let on = filter.trim().is_empty() && *section == chosen;
+                if theme::soft_button(ui, &palette, Some(section.icon()), label, on).clicked() {
+                    clicked = Some(*section);
+                }
+            }
+        });
+        ui.add_space(14.0);
+        ui.available_rect_before_wrap()
+    };
     let needle = filter.trim().to_lowercase();
+    ui.scope_builder(
+        UiBuilder::new()
+            .id_salt("settings-pane")
+            .max_rect(pane)
+            .layout(Layout::top_down(Align::Min)),
+        |ui| {
+            ui.set_max_width(ui.available_width().min(PANE_MAX_WIDTH));
+            contents(app, ui, chosen, &needle);
+        },
+    );
+    // A new section, or a new search, starts at its top. It is drawn in the
+    // next frame, which is also the first at the new offset.
+    if let Some(section) = clicked {
+        filter.clear();
+        open_section(ui.ctx(), section);
+        ui.ctx().request_repaint();
+    }
+    if clicked.is_some() || filter != before {
+        app.restore_scroll = Some((Page::Settings.encode(), 0.0));
+    }
     ui.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_FILTER_ID), filter));
-    ui.add_space(4.0);
+}
+
+/// The open section, or every row that answers the search.
+fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let searching = !needle.is_empty();
+    let shows = |section: Section| searching || section == chosen;
+    // A group without a title of its own goes by its section's in results.
+    let heading = |section: Section| {
+        if searching {
+            section.title(locale)
+        } else {
+            "".into()
+        }
+    };
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let title = if searching {
+        // Translators: the heading over what a settings search found.
+        gettext(locale, "Results")
+    } else {
+        chosen.title(locale)
+    };
+    theme::text(ui, title, theme::bold(26.0), palette.text);
+    let lead = chosen.lead(locale);
+    if !searching && !lead.is_empty() {
+        ui.add_space(5.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(lead)
+                    .font(theme::regular(14.0))
+                    .color(palette.secondary),
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+    }
     let dirty_id = egui::Id::unique(PLAYBACK_DIRTY_ID);
     let mut playback_dirty = ui
         .data(|data| data.get_temp::<bool>(dirty_id))
@@ -505,18 +946,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let soloist = gettext(locale, "Spotify Soloist");
     let soloist_rows = super::soloist::rows(app);
     let soloist_keywords = row_matches(
-        &needle,
+        needle,
         &soloist,
         &gettext(locale, "Playback lossless setup key download updates"),
     );
-    if soloist_keywords || section_matches(&needle, &soloist, &soloist_rows) {
+    if shows(Section::Playback)
+        && (soloist_keywords || section_matches(needle, &soloist, &soloist_rows))
+    {
         any_visible = true;
         // A word only the section knows shows it whole.
-        let rows_needle = if soloist_keywords {
-            ""
-        } else {
-            needle.as_str()
-        };
+        let rows_needle = if soloist_keywords { "" } else { needle };
         section(ui, &palette, &soloist, |ui| {
             super::soloist::settings(app, ui, rows_needle, &soloist, &soloist_rows);
         });
@@ -536,9 +975,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .is_some_and(|wanted| app.web_app.as_deref() == Some(wanted));
     let account = gettext(locale, "Account");
     let sign_out = gettext(locale, "Sign out");
+    let registration = gettext(locale, "Spotify registration");
+    let registration_group = format!("{account} {registration}");
     let account_rows = [
         RowText::new(
-            gettext(locale, "Spotify registration"),
+            gettext(locale, "Client ID"),
             if app.shared_grant && !in_use {
                 gettext(
                     locale,
@@ -582,25 +1023,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         )
         .when(!in_use && wanted.is_some()),
-        RowText::new(sign_out.clone(), account.clone()),
     ];
-    if section_matches(&needle, &account, &account_rows) {
+    if shows(Section::Account) && row_matches(needle, &format!("{sign_out} {account}"), "") {
         any_visible = true;
-        section(ui, &palette, &account, |ui| {
-            if row_matches(&needle, &format!("{sign_out} {account}"), "") {
+        section(ui, &palette, &heading(Section::Account), |ui| {
+            Frame::new().inner_margin(Margin::same(18)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     let avatar = app.user.as_ref().and_then(|user| {
-                        pick_image(&user.images, app.art_px(56.0)).map(str::to_string)
+                        pick_image(&user.images, app.art_px(64.0)).map(str::to_string)
                     });
-                    widgets::cover(ui, &palette, avatar.as_deref(), 56.0, 28.0, Icon::User);
+                    widgets::cover(ui, &palette, avatar.as_deref(), 64.0, 32.0, Icon::User);
                     ui.vertical(|ui| {
                         let name = app
                             .user
                             .as_ref()
                             .map(|user| user.name().to_string())
                             .unwrap_or_default();
-                        theme::text(ui, name, theme::semibold(16.0), palette.text);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.add_space(8.0);
+                        theme::text(ui, name, theme::bold(19.0), palette.text);
                         let product = app
                             .user
                             .as_ref()
@@ -635,17 +1077,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                     });
                 });
-                ui.add_space(10.0);
-            }
+            });
+        });
+    }
+    if shows(Section::Account) && section_matches(needle, &registration_group, &account_rows) {
+        any_visible = true;
+        section(ui, &palette, &registration, |ui| {
             // What is typed stays a draft while it is empty: clearing the
             // field must not forget the app the session signs in with.
             let draft_id = egui::Id::unique("personal-web-client-id-draft");
             let mut client_id = ui
                 .data(|data| data.get_temp::<String>(draft_id))
                 .unwrap_or_else(|| app.settings.web_client_id.clone().unwrap_or_default());
-            filtered_row(ui, &palette, &needle, &account, &account_rows[0], |ui| {
+            filtered_row(ui, &palette, needle, &registration_group, &account_rows[0], |ui| {
                 let response = Frame::new()
-                    .fill(palette.surface)
+                    .fill(palette.surface_hover)
                     .corner_radius(CornerRadius::same(theme::RADIUS))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
@@ -684,7 +1130,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             });
-            filtered_row(ui, &palette, &needle, &account, &account_rows[1], |ui| {
+            filtered_row(ui, &palette, needle, &registration_group, &account_rows[1], |ui| {
                 if theme::pill_button(ui, &palette, &gettext(locale, "Setup guide"), false)
                     .clicked()
                 {
@@ -694,9 +1140,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
             if in_use {
-                filtered_row(ui, &palette, &needle, &account, &account_rows[2], |_| {});
+                filtered_row(ui, &palette, needle, &registration_group, &account_rows[2], |_| {});
             } else if wanted.is_some() {
-                filtered_row(ui, &palette, &needle, &account, &account_rows[3], |ui| {
+                filtered_row(ui, &palette, needle, &registration_group, &account_rows[3], |ui| {
                     if theme::pill_button(ui, &palette, &gettext(locale, "Authorize"), true)
                         .clicked()
                     {
@@ -748,18 +1194,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let built_in = !app.settings.soloist_enabled;
     let audio_processing = app.audio_processing_available();
     let visualizers = app.visualizers_available();
-    let playback = if built_in {
-        gettext(locale, "Playback on this computer")
-    } else {
-        gettext(locale, "Application")
-    };
+    let playback = gettext(locale, "Playback on this computer");
     let normalize_volume = gettext(locale, "Normalize volume");
     let autoplay = gettext(locale, "Autoplay");
     let gapless = gettext(locale, "Gapless playback");
     let keep_playing = gettext(locale, "Keep music playing when the window closes");
     let audio_cache = gettext(locale, "Audio cache");
-    let apply_playback = gettext(locale, "Apply and restart playback");
-    let apply_playback_note = gettext(locale, "Restart local playback to apply these settings.");
     let show_in_dock = gettext(locale, "Show in Dock");
     let start_with_computer = gettext(locale, "Start with your computer");
     let start_choice = app.start_with_computer();
@@ -825,7 +1265,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             audio_cache.clone(),
             gettext(locale, "Save downloaded audio for later playback."),
         ),
-        RowText::new(apply_playback.clone(), apply_playback_note.clone()).when(playback_dirty),
+        RowText::new(
+            gettext(locale, "Apply and restart playback"),
+            gettext(locale, "Restart local playback to apply these settings."),
+        )
+        .when(playback_dirty),
         RowText::new(gettext(locale, "Playback settings applied"), "").when(!playback_dirty),
         RowText::new(
             gettext(locale, "MacBook notch widget"),
@@ -855,10 +1299,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for index in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12] {
         playback_rows[index].available &= built_in;
     }
-    if section_matches(&needle, &playback, &playback_rows) {
+    let player_rows = [0, 1, 2, 3, 4, 5, 7, 9, 10].map(|index| &playback_rows[index]);
+    if shows(Section::Playback) && any_matches(needle, &playback, &player_rows) {
         any_visible = true;
         section(ui, &palette, &playback, |ui| {
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[0], |ui| {
+            filtered_row(ui, &palette, needle, &playback, &playback_rows[0], |ui| {
                 if let Some(label) = action {
                     if theme::pill_button(ui, &palette, &label, true).clicked() {
                         app.actions.push(Action::EnablePlayback);
@@ -876,9 +1321,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::RestartEngine);
                 }
             });
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[1], |ui| {
+            filtered_row(ui, &palette, needle, &playback, &playback_rows[1], |ui| {
                 let response = Frame::new()
-                    .fill(palette.surface)
+                    .fill(palette.surface_hover)
                     .corner_radius(CornerRadius::same(theme::RADIUS))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
@@ -913,7 +1358,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             filtered_row_sized(
                 ui,
                 &palette,
-                &needle,
+                needle,
                 &playback,
                 &playback_rows[2],
                 choices_width,
@@ -953,7 +1398,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 },
             );
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[3], |ui| {
+            filtered_row(ui, &palette, needle, &playback, &playback_rows[3], |ui| {
                 if widgets::switch(
                     ui,
                     &palette,
@@ -966,125 +1411,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     playback_dirty = true;
                 }
             });
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[4], |ui| {
+            filtered_row(ui, &palette, needle, &playback, &playback_rows[4], |ui| {
                 if widgets::switch(ui, &palette, &autoplay, &mut app.settings.autoplay).changed() {
                     changed = true;
                     playback_dirty = true;
                 }
             });
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[5], |ui| {
+            filtered_row(ui, &palette, needle, &playback, &playback_rows[5], |ui| {
                 if widgets::switch(ui, &palette, &gapless, &mut app.settings.gapless).changed() {
                     changed = true;
                     playback_dirty = true;
                 }
             });
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[6], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &keep_playing,
-                    &mut app.settings.keep_playing_in_background,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            // Applied by the app's next pass (App::sync_dock_icon).
-            #[cfg(target_os = "macos")]
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[13], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &show_in_dock,
-                    &mut app.settings.mac_show_in_dock,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            {
-                use crate::settings::TrayIcon;
-                let choices = [
-                    (TrayIcon::Colour, pgettext(locale, "tray icon", "Colour")),
-                    (TrayIcon::White, pgettext(locale, "tray icon", "White")),
-                    (TrayIcon::Black, pgettext(locale, "tray icon", "Black")),
-                ];
-                let choice_gap = 6.0;
-                let choices_width = choices
-                    .iter()
-                    .map(|(_, label)| theme::soft_button_width(ui, label))
-                    .sum::<f32>()
-                    + choice_gap * (choices.len() - 1) as f32;
-                filtered_row_sized(
-                    ui,
-                    &palette,
-                    &needle,
-                    &playback,
-                    &playback_rows[14],
-                    choices_width,
-                    |ui| {
-                        let mut choose = |ui: &mut egui::Ui, icon: TrayIcon, label: &str| {
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                None,
-                                label,
-                                app.settings.tray_icon == icon,
-                            )
-                            .clicked()
-                                && app.settings.tray_icon != icon
-                            {
-                                app.settings.tray_icon = icon;
-                                changed = true;
-                            }
-                        };
-                        if ui.available_width() >= choices_width {
-                            // Laid right to left, so the last choice goes first.
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = choice_gap;
-                                for (icon, label) in choices.iter().rev() {
-                                    choose(ui, *icon, label);
-                                }
-                            });
-                        } else {
-                            ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                                ui.spacing_mut().item_spacing.y = choice_gap;
-                                for (icon, label) in &choices {
-                                    choose(ui, *icon, label);
-                                }
-                            });
-                        }
-                    },
-                );
-            }
-            if start_available {
-                start_with_computer_row(
-                    app,
-                    ui,
-                    &palette,
-                    &needle,
-                    &playback,
-                    &playback_rows[15],
-                    start_choice,
-                );
-            }
-            #[cfg(target_os = "macos")]
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[11], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &gettext(locale, "MacBook notch widget"),
-                    &mut app.settings.mac_notch_widget,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
             #[cfg(windows)]
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[7], |ui| {
+            filtered_row(ui, &palette, needle, &playback, &playback_rows[7], |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let current = app.settings.audio_buffer_ms;
@@ -1100,106 +1440,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 });
             });
-            let choose_folder = gettext(locale, "Choose folder");
-            let remove_folder = gettext(locale, "Remove");
-            let has_folder = app.settings.local_files_folder().is_some();
-            // Pill buttons are a little wider than soft ones; the open
-            // button carries an icon. Narrow windows put them under the text.
-            let pill_width = |label: &str| theme::soft_button_width(ui, label) + 16.0;
-            let folder_controls_width = pill_width(&choose_folder)
-                + if has_folder {
-                    pill_width(&remove_folder)
-                        + theme::soft_button_width(ui, &open_folder)
-                        + 22.0
-                        + 12.0
-                } else {
-                    0.0
-                };
-            filtered_row_sized(
-                ui,
-                &palette,
-                &needle,
-                &playback,
-                &playback_rows[12],
-                folder_controls_width,
-                |ui| {
-                    // The control area lays out right-to-left: add the rightmost item first.
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if has_folder {
-                        if theme::pill_button(ui, &palette, &remove_folder, false).clicked() {
-                            app.actions.push(Action::ForgetLocalFilesFolder);
-                        }
-                        if theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::ExternalLink),
-                            &open_folder,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            app.actions.push(Action::OpenLocalFilesFolder);
-                        }
-                    }
-                    if theme::pill_button(ui, &palette, &choose_folder, false).clicked() {
-                        app.actions.push(Action::ChooseLocalFilesFolder);
-                    }
-                },
-            );
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[8], |ui| {
-                // The control area lays out right-to-left: add the rightmost item first.
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if widgets::switch(ui, &palette, &audio_cache, &mut app.settings.audio_cache)
-                        .changed()
-                    {
-                        changed = true;
-                        playback_dirty = true;
-                    }
-                    if app.settings.audio_cache {
-                        ui.add_space(6.0);
-                        for (mb, label) in [(4096u64, "4 GB"), (1024, "1 GB"), (512, "512 MB")] {
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                None,
-                                label,
-                                app.settings.audio_cache_mb == mb,
-                            )
-                            .clicked()
-                                && app.settings.audio_cache_mb != mb
-                            {
-                                app.settings.audio_cache_mb = mb;
-                                changed = true;
-                                playback_dirty = true;
-                            }
-                        }
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            if built_in
-                && (playback_dirty
-                    || playback_rows[9].matches(&needle, &playback)
-                    || playback_rows[10].matches(&needle, &playback))
+            if playback_dirty
+                || playback_rows[9].matches(needle, &playback)
+                || playback_rows[10].matches(needle, &playback)
             {
-                ui.horizontal(|ui| {
-                    if playback_dirty {
-                        if theme::pill_button(ui, &palette, &apply_playback, true).clicked() {
-                            app.actions.push(Action::RestartEngine);
-                            playback_dirty = false;
-                        }
-                        theme::subtle(ui, &palette, &apply_playback_note);
-                    } else {
-                        theme::subtle(ui, &palette, &gettext(locale, "Playback settings applied."));
-                    }
-                });
+                apply_playback(app, ui, &mut playback_dirty);
             }
         });
     }
 
     let appearance = gettext(locale, "Appearance");
     let theme_title = gettext(locale, "Theme");
+    let theme_group = format!("{appearance} {theme_title}");
+    let size_title = gettext(locale, "Size and language");
+    let size_group = format!("{appearance} {size_title}");
+    // Translators: the settings for how lists of songs and the library look.
+    let lists_title = gettext(locale, "Lists");
+    let lists_group = format!("{appearance} {lists_title}");
     let theme_guide = gettext(locale, "How to make a theme");
     let themes_folder = gettext(locale, "Open themes folder");
     let accent_from_art = gettext(locale, "Colour from album art");
@@ -1325,112 +1582,191 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
+        RowText::new(
+            gettext(locale, "Themes folder"),
+            gettext(
+                locale,
+                "Every theme is a small file. Drop in one from someone else, or share yours.",
+            ),
+        ),
     ];
     for index in [8, 9, 10] {
         appearance_rows[index].available &= visualizers;
     }
-    if section_matches(&needle, &appearance, &appearance_rows) {
+    let equalizer = gettext(locale, "Equalizer");
+    let equalizer_rows = [
+        RowText::new(
+            equalizer.clone(),
+            gettext(
+                locale,
+                "A ten-band equalizer for playback on this computer. It does not affect other devices.",
+            ),
+        ),
+        RowText::new(
+            format!(
+                "{} {} {} dB",
+                gettext(locale, "Presets"),
+                // Translators: a search keyword for the equalizer's preamplifier slider.
+                gettext(locale, "Preamp"),
+                // Translators: a search keyword for the equalizer's frequency band sliders.
+                gettext(locale, "Bands"),
+            ),
+            crate::eq::PRESETS
+                .iter()
+                .map(|preset| preset.name)
+                .chain(
+                    app.settings
+                        .eq_user_presets
+                        .iter()
+                        .map(|preset| preset.name.as_str()),
+                )
+                .chain([
+                    // Translators: a search keyword for saving equalizer presets.
+                    gettext(locale, "Save preset").as_ref(),
+                ])
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+    ];
+    if audio_processing
+        && shows(Section::Equalizer)
+        && section_matches(needle, &equalizer, &equalizer_rows)
+    {
         any_visible = true;
-        section(ui, &palette, &appearance, |ui| {
-            // Wide enough for the theme's two buttons side by side.
-            let theme_buttons_width = theme::soft_button_width(ui, &theme_guide)
-                + theme::soft_button_width(ui, &themes_folder)
-                + 6.0;
+        section(ui, &palette, &heading(Section::Equalizer), |ui| {
+            filtered_row(ui, &palette, needle, &equalizer, &equalizer_rows[0], |ui| {
+                let mut on = app.settings.eq_on;
+                if widgets::switch(ui, &palette, &equalizer, &mut on).changed() {
+                    app.actions.push(Action::ToggleEq);
+                }
+            });
+            // The built-in presets, then the ones saved here (#702), which
+            // carry their preamp too and are the current one when both match.
+            let built_in = crate::eq::PRESETS.len();
+            let user_presets = app.settings.eq_user_presets.clone();
+            let names: Vec<(usize, &str)> = crate::eq::PRESETS
+                .iter()
+                .map(|preset| preset.name)
+                .chain(user_presets.iter().map(|preset| preset.name.as_str()))
+                .enumerate()
+                .collect();
+            let current_user = user_presets.iter().position(|preset| {
+                preset.bands_db == app.settings.eq_bands_db
+                    && preset.preamp_db == app.settings.eq_preamp_db
+            });
+            let current = current_user
+                .map(|index| built_in + index)
+                .or_else(|| {
+                    crate::eq::PRESETS
+                        .iter()
+                        .position(|preset| preset.bands_db == app.settings.eq_bands_db)
+                })
+                .unwrap_or(usize::MAX);
+            let eq_extra_visible = equalizer_rows[1].matches(needle, &equalizer);
+            if eq_extra_visible {
+                card_row(ui, &palette, |ui| {
+                    if let Some(picked) = widgets::wrapped_chips(ui, &palette, &names, current) {
+                        app.actions.push(match picked.checked_sub(built_in) {
+                            Some(user) => {
+                                Action::ApplyUserEqPreset(user_presets[user].name.clone())
+                            }
+                            None => Action::ApplyEqPreset(picked),
+                        });
+                    }
+                    ui.add_space(8.0);
+                    eq_preset_controls(
+                        app,
+                        ui,
+                        current_user.map(|index| user_presets[index].name.as_str()),
+                    );
+                    ui.add_space(10.0);
+                    eq_curve(ui, &palette, &crate::app::eq_settings(&app.settings));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        let on = app.settings.eq_on;
+                        let mut preamp = app.settings.eq_preamp_db;
+                        if eq_slider(
+                            ui,
+                            &palette,
+                            // Translators: short label under the equalizer's preamplifier slider.
+                            &pgettext(locale, "equalizer", "Pre"),
+                            &mut preamp,
+                            on,
+                        ) {
+                            app.actions.push(Action::SetEqPreamp(preamp));
+                        }
+                        for (band, hz) in crate::eq::BANDS.iter().enumerate() {
+                            let mut gain = app.settings.eq_bands_db[band];
+                            if eq_slider(ui, &palette, &hertz(*hz), &mut gain, on) {
+                                app.actions.push(Action::SetEqBand(band, gain));
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    let theme_rows = [0, 11, 12, 13, 2].map(|index| &appearance_rows[index]);
+    if shows(Section::Appearance) && any_matches(needle, &theme_group, &theme_rows) {
+        any_visible = true;
+        section(ui, &palette, &theme_title, |ui| {
             filtered_row_sized(
                 ui,
                 &palette,
-                &needle,
-                &appearance,
+                needle,
+                &theme_group,
                 &appearance_rows[0],
-                theme_buttons_width,
+                200.0,
                 |ui| {
-                    ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                        // The setting row lays its control out with no
-                        // vertical spacing, so the buttons would touch the
-                        // menu above them: keep them as far below it as
-                        // they are apart.
-                        let gap = 6.0;
-                        ui.spacing_mut().item_spacing.y = gap;
-                        let selected = app
-                            .settings
-                            .custom_theme
-                            .as_deref()
-                            .map(|filename| fastframe_theme::display_name(filename).into())
-                            .unwrap_or_else(|| app.settings.theme.label(locale));
-                        let response = egui::ComboBox::from_id_salt("appearance_theme")
-                            .selected_text(selected.as_ref())
-                            .width(200.0_f32.min(ui.available_width()))
-                            .show_ui(ui, |ui| {
-                                for choice in ThemeChoice::ALL {
-                                    if ui
-                                        .selectable_label(
-                                            app.settings.custom_theme.is_none()
-                                                && app.settings.theme == choice,
-                                            choice.label(locale).as_ref(),
-                                        )
-                                        .clicked()
-                                    {
-                                        app.actions.push(Action::SetTheme(choice));
-                                    }
+                    let selected = app
+                        .settings
+                        .custom_theme
+                        .as_deref()
+                        .map(|filename| fastframe_theme::display_name(filename).into())
+                        .unwrap_or_else(|| app.settings.theme.label(locale));
+                    let response = egui::ComboBox::from_id_salt("appearance_theme")
+                        .selected_text(selected.as_ref())
+                        .width(200.0_f32.min(ui.available_width()))
+                        .show_ui(ui, |ui| {
+                            for choice in ThemeChoice::ALL {
+                                if ui
+                                    .selectable_label(
+                                        app.settings.custom_theme.is_none()
+                                            && app.settings.theme == choice,
+                                        choice.label(locale).as_ref(),
+                                    )
+                                    .clicked()
+                                {
+                                    app.actions.push(Action::SetTheme(choice));
                                 }
-                                if app.custom_themes.picker_themes().next().is_some() {
-                                    ui.separator();
+                            }
+                            if app.custom_themes.picker_themes().next().is_some() {
+                                ui.separator();
+                            }
+                            for theme in app.custom_themes.picker_themes() {
+                                if ui
+                                    .selectable_label(
+                                        app.settings.custom_theme.as_deref()
+                                            == Some(theme.filename.as_str()),
+                                        fastframe_theme::display_name(&theme.filename),
+                                    )
+                                    .clicked()
+                                {
+                                    app.actions
+                                        .push(Action::SetCustomTheme(theme.filename.clone()));
                                 }
-                                for theme in app.custom_themes.picker_themes() {
-                                    if ui
-                                        .selectable_label(
-                                            app.settings.custom_theme.as_deref()
-                                                == Some(theme.filename.as_str()),
-                                            fastframe_theme::display_name(&theme.filename),
-                                        )
-                                        .clicked()
-                                    {
-                                        app.actions
-                                            .push(Action::SetCustomTheme(theme.filename.clone()));
-                                    }
-                                }
-                            });
-                        response.response.widget_info(|| {
-                            let mut info = egui::WidgetInfo::labeled(
-                                egui::Role::ComboBox,
-                                ui.is_enabled(),
-                                theme_title.as_ref(),
-                            );
-                            info.current_text_value = Some(selected.to_string());
-                            info
+                            }
                         });
-                        // The guide to writing a theme sits beside the folder
-                        // it goes in, and above it when both do not fit.
-                        let (guide, folder) = (&theme_guide, &themes_folder);
-                        let mut buttons = |ui: &mut egui::Ui| {
-                            if theme::soft_button(ui, &palette, Some(Icon::Globe), guide, false)
-                                .clicked()
-                            {
-                                app.actions.push(Action::OpenUrl(THEMES_GUIDE_URL.into()));
-                            }
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                Some(Icon::ExternalLink),
-                                folder,
-                                false,
-                            )
-                            .clicked()
-                            {
-                                app.actions.push(Action::OpenThemesFolder);
-                            }
-                        };
-                        let both = theme::soft_button_width(ui, guide)
-                            + theme::soft_button_width(ui, folder)
-                            + gap;
-                        if ui.available_width() >= both {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                buttons(ui);
-                            });
-                        } else {
-                            buttons(ui);
-                        }
+                    response.response.widget_info(|| {
+                        let mut info = egui::WidgetInfo::labeled(
+                            egui::Role::ComboBox,
+                            ui.is_enabled(),
+                            theme_title.as_ref(),
+                        );
+                        info.current_text_value = Some(selected.to_string());
+                        info
                     });
                 },
             );
@@ -1438,37 +1774,283 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 (&appearance_rows[11], fastframe_theme::Base::Light),
                 (&appearance_rows[12], fastframe_theme::Base::Dark),
             ] {
-                filtered_row(ui, &palette, &needle, &appearance, row, |ui| {
+                filtered_row(ui, &palette, needle, &theme_group, row, |ui| {
                     pair_picker(app, ui, base, &row.title);
                 });
             }
+            // The guide to writing a theme sits beside the folder it goes in,
+            // and above it when both do not fit.
+            let gap = 6.0;
+            let both = theme::soft_button_width(ui, &theme_guide)
+                + theme::soft_button_width(ui, &themes_folder)
+                + 2.0 * 21.0
+                + gap;
+            filtered_row_sized(
+                ui,
+                &palette,
+                needle,
+                &theme_group,
+                &appearance_rows[13],
+                both,
+                |ui| {
+                    let button = |ui: &mut egui::Ui, icon: Icon, label: &str| {
+                        theme::soft_button(ui, &palette, Some(icon), label, false).clicked()
+                    };
+                    let (open_guide, open_folder) = if ui.available_width() >= both {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        // Laid right to left, so the last button goes first.
+                        let folder = button(ui, Icon::ExternalLink, &themes_folder);
+                        (button(ui, Icon::Globe, &theme_guide), folder)
+                    } else {
+                        ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                            ui.spacing_mut().item_spacing.y = gap;
+                            (
+                                button(ui, Icon::Globe, &theme_guide),
+                                button(ui, Icon::ExternalLink, &themes_folder),
+                            )
+                        })
+                        .inner
+                    };
+                    if open_guide {
+                        app.actions.push(Action::OpenUrl(THEMES_GUIDE_URL.into()));
+                    }
+                    if open_folder {
+                        app.actions.push(Action::OpenThemesFolder);
+                    }
+                },
+            );
+            filtered_row(ui, &palette, needle, &theme_group, &appearance_rows[2], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &accent_from_art,
+                    &mut app.settings.accent_from_art,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+        });
+    }
+    let size_rows = [&appearance_rows[5], &appearance_rows[1]];
+    if shows(Section::Appearance) && any_matches(needle, &size_group, &size_rows) {
+        any_visible = true;
+        section(ui, &palette, &size_title, |ui| {
+            filtered_row(ui, &palette, needle, &size_group, &appearance_rows[5], |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let mut zoom = app.settings.zoom;
+                    if theme::soft_button(ui, &palette, None, "+", false).clicked() {
+                        zoom = (zoom + 0.1).min(2.5);
+                    }
+                    theme::text(
+                        ui,
+                        format!("{:.0}%", zoom * 100.0),
+                        theme::medium(13.5),
+                        palette.text,
+                    );
+                    if theme::soft_button(ui, &palette, None, "-", false).clicked() {
+                        zoom = (zoom - 0.1).max(0.5);
+                    }
+                    if (zoom - app.settings.zoom).abs() > 0.001 {
+                        app.settings.zoom = zoom;
+                        ui.ctx().set_zoom_factor(zoom);
+                        app.mark_settings_dirty();
+                    }
+                });
+            });
             filtered_row(
                 ui,
                 &palette,
-                &needle,
-                &appearance,
+                needle,
+                &size_group,
                 &appearance_rows[1],
                 |ui| language_picker(app, ui),
             );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[2],
-                |ui| {
+        });
+    }
+    let list_rows = [&appearance_rows[3], &appearance_rows[4]];
+    if shows(Section::Appearance) && any_matches(needle, &lists_group, &list_rows) {
+        any_visible = true;
+        section(ui, &palette, &lists_title, |ui| {
+            filtered_row(ui, &palette, needle, &lists_group, &appearance_rows[3], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &sidebar_compact,
+                    &mut app.settings.sidebar_compact,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+            filtered_row(ui, &palette, needle, &lists_group, &appearance_rows[4], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &tracklist_compact,
+                    &mut app.settings.tracklist_compact,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+        });
+    }
+
+    let window = Section::Window.title(locale);
+    let window_rows = [
+        &playback_rows[6],
+        &playback_rows[15],
+        &playback_rows[14],
+        &playback_rows[13],
+        &playback_rows[11],
+        &appearance_rows[7],
+        &appearance_rows[6],
+    ];
+    if shows(Section::Window) && any_matches(needle, &window, &window_rows) {
+        any_visible = true;
+        section(ui, &palette, &heading(Section::Window), |ui| {
+            filtered_row(ui, &palette, needle, &window, &playback_rows[6], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &keep_playing,
+                    &mut app.settings.keep_playing_in_background,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+            if start_available {
+                start_with_computer_row(
+                    app,
+                    ui,
+                    &palette,
+                    needle,
+                    &window,
+                    &playback_rows[15],
+                    start_choice,
+                );
+            }
+            {
+                use crate::settings::TrayIcon;
+                let choices = [
+                    (TrayIcon::Colour, pgettext(locale, "tray icon", "Colour")),
+                    (TrayIcon::White, pgettext(locale, "tray icon", "White")),
+                    (TrayIcon::Black, pgettext(locale, "tray icon", "Black")),
+                ];
+                let choice_gap = 6.0;
+                let choices_width = choices
+                    .iter()
+                    .map(|(_, label)| theme::soft_button_width(ui, label))
+                    .sum::<f32>()
+                    + choice_gap * (choices.len() - 1) as f32;
+                filtered_row_sized(
+                    ui,
+                    &palette,
+                    needle,
+                    &window,
+                    &playback_rows[14],
+                    choices_width,
+                    |ui| {
+                        let mut choose = |ui: &mut egui::Ui, icon: TrayIcon, label: &str| {
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                None,
+                                label,
+                                app.settings.tray_icon == icon,
+                            )
+                            .clicked()
+                                && app.settings.tray_icon != icon
+                            {
+                                app.settings.tray_icon = icon;
+                                changed = true;
+                            }
+                        };
+                        if ui.available_width() >= choices_width {
+                            // Laid right to left, so the last choice goes first.
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = choice_gap;
+                                for (icon, label) in choices.iter().rev() {
+                                    choose(ui, *icon, label);
+                                }
+                            });
+                        } else {
+                            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                                ui.spacing_mut().item_spacing.y = choice_gap;
+                                for (icon, label) in &choices {
+                                    choose(ui, *icon, label);
+                                }
+                            });
+                        }
+                    },
+                );
+            }
+            // Applied by the app's next pass (App::sync_dock_icon).
+            #[cfg(target_os = "macos")]
+            filtered_row(ui, &palette, needle, &window, &playback_rows[13], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &show_in_dock,
+                    &mut app.settings.mac_show_in_dock,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+            #[cfg(target_os = "macos")]
+            filtered_row(ui, &palette, needle, &window, &playback_rows[11], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &gettext(locale, "MacBook notch widget"),
+                    &mut app.settings.mac_notch_widget,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+            if show_custom_titlebar {
+                filtered_row(ui, &palette, needle, &window, &appearance_rows[7], |ui| {
+                    let mut custom = app.settings.custom_titlebar;
+                    if widgets::switch(ui, &palette, &custom_titlebar, &mut custom).changed() {
+                        app.actions.push(Action::SetCustomTitlebar(custom));
+                    }
+                });
+            }
+            if cfg!(target_os = "linux") {
+                filtered_row(ui, &palette, needle, &window, &appearance_rows[6], |ui| {
                     if widgets::switch(
                         ui,
                         &palette,
-                        &accent_from_art,
-                        &mut app.settings.accent_from_art,
+                        &middle_click,
+                        &mut app.settings.middle_click_autoscroll,
                     )
                     .changed()
                     {
                         changed = true;
                     }
-                },
-            );
+                });
+            }
+        });
+    }
+
+    let visualiser = Section::Visualiser.title(locale);
+    let player_bar = gettext(locale, "Player bar");
+    let player_bar_group = format!("{visualiser} {player_bar}");
+    let player_bar_rows = [8, 9, 10].map(|index| &appearance_rows[index]);
+    if shows(Section::Visualiser) && any_matches(needle, &player_bar_group, &player_bar_rows) {
+        any_visible = true;
+        section(ui, &palette, &player_bar, |ui| {
             {
                 use crate::settings::PlayerBarVis;
                 let choices = [
@@ -1485,8 +2067,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 filtered_row_sized(
                     ui,
                     &palette,
-                    &needle,
-                    &appearance,
+                    needle,
+                    &player_bar_group,
                     &appearance_rows[8],
                     choices_width,
                     |ui| {
@@ -1524,533 +2106,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     },
                 );
             }
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[9],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &player_bar_vis_click,
-                        &mut app.settings.player_bar_vis_click,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[10],
-                |ui| {
-                    if let Some(rate) = frame_rate_dial(
-                        ui,
-                        &palette,
-                        locale,
-                        app.visualiser_screen_hz(),
-                        app.settings.visualizer_fps,
-                    ) {
-                        app.settings.visualizer_fps = rate;
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[3],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &sidebar_compact,
-                        &mut app.settings.sidebar_compact,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[4],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &tracklist_compact,
-                        &mut app.settings.tracklist_compact,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[5],
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let mut zoom = app.settings.zoom;
-                        if theme::soft_button(ui, &palette, None, "+", false).clicked() {
-                            zoom = (zoom + 0.1).min(2.5);
-                        }
-                        theme::text(
-                            ui,
-                            format!("{:.0}%", zoom * 100.0),
-                            theme::medium(13.5),
-                            palette.text,
-                        );
-                        if theme::soft_button(ui, &palette, None, "-", false).clicked() {
-                            zoom = (zoom - 0.1).max(0.5);
-                        }
-                        if (zoom - app.settings.zoom).abs() > 0.001 {
-                            app.settings.zoom = zoom;
-                            ui.ctx().set_zoom_factor(zoom);
-                            app.mark_settings_dirty();
-                        }
-                    });
-                },
-            );
-            if cfg!(target_os = "linux") {
-                filtered_row(
+            filtered_row(ui, &palette, needle, &player_bar_group, &appearance_rows[9], |ui| {
+                if widgets::switch(
                     ui,
                     &palette,
-                    &needle,
-                    &appearance,
-                    &appearance_rows[6],
-                    |ui| {
-                        if widgets::switch(
-                            ui,
-                            &palette,
-                            &middle_click,
-                            &mut app.settings.middle_click_autoscroll,
-                        )
-                        .changed()
-                        {
-                            changed = true;
-                        }
-                    },
-                );
-            }
-            if show_custom_titlebar {
-                filtered_row(
-                    ui,
-                    &palette,
-                    &needle,
-                    &appearance,
-                    &appearance_rows[7],
-                    |ui| {
-                        let mut custom = app.settings.custom_titlebar;
-                        if widgets::switch(ui, &palette, &custom_titlebar, &mut custom).changed() {
-                            app.actions.push(Action::SetCustomTitlebar(custom));
-                        }
-                    },
-                );
-            }
-        });
-    }
-
-    let proxy = gettext(locale, "Proxy");
-    let proxy_rows = [RowText::new(
-        gettext(locale, "Mode, host, port, username and password"),
-        gettext(
-            locale,
-            "Off, System, HTTP or SOCKS5 proxy for network requests.",
-        ),
-    )];
-    if section_matches(&needle, &proxy, &proxy_rows) {
-        any_visible = true;
-        ui.push_id("proxy-settings", |ui| {
-    section(ui, &palette, &proxy, |ui| {
-        widgets::setting_row(
-            ui,
-            &palette,
-            &pgettext(locale, "proxy", "Mode"),
-            &gettext(
-                locale,
-                "Off ignores environment variables. System uses them, and the OS proxy on macOS and Windows.",
-            ),
-            |_| {},
-        );
-        // The row's control slot is right-to-left and too narrow for four
-        // choices; they sit on this line so they read Off, System, HTTP, SOCKS5.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for choice in ProxyMode::ALL {
-                if theme::soft_button(
-                    ui,
-                    &palette,
-                    None,
-                    &choice.label(locale),
-                    app.settings.proxy_mode == choice,
+                    &player_bar_vis_click,
+                    &mut app.settings.player_bar_vis_click,
                 )
-                .clicked()
-                    && app.settings.proxy_mode != choice
+                .changed()
                 {
-                    app.settings.proxy_mode = choice;
                     changed = true;
-                    app.actions.push(Action::ProxyEdited);
-                    if choice.is_manual() {
-                        proxy_dirty = true;
-                    } else {
-                        proxy_dirty = false;
-                        app.actions.push(Action::ApplyProxy);
-                    }
-                }
-            }
-        });
-        ui.add_space(10.0);
-        if app.settings.proxy_mode.is_manual() {
-            if widgets::proxy_manual_form(
-                ui,
-                &palette,
-                app.locale,
-                &mut app.settings.proxy_host,
-                &mut app.settings.proxy_port,
-                &mut app.settings.proxy_username,
-                &mut app.settings.proxy_password,
-            ) {
-                changed = true;
-                app.actions.push(Action::ProxyEdited);
-                proxy_dirty = true;
-            }
-            ui.add_space(6.0);
-            widgets::proxy_scope_note(ui, &palette, app.locale, app.settings.proxy_mode);
-            ui.add_space(10.0);
-        }
-        if app.settings.proxy_mode.is_manual() {
-            ui.horizontal(|ui| {
-                if theme::pill_button(ui, &palette, &gettext(locale, "Apply settings"), true).clicked() {
-                    app.actions.push(Action::ApplyProxy);
-                    if app.settings.proxy_config().is_ok() {
-                        proxy_dirty = false;
-                    }
                 }
             });
-        } else {
-            theme::subtle(
-                ui,
-                &palette,
-                &match app.settings.proxy_mode {
-                    ProxyMode::Off => gettext(locale, "Not using a proxy."),
-                    ProxyMode::System => gettext(locale, "Using the system proxy."),
-                    ProxyMode::Http | ProxyMode::Socks => "".into(),
-                },
-            );
-        }
-    });
-        });
-    }
-
-    let skins_folder = app.dirs.skins_dir();
-    app.winamp.poll_choices();
-    app.winamp.refresh_choices(&skins_folder, ui.ctx());
-    let mini_player = gettext(locale, "Mini player");
-    let always_on_top = gettext(locale, "Always on top");
-    let show_in_taskbar = gettext(locale, "Show the mini player in taskbar");
-    let random_skin = gettext(locale, "Random skin");
-    let winamp_title = gettext(locale, "Winamp");
-    let player_title = gettext(locale, "Windows Media Player");
-    let names_of = |kind: SkinKind| {
-        app.winamp
-            .choices
-            .iter()
-            .filter(|choice| choice.kind == kind)
-            .map(|choice| choice.name.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let mini_rows = [
-        RowText::new(
-            gettext(locale, "Show the mini player"),
-            super::keys::platform_shortcut(
-                &gettext(
+            filtered_row(ui, &palette, needle, &player_bar_group, &appearance_rows[10], |ui| {
+                if let Some(rate) = frame_rate_dial(
+                    ui,
+                    &palette,
                     locale,
-                    "Use a Winamp or Windows Media Player skin. Press Ctrl+M to return. Drop a skin on either window to add it.",
-                ),
-                &gettext(
-                    locale,
-                    "Use a Winamp or Windows Media Player skin. Press Cmd+Shift+M to return. Drop a skin on either window to add it.",
-                ),
-            )
-            .to_owned(),
-        ),
-        RowText::new(
-            winamp_title.clone(),
-            format!(
-                "{} {}",
-                gettext(
-                    locale,
-                    "Classic .wsz skins. Find more at the Winamp Skin Museum.",
-                ),
-                names_of(SkinKind::Winamp)
-            ),
-        ),
-        RowText::new(
-            player_title.clone(),
-            format!(
-                "{} {}",
-                gettext(
-                    locale,
-                    "Windows Media Player .wmz skins. Find more in the Internet Archive's collection.",
-                ),
-                names_of(SkinKind::WindowsMediaPlayer)
-            ),
-        ),
-        RowText::new(
-            random_skin.clone(),
-            gettext(locale, "Pick another skin each time the mini player opens."),
-        ),
-        RowText::new(
-            gettext(locale, "Size"),
-            gettext(locale, "Whole-number scaling keeps skin pixels sharp."),
-        ),
-        RowText::new(
-            always_on_top.clone(),
-            if app.window_level_supported {
-                gettext(locale, "Keep the mini player above everything else.")
-            } else {
-                crate::window::on_top_unavailable(locale)
-            },
-        ),
-        RowText::new(
-            gettext(locale, "Show in taskbar"),
-            gettext(
-                locale,
-                "Keep a taskbar button for the mini player. The tray icon stays available when hidden.",
-            ),
-        )
-        .when(app.taskbar_setting_visible()),
-        RowText::new(
-            gettext(locale, "Skins folder"),
-            gettext(
-                locale,
-                "Winamp and Windows Media Player skins are both kept here.",
-            ),
-        ),
-    ];
-    if section_matches(&needle, &mini_player, &mini_rows) {
-        any_visible = true;
-        section(ui, &palette, &mini_player, |ui| {
-            filtered_row(ui, &palette, &needle, &mini_player, &mini_rows[0], |ui| {
-                if theme::pill_button(ui, &palette, &gettext(locale, "Switch to it"), true)
-                    .clicked()
-                {
-                    app.actions.push(Action::ToggleWinampWindow);
+                    app.visualiser_screen_hz(),
+                    app.settings.visualizer_fps,
+                ) {
+                    app.settings.visualizer_fps = rate;
+                    changed = true;
                 }
             });
-            filtered_row(ui, &palette, &needle, &mini_player, &mini_rows[7], |ui| {
-                if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
-                    .clicked()
-                {
-                    app.actions.push(Action::OpenSkinsFolder);
-                }
-            });
-            let choices = app.winamp.choices.clone();
-            let generation = app.winamp.choices_generation();
-            let listed = app.winamp.choices_known();
-            app.winamp.previews.begin(
-                ui.ctx(),
-                &app.dirs.skin_preview_dir(),
-                &choices,
-                generation,
-                listed,
-            );
-            let showing = app
-                .settings
-                .skin
-                .as_deref()
-                .and_then(|name| choices.iter().position(|choice| choice.name == name));
-            if mini_rows[1].matches(&needle, &mini_player) {
-                skin_part(ui, &palette, &winamp_title, |ui| {
-                    skin_note(
-                        ui,
-                        &palette,
-                        &gettext(
-                            locale,
-                            "Classic .wsz skins. Find more at the Winamp Skin Museum.",
-                        ),
-                    );
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Globe),
-                            &gettext(locale, "Skin Museum"),
-                            false,
-                        )
-                        .clicked()
-                        {
-                            app.actions
-                                .push(Action::OpenUrl("https://skins.webamp.org/".into()));
-                        }
-                    });
-                    ui.add_space(6.0);
-                    let kept: Vec<usize> = (0..choices.len())
-                        .filter(|index| choices[*index].kind == SkinKind::Winamp)
-                        .collect();
-                    let mut cards = vec![Card {
-                        key: BUILT_IN,
-                        label: "Spotifast",
-                    }];
-                    cards.extend(kept.iter().map(|index| Card {
-                        key: &choices[*index].name,
-                        label: choices[*index].label(),
-                    }));
-                    // With a Windows Media Player skin on, nothing here is.
-                    let current = match showing {
-                        None => Some(0),
-                        Some(index) => kept.iter().position(|kept| *kept == index).map(|at| at + 1),
-                    };
-                    let picked =
-                        skin_cards::grid(ui, &palette, &mut app.winamp.previews, &cards, current);
-                    if let Some(picked) = picked {
-                        app.actions.push(Action::SetSkin(
-                            picked
-                                .checked_sub(1)
-                                .map(|at| choices[kept[at]].name.clone()),
-                        ));
-                    }
-                });
-            }
-            if mini_rows[2].matches(&needle, &mini_player) {
-                skin_part(ui, &palette, &player_title, |ui| {
-                    skin_note(
-                        ui,
-                        &palette,
-                        &gettext(
-                            locale,
-                            "Windows Media Player .wmz skins. Find more in the Internet Archive's collection.",
-                        ),
-                    );
-                    ui.add_space(6.0);
-                    if theme::soft_button(
-                        ui,
-                        &palette,
-                        Some(Icon::Globe),
-                        &gettext(locale, "Windows Media Player Skins Collection"),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::OpenUrl(
-                            "https://archive.org/details/windowsmediaplayerskinscollection".into(),
-                        ));
-                    }
-                    let kept: Vec<usize> = (0..choices.len())
-                        .filter(|index| choices[*index].kind == SkinKind::WindowsMediaPlayer)
-                        .collect();
-                    ui.add_space(6.0);
-                    // What comes with the app is not an installed skin.
-                    if kept
-                        .iter()
-                        .all(|index| crate::skin::SHIPPED.contains(&choices[*index].name.as_str()))
-                    {
-                        skin_note(
-                            ui,
-                            &palette,
-                            &gettext(
-                                locale,
-                                "Installed skins are in {folder}. None of this kind yet.",
-                            )
-                            .replace("{folder}", &skins_folder.display().to_string()),
-                        );
-                    }
-                    if !kept.is_empty() {
-                        let cards: Vec<Card> = kept
-                            .iter()
-                            .map(|index| Card {
-                                key: &choices[*index].name,
-                                label: choices[*index].label(),
-                            })
-                            .collect();
-                        let current =
-                            showing.and_then(|index| kept.iter().position(|kept| *kept == index));
-                        let picked = skin_cards::grid(
-                            ui,
-                            &palette,
-                            &mut app.winamp.previews,
-                            &cards,
-                            current,
-                        );
-                        if let Some(picked) = picked {
-                            app.actions
-                                .push(Action::SetSkin(Some(choices[kept[picked]].name.clone())));
-                        }
-                    }
-                });
-            }
-            app.winamp.previews.finish();
-            filtered_row(ui, &palette, &needle, &mini_player, &mini_rows[3], |ui| {
-                let mut random = app.settings.random_skin;
-                if widgets::switch(ui, &palette, &random_skin, &mut random).changed() {
-                    app.actions.push(Action::SetRandomSkin(random));
-                }
-            });
-            filtered_row(ui, &palette, &needle, &mini_player, &mini_rows[4], |ui| {
-                let scale = crate::winamp::WinampState::scale(
-                    &app.settings,
-                    ui.ctx().pixels_per_point(),
-                    &app.winamp.skin,
-                );
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for candidate in 1..=crate::winamp::MAX_SCALE {
-                        let label = format!("{candidate}x");
-                        if theme::soft_button(ui, &palette, None, &label, candidate == scale)
-                            .clicked()
-                            && candidate != scale
-                        {
-                            app.actions.push(Action::SetSkinScale(candidate as u8));
-                        }
-                    }
-                });
-            });
-            filtered_row(ui, &palette, &needle, &mini_player, &mini_rows[5], |ui| {
-                ui.add_enabled_ui(app.window_level_supported, |ui| {
-                    let mut on_top = app.settings.winamp_on_top && app.window_level_supported;
-                    if widgets::switch(ui, &palette, &always_on_top, &mut on_top).changed() {
-                        app.actions.push(Action::ToggleWinampOnTop);
-                    }
-                });
-            });
-            if app.taskbar_setting_visible() {
-                filtered_row(ui, &palette, &needle, &mini_player, &mini_rows[6], |ui| {
-                    let mut visible = app.settings.winamp_show_taskbar;
-                    let response = widgets::switch(ui, &palette, &show_in_taskbar, &mut visible);
-                    if response.changed() {
-                        app.actions.push(Action::SetWinampTaskbar(visible));
-                    }
-                    #[cfg(any(test, feature = "demo"))]
-                    if app.demo_windows_controls {
-                        let id = egui::Id::unique("demo-winamp-taskbar-focus");
-                        if !ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false) {
-                            response.scroll_to_me(Some(Align::Center));
-                            ui.data_mut(|data| data.insert_temp(id, true));
-                        }
-                    }
-                });
-            }
         });
     }
 
@@ -2147,62 +2226,60 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .join(" "),
         ),
     ];
-    if visualizers && section_matches(&needle, "MilkDrop", &milkdrop_rows) {
+    let milkdrop = format!("{visualiser} MilkDrop");
+    if visualizers
+        && shows(Section::Visualiser)
+        && section_matches(needle, &milkdrop, &milkdrop_rows)
+    {
         any_visible = true;
         section(ui, &palette, "MilkDrop", |ui| {
-            filtered_row(ui, &palette, &needle, "MilkDrop", &milkdrop_rows[0], |ui| {
+            filtered_row(ui, &palette, needle, &milkdrop, &milkdrop_rows[0], |ui| {
                 let mut open = app.settings.milkdrop_open;
                 if widgets::switch(ui, &palette, &milkdrop_window, &mut open).changed() {
                     app.actions.push(Action::ToggleWinampMilkdrop);
                 }
             });
             let downloading = app.winamp.presets.downloading();
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                "MilkDrop",
-                &milkdrop_rows[1],
-                |_ui| {},
-            );
+            filtered_note(ui, &palette, needle, &milkdrop, &milkdrop_rows[1]);
             // Three buttons are wider than a row's control slot; they get a
             // line of their own under the words.
-            if milkdrop_rows[1].matches(&needle, "MilkDrop")
-                || milkdrop_rows[5].matches(&needle, "MilkDrop")
+            if milkdrop_rows[1].matches(needle, &milkdrop)
+                || milkdrop_rows[5].matches(needle, &milkdrop)
             {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for (index, pack) in crate::milkdrop::PACKS.iter().enumerate() {
-                        let label = match downloading {
-                            Some(name) if name == pack.name => {
-                                gettext(locale, "Fetching...").into_owned()
+                card_row(ui, &palette, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+                        for (index, pack) in crate::milkdrop::PACKS.iter().enumerate() {
+                            let label = match downloading {
+                                Some(name) if name == pack.name => {
+                                    gettext(locale, "Fetching...").into_owned()
+                                }
+                                // Translators: {pack} is the name of a MilkDrop preset pack.
+                                _ => gettext(locale, "Get {pack}").replace("{pack}", pack.name),
+                            };
+                            if theme::soft_button(ui, &palette, Some(Icon::Globe), &label, false)
+                                .on_hover_text(pack.note)
+                                .clicked()
+                                && downloading.is_none()
+                            {
+                                app.actions.push(Action::DownloadMilkdropPack(index));
                             }
-                            // Translators: {pack} is the name of a MilkDrop preset pack.
-                            _ => gettext(locale, "Get {pack}").replace("{pack}", pack.name),
-                        };
-                        if theme::soft_button(ui, &palette, Some(Icon::Globe), &label, false)
-                            .on_hover_text(pack.note)
-                            .clicked()
-                            && downloading.is_none()
-                        {
-                            app.actions.push(Action::DownloadMilkdropPack(index));
                         }
-                    }
-                    if theme::soft_button(
-                        ui,
-                        &palette,
-                        Some(Icon::ExternalLink),
-                        &open_folder,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::OpenMilkdropFolder);
-                    }
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::ExternalLink),
+                            &open_folder,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::OpenMilkdropFolder);
+                        }
+                    });
                 });
-                ui.add_space(10.0);
             }
-            filtered_row(ui, &palette, &needle, "MilkDrop", &milkdrop_rows[2], |ui| {
+            filtered_row(ui, &palette, needle, &milkdrop, &milkdrop_rows[2], |ui| {
                 let mut seconds = app.settings.milkdrop_seconds.clamp(2, 300);
                 let changed = setting_slider(
                     ui,
@@ -2217,14 +2294,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::SetMilkdropSeconds(seconds));
                 }
             });
-            filtered_row(ui, &palette, &needle, "MilkDrop", &milkdrop_rows[3], |ui| {
+            filtered_row(ui, &palette, needle, &milkdrop, &milkdrop_rows[3], |ui| {
                 if let Some(rate) =
                     frame_rate_dial(ui, &palette, locale, screen_hz, app.settings.milkdrop_fps)
                 {
                     app.actions.push(Action::SetMilkdropFps(rate));
                 }
             });
-            filtered_row(ui, &palette, &needle, "MilkDrop", &milkdrop_rows[4], |ui| {
+            filtered_row(ui, &palette, needle, &milkdrop, &milkdrop_rows[4], |ui| {
                 let current = app.settings.milkdrop_scale.max(1);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -2245,118 +2322,370 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
-    let equalizer = gettext(locale, "Equalizer");
-    let equalizer_rows = [
+    let skins_folder = app.dirs.skins_dir();
+    app.winamp.poll_choices();
+    app.winamp.refresh_choices(&skins_folder, ui.ctx());
+    let mini_player = gettext(locale, "Mini player");
+    let always_on_top = gettext(locale, "Always on top");
+    let show_in_taskbar = gettext(locale, "Show the mini player in taskbar");
+    let random_skin = gettext(locale, "Random skin");
+    let winamp_title = gettext(locale, "Winamp");
+    let player_title = gettext(locale, "Windows Media Player");
+    let names_of = |kind: SkinKind| {
+        app.winamp
+            .choices
+            .iter()
+            .filter(|choice| choice.kind == kind)
+            .map(|choice| choice.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mini_rows = [
         RowText::new(
-            equalizer.clone(),
+            gettext(locale, "Show the mini player"),
+            super::keys::platform_shortcut(
+                &gettext(
+                    locale,
+                    "Use a Winamp or Windows Media Player skin. Press Ctrl+M to return. Drop a skin on either window to add it.",
+                ),
+                &gettext(
+                    locale,
+                    "Use a Winamp or Windows Media Player skin. Press Cmd+Shift+M to return. Drop a skin on either window to add it.",
+                ),
+            )
+            .to_owned(),
+        ),
+        RowText::new(
+            winamp_title.clone(),
+            format!(
+                "{} {}",
+                gettext(
+                    locale,
+                    "Classic .wsz skins. Find more at the Winamp Skin Museum.",
+                ),
+                names_of(SkinKind::Winamp)
+            ),
+        ),
+        RowText::new(
+            player_title.clone(),
+            format!(
+                "{} {}",
+                gettext(
+                    locale,
+                    "Windows Media Player .wmz skins. Find more in the Internet Archive's collection.",
+                ),
+                names_of(SkinKind::WindowsMediaPlayer)
+            ),
+        ),
+        RowText::new(
+            random_skin.clone(),
+            gettext(locale, "Pick another skin each time the mini player opens."),
+        ),
+        RowText::new(
+            gettext(locale, "Size"),
+            gettext(locale, "Whole-number scaling keeps skin pixels sharp."),
+        ),
+        RowText::new(
+            always_on_top.clone(),
+            if app.window_level_supported {
+                gettext(locale, "Keep the mini player above everything else.")
+            } else {
+                crate::window::on_top_unavailable(locale)
+            },
+        ),
+        RowText::new(
+            gettext(locale, "Show in taskbar"),
             gettext(
                 locale,
-                "A ten-band equalizer for playback on this computer. It does not affect other devices.",
+                "Keep a taskbar button for the mini player. The tray icon stays available when hidden.",
             ),
-        ),
+        )
+        .when(app.taskbar_setting_visible()),
         RowText::new(
-            format!(
-                "{} {} {} dB",
-                gettext(locale, "Presets"),
-                // Translators: a search keyword for the equalizer's preamplifier slider.
-                gettext(locale, "Preamp"),
-                // Translators: a search keyword for the equalizer's frequency band sliders.
-                gettext(locale, "Bands"),
+            gettext(locale, "Skins folder"),
+            gettext(
+                locale,
+                "Winamp and Windows Media Player skins are both kept here.",
             ),
-            crate::eq::PRESETS
-                .iter()
-                .map(|preset| preset.name)
-                .chain(
-                    app.settings
-                        .eq_user_presets
-                        .iter()
-                        .map(|preset| preset.name.as_str()),
-                )
-                .chain([
-                    // Translators: a search keyword for saving equalizer presets.
-                    gettext(locale, "Save preset").as_ref(),
-                ])
-                .collect::<Vec<_>>()
-                .join(" "),
         ),
     ];
-    if audio_processing && section_matches(&needle, &equalizer, &equalizer_rows) {
+    if shows(Section::MiniPlayer) && section_matches(needle, &mini_player, &mini_rows) {
         any_visible = true;
-        section(ui, &palette, &equalizer, |ui| {
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &equalizer,
-                &equalizer_rows[0],
-                |ui| {
-                    let mut on = app.settings.eq_on;
-                    if widgets::switch(ui, &palette, &equalizer, &mut on).changed() {
-                        app.actions.push(Action::ToggleEq);
+        let player_rows = [0, 4, 5, 6].map(|index| &mini_rows[index]);
+        if any_matches(needle, &mini_player, &player_rows) {
+            section(ui, &palette, &heading(Section::MiniPlayer), |ui| {
+                filtered_row(ui, &palette, needle, &mini_player, &mini_rows[0], |ui| {
+                    if theme::pill_button(ui, &palette, &gettext(locale, "Switch to it"), true)
+                        .clicked()
+                    {
+                        app.actions.push(Action::ToggleWinampWindow);
                     }
-                },
-            );
-            // The built-in presets, then the ones saved here (#702), which
-            // carry their preamp too and are the current one when both match.
-            let built_in = crate::eq::PRESETS.len();
-            let user_presets = app.settings.eq_user_presets.clone();
-            let names: Vec<(usize, &str)> = crate::eq::PRESETS
-                .iter()
-                .map(|preset| preset.name)
-                .chain(user_presets.iter().map(|preset| preset.name.as_str()))
-                .enumerate()
-                .collect();
-            let current_user = user_presets.iter().position(|preset| {
-                preset.bands_db == app.settings.eq_bands_db
-                    && preset.preamp_db == app.settings.eq_preamp_db
-            });
-            let current = current_user
-                .map(|index| built_in + index)
-                .or_else(|| {
-                    crate::eq::PRESETS
-                        .iter()
-                        .position(|preset| preset.bands_db == app.settings.eq_bands_db)
-                })
-                .unwrap_or(usize::MAX);
-            let eq_extra_visible = equalizer_rows[1].matches(&needle, &equalizer);
-            if eq_extra_visible {
-                if let Some(picked) = widgets::wrapped_chips(ui, &palette, &names, current) {
-                    app.actions.push(match picked.checked_sub(built_in) {
-                        Some(user) => Action::ApplyUserEqPreset(user_presets[user].name.clone()),
-                        None => Action::ApplyEqPreset(picked),
+                });
+                filtered_row(ui, &palette, needle, &mini_player, &mini_rows[4], |ui| {
+                    let scale = crate::winamp::WinampState::scale(
+                        &app.settings,
+                        ui.ctx().pixels_per_point(),
+                        &app.winamp.skin,
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for candidate in 1..=crate::winamp::MAX_SCALE {
+                            let label = format!("{candidate}x");
+                            if theme::soft_button(ui, &palette, None, &label, candidate == scale)
+                                .clicked()
+                                && candidate != scale
+                            {
+                                app.actions.push(Action::SetSkinScale(candidate as u8));
+                            }
+                        }
+                    });
+                });
+                filtered_row(ui, &palette, needle, &mini_player, &mini_rows[5], |ui| {
+                    ui.add_enabled_ui(app.window_level_supported, |ui| {
+                        let mut on_top = app.settings.winamp_on_top && app.window_level_supported;
+                        if widgets::switch(ui, &palette, &always_on_top, &mut on_top).changed() {
+                            app.actions.push(Action::ToggleWinampOnTop);
+                        }
+                    });
+                });
+                if app.taskbar_setting_visible() {
+                    filtered_row(ui, &palette, needle, &mini_player, &mini_rows[6], |ui| {
+                        let mut visible = app.settings.winamp_show_taskbar;
+                        let response =
+                            widgets::switch(ui, &palette, &show_in_taskbar, &mut visible);
+                        if response.changed() {
+                            app.actions.push(Action::SetWinampTaskbar(visible));
+                        }
+                        #[cfg(any(test, feature = "demo"))]
+                        if app.demo_windows_controls {
+                            let id = egui::Id::unique("demo-winamp-taskbar-focus");
+                            if !ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false) {
+                                response.scroll_to_me(Some(Align::Center));
+                                ui.data_mut(|data| data.insert_temp(id, true));
+                            }
+                        }
                     });
                 }
-                ui.add_space(8.0);
-                eq_preset_controls(
-                    app,
-                    ui,
-                    current_user.map(|index| user_presets[index].name.as_str()),
-                );
-                ui.add_space(10.0);
-                eq_curve(ui, &palette, &crate::app::eq_settings(&app.settings));
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 14.0;
-                    let on = app.settings.eq_on;
-                    let mut preamp = app.settings.eq_preamp_db;
-                    if eq_slider(
+            });
+        }
+        let choices = app.winamp.choices.clone();
+        let generation = app.winamp.choices_generation();
+        let listed = app.winamp.choices_known();
+        app.winamp.previews.begin(
+            ui.ctx(),
+            &app.dirs.skin_preview_dir(),
+            &choices,
+            generation,
+            listed,
+        );
+        let showing = app
+            .settings
+            .skin
+            .as_deref()
+            .and_then(|name| choices.iter().position(|choice| choice.name == name));
+        if mini_rows[1].matches(needle, &mini_player) {
+            section(ui, &palette, &winamp_title, |ui| {
+                card_row(ui, &palette, |ui| {
+                    skin_note(
                         ui,
                         &palette,
-                        // Translators: short label under the equalizer's preamplifier slider.
-                        &pgettext(locale, "equalizer", "Pre"),
-                        &mut preamp,
-                        on,
-                    ) {
-                        app.actions.push(Action::SetEqPreamp(preamp));
+                        &gettext(
+                            locale,
+                            "Classic .wsz skins. Find more at the Winamp Skin Museum.",
+                        ),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::Globe),
+                            &gettext(locale, "Skin Museum"),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions
+                                .push(Action::OpenUrl("https://skins.webamp.org/".into()));
+                        }
+                    });
+                    ui.add_space(6.0);
+                    let kept: Vec<usize> = (0..choices.len())
+                        .filter(|index| choices[*index].kind == SkinKind::Winamp)
+                        .collect();
+                    let mut cards = vec![Card {
+                        key: BUILT_IN,
+                        label: "Spotifast",
+                    }];
+                    cards.extend(kept.iter().map(|index| Card {
+                        key: &choices[*index].name,
+                        label: choices[*index].label(),
+                    }));
+                    // With a Windows Media Player skin on, nothing here is.
+                    let current = match showing {
+                        None => Some(0),
+                        Some(index) => kept.iter().position(|kept| *kept == index).map(|at| at + 1),
+                    };
+                    let picked =
+                        skin_cards::grid(ui, &palette, &mut app.winamp.previews, &cards, current);
+                    if let Some(picked) = picked {
+                        app.actions.push(Action::SetSkin(
+                            picked
+                                .checked_sub(1)
+                                .map(|at| choices[kept[at]].name.clone()),
+                        ));
                     }
-                    for (band, hz) in crate::eq::BANDS.iter().enumerate() {
-                        let mut gain = app.settings.eq_bands_db[band];
-                        if eq_slider(ui, &palette, &hertz(*hz), &mut gain, on) {
-                            app.actions.push(Action::SetEqBand(band, gain));
+                });
+            });
+        }
+        if mini_rows[2].matches(needle, &mini_player) {
+            section(ui, &palette, &player_title, |ui| {
+                card_row(ui, &palette, |ui| {
+                    skin_note(
+                        ui,
+                        &palette,
+                        &gettext(
+                            locale,
+                            "Windows Media Player .wmz skins. Find more in the Internet Archive's collection.",
+                        ),
+                    );
+                    ui.add_space(6.0);
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Globe),
+                        &gettext(locale, "Windows Media Player Skins Collection"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::OpenUrl(
+                            "https://archive.org/details/windowsmediaplayerskinscollection".into(),
+                        ));
+                    }
+                    let kept: Vec<usize> = (0..choices.len())
+                        .filter(|index| choices[*index].kind == SkinKind::WindowsMediaPlayer)
+                        .collect();
+                    ui.add_space(6.0);
+                    // What comes with the app is not an installed skin.
+                    if kept
+                        .iter()
+                        .all(|index| crate::skin::SHIPPED.contains(&choices[*index].name.as_str()))
+                    {
+                        skin_note(
+                            ui,
+                            &palette,
+                            &gettext(
+                                locale,
+                                "Installed skins are in {folder}. None of this kind yet.",
+                            )
+                            .replace("{folder}", &skins_folder.display().to_string()),
+                        );
+                    }
+                    if !kept.is_empty() {
+                        let cards: Vec<Card> = kept
+                            .iter()
+                            .map(|index| Card {
+                                key: &choices[*index].name,
+                                label: choices[*index].label(),
+                            })
+                            .collect();
+                        let current =
+                            showing.and_then(|index| kept.iter().position(|kept| *kept == index));
+                        let picked = skin_cards::grid(
+                            ui,
+                            &palette,
+                            &mut app.winamp.previews,
+                            &cards,
+                            current,
+                        );
+                        if let Some(picked) = picked {
+                            app.actions
+                                .push(Action::SetSkin(Some(choices[kept[picked]].name.clone())));
                         }
                     }
                 });
-            }
+            });
+        }
+        app.winamp.previews.finish();
+        // Translators: the settings that go for every mini player skin.
+        let all_skins = gettext(locale, "All skins");
+        let all_group = format!("{mini_player} {all_skins}");
+        if any_matches(needle, &all_group, &[&mini_rows[3], &mini_rows[7]]) {
+            section(ui, &palette, &all_skins, |ui| {
+                filtered_row(ui, &palette, needle, &all_group, &mini_rows[3], |ui| {
+                    let mut random = app.settings.random_skin;
+                    if widgets::switch(ui, &palette, &random_skin, &mut random).changed() {
+                        app.actions.push(Action::SetRandomSkin(random));
+                    }
+                });
+                filtered_row(ui, &palette, needle, &all_group, &mini_rows[7], |ui| {
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::ExternalLink),
+                        &open_folder,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::OpenSkinsFolder);
+                    }
+                });
+            });
+        }
+    }
+
+    let local_files = Section::LocalFiles.title(locale);
+    if shows(Section::LocalFiles) && playback_rows[12].matches(needle, &local_files) {
+        any_visible = true;
+        section(ui, &palette, &heading(Section::LocalFiles), |ui| {
+            let choose_folder = gettext(locale, "Choose folder");
+            let remove_folder = gettext(locale, "Remove");
+            let has_folder = app.settings.local_files_folder().is_some();
+            // Pill buttons are a little wider than soft ones; the open
+            // button carries an icon. Narrow windows put them under the text.
+            let pill_width = |label: &str| theme::soft_button_width(ui, label) + 16.0;
+            let folder_controls_width = pill_width(&choose_folder)
+                + if has_folder {
+                    pill_width(&remove_folder)
+                        + theme::soft_button_width(ui, &open_folder)
+                        + 22.0
+                        + 12.0
+                } else {
+                    0.0
+                };
+            filtered_row_sized(
+                ui,
+                &palette,
+                needle,
+                &local_files,
+                &playback_rows[12],
+                folder_controls_width,
+                |ui| {
+                    // The control area lays out right-to-left: add the rightmost item first.
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if has_folder {
+                        if theme::pill_button(ui, &palette, &remove_folder, false).clicked() {
+                            app.actions.push(Action::ForgetLocalFilesFolder);
+                        }
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::ExternalLink),
+                            &open_folder,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::OpenLocalFilesFolder);
+                        }
+                    }
+                    if theme::pill_button(ui, &palette, &choose_folder, false).clicked() {
+                        app.actions.push(Action::ChooseLocalFilesFolder);
+                    }
+                },
+            );
         });
     }
 
@@ -2394,7 +2723,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         ),
     ];
-    if section_matches(&needle, &storage, &storage_rows) {
+    if shows(Section::Storage)
+        && (section_matches(needle, &storage, &storage_rows)
+            || playback_rows[8].matches(needle, &storage))
+    {
         any_visible = true;
         app.storage_usage.update(&app.dirs, ui.ctx());
         for (row, size) in storage_rows.iter_mut().zip(app.storage_usage.sizes) {
@@ -2405,8 +2737,43 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             };
             row.title = format!("{} · {size}", row.title).into();
         }
-        section(ui, &palette, &storage, |ui| {
-            filtered_row(ui, &palette, &needle, &storage, &storage_rows[0], |ui| {
+        section(ui, &palette, &heading(Section::Storage), |ui| {
+            filtered_row(ui, &palette, needle, &storage, &playback_rows[8], |ui| {
+                // The control area lays out right-to-left: add the rightmost item first.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if widgets::switch(ui, &palette, &audio_cache, &mut app.settings.audio_cache)
+                        .changed()
+                    {
+                        changed = true;
+                        playback_dirty = true;
+                    }
+                    if app.settings.audio_cache {
+                        ui.add_space(6.0);
+                        for (mb, label) in [(4096u64, "4 GB"), (1024, "1 GB"), (512, "512 MB")] {
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                None,
+                                label,
+                                app.settings.audio_cache_mb == mb,
+                            )
+                            .clicked()
+                                && app.settings.audio_cache_mb != mb
+                            {
+                                app.settings.audio_cache_mb = mb;
+                                changed = true;
+                                playback_dirty = true;
+                            }
+                        }
+                    }
+                });
+            });
+            // The cache is part of the player, which restarts to change it.
+            if built_in && playback_dirty && playback_rows[8].matches(needle, &storage) {
+                apply_playback(app, ui, &mut playback_dirty);
+            }
+            filtered_row(ui, &palette, needle, &storage, &storage_rows[0], |ui| {
                 if theme::soft_button(
                     ui,
                     &palette,
@@ -2419,7 +2786,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::ClearArtCache);
                 }
             });
-            filtered_row(ui, &palette, &needle, &storage, &storage_rows[1], |ui| {
+            filtered_row(ui, &palette, needle, &storage, &storage_rows[1], |ui| {
                 let label = if app.clearing_audio_cache {
                     gettext(locale, "Clearing…")
                 } else {
@@ -2435,7 +2802,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::ClearAudioCache);
                 }
             });
-            filtered_row(ui, &palette, &needle, &storage, &storage_rows[2], |ui| {
+            filtered_row(ui, &palette, needle, &storage, &storage_rows[2], |ui| {
                 if theme::soft_button(
                     ui,
                     &palette,
@@ -2448,7 +2815,117 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::ClearPlayHistory);
                 }
             });
-            filtered_row(ui, &palette, &needle, &storage, &storage_rows[3], |_| {});
+            filtered_note(ui, &palette, needle, &storage, &storage_rows[3]);
+        });
+    }
+
+    let proxy = gettext(locale, "Proxy");
+    let proxy_rows = [RowText::new(
+        gettext(locale, "Mode, host, port, username and password"),
+        gettext(
+            locale,
+            "Off, System, HTTP or SOCKS5 proxy for network requests.",
+        ),
+    )];
+    let network = format!("{} {proxy}", Section::Network.title(locale));
+    if shows(Section::Network) && section_matches(needle, &network, &proxy_rows) {
+        any_visible = true;
+        ui.push_id("proxy-settings", |ui| {
+            section(ui, &palette, &proxy, |ui| {
+                let choices = ProxyMode::ALL.map(|mode| (mode, mode.label(locale)));
+                let gap = 6.0;
+                let width = choices
+                    .iter()
+                    .map(|(_, label)| theme::soft_button_width(ui, label))
+                    .sum::<f32>()
+                    + gap * (choices.len() - 1) as f32;
+                let mut choose = |ui: &mut egui::Ui, mode: ProxyMode, label: &str| {
+                    let on = app.settings.proxy_mode == mode;
+                    if theme::soft_button(ui, &palette, None, label, on).clicked() && !on {
+                        app.settings.proxy_mode = mode;
+                        changed = true;
+                        app.actions.push(Action::ProxyEdited);
+                        if mode.is_manual() {
+                            proxy_dirty = true;
+                        } else {
+                            proxy_dirty = false;
+                            app.actions.push(Action::ApplyProxy);
+                        }
+                    }
+                };
+                setting_line(
+                    ui,
+                    &palette,
+                    &pgettext(locale, "proxy", "Mode"),
+                    &gettext(
+                        locale,
+                        "Off ignores environment variables. System uses them, and the OS proxy on macOS and Windows.",
+                    ),
+                    width,
+                    Some(Box::new(|ui: &mut egui::Ui| {
+                        if ui.available_width() >= width {
+                            // Laid right to left, so the last choice goes first.
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for (mode, label) in choices.iter().rev() {
+                                choose(ui, *mode, label);
+                            }
+                        } else {
+                            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                                ui.spacing_mut().item_spacing.y = gap;
+                                for (mode, label) in &choices {
+                                    choose(ui, *mode, label);
+                                }
+                            });
+                        }
+                    })),
+                );
+                let mode = app.settings.proxy_mode;
+                if !mode.is_manual() {
+                    let state = match mode {
+                        ProxyMode::Off => gettext(locale, "Not using a proxy."),
+                        ProxyMode::System => gettext(locale, "Using the system proxy."),
+                        ProxyMode::Http | ProxyMode::Socks => "".into(),
+                    };
+                    setting_line(ui, &palette, &state, "", 0.0, None);
+                    return;
+                }
+                card_row(ui, &palette, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    // The form's fields are as dark as a card, so they stand
+                    // on the page's colour here.
+                    Frame::new()
+                        .fill(palette.window)
+                        .corner_radius(CornerRadius::same(theme::RADIUS))
+                        .inner_margin(Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            if widgets::proxy_manual_form(
+                                ui,
+                                &palette,
+                                app.locale,
+                                &mut app.settings.proxy_host,
+                                &mut app.settings.proxy_port,
+                                &mut app.settings.proxy_username,
+                                &mut app.settings.proxy_password,
+                            ) {
+                                changed = true;
+                                app.actions.push(Action::ProxyEdited);
+                                proxy_dirty = true;
+                            }
+                        });
+                    ui.add_space(4.0);
+                    widgets::proxy_scope_note(ui, &palette, app.locale, mode);
+                    ui.add_space(4.0);
+                    if theme::pill_button(ui, &palette, &gettext(locale, "Apply settings"), true)
+                        .clicked()
+                    {
+                        app.actions.push(Action::ApplyProxy);
+                        if app.settings.proxy_config().is_ok() {
+                            proxy_dirty = false;
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -2471,10 +2948,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         ),
     ];
-    if section_matches(&needle, &updates, &update_rows) {
+    let updates_and_about = Section::About.title(locale);
+    let updates_group = format!("{updates_and_about} {updates}");
+    if shows(Section::About) && section_matches(needle, &updates_group, &update_rows) {
         any_visible = true;
         section(ui, &palette, &updates, |ui| {
-            filtered_row(ui, &palette, &needle, &updates, &update_rows[0], |ui| {
+            filtered_row(ui, &palette, needle, &updates_group, &update_rows[0], |ui| {
                 if widgets::switch(
                     ui,
                     &palette,
@@ -2486,7 +2965,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     changed = true;
                 }
             });
-            filtered_row(ui, &palette, &needle, &updates, &update_rows[1], |ui| {
+            filtered_row(ui, &palette, needle, &updates_group, &update_rows[1], |ui| {
                 if widgets::switch(
                     ui,
                     &palette,
@@ -2521,86 +3000,109 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             format!("{keyboard_shortcuts} {source_code} fastframe"),
         ),
     ];
-    if section_matches(&needle, &about, &about_rows) {
+    let about_group = format!("{updates_and_about} {about}");
+    if shows(Section::About) && section_matches(needle, &about_group, &about_rows) {
         any_visible = true;
         section(ui, &palette, &about, |ui| {
-            ui.horizontal(|ui| {
-                let (logo, _) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
-                theme::logo(ui, logo.center(), 40.0);
-                ui.vertical(|ui| {
-                    theme::text(
-                        ui,
-                        format!("Spotifast {}", env!("CARGO_PKG_VERSION")),
-                        theme::semibold(15.0),
-                        palette.text,
-                    );
-                    theme::text(
-                        ui,
-                        built_with.as_ref(),
-                        theme::regular(13.0),
-                        palette.secondary,
-                    );
+            card_row(ui, &palette, |ui| {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(12.0, 3.0);
+                    let (logo, _) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
+                    theme::logo(ui, logo.center(), 40.0);
+                    ui.vertical(|ui| {
+                        theme::text(
+                            ui,
+                            format!("Spotifast {}", env!("CARGO_PKG_VERSION")),
+                            theme::medium(14.5),
+                            palette.text,
+                        );
+                        theme::text(
+                            ui,
+                            built_with.as_ref(),
+                            theme::regular(12.5),
+                            palette.secondary,
+                        );
+                    });
                 });
-            });
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::splat(8.0);
-                let check_label = if app.update_checking {
-                    &checking
-                } else {
-                    &check_for_updates
-                };
-                if theme::soft_button(ui, &palette, Some(Icon::Refresh), check_label, false)
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(8.0);
+                    let check_label = if app.update_checking {
+                        &checking
+                    } else {
+                        &check_for_updates
+                    };
+                    if theme::soft_button(ui, &palette, Some(Icon::Refresh), check_label, false)
+                        .clicked()
+                        && !app.update_checking
+                    {
+                        app.actions.push(Action::CheckForUpdates);
+                    }
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::ExternalLink),
+                        &release_notes,
+                        false,
+                    )
                     .clicked()
-                    && !app.update_checking
-                {
-                    app.actions.push(Action::CheckForUpdates);
-                }
-                if theme::soft_button(
-                    ui,
-                    &palette,
-                    Some(Icon::ExternalLink),
-                    &release_notes,
-                    false,
-                )
-                .clicked()
-                {
+                    {
+                        app.actions
+                            .push(Action::OpenUrl(RELEASE_NOTES_URL.to_owned()));
+                    }
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Info),
+                        &keyboard_shortcuts,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
+                    }
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::ExternalLink),
+                        &source_code,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(env!("CARGO_PKG_REPOSITORY")));
+                    }
+                    // fastframe is a name, so the label stays untranslated.
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::ExternalLink),
+                        "fastframe",
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::OpenUrl(FASTFRAME_URL.to_owned()));
+                    }
+                });
+                ui.add_space(14.0);
+                if widgets::credit(ui, &palette, locale) {
                     app.actions
-                        .push(Action::OpenUrl(RELEASE_NOTES_URL.to_owned()));
-                }
-                if theme::soft_button(ui, &palette, Some(Icon::Info), &keyboard_shortcuts, false)
-                    .clicked()
-                {
-                    app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
-                }
-                if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &source_code, false)
-                    .clicked()
-                {
-                    ui.ctx()
-                        .open_url(egui::OpenUrl::new_tab(env!("CARGO_PKG_REPOSITORY")));
-                }
-                // fastframe is a name, so the label stays untranslated.
-                if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), "fastframe", false)
-                    .clicked()
-                {
-                    app.actions.push(Action::OpenUrl(FASTFRAME_URL.to_owned()));
+                        .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));
                 }
             });
-            ui.add_space(14.0);
-            if widgets::credit(ui, &palette, locale) {
-                app.actions
-                    .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));
-            }
         });
     }
 
-    if !needle.is_empty() && !any_visible {
+    if searching && !any_visible {
         widgets::empty_state(
             ui,
             &palette,
             Icon::Search,
             // Translators: {query} is the text typed into the settings search field.
-            &gettext(locale, "No settings for “{query}”").replace("{query}", &needle),
+            &gettext(locale, "No settings for “{query}”").replace("{query}", needle),
             &gettext(locale, "Try fewer words, or check the spelling."),
         );
     }

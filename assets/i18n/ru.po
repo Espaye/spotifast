@@ -4992,3 +4992,66 @@ msgstr "{rank}-е место в мире"
 
 msgid "Your liked songs"
 msgstr "Твои любимые треки"
+
+msgid "Playback"
+msgstr "Воспроизведение"
+
+msgid "Window and startup"
+msgstr "Окно и запуск"
+
+msgid "Visualiser"
+msgstr "Визуализатор"
+
+msgid "Network"
+msgstr "Сеть"
+
+msgid "Updates and about"
+msgstr "Обновления и сведения"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Кто вошёл в аккаунт и как Spotifast подключается к Spotify."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Что играет, с каким качеством и где."
+
+msgid "Theme, colour and size."
+msgstr "Тема, цвет и размер."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Как Spotifast ведёт себя на рабочем столе."
+
+msgid "Moving pictures for your music."
+msgstr "Движущиеся картинки для вашей музыки."
+
+msgid "A small player with skins."
+msgstr "Маленький плеер с обложками."
+
+msgid "Play music you already have on this computer."
+msgstr "Слушайте музыку, которая уже есть на этом компьютере."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Что Spotifast хранит на этом компьютере."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Прокси для сетевых запросов Spotifast."
+
+msgid "Results"
+msgstr "Результаты"
+
+msgid "Size and language"
+msgstr "Размер и язык"
+
+msgid "Lists"
+msgstr "Списки"
+
+msgid "Themes folder"
+msgstr "Папка тем"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Каждая тема представляет собой небольшой файл. Добавьте чужую или поделитесь своей."
+
+msgid "Player bar"
+msgstr "Панель плеера"
+
+msgid "All skins"
+msgstr "Все обложки"

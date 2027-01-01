@@ -4961,3 +4961,66 @@ msgstr "Dünyada {rank}. sırada"
 
 msgid "Your liked songs"
 msgstr "Beğendiğin şarkılar"
+
+msgid "Playback"
+msgstr "Oynatma"
+
+msgid "Window and startup"
+msgstr "Pencere ve başlangıç"
+
+msgid "Visualiser"
+msgstr "Görselleştirici"
+
+msgid "Network"
+msgstr "Ağ"
+
+msgid "Updates and about"
+msgstr "Güncellemeler ve hakkında"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "Kimin oturum açtığı ve Spotifast'ın Spotify'a nasıl ulaştığı."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "Ne çaldığı, sesin ne kadar iyi olduğu ve nerede çaldığı."
+
+msgid "Theme, colour and size."
+msgstr "Tema, renk ve boyut."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Spotifast'ın masaüstünüzdeki davranışı."
+
+msgid "Moving pictures for your music."
+msgstr "Müziğiniz için hareketli görüntüler."
+
+msgid "A small player with skins."
+msgstr "Kaplamaları olan küçük bir oynatıcı."
+
+msgid "Play music you already have on this computer."
+msgstr "Bu bilgisayarda zaten bulunan müzikleri çalın."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast'ın bu bilgisayarda sakladıkları."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast'ın ağ istekleri için proxy."
+
+msgid "Results"
+msgstr "Sonuçlar"
+
+msgid "Size and language"
+msgstr "Boyut ve dil"
+
+msgid "Lists"
+msgstr "Listeler"
+
+msgid "Themes folder"
+msgstr "Tema klasörü"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "Her tema küçük bir dosyadır. Başkasının temasını ekleyin veya kendinizinkini paylaşın."
+
+msgid "Player bar"
+msgstr "Oynatıcı çubuğu"
+
+msgid "All skins"
+msgstr "Tüm kaplamalar"

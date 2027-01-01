@@ -4881,3 +4881,66 @@ msgstr "전 세계 {rank}위"
 
 msgid "Your liked songs"
 msgstr "내가 좋아요 표시한 곡"
+
+msgid "Playback"
+msgstr "재생"
+
+msgid "Window and startup"
+msgstr "창 및 시작"
+
+msgid "Visualiser"
+msgstr "비주얼라이저"
+
+msgid "Network"
+msgstr "네트워크"
+
+msgid "Updates and about"
+msgstr "업데이트 및 정보"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "로그인한 계정과 Spotifast가 Spotify에 연결하는 방식입니다."
+
+msgid "What plays, how good it sounds, and where."
+msgstr "무엇을, 어떤 음질로, 어디에서 재생할지 정합니다."
+
+msgid "Theme, colour and size."
+msgstr "테마, 색상, 크기."
+
+msgid "How Spotifast sits on your desktop."
+msgstr "데스크톱에서 Spotifast가 동작하는 방식입니다."
+
+msgid "Moving pictures for your music."
+msgstr "음악에 맞춰 움직이는 화면입니다."
+
+msgid "A small player with skins."
+msgstr "스킨을 쓸 수 있는 작은 플레이어입니다."
+
+msgid "Play music you already have on this computer."
+msgstr "이 컴퓨터에 이미 있는 음악을 재생합니다."
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast가 이 컴퓨터에 보관하는 항목입니다."
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast의 네트워크 요청에 쓰는 프록시입니다."
+
+msgid "Results"
+msgstr "결과"
+
+msgid "Size and language"
+msgstr "크기 및 언어"
+
+msgid "Lists"
+msgstr "목록"
+
+msgid "Themes folder"
+msgstr "테마 폴더"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "테마는 작은 파일입니다. 다른 사람의 테마를 넣거나 내 테마를 공유하세요."
+
+msgid "Player bar"
+msgstr "플레이어 바"
+
+msgid "All skins"
+msgstr "모든 스킨"

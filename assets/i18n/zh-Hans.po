@@ -4785,3 +4785,66 @@ msgstr "全球第 {rank} 名"
 
 msgid "Your liked songs"
 msgstr "你点赞的歌曲"
+
+msgid "Playback"
+msgstr "播放"
+
+msgid "Window and startup"
+msgstr "窗口与启动"
+
+msgid "Visualiser"
+msgstr "可视化效果"
+
+msgid "Network"
+msgstr "网络"
+
+msgid "Updates and about"
+msgstr "更新与关于"
+
+msgid "Who is signed in, and how Spotifast reaches Spotify."
+msgstr "当前登录的账户，以及 Spotifast 连接 Spotify 的方式。"
+
+msgid "What plays, how good it sounds, and where."
+msgstr "播放什么、音质如何、在哪里播放。"
+
+msgid "Theme, colour and size."
+msgstr "主题、颜色和大小。"
+
+msgid "How Spotifast sits on your desktop."
+msgstr "Spotifast 在桌面上的显示方式。"
+
+msgid "Moving pictures for your music."
+msgstr "随音乐变化的动态画面。"
+
+msgid "A small player with skins."
+msgstr "支持皮肤的小型播放器。"
+
+msgid "Play music you already have on this computer."
+msgstr "播放这台电脑上已有的音乐。"
+
+msgid "What Spotifast keeps on this computer."
+msgstr "Spotifast 保存在这台电脑上的内容。"
+
+msgid "Proxy for Spotifast's network requests."
+msgstr "Spotifast 网络请求使用的代理。"
+
+msgid "Results"
+msgstr "结果"
+
+msgid "Size and language"
+msgstr "大小与语言"
+
+msgid "Lists"
+msgstr "列表"
+
+msgid "Themes folder"
+msgstr "主题文件夹"
+
+msgid "Every theme is a small file. Drop in one from someone else, or share yours."
+msgstr "每个主题都是一个小文件。可以放入别人的主题，也可以分享你的主题。"
+
+msgid "Player bar"
+msgstr "播放栏"
+
+msgid "All skins"
+msgstr "所有皮肤"

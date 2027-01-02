@@ -7363,6 +7363,20 @@ mod tests {
             )),
             "the scroll bar at the pane's edge"
         );
+        // The tabs are icons, as in the side panel, named for a screen reader.
+        assert!(
+            !output.shapes.iter().any(|shape| matches!(
+                &shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text == "Recent"
+            )),
+            "a word for a tab"
+        );
+        let tree = accessible_frame(&ctx, &mut app, Vec::new());
+        let recent = accessible_node(&tree, "Recent", egui::accesskit::Role::Button);
+        let press = accessible_action(recent, egui::accesskit::Action::Click, None);
+        accessible_frame(&ctx, &mut app, vec![press]);
+        accessible_frame(&ctx, &mut app, Vec::new());
+        assert_eq!(app.queue_tab, QueueTab::Recents);
         app.backend.shutdown();
     }
 

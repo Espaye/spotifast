@@ -129,6 +129,29 @@ fn tab_labels(locale: Locale) -> [(PanelTab, Cow<'static, str>); 2] {
     ]
 }
 
+/// A tab's icon, in the accent colour while it is the one on show. Its name
+/// is the tooltip.
+fn tab_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    tab: PanelTab,
+    current: bool,
+    label: &str,
+) -> egui::Response {
+    let icon = match tab {
+        PanelTab::Lyrics => Icon::MicVocal,
+        PanelTab::Info => Icon::Music,
+        PanelTab::Queue => Icon::ListVideo,
+        PanelTab::Recents => Icon::Clock,
+    };
+    let color = if current {
+        palette.accent
+    } else {
+        palette.secondary
+    };
+    theme::toggle_icon_button(ui, icon, 18.0, color, label)
+}
+
 /// The two tabs with the current one selected,
 /// and at the right the `buttons` of the tab on show, added right to left.
 /// Tabs that do not fit beside the buttons wrap onto another row. Returns the
@@ -168,23 +191,7 @@ pub(super) fn panel_tabs(
     let mut picked = None;
     let labels = tab_labels(locale);
     for (tab, label) in labels {
-        let icon = match tab {
-            PanelTab::Lyrics => Icon::MicVocal,
-            PanelTab::Info => Icon::Music,
-            PanelTab::Queue => Icon::ListVideo,
-            PanelTab::Recents => Icon::Clock,
-        };
-        let chip = theme::toggle_icon_button(
-            &mut tabs,
-            icon,
-            18.0,
-            if tab == current {
-                palette.accent
-            } else {
-                palette.secondary
-            },
-            &label,
-        );
+        let chip = tab_button(&mut tabs, palette, tab, tab == current, &label);
         if tab == current && tabs.data(|data| data.get_temp::<PanelTab>(focus)) == Some(tab) {
             chip.request_focus();
             tabs.data_mut(|data| data.remove::<PanelTab>(focus));
@@ -296,16 +303,14 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
     egui::Sides::new().shrink_left().show(
         ui,
         |ui| {
-            ui.add_space(4.0);
-            picked = widgets::chips(
-                ui,
-                &palette,
-                &[
-                    (QueueTab::Queue, &gettext(app.locale, "Queue")),
-                    (QueueTab::Recents, &gettext(app.locale, "Recent")),
-                ],
-                tab,
-            );
+            ui.spacing_mut().item_spacing.x = TAB_GAP;
+            ui.add_space(TAB_GAP);
+            let current = PanelTab::from(tab);
+            for (each, label) in tab_labels(app.locale) {
+                if tab_button(ui, &palette, each, each == current, &label).clicked() {
+                    picked = Some(each);
+                }
+            }
         },
         |ui| {
             close = theme::icon_button(
@@ -321,7 +326,10 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
         },
     );
     if let Some(tab) = picked {
-        app.actions.push(Action::SetQueueTab(tab));
+        app.actions.push(Action::SetQueueTab(match tab {
+            PanelTab::Recents => QueueTab::Recents,
+            _ => QueueTab::Queue,
+        }));
     }
     if close {
         app.actions.push(Action::CloseSidePanel);

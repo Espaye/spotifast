@@ -4928,7 +4928,8 @@ pub fn card(
         } else {
             f32::from(theme::RADIUS)
         };
-        paint_shadow(ui, &palette, image_rect, radius);
+        // No shadow: a row of cards cuts it off in a straight line beside its
+        // first cover wherever the row does not reach the edge of the page.
         paint_cover(
             ui,
             &palette,

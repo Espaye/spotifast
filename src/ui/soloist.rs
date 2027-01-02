@@ -847,10 +847,11 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
         RowText::new(gettext(locale, "Status"), status_text(app)).when(enabled),
         RowText::new(gettext(locale, "Version"), version_text(app)).when(
             enabled
-                && matches!(
-                    app.soloist_status,
-                    Status::Ready { .. } | Status::Pairing { .. }
-                ),
+                && (app.soloist_build.is_some()
+                    || matches!(
+                        app.soloist_status,
+                        Status::Ready { .. } | Status::Pairing { .. }
+                    )),
         ),
         RowText::new(
             gettext(locale, "Audio quality"),
@@ -903,13 +904,32 @@ fn status_text(app: &App) -> Cow<'static, str> {
     }
 }
 
+/// The running build, or the last one that ran while the player restarts, as
+/// it does for every change of its settings: the rows below must not move
+/// under the pointer.
 fn version_text(app: &App) -> Cow<'static, str> {
     let locale = app.locale;
-    let text: Cow<'static, str> = match &app.soloist_status {
+    let build = match &app.soloist_status {
         Status::Ready {
             version, expires, ..
-        } => {
-            let date = jiff::Timestamp::from_second((*expires).min(i64::MAX as u64) as i64)
+        } => Some((version, *expires)),
+        // Another build than the last one, whose date is not known yet.
+        Status::Pairing { version, .. }
+            if app
+                .soloist_build
+                .as_ref()
+                .is_none_or(|(last, _)| last != version) =>
+        {
+            None
+        }
+        _ => app
+            .soloist_build
+            .as_ref()
+            .map(|(version, expires)| (version, *expires)),
+    };
+    let text: Cow<'static, str> = match (build, &app.soloist_status) {
+        (Some((version, expires)), _) => {
+            let date = jiff::Timestamp::from_second(expires.min(i64::MAX as u64) as i64)
                 .ok()
                 .map(|at| {
                     at.to_zoned_datetime(jiff::tz::TimeZone::system())
@@ -927,7 +947,7 @@ fn version_text(app: &App) -> Cow<'static, str> {
             .replace("{date}", &date)
             .into()
         }
-        Status::Pairing { version, .. } => version.clone().into(),
+        (None, Status::Pairing { version, .. }) => version.clone().into(),
         _ => "".into(),
     };
     if app.soloist_update.is_some() {

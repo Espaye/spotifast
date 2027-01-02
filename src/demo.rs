@@ -13882,6 +13882,62 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Every change of a Soloist setting restarts the player, and the rows
+    /// must not move under the pointer while it does.
+    #[test]
+    fn soloist_settings_keep_their_place_while_the_player_restarts() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = accessible_app("soloist-settings-restart");
+        app.backend.set_offline(true);
+        app.settings.soloist_enabled = true;
+        app.soloist_settled = true;
+        let name = || "Spotifast Soloist (12345678)".to_owned();
+        let ready = || Status::Ready {
+            name: name(),
+            version: "2.1.1.16".into(),
+            expires: 1_800_000_000,
+        };
+        let places = |app: &mut App| {
+            settings_text(&ctx, app, "Spotify Soloist");
+            let text = view_frame(&ctx, app, vec![], crate::ui::settings::show);
+            let place = |wanted: &str| {
+                text.iter()
+                    .find(|(text, _)| text.starts_with(wanted))
+                    .unwrap_or_else(|| panic!("no {wanted}: {text:?}"))
+                    .1
+                    .top()
+            };
+            [
+                "Version",
+                "2.1.1.16, good until",
+                "Normalize volume",
+                "Turn off Soloist",
+            ]
+            .map(place)
+        };
+        app.on_soloist(Update::Status(ready()));
+        app.soloist_device_id = Some("own-soloist".into());
+        let before = places(&mut app);
+        for status in [
+            Status::Starting,
+            Status::Off,
+            Status::Pairing {
+                name: name(),
+                version: "2.1.1.16".into(),
+            },
+            ready(),
+        ] {
+            let label = format!("{status:?}");
+            app.on_soloist(Update::Status(status));
+            assert_eq!(places(&mut app), before, "{label}");
+        }
+        // The built-in player has no such row.
+        app.settings.soloist_enabled = false;
+        let text = settings_text(&ctx, &mut app, "Spotify Soloist");
+        assert!(!text.iter().any(|text| text == "Version"), "{text:?}");
+        app.backend.shutdown();
+    }
+
     #[test]
     fn soloist_activity_offers_authorization_for_missing_or_empty_results() {
         let (ctx, mut app) = accessible_app("soloist-activity-access");

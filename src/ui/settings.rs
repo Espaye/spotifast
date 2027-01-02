@@ -1781,36 +1781,43 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                         .as_deref()
                         .map(|filename| fastframe_theme::display_name(filename).into())
                         .unwrap_or_else(|| app.settings.theme.label(locale));
-                    widgets::picker(ui, "appearance_theme", &theme_title, &selected, None, |ui| {
-                        for choice in ThemeChoice::ALL {
-                            if ui
-                                .selectable_label(
-                                    app.settings.custom_theme.is_none()
-                                        && app.settings.theme == choice,
-                                    choice.label(locale).as_ref(),
-                                )
-                                .clicked()
-                            {
-                                app.actions.push(Action::SetTheme(choice));
+                    widgets::picker(
+                        ui,
+                        "appearance_theme",
+                        &theme_title,
+                        &selected,
+                        None,
+                        |ui| {
+                            for choice in ThemeChoice::ALL {
+                                if ui
+                                    .selectable_label(
+                                        app.settings.custom_theme.is_none()
+                                            && app.settings.theme == choice,
+                                        choice.label(locale).as_ref(),
+                                    )
+                                    .clicked()
+                                {
+                                    app.actions.push(Action::SetTheme(choice));
+                                }
                             }
-                        }
-                        if app.custom_themes.picker_themes().next().is_some() {
-                            ui.separator();
-                        }
-                        for theme in app.custom_themes.picker_themes() {
-                            if ui
-                                .selectable_label(
-                                    app.settings.custom_theme.as_deref()
-                                        == Some(theme.filename.as_str()),
-                                    fastframe_theme::display_name(&theme.filename),
-                                )
-                                .clicked()
-                            {
-                                app.actions
-                                    .push(Action::SetCustomTheme(theme.filename.clone()));
+                            if app.custom_themes.picker_themes().next().is_some() {
+                                ui.separator();
                             }
-                        }
-                    });
+                            for theme in app.custom_themes.picker_themes() {
+                                if ui
+                                    .selectable_label(
+                                        app.settings.custom_theme.as_deref()
+                                            == Some(theme.filename.as_str()),
+                                        fastframe_theme::display_name(&theme.filename),
+                                    )
+                                    .clicked()
+                                {
+                                    app.actions
+                                        .push(Action::SetCustomTheme(theme.filename.clone()));
+                                }
+                            }
+                        },
+                    );
                 },
             );
             // Follow system has a grid under each of its two rows instead.

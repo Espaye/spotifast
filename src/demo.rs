@@ -10275,6 +10275,8 @@ mod tests {
     /// descriptions are long.
     #[test]
     fn long_shortcut_descriptions_wrap_inside_the_dialog() {
+        use crate::i18n::Locale;
+        use crate::settings::LanguageChoice;
         let (ctx, mut app) = accessible_app("long-shortcuts");
         app.backend.shutdown();
         app.apply(
@@ -10319,7 +10321,11 @@ mod tests {
             let line = sidebar_text(&painted, &toast.message);
             // The icon before the words moves them right of the middle.
             let off = line.center().x - size.x / 2.0;
-            assert!((5.0..20.0).contains(&off), "{:?} at {line:?}", toast.message);
+            assert!(
+                (5.0..20.0).contains(&off),
+                "{:?} at {line:?}",
+                toast.message
+            );
             assert!(line.bottom() < size.y - crate::theme::PLAYER_BAR_HEIGHT - 16.0);
             assert!(line.bottom() > size.y - crate::theme::PLAYER_BAR_HEIGHT - 120.0);
         }

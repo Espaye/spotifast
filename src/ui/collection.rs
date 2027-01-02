@@ -89,7 +89,6 @@ pub(super) fn hero_images<'a>(
     images: &'a [Image],
     preview: Option<&'a [Image]>,
     align_thumbnail: bool,
-    shade: 0.0,
     art: HeroArt,
 ) -> HeroImages<'a> {
     let image = pick_image(images, art.hero);

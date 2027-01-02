@@ -328,14 +328,7 @@ fn paint_nearest_copy(ui: &Ui, cover: CoverAt<'_>, art: Option<&crate::images::A
     else {
         return false;
     };
-    paint_cover_texture(
-        ui,
-        texture,
-        cover.rect,
-        cover.corner,
-        false,
-        cover.shade,
-    );
+    paint_cover_texture(ui, texture, cover.rect, cover.corner, false, cover.shade);
     true
 }
 
@@ -6667,7 +6660,8 @@ mod tests {
         let radius = f32::from(theme::RADIUS);
         for zoom in [1.0_f32, 1.1, 1.2, 1.25, 1.5, 1.75, 2.0] {
             for shift in [0.0, 0.21, 0.37, 0.5, 0.83] {
-                let rect = Rect::from_min_size(pos2(20.0 + shift, 30.0 + shift), vec2(332.3, 192.7));
+                let rect =
+                    Rect::from_min_size(pos2(20.0 + shift, 30.0 + shift), vec2(332.3, 192.7));
                 let shape = shaded_cover(
                     egui::TextureId::default(),
                     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
@@ -6708,7 +6702,10 @@ mod tests {
                 let first = at(middle, top);
                 assert!(first[3] > 253.0, "{case}: {first:?}");
                 // Darkest in the first row, and lighter from there on.
-                assert!(first[0] < at(middle, top + 1.0)[0] + 0.1, "{case}: a light top row");
+                assert!(
+                    first[0] < at(middle, top + 1.0)[0] + 0.1,
+                    "{case}: a light top row"
+                );
                 assert!((54.0..58.0).contains(&first[0]), "{case}: {first:?}");
                 let clear = at(middle, top + (100.0 * zoom).round());
                 assert!(clear[0] > 253.0, "{case}: shaded too far down {clear:?}");

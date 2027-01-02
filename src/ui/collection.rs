@@ -89,6 +89,7 @@ pub(super) fn hero_images<'a>(
     images: &'a [Image],
     preview: Option<&'a [Image]>,
     align_thumbnail: bool,
+    shade: 0.0,
     art: HeroArt,
 ) -> HeroImages<'a> {
     let image = pick_image(images, art.hero);
@@ -172,6 +173,7 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                     softened: softened.as_ref(),
                     thumbnail: hero.images.thumbnail,
                     align_thumbnail: hero.images.align_thumbnail,
+                    shade: 0.0,
                 },
                 rect,
                 radius,

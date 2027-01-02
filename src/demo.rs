@@ -13907,7 +13907,13 @@ mod tests {
                     .1
                     .top()
             };
-            ["Version", "2.1.1.16, good until", "Normalize volume", "Turn off Soloist"].map(place)
+            [
+                "Version",
+                "2.1.1.16, good until",
+                "Normalize volume",
+                "Turn off Soloist",
+            ]
+            .map(place)
         };
         app.on_soloist(Update::Status(ready()));
         app.soloist_device_id = Some("own-soloist".into());

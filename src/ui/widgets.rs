@@ -863,7 +863,7 @@ fn fitted_uv(size: Vec2, rect: Rect, shift_thumbnail: bool) -> Rect {
 /// colours instead of a shape over it: that one's edges fall between other
 /// pixels than the picture's at most zooms, and leave a light line on one
 /// side of it and a dark one beyond the other.
-fn shaded_cover(
+pub(super) fn shaded_cover(
     texture: egui::TextureId,
     uv: Rect,
     tint: Color32,
@@ -5059,12 +5059,12 @@ pub fn linked_shelf(
 }
 
 /// The diameter of the round arrows over a shelf's edges.
-const SHELF_ARROW: f32 = 32.0;
+pub(super) const SHELF_ARROW: f32 = 32.0;
 /// How far inside the shelf's edge an arrow sits.
-const SHELF_ARROW_INSET: f32 = 8.0;
+pub(super) const SHELF_ARROW_INSET: f32 = 8.0;
 
 /// Whether the widget with the keyboard's focus shows inside `area` of `ui`.
-fn keyboard_within(ui: &Ui, area: Rect) -> bool {
+pub(super) fn keyboard_within(ui: &Ui, area: Rect) -> bool {
     // Reading a widget's response while the pointer presses elsewhere takes
     // the focus from it, even when it was given in this same frame.
     if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_click()) {

@@ -261,7 +261,7 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
     );
     // Drag strip on the column's left edge: same persisted width the side
     // panel uses, so both follow each resize. Explicit id, stable across
-    // frames for the whole drag gesture.
+    // frames for the whole drag gesture. Only the pointer's shape shows it.
     let strip = egui::Rect::from_min_size(
         egui::pos2(card.left() - 4.0, card.top()),
         egui::vec2(8.0, card.height()),
@@ -275,31 +275,12 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
     }
     // The pane's padding, as the side panel's frame margin, so headings
-    // never touch its edge. The scroll bar keeps clear of the rounded
-    // corners on the right.
+    // never touch its edge.
     let mut inner = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(
         egui::pos2(card.left() + 12.0, card.top() + 12.0),
         egui::pos2(card.right() - 6.0, card.bottom() - 10.0),
     )));
     let ui = &mut inner;
-    // The handle stays invisible until hovered, then fades a slim edge in:
-    // the theme text color, so it reads white on dark and black on bright.
-    let show = ui.ctx().animate_value_with_time(
-        egui::Id::unique("queue-column-edge"),
-        if grip.hovered() || grip.dragged() {
-            1.0
-        } else {
-            0.0
-        },
-        0.15,
-    );
-    if show > 0.0 {
-        ui.painter().vline(
-            strip.center().x,
-            strip.y_range(),
-            egui::Stroke::new(1.0, palette.text.linear_multiply(show)),
-        );
-    }
     if grip.dragged() {
         let width = fullscreen_column_drag_width(app.settings.queue_width, grip.drag_delta().x);
         if (width - app.settings.queue_width).abs() > 0.5 {
@@ -367,7 +348,11 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
     // The rows fade into the list's edges, a row the edge cuts showing
     // faint, so the list belongs to the pane rather than sitting in a box of
     // its own. At rest its margin keeps the first row whole.
-    widgets::fade_list_edges(ui, f32::from(LIST_EDGE), |ui| {
+    // The list reaches across the padding, so its scroll bar runs along the
+    // pane's edge as the side panels' do.
+    let room = ui.available_rect_before_wrap().with_max_x(card.right());
+    let mut list = ui.new_child(UiBuilder::new().max_rect(room));
+    widgets::fade_list_edges(&mut list, f32::from(LIST_EDGE), |ui| {
         crate::autoscroll::show(
             ui,
             "queue-fullscreen-scroll",
@@ -376,7 +361,7 @@ fn column(app: &mut App, ui: &mut egui::Ui, controls: f32) {
                 // Keep rows and headings clear of the scroll bar.
                 .content_margin(egui::Margin {
                     left: 0,
-                    right: 12,
+                    right: 18,
                     top: LIST_EDGE,
                     bottom: LIST_EDGE,
                 }),

@@ -7285,6 +7285,87 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The queue beside full screen lyrics draws no line on the edge that
+    /// resizes it, and its scroll bar runs along the pane's other edge.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn fullscreen_queue_has_no_edge_line_and_its_bar_at_the_side() {
+        let (ctx, mut app) = accessible_app("lyrics-queue-edges");
+        app.backend.set_offline(true);
+        play_here(&mut app);
+        app.lyrics_fullscreen = Some(false);
+        app.show_queue_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        if let Loadable::Loaded(queue) = &mut app.queue {
+            let songs = queue.queue.clone();
+            for _ in 0..6 {
+                queue.queue.extend(songs.iter().cloned());
+            }
+        }
+        let draw = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            output
+        };
+        let pane = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == egui::Color32::from_black_alpha(72)
+                            && rect.corner_radius == egui::CornerRadius::same(14) =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .expect("the queue's pane")
+        };
+        let mut output = draw(&mut app, Vec::new());
+        let card = pane(&output);
+        // Resting on the edge shows the player bar, the scroll bar with it.
+        for step in 0..40 {
+            let edge = egui::pos2(card.left() + (step % 2) as f32, card.center().y);
+            output = draw(&mut app, vec![egui::Event::PointerMoved(edge)]);
+        }
+        let card = pane(&output);
+        assert_eq!(
+            output.platform_output.cursor_icon,
+            egui::CursorIcon::ResizeColumn
+        );
+        assert!(
+            !output.shapes.iter().any(|shape| matches!(
+                &shape.shape,
+                egui::Shape::LineSegment { points: [a, b], .. }
+                    if a.x == b.x
+                        && (a.x - card.left()).abs() < 2.0
+                        && (b.y - a.y).abs() > card.height() / 2.0
+            )),
+            "a line on the edge"
+        );
+        assert!(
+            output.shapes.iter().any(|shape| matches!(
+                &shape.shape,
+                egui::Shape::Rect(rect)
+                    if (rect.rect.right() - card.right()).abs() < 0.6
+                        && rect.rect.width() < 14.0
+                        && rect.rect.height() > 20.0
+            )),
+            "the scroll bar at the pane's edge"
+        );
+        app.backend.shutdown();
+    }
+
     #[cfg(feature = "demo")]
     #[test]
     fn fullscreen_lyrics_keep_a_scrolling_line_in_place_across_a_queue_toggle() {

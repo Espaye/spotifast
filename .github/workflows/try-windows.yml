@@ -156,9 +156,9 @@ jobs:
           [IO.File]::WriteAllText($statePath, $withoutFix)
           [IO.File]::WriteAllText($windowPath, $originalWindow)
           $test = 'maximized_entry_refreshes_the_frame_only_at_the_monitor_size'
-          cargo test --lib $test -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/old.log"
+          cargo test --target-dir target/before --lib $test -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/old.log"
           if ($LASTEXITCODE -eq 0 -or !(Select-String -Quiet -SimpleMatch "$test ... FAILED" "$env:RUNNER_TEMP/old.log")) { throw 'The old window path must fail the native regression' }
           [IO.File]::WriteAllText($statePath, $fixed)
           [IO.File]::WriteAllText($windowPath, $fixedWindow)
-          cargo test --lib fullscreen_tests -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/fixed.log"
+          cargo test --target-dir target/after --lib fullscreen_tests -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/fixed.log"
           if ($LASTEXITCODE -ne 0 -or !(Select-String -Quiet -SimpleMatch '2 passed; 0 failed' "$env:RUNNER_TEMP/fixed.log")) { throw 'Windows fullscreen regression tests failed' }

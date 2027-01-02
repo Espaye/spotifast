@@ -595,12 +595,14 @@ fn rounded_outline(rect: Rect, radius: f32) -> Vec<egui::Pos2> {
 
 /// The bar over every other page while a draft is open: what the window is
 /// wearing, and the way back.
-pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) {
+///
+/// Returns the height it takes above the player bar, 0 when it is not there.
+pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) -> f32 {
     let Some(draft) = &app.theme_draft else {
-        return;
+        return 0.0;
     };
     if *app.page() == Page::Settings {
-        return;
+        return 0.0;
     }
     let palette = app.palette;
     let locale = app.locale;
@@ -614,7 +616,7 @@ pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) {
     let text = gettext(locale, "Trying out “{name}”").replace("{name}", &name);
     let back = gettext(locale, "Back to the theme maker");
     let mut clicked = false;
-    egui::Area::new(egui::Id::unique("trying-theme"))
+    let bar = egui::Area::new(egui::Id::unique("trying-theme"))
         .anchor(
             Align2::CENTER_BOTTOM,
             vec2(0.0, -(theme::PLAYER_BAR_HEIGHT + 16.0)),
@@ -660,6 +662,7 @@ pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) {
         settings::open_section(ctx, settings::Section::Appearance);
         app.actions.push(Action::Open(Page::Settings));
     }
+    bar.response.rect.height()
 }
 
 #[cfg(test)]

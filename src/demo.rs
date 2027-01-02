@@ -10271,6 +10271,39 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Messages show in the middle of the window, above the player bar, each
+    /// centred over the next however long it is.
+    #[test]
+    fn toasts_sit_centred_above_the_player_bar() {
+        let (ctx, mut app) = accessible_app("toast-place");
+        app.backend.shutdown();
+        app.toast("Saved");
+        app.toast_error("This message is a good deal longer than the other one");
+        let size = egui::vec2(1280.0, 800.0);
+        let frame = |app: &mut App| view_frame_sized(&ctx, app, vec![], App::frame_ui, size);
+        // The theme and the area's size settle over the first frames.
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        let painted = frame(&mut app);
+        let area = ctx
+            .memory(|memory| memory.area_rect(egui::Id::unique("toasts")))
+            .expect("the messages are shown");
+        let bottom = size.y - crate::theme::PLAYER_BAR_HEIGHT - 16.0;
+        assert!((area.bottom() - bottom).abs() < 1.0, "{area:?}");
+        for toast in &app.toasts {
+            let line = sidebar_text(&painted, &toast.message);
+            // The icon before the words moves them right of the middle.
+            let off = line.center().x - size.x / 2.0;
+            assert!(
+                (5.0..20.0).contains(&off),
+                "{:?} at {line:?}",
+                toast.message
+            );
+            assert!(area.contains_rect(line), "{line:?} in {area:?}");
+        }
+    }
+
     /// Beside the themes folder, a button opens the guide to writing a
     /// theme.
     #[test]

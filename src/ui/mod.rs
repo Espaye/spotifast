@@ -164,8 +164,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     modals(app, ctx);
     update::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette, app.locale);
-    theme_maker::trying_bar(app, ctx);
-    toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
+    let mut bottom = theme::PLAYER_BAR_HEIGHT + 16.0;
+    let trying = theme_maker::trying_bar(app, ctx);
+    if trying > 0.0 {
+        bottom += trying + 8.0;
+    }
+    toasts(app, ctx, bottom);
     caption_buttons(ui, &app.palette, app.locale);
     fastframe_titlebar::resize(ui);
     if hide_cursor {
@@ -1056,6 +1060,8 @@ pub fn blend(base: Color32, tint: Color32, amount: f32) -> Color32 {
 
 /// How long a toast takes to fade in, and to fade out at the end of its
 /// life.
+/// The widest a toast's line runs before it wraps.
+const TOAST_TEXT_WIDTH: f32 = 400.0;
 const TOAST_FADE_IN: f32 = 0.15;
 const TOAST_FADE_OUT: f32 = 0.4;
 
@@ -1098,7 +1104,7 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
     }
     let palette = app.palette;
     egui::Area::new(egui::Id::unique("toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -bottom_offset))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -bottom_offset))
         .order(egui::Order::Tooltip)
         .interactable(false)
         // Each toast fades itself in; the area's own fade would ask for
@@ -1106,40 +1112,58 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
         .fade_in(false)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            for toast in &app.toasts {
+            // Laid out at their own widths. The area remembers its size, so
+            // after a short toast a label left to wrap at the area's width
+            // broke long messages on every word.
+            let lines: Vec<_> = app
+                .toasts
+                .iter()
+                .map(|toast| {
+                    ui.painter().layout(
+                        toast.message.clone(),
+                        theme::medium(13.5),
+                        palette.text,
+                        TOAST_TEXT_WIDTH,
+                    )
+                })
+                .collect();
+            let widest = lines
+                .iter()
+                .map(|line| line.size().x)
+                .fold(0.0_f32, f32::max);
+            for (toast, line) in app.toasts.iter().zip(lines) {
                 let age = toast.created.elapsed().as_secs_f32();
                 ui.set_opacity(toast_opacity(age));
-                Frame::new()
-                    .fill(palette.overlay)
-                    .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(theme::RADIUS))
-                    .inner_margin(Margin::symmetric(14, 10))
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 4],
-                        blur: 16,
-                        spread: 0,
-                        color: palette.shadow,
-                    })
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let (icon, color) = match toast.kind {
-                                ToastKind::Info => (Icon::CircleCheck, palette.accent),
-                                ToastKind::Error => (Icon::CircleAlert, palette.danger),
-                            };
-                            theme::icon(ui, icon, 16.0, color);
-                            // Laid out at its own width. The area
-                            // remembers its size, so after a short toast a
-                            // label left to wrap at the area's width broke
-                            // long messages on every word.
-                            let galley = ui.painter().layout(
-                                toast.message.clone(),
-                                theme::medium(13.5),
-                                palette.text,
-                                280.0,
-                            );
-                            ui.add(egui::Label::new(galley));
+                let gap = ui.spacing().item_spacing.x;
+                // From the top: centred in a row lower than itself, a toast
+                // would reach past the area's own top and bottom.
+                ui.horizontal_top(|ui| {
+                    // A narrower toast is centred over the widest one.
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space((widest - line.size().x) / 2.0);
+                    Frame::new()
+                        .fill(palette.overlay)
+                        .stroke(Stroke::new(1.0, palette.outline))
+                        .corner_radius(CornerRadius::same(theme::RADIUS))
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .shadow(egui::epaint::Shadow {
+                            offset: [0, 4],
+                            blur: 16,
+                            spread: 0,
+                            color: palette.shadow,
+                        })
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.horizontal(|ui| {
+                                let (icon, color) = match toast.kind {
+                                    ToastKind::Info => (Icon::CircleCheck, palette.accent),
+                                    ToastKind::Error => (Icon::CircleAlert, palette.danger),
+                                };
+                                theme::icon(ui, icon, 16.0, color);
+                                ui.add(egui::Label::new(line));
+                            });
                         });
-                    });
+                });
             }
         });
 }

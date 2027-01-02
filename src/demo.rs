@@ -10315,8 +10315,16 @@ mod tests {
         app.toast_error("This message is a good deal longer than the other one");
         let size = egui::vec2(1280.0, 800.0);
         let frame = |app: &mut App| view_frame_sized(&ctx, app, vec![], App::frame_ui, size);
-        frame(&mut app);
+        // The theme and the area's size settle over the first frames.
+        for _ in 0..3 {
+            frame(&mut app);
+        }
         let painted = frame(&mut app);
+        let area = ctx
+            .memory(|memory| memory.area_rect(egui::Id::unique("toasts")))
+            .expect("the messages are shown");
+        let bottom = size.y - crate::theme::PLAYER_BAR_HEIGHT - 16.0;
+        assert!((area.bottom() - bottom).abs() < 1.0, "{area:?}");
         for toast in &app.toasts {
             let line = sidebar_text(&painted, &toast.message);
             // The icon before the words moves them right of the middle.
@@ -10326,8 +10334,7 @@ mod tests {
                 "{:?} at {line:?}",
                 toast.message
             );
-            let above = size.y - crate::theme::PLAYER_BAR_HEIGHT - line.bottom();
-            assert!((16.0..120.0).contains(&above), "{above} at {line:?}");
+            assert!(area.contains_rect(line), "{line:?} in {area:?}");
         }
     }
 

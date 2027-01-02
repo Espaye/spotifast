@@ -3606,6 +3606,21 @@ impl App {
         remote
     }
 
+    /// The context the song playing belongs to, for what lights up as playing
+    /// and for the buttons that pause it. Devices keep naming the context
+    /// playback started from after its songs have ended and Autoplay's picks
+    /// or a single's radio play on; by then its button starts it again.
+    pub fn current_context_uri(&self) -> Option<String> {
+        self.playing_context_uri()
+            .filter(|context| !self.context_played_out(context))
+    }
+
+    /// Whether `uri` is the song playing, under any of its releases.
+    pub fn is_current_song(&self, uri: &str) -> bool {
+        self.current_track_uri()
+            .is_some_and(|current| self.same_recording(&current, uri))
+    }
+
     /// Whether the last poll names another song than this computer plays. It
     /// describes the past, however late it arrived, and its context with it:
     /// a playlist left for an album must not light up again (#1121).
@@ -7201,6 +7216,34 @@ impl App {
             return false;
         }
         self.single_ran_out(context) || self.autoplay_next()
+    }
+
+    /// Whether what plays now comes after the last song of `context`.
+    fn context_played_out(&self, context: &str) -> bool {
+        if context.starts_with("spotify:station:") || crate::dj::is_dj_context(context) {
+            return false;
+        }
+        self.single_played_out(context) || self.autoplay_playing()
+    }
+
+    /// Whether the device playing said it plays one of Autoplay's picks. Its
+    /// word stands between two of them, until the next one is reported, but
+    /// not for a context asked for since.
+    fn autoplay_playing(&self) -> bool {
+        let view = if self.queue_locally_reorderable() {
+            self.local_queue
+                .as_ref()
+                .filter(|view| self.local_device_id.as_deref() == Some(view.device.as_str()))
+        } else {
+            self.remote_queue_seen()
+        };
+        view.is_some_and(|view| {
+            view.playing_autoplay
+                && self.assumed_context.as_ref().is_none_or(|assumed| {
+                    view.published_at
+                        .is_none_or(|published| published > assumed.at)
+                })
+        })
     }
 
     /// Whether the songs after those queued by hand are Autoplay's picks,
@@ -63769,7 +63812,15 @@ mod tests {
             Some("spotify:album:single"),
             "the single still shows as playing"
         );
+        assert_eq!(
+            app.current_context_uri().as_deref(),
+            Some("spotify:album:single"),
+            "its own song plays"
+        );
         assert_eq!(app.playing_from(), None);
+        // Once the radio plays, the single no longer does.
+        app.expect_track("spotify:track:two".into(), 0);
+        assert_eq!(app.current_context_uri(), None);
         // A newer play names its own context again.
         app.play_request(PlayRequest::context("spotify:album:album"), false);
         assert!(app.playing_from().is_some());
@@ -63906,6 +63957,61 @@ mod tests {
         assume(&mut app, "spotify:station:track:xyz");
         assert!(app.playing_from().is_some(), "a radio keeps its name");
         assert!(!app.recommended_next());
+        app.backend.shutdown();
+    }
+
+    /// A playlist or album stops showing as playing once Autoplay's picks
+    /// play after it, and stays so from one pick to the next. Started again,
+    /// it shows at once.
+    #[test]
+    fn a_finished_context_stops_showing_as_playing() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        let playlist = "spotify:playlist:pl0";
+        let playing = |app: &mut App, uri: &str| {
+            app.remote = Some(RemoteSnapshot {
+                state: sonos_playing(uri),
+                received_at: Instant::now(),
+            });
+        };
+        let view = |track: &str, playing_autoplay| crate::player::RemoteQueueView {
+            device: "sonos".into(),
+            published_at: Some(Instant::now()),
+            track: track.into(),
+            playing_autoplay,
+            ..Default::default()
+        };
+        let assume = |app: &mut App, uri: &str| {
+            app.assumed_context = Some(AssumedContext {
+                uri: uri.into(),
+                shuffle: None,
+                at: Instant::now(),
+            });
+            // The next snapshot is later, whatever the clock's resolution.
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // #given a playlist playing its own song
+        assume(&mut app, playlist);
+        playing(&mut app, "spotify:track:own");
+        app.remote_queue = Some(view("spotify:track:own", false));
+        assert_eq!(app.current_context_uri().as_deref(), Some(playlist));
+        // #when one of Autoplay's picks plays
+        playing(&mut app, "spotify:track:pick");
+        app.remote_queue = Some(view("spotify:track:pick", true));
+        // #then the playlist is not what plays
+        assert_eq!(app.current_context_uri(), None);
+        assert_eq!(app.playing_context_uri().as_deref(), Some(playlist));
+        // #and it stays so when the next pick shows before its snapshot
+        playing(&mut app, "spotify:track:another");
+        assert_eq!(app.current_context_uri(), None);
+        // #when the playlist is started again
+        assume(&mut app, playlist);
+        assert_eq!(app.current_context_uri().as_deref(), Some(playlist));
+        // A radio is Autoplay's own context and stays.
+        let station = "spotify:station:track:xyz";
+        assume(&mut app, station);
+        app.remote_queue = Some(view("spotify:track:another", true));
+        assert_eq!(app.current_context_uri().as_deref(), Some(station));
         app.backend.shutdown();
     }
 

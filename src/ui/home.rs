@@ -489,9 +489,8 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                     if shown > 0.0
                         && let Some(uri) = uri
                     {
-                        let context_here =
-                            app.playing_context_uri().as_deref() == Some(uri.as_str());
-                        let playing_here = context_here && app.believed_playing();
+                        let here = tile_plays(app, uri, song.is_some());
+                        let playing_here = here && app.believed_playing();
                         let button = Rect::from_center_size(
                             pos2(rect.right() - 26.0, rect.center().y),
                             Vec2::splat(32.0),
@@ -514,7 +513,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                         )
                         .clicked()
                         {
-                            if context_here {
+                            if here {
                                 app.actions.push(Action::TogglePlay);
                             } else if song.is_some() {
                                 app.actions.push(Action::PlayUris {
@@ -565,6 +564,17 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// Whether a tile's button pauses and resumes what plays. A song's own tile
+/// does while that song is the one playing, not for the recommendations that
+/// follow it, though Spotify still names the song as what they play from.
+fn tile_plays(app: &App, uri: &str, song: bool) -> bool {
+    if song {
+        app.is_current_song(uri)
+    } else {
+        app.current_context_uri().as_deref() == Some(uri)
+    }
+}
+
 /// Paints wrapped text at its own side of `room`, right-to-left text on the
 /// right.
 fn paint_text(ui: &egui::Ui, galley: &Arc<egui::Galley>, room: Rect, top: f32) {
@@ -579,7 +589,7 @@ fn paint_text(ui: &egui::Ui, galley: &Arc<egui::Galley>, room: Rect, top: f32) {
 
 /// Plays `uri` from a card, or pauses and resumes it when it is what plays.
 fn play_context(app: &mut App, uri: &str) {
-    if app.playing_context_uri().as_deref() == Some(uri) {
+    if app.current_context_uri().as_deref() == Some(uri) {
         app.actions.push(Action::TogglePlay);
     } else {
         app.actions.push(Action::PlayContext {
@@ -591,7 +601,7 @@ fn play_context(app: &mut App, uri: &str) {
 }
 
 fn plays_here(app: &App, uri: &str) -> bool {
-    app.playing_context_uri().as_deref() == Some(uri) && app.believed_playing()
+    app.current_context_uri().as_deref() == Some(uri) && app.believed_playing()
 }
 
 /// The places played from before those on the tiles.
@@ -1353,7 +1363,7 @@ fn release_card(app: &mut App, ui: &mut egui::Ui, menu: &str, album: &Album) {
     } else {
         format!("{} • {artists}", album.kind_label(app.locale))
     };
-    let context_here = app.playing_context_uri().as_deref() == Some(album.uri.as_str());
+    let context_here = app.current_context_uri().as_deref() == Some(album.uri.as_str());
     let playing_here = context_here && app.believed_playing();
     let card_art = app.art_px(widgets::CARD_ART);
     let card = home_card(
@@ -1404,7 +1414,7 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                 // Translators: {owner} is the name of the playlist's owner.
                 gettext(app.locale, "By {owner}").replace("{owner}", playlist.owner_name())
             });
-        let playing_context = app.playing_context_uri();
+        let playing_context = app.current_context_uri();
         // A device playing DJ may report its session rather than the playlist.
         let context_here = playing_context.as_deref() == Some(playlist.uri.as_str())
             || (playlist.uri == crate::made_for_you::UNSUPPORTED_DJ_URI
@@ -1893,7 +1903,7 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
         |ui| {
             for artist in &artists {
                 let context_here =
-                    app.playing_context_uri().as_deref() == Some(artist.uri.as_str());
+                    app.current_context_uri().as_deref() == Some(artist.uri.as_str());
                 let playing_here = context_here && app.believed_playing();
                 let card_art = app.art_px(widgets::CARD_ART);
                 let card = home_card(
@@ -2223,6 +2233,43 @@ mod tests {
         let first = app.library.playlists.get().unwrap()[0].id.clone();
         assert_eq!(tiles[1].page, Page::Playlist(first));
         assert_eq!(tiles.len(), TILES);
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A song started from its tile is the one playing until another song
+    /// plays, even while Spotify still names it as the context.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_songs_tile_stops_playing_once_recommendations_follow_it() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-song-tile-{}", std::process::id()));
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            crate::paths::AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        crate::demo::populate(&mut app);
+        let playing = app.current_track_uri().expect("a song plays");
+        let started = "spotify:track:started";
+        app.remote.as_mut().expect("a snapshot").state.context =
+            Some(crate::api::models::Context {
+                uri: started.into(),
+                ..Default::default()
+            });
+        assert_eq!(app.playing_context_uri().as_deref(), Some(started));
+        assert!(!tile_plays(&app, started, true), "another song plays");
+        assert!(tile_plays(&app, &playing, true), "the song playing");
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(root);
     }

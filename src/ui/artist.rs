@@ -140,7 +140,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     album.year().unwrap_or(""),
                                     app.album_kind_label(album)
                                 );
-                                let context_here = app.playing_context_uri().as_deref()
+                                let context_here = app.current_context_uri().as_deref()
                                     == Some(album.uri.as_str());
                                 let playing_here = context_here && app.believed_playing();
                                 let card_art = app.art_px(widgets::CARD_ART);
@@ -253,7 +253,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 widgets::shelf_cards(ui, &palette, locale, "related", |ui| {
                     for artist in related {
                         let context_here =
-                            app.playing_context_uri().as_deref() == Some(artist.uri.as_str());
+                            app.current_context_uri().as_deref() == Some(artist.uri.as_str());
                         let playing_here = context_here && app.believed_playing();
                         let card_art = app.art_px(widgets::CARD_ART);
                         let card = widgets::card(
@@ -1409,7 +1409,7 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 20.0;
-        let context_here = app.playing_context_uri().as_deref() == Some(artist.uri.as_str());
+        let context_here = app.current_context_uri().as_deref() == Some(artist.uri.as_str());
         let playing_here = context_here && app.believed_playing();
         if app.play_wait_shown(&artist.uri) {
             theme::circle_spinner(

@@ -507,6 +507,9 @@ pub struct RemoteQueueView {
     pub track: String,
     /// Whether this song came from the listener's manual queue.
     pub playing_queued: bool,
+    /// Whether this song is one of Autoplay's picks, played after the
+    /// collection ended.
+    pub playing_autoplay: bool,
     /// Whether the rows after those queued by hand are Autoplay's picks,
     /// not the collection's: it has ended, or ends with this song.
     pub autoplay_next: bool,
@@ -562,6 +565,7 @@ impl RemoteQueueView {
             published_at: None,
             track: state.track.uri.clone(),
             playing_queued: state.track.provider == QUEUE_PROVIDER,
+            playing_autoplay: state.track.provider == AUTOPLAY_PROVIDER,
             autoplay_next: order
                 .get(queued)
                 .is_some_and(|&index| state.next_tracks[index].provider == AUTOPLAY_PROVIDER),
@@ -5184,6 +5188,13 @@ mod tests {
         ]));
         assert!(!view(vec![provided("queued", "q", "queue")]));
         assert!(!view(Vec::new()));
+        let plays = |provider| {
+            let state = player_state(provided("now", "n", provider), Vec::new());
+            super::RemoteQueueView::from_state("device".into(), &state).playing_autoplay
+        };
+        assert!(plays("autoplay"));
+        assert!(!plays("context"));
+        assert!(!plays("queue"));
     }
 
     #[test]

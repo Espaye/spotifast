@@ -546,26 +546,9 @@ fn round_pane(ui: &egui::Ui, pane: Rect) {
     );
 }
 
-/// The colours an artist's page takes from their photo: at its top, and at
-/// the foot of the hero, where the page's own colour starts to come through.
-/// The light theme takes less of it, so dark text stays readable over it.
-fn artist_wash(palette: &theme::Palette, art: Option<Color32>) -> Option<(Color32, Color32)> {
-    let (top, foot) = if palette.dark {
-        (0.85, 0.5)
-    } else {
-        (0.5, 0.3)
-    };
-    art.map(|art| {
-        (
-            blend(palette.window, art, top),
-            blend(palette.window, art, foot),
-        )
-    })
-}
-
-/// The gradients behind a page's top, each with its area. An artist's and a
-/// listener's tall heroes carry their colour further down than the other
-/// pages' `header` does.
+/// The gradients behind a page's top, each with its area. A listener's
+/// tall hero carries its colour further down than the other pages' `header`
+/// does.
 fn page_washes(
     palette: &theme::Palette,
     page: &Page,
@@ -573,25 +556,11 @@ fn page_washes(
     art: Option<Color32>,
     header: Rect,
 ) -> Vec<(Rect, Color32, Color32)> {
-    let band = |from: f32, height: f32| {
-        Rect::from_min_size(
-            header.left_top() + vec2(0.0, from),
-            vec2(header.width(), height),
-        )
-    };
     match (page, art) {
-        (Page::Artist(_), Some(_)) => artist_wash(palette, art)
-            .map(|(top, foot)| {
-                vec![
-                    (band(0.0, artist::HERO_HEIGHT), top, foot),
-                    (band(artist::HERO_HEIGHT, 300.0), foot, palette.window),
-                ]
-            })
-            .unwrap_or_default(),
         (Page::User(_), Some(art)) => {
             let strength = if palette.dark { 0.9 } else { 0.5 };
             vec![(
-                band(0.0, 560.0),
+                Rect::from_min_size(header.min, vec2(header.width(), 560.0)),
                 blend(palette.window, art, strength),
                 palette.window,
             )]
@@ -650,9 +619,15 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                 .unwrap_or(0.0);
             let countdown = matches!(&page, Page::Album(id)
                 if app.album_pages.get(id).is_some_and(|page| page.prerelease.is_some()));
+            let backdrop = match &page {
+                Page::Artist(id) => {
+                    artist::backdrop(app, ui.ctx(), id, header_rect(rect, scrolled))
+                }
+                _ => None,
+            };
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
-            let washes = if countdown {
+            let washes = if countdown || backdrop.is_some() {
                 Vec::new()
             } else if at_home && let Some(art) = tint {
                 // Home's is deeper and longer: it runs on behind the tiles.
@@ -667,6 +642,9 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
                 widgets::paint_vertical_gradient(ui, *wash, *top, *bottom);
             }
             widgets::note_page_wash(ui.ctx(), washes);
+            if let Some(backdrop) = &backdrop {
+                backdrop.paint(ui);
+            }
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             // egui fades a scrolled page's edge into the panel's plain
             // colour, which shows as a pale band over a cover's tint; the
@@ -751,12 +729,13 @@ fn central(app: &mut App, ui: &mut egui::Ui, panels: Rect) {
             app.page_scroll = Some((page_key, scroll.state.clamped_offset().y));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(scrolled_id, scroll.state.clamped_offset().y));
-            widgets::top_fade(
-                ui,
-                scroll.inner_rect,
-                scroll.state.clamped_offset().y,
-                widgets::page_fill(ui.ctx(), &palette, scroll.inner_rect.top()),
-            );
+            let scrolled = scroll.state.clamped_offset().y;
+            if let Some(backdrop) = &backdrop {
+                backdrop.fade_over(ui, scroll.inner_rect, scrolled, palette.window);
+            } else {
+                let fill = widgets::page_fill(ui.ctx(), &palette, scroll.inner_rect.top());
+                widgets::top_fade(ui, scroll.inner_rect, scrolled, fill);
+            }
             rect
         })
         .inner;
@@ -1405,22 +1384,15 @@ mod tests {
         );
     }
 
-    /// An artist's colour runs on under the hero without a step and ends in
-    /// the page's own, a listener's reaches further down, and the other
-    /// pages keep the one wash behind their header.
+    /// A listener's colour reaches further down than the other pages' one
+    /// wash behind their header. An artist's page has a blurred picture
+    /// there instead, and the plain header without one.
     #[test]
-    fn tall_heroes_carry_their_colour_further_down() {
+    fn a_tall_hero_carries_its_colour_further_down() {
         let art = Some(Color32::from_rgb(0x50, 0x38, 0xc8));
         let header = Rect::from_min_size(egui::pos2(0.0, 80.0), vec2(800.0, 340.0));
         for palette in [theme::Palette::dark(), theme::Palette::light()] {
             let washes = |page: Page, art| page_washes(&palette, &page, false, art, header);
-
-            let artist = washes(Page::Artist("a".into()), art);
-            assert_eq!(artist.len(), 2);
-            assert_eq!(artist[0].0, header);
-            assert_eq!(artist[0].0.bottom(), artist[1].0.top());
-            assert_eq!(artist[0].2, artist[1].1, "no step under the hero");
-            assert_eq!(artist[1].2, palette.window);
 
             let listener = washes(Page::User("u".into()), art);
             assert_eq!(listener.len(), 1);

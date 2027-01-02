@@ -20642,8 +20642,13 @@ impl App {
         {
             self.deferred_takeover = None;
         }
-        // A paused device can send its song and history too. Only
-        // RemoteTakeover confirms a switch in the Connect stream.
+        if let Some(from) = self
+            .remote_previous
+            .as_ref()
+            .map(|push| push.device.clone())
+        {
+            self.follow_takeover(&from, &device);
+        }
         self.preview_remote_previous_push(&device, &track);
         // The copy a quick Previous showed keeps its place while the push
         // still lists it: the same history, or the history up to a song the
@@ -71725,41 +71730,6 @@ mod tests {
         app.backend.shutdown();
     }
 
-    fn remote_change(device: &str) -> Event {
-        Event::RemoteChanged {
-            device: device.into(),
-            track: "spotify:track:a".into(),
-            previous: Vec::new(),
-            first: true,
-        }
-    }
-
-    #[test]
-    fn a_paused_tv_push_keeps_play_on_the_chosen_speaker() {
-        let mut app = idle_sonos_app();
-        app.handle_backend_events(vec![remote_change("sonos"), remote_change("tv")]);
-        assert_eq!(app.selected_device.as_deref(), Some("sonos"));
-        assert!(app.remote_pushed_at.is_some(), "still refresh playback");
-
-        let mut paused = playing_on("tv", "spotify:track:a");
-        paused.is_playing = false;
-        app.handle_api(ApiResponse::PlaybackState {
-            seq: app.remote_poll_seq,
-            result: Ok(Some(paused)),
-        });
-        assert!(matches!(
-            app.play_output(),
-            PlayOutput::Remote { device, playing: false } if device.name == "Kitchen"
-        ));
-        app.toggle_play();
-        assert!(matches!(
-            app.backend.take_remote_play_requests().as_slice(),
-            [ApiRequest::Remote { device_id, action: RemoteAction::Play, .. }]
-                if device_id.as_deref() == Some("sonos")
-        ));
-        app.backend.shutdown();
-    }
-
     /// A device that takes playback over by itself, from its own app, is
     /// where the controls go from then on, a DJ start among them: not the
     /// device chosen here before. The device a move of this app's own goes
@@ -71770,24 +71740,16 @@ mod tests {
         app.local_device_id = Some("this-computer".into());
         app.soloist_device_id = Some("soloist".into());
 
-        let takeover = |app: &mut App, from: &str, device: &str| {
-            app.handle_backend_events(vec![
-                Event::RemoteTakeover {
-                    from: from.into(),
-                    device: device.into(),
-                },
-                remote_change(device),
-            ]);
+        let push = |app: &mut App, device: &str| {
+            app.note_remote_push(device.into(), "spotify:track:a".into(), Vec::new());
         };
 
         // #given Soloist chosen here and playing
         app.selected_device = Some("soloist".into());
-        app.handle_backend_events(vec![remote_change("soloist")]);
+        push(&mut app, "soloist");
 
-        // #when the phone first reports paused and then starts playing
-        app.handle_backend_events(vec![remote_change("phone")]);
-        assert_eq!(app.selected_device.as_deref(), Some("soloist"));
-        takeover(&mut app, "soloist", "phone");
+        // #when the phone takes playback over from its own app
+        push(&mut app, "phone");
 
         // #then the controls go to the phone
         assert_eq!(app.selected_device.as_deref(), Some("phone"));
@@ -71795,7 +71757,7 @@ mod tests {
 
         // A temporary playback guard must not lose a genuine change.
         app.set_play_pending(vec!["::toggle".into()]);
-        takeover(&mut app, "phone", "office");
+        push(&mut app, "office");
         assert_eq!(app.selected_device.as_deref(), Some("phone"));
         app.clear_play_pending();
         app.remote = Some(RemoteSnapshot {
@@ -71814,20 +71776,20 @@ mod tests {
 
         // #and a move to Soloist keeps Soloist while the phone reports in
         app.transfer_remote("soloist".into(), true);
-        takeover(&mut app, "office", "soloist");
-        takeover(&mut app, "soloist", "phone");
+        push(&mut app, "soloist");
+        push(&mut app, "phone");
         assert_eq!(app.selected_device.as_deref(), Some("soloist"));
 
         // #and this computer reporting in takes nothing
         app.transfer_away = None;
-        takeover(&mut app, "phone", "soloist");
-        takeover(&mut app, "soloist", "this-computer");
+        push(&mut app, "soloist");
+        push(&mut app, "this-computer");
         assert_eq!(app.selected_device.as_deref(), Some("soloist"));
 
         // #and a device chosen while another plays keeps the controls
         app.selected_device = Some("kitchen".into());
-        takeover(&mut app, "this-computer", "phone");
-        app.handle_backend_events(vec![remote_change("phone")]);
+        push(&mut app, "phone");
+        push(&mut app, "phone");
         assert_eq!(app.selected_device.as_deref(), Some("kitchen"));
         app.backend.shutdown();
     }

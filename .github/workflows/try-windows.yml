@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: next-build-check-${{ github.sha }}
+  group: artist-shots-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -28,11 +28,11 @@ jobs:
       - name: GUI build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-generation: try-dj-linux-v11
-          save-on-protected-branch: true
+          save-on-protected-branch: false
       - name: Apply the DJ patch to the pinned librespot checkout
         run: |
           set -euo pipefail
@@ -52,80 +52,36 @@ jobs:
             echo "The pinned librespot checkout already carries the DJ patch."
           fi
           git -C "$root" status --short
-      - name: Check formatting
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
-      - name: Check the app
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cargo check --features demo --message-format short 2>&1 | tee check/app.log
-      - name: Check the tests
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          cargo check --all-features --all-targets --message-format short 2>&1 | tee check/tests.log
-      - name: Test the app's library
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: check-logs
-          path: |
-            check/
-            Cargo.lock
-
-  # The patch's own tests, and librespot's around them, beside the app's.
-  librespot-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Apply the DJ patch to the pinned librespot checkout
+        with:
+          ref: ci/captures
+          path: capture
+          sparse-checkout: .github/capture
+      - run: python3 capture/.github/capture/patch_covers.py src/demo.rs || echo "bright covers skipped"
+      - name: Build
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: cargo build --features demo
+      - name: Shoot
         run: |
-          set -euo pipefail
-          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
-          cargo fetch
-          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
-          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
-          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
-          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
-          # A restored cache may carry an older DJ patch: start from the clean pin.
-          git -C "$root" checkout -- .
-          git -C "$root" clean -fdq -e .cargo-ok
-          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
-            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-          else
-            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-            echo "The pinned librespot checkout already carries the DJ patch."
-          fi
-          git -C "$root" status --short
-          echo "root=$root" >> "$GITHUB_ENV"
-      - name: Check the patch's formatting
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          cd "$root" && cargo fmt --all -- --check > "$GITHUB_WORKSPACE/check/librespot-fmt.diff" 2>&1
-      - name: Test librespot's core, player and Connect code
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cd "$root"
-          CARGO_TARGET_DIR="$RUNNER_TEMP/librespot-target" cargo test --lib --no-fail-fast --no-default-features \
-            --features rustls-tls-native-roots -p librespot-core -p librespot-playback -p librespot-connect \
-            2>&1 | tee "$GITHUB_WORKSPACE/check/librespot-tests.log"
+          mkdir -p shots
+          shot() {
+            n=$1 z=$2 theme=$3 size=$4 look=$5
+            local show=$look; [ $theme = light ] && show=$look,light
+            mkdir -p "data/$n/config"
+            echo "{\"custom_titlebar\": true, \"zoom\": $z}" > "data/$n/config/settings.json"
+            SPOTIFAST_DEMO_REST=300 timeout 90 xvfb-run -a -s "-screen 0 2800x4200x24" target/debug/spotifast --demo --demo-data "$PWD/data/$n" --demo-page artist:art0 --demo-shot "$PWD/shots/$n.png" --demo-size $size --demo-show $show || echo "$n failed"
+          }
+          for theme in black light; do
+            shot $theme-wide 1.2 $theme 1900x3600 artist-look &
+            shot $theme-plain 1.0 $theme 1300x900 artist-upcoming &
+            wait
+            shot $theme-narrow 1.25 $theme 1000x3900 artist-look &
+            shot $theme-info 1.2 $theme 1440x1700 artist-look,info &
+            wait
+          done
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: librespot-logs
-          path: check/
+          name: shots
+          path: shots

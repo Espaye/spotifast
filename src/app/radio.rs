@@ -341,12 +341,18 @@ impl App {
     }
 
     /// Whether the single sent with its radio, `context`, has ended: none of
-    /// its songs plays or comes next.
+    /// its songs plays or comes next. Just after it was asked for, the song
+    /// from before can still be the one reported.
     pub(super) fn single_played_out(&self, context: &str) -> bool {
         self.single_ran_out(context)
-            && self.radio_follows.as_ref().is_some_and(|follows| {
-                !follows.songs.iter().any(|song| self.is_current_song(song))
-            })
+            && self
+                .assumed_context
+                .as_ref()
+                .is_none_or(|assumed| assumed.at.elapsed() >= ASSUMED_CONTEXT_HOLD)
+            && self
+                .radio_follows
+                .as_ref()
+                .is_some_and(|follows| !follows.songs.iter().any(|song| self.is_current_song(song)))
     }
 
     /// The song followed by its radio, once the radio has come. A single's

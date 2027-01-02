@@ -63815,11 +63815,19 @@ mod tests {
         assert_eq!(
             app.current_context_uri().as_deref(),
             Some("spotify:album:single"),
-            "its own song plays"
+            "it shows at once"
         );
         assert_eq!(app.playing_from(), None);
-        // Once the radio plays, the single no longer does.
+        // Later its own song plays, then the radio: the single no longer
+        // does, though it is still what playback started from.
+        app.remote.as_mut().unwrap().state.context = None;
+        app.assumed_context.as_mut().unwrap().at =
+            Instant::now() - ASSUMED_CONTEXT_HOLD - Duration::from_secs(1);
+        let single = Some("spotify:album:single".to_owned());
+        app.expect_track(song.into(), 0);
+        assert_eq!(app.current_context_uri(), single);
         app.expect_track("spotify:track:two".into(), 0);
+        assert_eq!(app.playing_context_uri(), single);
         assert_eq!(app.current_context_uri(), None);
         // A newer play names its own context again.
         app.play_request(PlayRequest::context("spotify:album:album"), false);

@@ -19,6 +19,11 @@ const BIOGRAPHY_LINES: usize = 4;
 const SECTION_GAP: f32 = 14.0;
 const CARD_PAD: i8 = 14;
 const RADIUS: u8 = theme::RADIUS;
+/// The room a card keeps at its bottom for the chevron that opens it.
+const CHEVRON_FOOT: f32 = 18.0;
+/// The height of that chevron's click target, which reaches over the words
+/// above it.
+const CHEVRON_HIT: f32 = 30.0;
 
 pub(super) fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -494,10 +499,9 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
     const GAP: f32 = 8.0;
     const FADE: f32 = 20.0;
     const TOP: f32 = 40.0;
-    // Give the words the space above the chevron, but keep the click
-    // target as tall as before, extending into the bottom fade.
-    const FOOT: f32 = 18.0;
-    const HIT: f32 = 30.0;
+    // Give the words the space above the chevron; its click target extends
+    // into the bottom fade.
+    const FOOT: f32 = CHEVRON_FOOT;
     ui.add_space(SECTION_GAP);
     let width = ui.available_width();
     let inner = width - 2.0 * PAD;
@@ -571,8 +575,7 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
     ui.painter().rect_filled(rect, RADIUS, fill);
     theme::focus_ring(ui, &response);
     ui.painter().galley(rect.min + vec2(PAD, PAD), head, white);
-    let center = rect.center_bottom() - vec2(0.0, HIT / 2.0);
-    let hit = Rect::from_center_size(center, vec2(54.0, HIT));
+    let hit = chevron_hit(rect.center_bottom());
     let button = ui.interact(hit, key, Sense::click());
     let label = if expanded {
         gettext(app.locale, "Show less")
@@ -662,6 +665,26 @@ fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art: Option<C
     }
 }
 
+/// The click target of a card's chevron, at the middle of the card's bottom.
+fn chevron_hit(bottom: egui::Pos2) -> Rect {
+    let size = vec2(54.0, CHEVRON_HIT);
+    Rect::from_center_size(bottom - vec2(0.0, CHEVRON_HIT / 2.0), size)
+}
+
+/// Keeps the caption readable even over a very light photograph: dark at the
+/// top of `photo`, gone below the caption. One shape with the photo's own
+/// corners, as a strip only as tall as them would be rounded by half as much
+/// and show outside the photo.
+fn caption_shade(photo: Rect) -> egui::Shape {
+    widgets::rounded_gradient(
+        photo.with_max_y(photo.top() + 94.0),
+        f32::from(RADIUS),
+        vec2(0.0, 1.0),
+        Color32::from_black_alpha(200),
+        Color32::TRANSPARENT,
+    )
+}
+
 /// The first artist of the song. Whatever Spotify has not said is left out.
 fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let Some((id, name)) = now
@@ -706,22 +729,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
                 Icon::User,
                 Some(app.backend.art()),
             );
-            // Keep the caption readable even over a very light photograph.
-            let shade = Color32::from_black_alpha(190);
-            let (cap, rest) = photo.split_top_bottom_at_y(photo.top() + f32::from(RADIUS));
-            let corners = egui::CornerRadius {
-                nw: RADIUS,
-                ne: RADIUS,
-                sw: 0,
-                se: 0,
-            };
-            ui.painter().rect_filled(cap, corners, shade);
-            widgets::paint_vertical_gradient(
-                ui,
-                rest.with_max_y(photo.top() + 94.0),
-                shade,
-                Color32::TRANSPARENT,
-            );
+            ui.painter().add(caption_shade(photo));
             let mut caption = ui.new_child(UiBuilder::new().max_rect(space));
             theme::text(&mut caption, heading, theme::bold(16.0), Color32::WHITE);
             theme::focus_ring(ui, &hit);
@@ -815,8 +823,13 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
     if !longer {
         return;
     }
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    let hit = Rect::from_center_size(rect.center(), vec2(54.0, 24.0));
+    // The chevron stands at the card's very bottom, in its margin, as the
+    // lyrics card's does.
+    let pad = f32::from(CARD_PAD);
+    let size = vec2(ui.available_width(), CHEVRON_FOOT - pad);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let bottom = rect.center_bottom() + vec2(0.0, pad);
+    let hit = chevron_hit(bottom);
     let button = ui.interact(hit, key.with("toggle"), Sense::click());
     button.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.as_ref()));
     let t = crate::motion::hover(ui.ctx(), button.id, button.hovered());
@@ -827,7 +840,7 @@ fn about_text(app: &App, ui: &mut egui::Ui, artist: &str, biography: &str) {
         } else {
             Icon::ChevronDown
         },
-        hit,
+        hit.with_min_y(bottom.y - CHEVRON_FOOT),
         18.0 * (1.0 + 0.1 * t),
         crate::motion::blend(palette.secondary, palette.text, t),
     );
@@ -915,6 +928,28 @@ mod tests {
         (3_000, "three"),
         (4_000, "four"),
     ];
+
+    /// The shade behind "About the artist" ends where the photo's rounded
+    /// corners do, or it shows as black beside them.
+    #[test]
+    fn the_caption_shade_stays_inside_the_photos_corners() {
+        let photo = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(332.0, 193.0));
+        let egui::Shape::Mesh(mesh) = caption_shade(photo) else {
+            panic!("a mesh");
+        };
+        let radius = f32::from(RADIUS);
+        let straight = photo.shrink(radius);
+        let mut dark = 0;
+        for vertex in &mesh.vertices {
+            if vertex.color == Color32::TRANSPARENT {
+                continue;
+            }
+            dark += 1;
+            let out = vertex.pos - straight.clamp(vertex.pos);
+            assert!(out.length() <= radius, "{:?} is outside", vertex.pos);
+        }
+        assert!(dark > 8, "the top is shaded");
+    }
 
     #[test]
     fn the_first_words_stay_at_the_top_until_there_is_room_for_history() {

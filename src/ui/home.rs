@@ -2242,8 +2242,7 @@ mod tests {
     #[cfg(feature = "demo")]
     #[test]
     fn a_songs_tile_stops_playing_once_recommendations_follow_it() {
-        let root =
-            std::env::temp_dir().join(format!("spotifast-song-tile-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("spotifast-song-tile-{}", std::process::id()));
         let mut app = App::new(
             &crate::backend::Waker::default(),
             crate::paths::AppDirs {

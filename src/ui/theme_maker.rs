@@ -249,25 +249,16 @@ fn source_picker(
     };
     let selected = label(current);
     let mut chosen = None;
-    let response = egui::ComboBox::from_id_salt("theme_maker_source")
-        .popup_style(theme::edge_bar_menu())
-        .selected_text(&selected)
-        .width(200.0_f32.min(ui.available_width()))
-        .show_ui(ui, |ui| {
-            let own = [Base::Light, Base::Dark].map(ThemeSource::Own);
-            let files = app.custom_themes.picker_themes();
-            let files = files.map(|theme| ThemeSource::File(theme.filename.clone()));
-            for source in own.into_iter().chain(files) {
-                let on = source == *current;
-                if ui.selectable_label(on, label(&source)).clicked() {
-                    chosen = Some(source);
-                }
+    widgets::picker(ui, "theme_maker_source", title, &selected, None, |ui| {
+        let own = [Base::Light, Base::Dark].map(ThemeSource::Own);
+        let files = app.custom_themes.picker_themes();
+        let files = files.map(|theme| ThemeSource::File(theme.filename.clone()));
+        for source in own.into_iter().chain(files) {
+            let on = source == *current;
+            if ui.selectable_label(on, label(&source)).clicked() {
+                chosen = Some(source);
             }
-        });
-    response.response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), title);
-        info.current_text_value = Some(selected.clone());
-        info
+        }
     });
     chosen
 }

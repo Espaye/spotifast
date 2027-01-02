@@ -1324,6 +1324,62 @@ pub fn picker_item(ui: &mut Ui, palette: &Palette, icon: Option<Icon>, label: &s
     menu_item_response(ui, palette, icon, label, true, false).1
 }
 
+/// The narrowest menu a [`picker`] opens.
+const PICKER_MENU_WIDTH: f32 = 200.0;
+
+/// A drop-down as wide as the choice it shows, so that choice sits at the
+/// row's end however long the others are. Its menu opens under it with their
+/// right edges in line, and scrolls past `height`. Screen readers hear `name`
+/// and the choice.
+pub(super) fn picker(
+    ui: &mut Ui,
+    salt: &str,
+    name: &str,
+    selected: &str,
+    height: Option<f32>,
+    add_choices: impl FnOnce(&mut Ui),
+) {
+    let menu = ui.make_persistent_id(salt).with("menu");
+    let color = ui.visuals().text_color();
+    let arrow = egui::Atom::paint(Vec2::splat(ui.spacing().icon_width), move |ui, args| {
+        let size = vec2(args.rect.width() * 0.7, args.rect.height() * 0.45);
+        let rect = Rect::from_center_size(args.rect.center(), size);
+        ui.painter()
+            .add(egui::Shape::rotated_triangle(rect, 0.0, color));
+    });
+    let mut button = egui::Button::new((selected, arrow));
+    if egui::Popup::is_id_open(ui.ctx(), menu) {
+        button = button.fill(ui.visuals().widgets.open.weak_bg_fill);
+    }
+    let response = ui.add(button);
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name);
+        info.current_text_value = Some(selected.to_owned());
+        info
+    });
+    let height = height.unwrap_or_else(|| ui.spacing().combo_height);
+    let shown = egui::Popup::menu(&response)
+        .id(menu)
+        .align(egui::RectAlign::BOTTOM_END)
+        .width(PICKER_MENU_WIDTH.max(response.rect.width()))
+        .style(theme::edge_bar_menu())
+        .show(|ui| {
+            ui.set_min_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .show(ui, |ui| {
+                    // A name longer than the menu widens it.
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    add_choices(ui);
+                });
+        });
+    if shown.is_some() {
+        ui.ctx().accesskit_node_builder(menu, |node| {
+            node.set_role(egui::accesskit::Role::ListBox);
+        });
+    }
+}
+
 /// The line between groups of [`picker_item`]s.
 pub fn picker_separator(ui: &mut Ui, palette: &Palette) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
@@ -6864,6 +6920,80 @@ mod tests {
                 edge.get()
             );
         }
+    }
+
+    /// A picker is as wide as the choice it shows and ends where its row
+    /// does, and its menu opens with the same right edge, inside the window.
+    #[test]
+    fn pickers_hug_their_choice_at_the_rows_end() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::install(&ctx);
+        theme::apply(&ctx, &Palette::dark());
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0));
+        let frame = |selected: &str, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    picker(ui, "test-picker", "Language", selected, None, |ui| {
+                        for choice in ["English", "A much longer language"] {
+                            let _ = ui.selectable_label(choice == selected, choice);
+                        }
+                    });
+                });
+            });
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            move |role| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, node)| node.role() == role)
+                    .and_then(|(_, node)| node.bounds())
+            }
+        };
+        use egui::accesskit::Role;
+        frame("English", vec![]);
+        let short = frame("English", vec![])(Role::ComboBox).unwrap();
+        let long = frame("A much longer language", vec![])(Role::ComboBox).unwrap();
+        assert!(short.x1 - short.x0 < 110.0, "{short:?} keeps empty room");
+        assert!(long.x0 < short.x0 - 40.0, "{long:?} and {short:?}");
+        assert!((long.x1 - short.x1).abs() < 0.5, "{long:?} and {short:?}");
+
+        frame("English", vec![]);
+        let at = egui::pos2(
+            (short.x0 + short.x1) as f32 / 2.0,
+            (short.y0 + short.y1) as f32 / 2.0,
+        );
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let click = vec![egui::Event::PointerMoved(at), press(true), press(false)];
+        frame("English", click);
+        for _ in 0..3 {
+            frame("English", vec![]);
+        }
+        let open = ctx
+            .memory(|memory| {
+                let areas = memory.areas();
+                areas
+                    .visible_layer_ids()
+                    .iter()
+                    .filter_map(|layer| memory.area_rect(layer.id))
+                    .find(|rect| rect.width() > PICKER_MENU_WIDTH - 10.0)
+            })
+            .expect("the menu is open");
+        assert!(
+            (f64::from(open.right()) - short.x1).abs() < 1.0,
+            "{open:?} under {short:?}"
+        );
+        assert!(open.left() < short.x0 as f32 && screen.contains_rect(open));
     }
 
     /// A side panel's list reaches across the panel's padding: its scroll

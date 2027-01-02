@@ -6848,7 +6848,11 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(shape) if shape.rect.height() > 10.0 => Some(shape.rect),
+                egui::Shape::Rect(shape)
+                    if shape.rect.height() > 10.0 && shape.rect.width() < 12.0 =>
+                {
+                    Some(shape.rect)
+                }
                 _ => None,
             })
             .collect();

@@ -505,7 +505,10 @@ fn artist_look(body: &serde_json::Value) -> ArtistLook {
         return ArtistLook::default();
     };
     ArtistLook {
-        banner: largest_source(artist.pointer("/headerImage/data/sources")),
+        // The query asked for here puts the banner among the visuals; the one
+        // Spotify's web player sends now has it beside them.
+        banner: largest_source(artist.pointer("/visuals/headerImage/sources"))
+            .or_else(|| largest_source(artist.pointer("/headerImage/data/sources"))),
         about: largest_source(artist.pointer("/visuals/gallery/items/0/sources")),
         rank: artist
             .pointer("/stats/worldRank")
@@ -3107,6 +3110,27 @@ mod tests {
                 about: Some("https://i.scdn.co/image/about".into()),
                 rank: Some(357),
             }
+        );
+    }
+
+    /// The answer to the query the app sends, where the banner sits among the
+    /// visuals. Read from its other place only, no artist had one.
+    #[test]
+    fn an_artist_overview_gives_the_banner_among_the_visuals() {
+        let body = serde_json::json!({"data": {"artistUnion": {
+            "visuals": {
+                "headerImage": {
+                    "extractedColors": {"colorRaw": {"hex": "#3E97C9"}},
+                    "sources": [
+                        {"url": "https://i.scdn.co/image/wide", "width": 2660, "height": 1140}
+                    ]
+                },
+                "gallery": {"items": []}
+            }
+        }}});
+        assert_eq!(
+            super::artist_look(&body).banner.as_deref(),
+            Some("https://i.scdn.co/image/wide")
         );
     }
 

@@ -12508,6 +12508,27 @@ mod tests {
         assert!(((toggle.x0 + toggle.x1) - (card_rect.x0 + card_rect.x1)).abs() < 2.0);
         assert!((card_rect.y1 - toggle.y1).abs() < 1.0);
         assert_eq!(toggle.y1 - toggle.y0, 30.0);
+        // The biography's stands at its own card's bottom too: the next card
+        // starts 14 points further down, and its title 14 into that.
+        let about = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some("See more"))
+            .filter_map(|(_, node)| node.bounds())
+            .max_by(|a, b| a.y0.total_cmp(&b.y0))
+            .expect("the biography's button");
+        assert!(about.y0 > card_rect.y1, "another button than the lyrics'");
+        let below = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| {
+                node.label() == Some("Next in queue") || node.value() == Some("Next in queue")
+            })
+            .filter_map(|(_, node)| node.bounds())
+            .max_by(|a, b| a.y0.total_cmp(&b.y0))
+            .expect("the next card");
+        let gap = below.y0 - about.y1;
+        assert!((26.0..36.0).contains(&gap), "{gap} under the chevron");
         let check_words = |app: &mut App, card_height: f32| {
             let mut output = ctx.run_ui(
                 egui::RawInput {

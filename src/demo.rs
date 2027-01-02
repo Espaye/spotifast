@@ -13882,6 +13882,45 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A card's cover has no shadow, which the row it stands in would cut off
+    /// in a straight line beside its first cover.
+    #[test]
+    fn a_card_draws_no_shadow_under_its_cover() {
+        let (ctx, mut app) = accessible_app("card-shadow");
+        assert!(app.palette.dark, "only dark themes have shadows");
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                crate::ui::widgets::card(
+                    ui,
+                    &mut app,
+                    None,
+                    "Release",
+                    "Single",
+                    crate::ui::widgets::CardCover::square(false),
+                );
+            },
+        );
+        output.textures_delta.clear();
+        let blurred =
+            |shape: &egui::Shape| matches!(shape, egui::Shape::Rect(rect) if rect.blur_width > 0.0);
+        assert!(!output.shapes.iter().any(|clipped| blurred(&clipped.shape)));
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|clipped| matches!(clipped.shape, egui::Shape::Rect(_))),
+            "the cover's placeholder is drawn"
+        );
+        app.backend.shutdown();
+    }
+
     /// Every change of a Soloist setting restarts the player, and the rows
     /// must not move under the pointer while it does.
     #[test]

@@ -13888,7 +13888,7 @@ mod tests {
     fn a_card_draws_no_shadow_under_its_cover() {
         let (ctx, mut app) = accessible_app("card-shadow");
         assert!(app.palette.dark, "only dark themes have shadows");
-        let output = ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -13907,7 +13907,9 @@ mod tests {
                 );
             },
         );
-        let blurred = |shape: &egui::Shape| matches!(shape, egui::Shape::Rect(rect) if rect.blur_width > 0.0);
+        output.textures_delta.clear();
+        let blurred =
+            |shape: &egui::Shape| matches!(shape, egui::Shape::Rect(rect) if rect.blur_width > 0.0);
         assert!(!output.shapes.iter().any(|clipped| blurred(&clipped.shape)));
         assert!(
             output

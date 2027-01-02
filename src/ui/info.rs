@@ -671,20 +671,6 @@ fn chevron_hit(bottom: egui::Pos2) -> Rect {
     Rect::from_center_size(bottom - vec2(0.0, CHEVRON_HIT / 2.0), size)
 }
 
-/// Keeps the caption readable even over a very light photograph: dark at the
-/// top of `photo`, gone below the caption. One shape with the photo's own
-/// corners, as a strip only as tall as them would be rounded by half as much
-/// and show outside the photo.
-fn caption_shade(photo: Rect) -> egui::Shape {
-    widgets::rounded_gradient(
-        photo.with_max_y(photo.top() + 94.0),
-        f32::from(RADIUS),
-        vec2(0.0, 1.0),
-        Color32::from_black_alpha(200),
-        Color32::TRANSPARENT,
-    )
-}
-
 /// The first artist of the song. Whatever Spotify has not said is left out.
 fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     let Some((id, name)) = now
@@ -720,16 +706,21 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             let photo = space.expand2(vec2(pad, 0.0)).with_min_y(space.top() - pad);
             let hit = ui.interact(photo, ui.scope_id().with("portrait"), Sense::click());
             hit.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
-            widgets::paint_cover(
+            // Dark under the caption, which is then readable even over a very
+            // light photograph.
+            widgets::paint_cover_with_thumbnail(
                 ui,
                 &palette,
-                Some(url),
+                widgets::CoverSources {
+                    requested: Some(url),
+                    shade: 94.0,
+                    ..Default::default()
+                },
                 photo,
                 f32::from(RADIUS),
                 Icon::User,
                 Some(app.backend.art()),
             );
-            ui.painter().add(caption_shade(photo));
             let mut caption = ui.new_child(UiBuilder::new().max_rect(space));
             theme::text(&mut caption, heading, theme::bold(16.0), Color32::WHITE);
             theme::focus_ring(ui, &hit);
@@ -928,28 +919,6 @@ mod tests {
         (3_000, "three"),
         (4_000, "four"),
     ];
-
-    /// The shade behind "About the artist" ends where the photo's rounded
-    /// corners do, or it shows as black beside them.
-    #[test]
-    fn the_caption_shade_stays_inside_the_photos_corners() {
-        let photo = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(332.0, 193.0));
-        let egui::Shape::Mesh(mesh) = caption_shade(photo) else {
-            panic!("a mesh");
-        };
-        let radius = f32::from(RADIUS);
-        let straight = photo.shrink(radius);
-        let mut dark = 0;
-        for vertex in &mesh.vertices {
-            if vertex.color == Color32::TRANSPARENT {
-                continue;
-            }
-            dark += 1;
-            let out = vertex.pos - straight.clamp(vertex.pos);
-            assert!(out.length() <= radius, "{:?} is outside", vertex.pos);
-        }
-        assert!(dark > 8, "the top is shaded");
-    }
 
     #[test]
     fn the_first_words_stay_at_the_top_until_there_is_room_for_history() {

@@ -150,6 +150,9 @@ pub(super) struct CoverSources<'a> {
     pub softened: Option<&'a egui::TextureHandle>,
     pub thumbnail: Option<&'a str>,
     pub align_thumbnail: bool,
+    /// How far down the cover darkens for words over its top; 0 for not at
+    /// all. See [`shaded_cover`].
+    pub shade: f32,
 }
 
 pub fn paint_cover(
@@ -234,7 +237,13 @@ pub(super) fn paint_cover_with_thumbnail(
         return;
     }
     let corner = CornerRadius::same(radius.min(127.0) as u8);
-    let at = |url| CoverAt { url, rect, corner };
+    let shade = sources.shade;
+    let at = |url| CoverAt {
+        url,
+        rect,
+        corner,
+        shade,
+    };
     // A copy at this size, or while it is made, the nearest copy of the
     // same artwork already on the GPU.
     let loaded = sources.requested.is_some_and(|url| {
@@ -249,6 +258,7 @@ pub(super) fn paint_cover_with_thumbnail(
                 rect,
                 corner,
                 sources.align_thumbnail,
+                shade,
             );
             true
         })
@@ -262,7 +272,19 @@ pub(super) fn paint_cover_with_thumbnail(
         } else {
             palette.surface_active
         };
-        if radius >= rect.width() / 2.0 - 0.5 {
+        if shade > 0.0 {
+            let white = Rect::from_min_size(egui::epaint::WHITE_UV, Vec2::ZERO);
+            let pixel = ui.pixels_per_point();
+            painter.add(shaded_cover(
+                egui::TextureId::default(),
+                white,
+                fill,
+                rect,
+                radius,
+                shade,
+                pixel,
+            ));
+        } else if radius >= rect.width() / 2.0 - 0.5 {
             painter.circle_filled(rect.center(), rect.width() / 2.0, fill);
         } else {
             painter.rect_filled(rect, corner, fill);
@@ -272,12 +294,13 @@ pub(super) fn paint_cover_with_thumbnail(
     }
 }
 
-/// A cover to paint: its artwork, where it goes, and its corners.
+/// A cover to paint: its artwork, where it goes, its corners and its shade.
 #[derive(Clone, Copy)]
 struct CoverAt<'a> {
     url: &'a str,
     rect: Rect,
     corner: CornerRadius,
+    shade: f32,
 }
 
 /// Paints `cover`'s artwork only if it needs no wait on the network: a
@@ -305,7 +328,7 @@ fn paint_nearest_copy(ui: &Ui, cover: CoverAt<'_>, art: Option<&crate::images::A
     else {
         return false;
     };
-    paint_cover_texture(ui, texture, cover.rect, cover.corner, false);
+    paint_cover_texture(ui, texture, cover.rect, cover.corner, false, cover.shade);
     true
 }
 
@@ -712,11 +735,16 @@ fn paint_cover_url(
     art: Option<&crate::images::ArtLoader>,
     shift_thumbnail: bool,
 ) -> bool {
-    let CoverAt { rect, corner, .. } = cover;
+    let CoverAt {
+        rect,
+        corner,
+        shade,
+        ..
+    } = cover;
     let Some(texture) = cover_copy(ui, cover.url, rect.size(), art) else {
         return false;
     };
-    paint_cover_texture(ui, texture, rect, corner, shift_thumbnail);
+    paint_cover_texture(ui, texture, rect, corner, shift_thumbnail, shade);
     true
 }
 
@@ -768,8 +796,21 @@ fn paint_cover_texture(
     rect: Rect,
     corner: CornerRadius,
     shift_thumbnail: bool,
+    shade: f32,
 ) {
-    fitted_cover(texture, rect, corner, shift_thumbnail).paint_at(ui, rect);
+    if shade > 0.0 {
+        ui.painter().add(shaded_cover(
+            texture.id,
+            fitted_uv(texture.size, rect, shift_thumbnail),
+            Color32::WHITE,
+            rect,
+            f32::from(corner.nw),
+            shade,
+            ui.pixels_per_point(),
+        ));
+    } else {
+        fitted_cover(texture, rect, corner, shift_thumbnail).paint_at(ui, rect);
+    }
 }
 
 /// `texture` cropped to the shape of `rect`, its corners rounded.
@@ -779,7 +820,14 @@ fn fitted_cover(
     corner: CornerRadius,
     shift_thumbnail: bool,
 ) -> egui::Image<'static> {
-    let image_aspect = texture.size.x / texture.size.y;
+    egui::Image::new(texture)
+        .uv(fitted_uv(texture.size, rect, shift_thumbnail))
+        .corner_radius(corner)
+}
+
+/// The part of a texture of `size` that fills `rect` without stretching.
+fn fitted_uv(size: Vec2, rect: Rect, shift_thumbnail: bool) -> Rect {
+    let image_aspect = size.x / size.y;
     let rect_aspect = rect.width() / rect.height();
     let mut uv = if image_aspect > rect_aspect {
         let visible_width = rect_aspect / image_aspect;
@@ -796,7 +844,83 @@ fn fitted_cover(
         // that same position and holds still when the full cover replaces it.
         uv.max -= uv.size() / 64.0;
     }
-    egui::Image::new(texture).uv(uv).corner_radius(corner)
+    uv
+}
+
+/// A picture that is darkest along its top, for words to be read over it,
+/// and as it is from `depth` points down. The shade is in the picture's own
+/// colours instead of a shape over it: that one's edges fall between other
+/// pixels than the picture's at most zooms, and leave a light line on one
+/// side of it and a dark one beyond the other.
+fn shaded_cover(
+    texture: egui::TextureId,
+    uv: Rect,
+    tint: Color32,
+    rect: Rect,
+    radius: f32,
+    depth: f32,
+    pixels_per_point: f32,
+) -> egui::Shape {
+    /// How much of the light is left at the very top.
+    const TOP_LIGHT: f32 = 55.0 / 255.0;
+    const STEPS: usize = 8;
+    let rect = rect.round_to_pixels(pixels_per_point);
+    // Half a physical pixel, so the softened edge ends with the last pixel
+    // of a straight side.
+    let half = 0.5 / pixels_per_point;
+    let end = (rect.top() + depth)
+        .min(rect.bottom() - radius)
+        .max(rect.top() + radius);
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let mut vertex = |pos: egui::Pos2, shown: bool| {
+        let down = ((pos.y - rect.top()) / (end - rect.top()).max(1.0)).clamp(0.0, 1.0);
+        let light = egui::lerp(TOP_LIGHT..=1.0, down);
+        let lit = |channel: u8| (f32::from(channel) * light).round() as u8;
+        let share = ((pos - rect.min) / rect.size()).clamp(Vec2::ZERO, Vec2::splat(1.0));
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv: uv.min + share * uv.size(),
+            color: if shown {
+                Color32::from_rgb(lit(tint.r()), lit(tint.g()), lit(tint.b()))
+            } else {
+                Color32::TRANSPARENT
+            },
+        });
+    };
+    let corner = |center: egui::Pos2, turn: f32| {
+        (0..=STEPS).map(move |step| {
+            let angle = std::f32::consts::TAU * (turn + 0.25 * step as f32 / STEPS as f32);
+            (center + Vec2::angled(angle) * radius, Vec2::angled(angle))
+        })
+    };
+    let middle = rect.shrink(radius);
+    let left = (pos2(rect.left(), end), vec2(-1.0, 0.0));
+    let right = (pos2(rect.right(), end), vec2(1.0, 0.0));
+    // Two halves that meet where the shade ends, each with one even change
+    // of colour, which its triangles then show exactly.
+    let upper = std::iter::once(left)
+        .chain(corner(middle.left_top(), 0.5))
+        .chain(corner(middle.right_top(), 0.75))
+        .chain([right]);
+    let lower = std::iter::once(right)
+        .chain(corner(middle.right_bottom(), 0.0))
+        .chain(corner(middle.left_bottom(), 0.25))
+        .chain([left]);
+    let outline: Vec<_> = upper.chain(lower).collect();
+    for &(edge, out) in &outline {
+        vertex(edge - out * half, true);
+        vertex(edge + out * half, false);
+    }
+    let count = (outline.len() / 2) as u32;
+    for first in [0, 2 * count] {
+        for index in 0..count - 1 {
+            let (a, b) = (first + 2 * index, first + 2 * (index + 1));
+            mesh.add_triangle(first, a, b);
+            mesh.add_triangle(a, a + 1, b + 1);
+            mesh.add_triangle(a, b + 1, b);
+        }
+    }
+    egui::Shape::mesh(mesh)
 }
 
 /// A soft drop shadow under a cover or card.
@@ -6500,6 +6624,95 @@ mod tests {
 
     /// Covers are fetched two screens past the rows on screen each way,
     /// nearest last, and never for a row wholly on screen or past the list.
+    /// The colour `mesh` paints at a pixel's centre, its texture taken as
+    /// white, or nothing where it does not reach.
+    fn painted(mesh: &egui::Mesh, at: egui::Pos2) -> [f32; 4] {
+        for corners in mesh.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| &mesh.vertices[corners[i] as usize]);
+            let cross = |u: Vec2, v: Vec2| u.x * v.y - u.y * v.x;
+            let area = cross(b.pos - a.pos, c.pos - a.pos);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let share = [
+                cross(b.pos - at, c.pos - at) / area,
+                cross(c.pos - at, a.pos - at) / area,
+                cross(a.pos - at, b.pos - at) / area,
+            ];
+            if share.iter().all(|share| *share >= -1e-4) {
+                return std::array::from_fn(|channel| {
+                    [a, b, c]
+                        .iter()
+                        .zip(share)
+                        .map(|(vertex, share)| f32::from(vertex.color.to_array()[channel]) * share)
+                        .sum()
+                });
+            }
+        }
+        [0.0; 4]
+    }
+
+    /// The photo of "About the artist" and its shade end in the same pixel
+    /// on every side at any zoom: no light line along one edge of it, and no
+    /// dark one beyond the other.
+    #[test]
+    fn a_shaded_cover_and_its_shade_share_their_edges_at_every_zoom() {
+        let radius = f32::from(theme::RADIUS);
+        for zoom in [1.0_f32, 1.1, 1.2, 1.25, 1.5, 1.75, 2.0] {
+            for shift in [0.0, 0.21, 0.37, 0.5, 0.83] {
+                let rect =
+                    Rect::from_min_size(pos2(20.0 + shift, 30.0 + shift), vec2(332.3, 192.7));
+                let shape = shaded_cover(
+                    egui::TextureId::default(),
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                    rect,
+                    radius,
+                    94.0,
+                    zoom,
+                );
+                let egui::Shape::Mesh(mesh) = shape else {
+                    panic!("a mesh");
+                };
+                let drawn = rect.round_to_pixels(zoom);
+                let [left, top, right, bottom] =
+                    [drawn.left(), drawn.top(), drawn.right(), drawn.bottom()]
+                        .map(|side| (side * zoom).round());
+                let at = |x: f32, y: f32| painted(&mesh, pos2((x + 0.5) / zoom, (y + 0.5) / zoom));
+                let case = format!("zoom {zoom}, shift {shift}");
+                let corner = (radius * zoom).ceil() + 1.0;
+                let mut y = top + corner;
+                while y < bottom - corner {
+                    let inside = at((left + right) / 2.0, y);
+                    for x in [left, right - 1.0] {
+                        let edge = at(x, y);
+                        for channel in 0..4 {
+                            let off = (edge[channel] - inside[channel]).abs();
+                            assert!(off < 2.0, "{case}: {edge:?} beside {inside:?} at {y}");
+                        }
+                    }
+                    for x in [left - 1.0, right] {
+                        assert!(at(x, y)[3] < 2.0, "{case}: paints beyond its side at {y}");
+                    }
+                    y += 1.0;
+                }
+                let middle = ((left + right) / 2.0).floor();
+                assert!(at(middle, top - 1.0)[3] < 2.0, "{case}: above the top");
+                assert!(at(middle, bottom)[3] < 2.0, "{case}: below the bottom");
+                let first = at(middle, top);
+                assert!(first[3] > 253.0, "{case}: {first:?}");
+                // Darkest in the first row, and lighter from there on.
+                assert!(
+                    first[0] < at(middle, top + 1.0)[0] + 0.1,
+                    "{case}: a light top row"
+                );
+                assert!((54.0..58.0).contains(&first[0]), "{case}: {first:?}");
+                let clear = at(middle, top + (100.0 * zoom).round());
+                assert!(clear[0] > 253.0, "{case}: shaded too far down {clear:?}");
+            }
+        }
+    }
+
     #[test]
     fn covers_ahead_reach_two_screens_each_way_nearest_last() {
         let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0));

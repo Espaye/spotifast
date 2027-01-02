@@ -172,6 +172,7 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                     softened: softened.as_ref(),
                     thumbnail: hero.images.thumbnail,
                     align_thumbnail: hero.images.align_thumbnail,
+                    shade: 0.0,
                 },
                 rect,
                 radius,

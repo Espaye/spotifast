@@ -266,7 +266,7 @@ audio key, nothing in Spotifast can fix it; see
 
 ## External recording metadata
 
-**Sample connections and contributors** come from Spotify SongDNA via the
+**Behind the song**, its samples, covers and contributors, comes from Spotify SongDNA via the
 existing playback session. The service is undocumented. It can supply sample
 types, parts, timing, linked recordings, covers and credits. Coverage varies
 by recording and access may vary by account.

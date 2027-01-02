@@ -4736,8 +4736,8 @@ msgid "Every song is in it once."
 msgstr "Mỗi bài hát chỉ có một lần."
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "Liên kết đoạn mẫu"
+msgid "Behind the song"
+msgstr "Đằng sau bài hát"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

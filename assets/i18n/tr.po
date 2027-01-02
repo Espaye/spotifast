@@ -4800,8 +4800,8 @@ msgid "Every song is in it once."
 msgstr "Her şarkı yalnızca bir kez var."
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "Sample bağlantıları"
+msgid "Behind the song"
+msgstr "Şarkının perde arkası"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

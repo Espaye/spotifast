@@ -1484,7 +1484,7 @@ pub struct App {
     /// the heart's Done can raise one for each playlist it adds to.
     duplicate_prompts: std::collections::VecDeque<Dialog>,
     sample_request: u64,
-    /// Sample connections answers kept so a view opens filled in.
+    /// Answers for Behind the song, kept so a view opens filled in.
     pub(crate) sample_cache: crate::sample_connections::Cache,
     pub(crate) sample_preview: Option<(
         crate::sample_connections::Query,

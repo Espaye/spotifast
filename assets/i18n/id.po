@@ -4740,8 +4740,8 @@ msgid "Every song is in it once."
 msgstr "Setiap lagu hanya ada satu kali."
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "Koneksi sampel"
+msgid "Behind the song"
+msgstr "Di balik lagu"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

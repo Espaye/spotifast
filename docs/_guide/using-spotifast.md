@@ -263,9 +263,9 @@ default order, where the rows on screen match the order saved on Spotify.
 Right-clicking the playing song in the player bar offers the same removal
 while it plays from a playlist you can edit.
 
-## Sample connections
+## Behind the song
 
-Right-click a Spotify song and choose **Sample connections**, or choose
+Right-click a Spotify song and choose **Behind the song**, or choose
 **Show all** in Now Playing. Spotify SongDNA lists samples, interpolations,
 songs that sample this one, covers and contributors when available.
 The time on the left marks the sample in the newer song. An arrow points
@@ -1177,9 +1177,9 @@ The panel shows the following when available.
   or collapse the preview. Click the words to open full-screen lyrics.
 - **About the artist** shows the first artist's picture, name, monthly listeners,
   **Follow** button and biography. Choose **See more** for the full biography.
-- **[Credits](#sample-connections)** shows contributors and related songs from
+- **[Behind the song](#behind-the-song)** shows contributors and related songs from
   Spotify SongDNA. It loads automatically on unmetered connections. Choose
-  **Show all** for the full list in Sample connections.
+  **Show all** for the full list.
 - **Next in queue** shows the next song and a link to **Open queue**.
 
 Anything Spotify does not give is left out. Monthly listeners and the biography

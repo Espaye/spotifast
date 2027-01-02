@@ -364,7 +364,7 @@ fn bar_buttons(app: &mut App, ui: &mut egui::Ui, view: &View) {
         }
         theme::text(
             ui,
-            gettext(locale, "Sample connections"),
+            gettext(locale, "Behind the song"),
             theme::semibold(13.0),
             palette.secondary,
         );

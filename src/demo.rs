@@ -2450,7 +2450,7 @@ mod tests {
         assert!(
             !tree.nodes.iter().any(|(_, node)| node
                 .label()
-                .is_some_and(|label| label.starts_with("Sample connections"))),
+                .is_some_and(|label| label.starts_with("Behind the song"))),
             "the queue has no card for it"
         );
         let song = sample_query(&app);
@@ -2687,9 +2687,11 @@ mod tests {
                         output.textures_delta.clear();
                         // The modal is the surface under test. Background text can
                         // extend past a narrow window and be clipped by its panel.
-                        let modal_start = output.shapes.iter().rposition(|shape| matches!(&shape.shape,
-                            egui::Shape::Text(text) if text.galley.job.text == "Sample connections"
-                        ));
+                        let modal_start = output.shapes.iter().rposition(|shape| {
+                            matches!(&shape.shape,
+                                egui::Shape::Text(text) if text.galley.job.text == "Behind the song"
+                            )
+                        });
                         if pass == 2 {
                             let modal_start = modal_start.expect("the sample view is drawn");
                             let outside: Vec<_> = output.shapes[modal_start..]
@@ -12875,7 +12877,7 @@ mod tests {
         accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 2000.0);
         assert!(tree.nodes.iter().any(|(_, node)| {
-            node.label() == Some("Credits") || node.value() == Some("Credits")
+            node.label() == Some("Behind the song") || node.value() == Some("Behind the song")
         }));
         let button = accessible_node(&tree, "Show all", Role::Link);
         assert_eq!(

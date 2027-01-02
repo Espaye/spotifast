@@ -4841,8 +4841,8 @@ msgid "Every song is in it once."
 msgstr "Кожна пісня є в ньому один раз."
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "Зв’язки семплів"
+msgid "Behind the song"
+msgstr "За лаштунками пісні"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

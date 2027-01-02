@@ -325,7 +325,7 @@ fn song_dna(app: &mut App, ui: &mut egui::Ui) {
                 |ui| {
                     theme::text(
                         ui,
-                        gettext(locale, "Credits"),
+                        gettext(locale, "Behind the song"),
                         theme::bold(16.0),
                         palette.text,
                     );

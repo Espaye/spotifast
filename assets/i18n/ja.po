@@ -4784,8 +4784,8 @@ msgid "Every song is in it once."
 msgstr "どの曲も1回だけ入っています。"
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "サンプリングのつながり"
+msgid "Behind the song"
+msgstr "この曲の背景"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

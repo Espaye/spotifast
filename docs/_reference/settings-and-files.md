@@ -529,7 +529,7 @@ Use `--demo-show info-songdna` to see Now Playing with sample connections
 and contributor cards from a fixture.
 
 The `sample-` surfaces play a recording from the bundled MusicBrainz fixtures
-and open its **Sample connections** view: with its samples, contributors and
+and open its **Behind the song** view: with its samples, contributors and
 pictures (`sample-rockafeller`, `sample-tomatoes`), while loading
 (`sample-loading`), while the song's other copies are read for samples
 (`sample-searching`), with none found (`sample-empty`), with those copies

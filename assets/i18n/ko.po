@@ -4723,8 +4723,8 @@ msgid "Every song is in it once."
 msgstr "모든 곡이 한 번씩만 있습니다."
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "샘플링 연결"
+msgid "Behind the song"
+msgstr "노래의 뒷이야기"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

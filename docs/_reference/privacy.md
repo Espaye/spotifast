@@ -63,7 +63,7 @@ Spotifast connects only to the services below.
   the exact lookup is temporarily unavailable. A failed lookup can use older
   cached lyrics, but never caches an outage as a missing transcription.
 - **SongDNA.** Now Playing requests sample connections and credits for the
-  current Spotify track on unmetered connections. Opening Sample connections
+  current Spotify track on unmetered connections. Opening Behind the song
   also requests them. Track and sample identifiers and artwork requests go
   to Spotify. Results are kept in memory and cleared on sign-out.
 - **GitHub.** Once a day, Spotifast asks GitHub for the latest release. You

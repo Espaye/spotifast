@@ -4771,8 +4771,8 @@ msgid "Every song is in it once."
 msgstr "Varje låt finns med en gång."
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "Samplekopplingar"
+msgid "Behind the song"
+msgstr "Bakom låten"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

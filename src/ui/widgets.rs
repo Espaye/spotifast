@@ -2703,7 +2703,7 @@ fn item_menu_at(
                     ui,
                     &palette,
                     Some(Icon::Disc),
-                    &gettext(locale, "Sample connections"),
+                    &gettext(locale, "Behind the song"),
                 )
             {
                 app.actions.push(Action::SampleConnections(query));

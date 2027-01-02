@@ -383,7 +383,7 @@ song whose audio does not arrive is skipped as before.
   macOS security assessment. Apps running from a disk image or an App Translocation
   directory must be moved to a writable installation directory first.
 
-## Sample connections
+## Behind the song
 
 The backend uses the existing playback session to request SongDNA lists
 from Spotify's playlist service. The three list names are `track-samples`,

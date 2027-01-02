@@ -10271,6 +10271,40 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// What each shortcut does stays inside the dialog in a language whose
+    /// descriptions are long.
+    #[test]
+    fn long_shortcut_descriptions_wrap_inside_the_dialog() {
+        use crate::i18n::Locale;
+        use crate::settings::LanguageChoice;
+        let (ctx, mut app) = accessible_app("long-shortcuts");
+        app.backend.shutdown();
+        app.apply(
+            Action::SetLanguage(LanguageChoice::Locale(Locale::German)),
+            &ctx,
+        );
+        app.dialog = Some(Dialog::Shortcuts);
+        for _ in 0..3 {
+            view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        }
+        let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        let dialog = app.dialog_rect.expect("the dialog is open");
+        let mut seen = 0;
+        for (_, description) in crate::ui::keys::shortcuts(Locale::German) {
+            for (text, rect) in &painted {
+                if *text == description && dialog.contains(rect.left_center()) {
+                    seen += 1;
+                    assert!(
+                        rect.right() <= dialog.right(),
+                        "{text:?} ends at {} in {dialog:?}",
+                        rect.right()
+                    );
+                }
+            }
+        }
+        assert!(seen > 10, "only {seen} descriptions were drawn");
+    }
+
     /// Messages show in the middle of the window, above the player bar, each
     /// centred over the next however long it is.
     #[test]

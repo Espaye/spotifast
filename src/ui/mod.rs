@@ -9,7 +9,7 @@ mod dialogs;
 pub(crate) mod friends;
 pub mod home;
 mod info;
-mod keys;
+pub(crate) mod keys;
 pub mod library;
 mod line;
 pub mod login;

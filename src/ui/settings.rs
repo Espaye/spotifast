@@ -1781,48 +1781,35 @@ fn contents(app: &mut App, ui: &mut egui::Ui, chosen: Section, needle: &str) {
                         .as_deref()
                         .map(|filename| fastframe_theme::display_name(filename).into())
                         .unwrap_or_else(|| app.settings.theme.label(locale));
-                    let response = egui::ComboBox::from_id_salt("appearance_theme")
-                        .popup_style(theme::edge_bar_menu())
-                        .selected_text(selected.as_ref())
-                        .width(200.0_f32.min(ui.available_width()))
-                        .show_ui(ui, |ui| {
-                            for choice in ThemeChoice::ALL {
-                                if ui
-                                    .selectable_label(
-                                        app.settings.custom_theme.is_none()
-                                            && app.settings.theme == choice,
-                                        choice.label(locale).as_ref(),
-                                    )
-                                    .clicked()
-                                {
-                                    app.actions.push(Action::SetTheme(choice));
-                                }
+                    widgets::picker(ui, "appearance_theme", &theme_title, &selected, None, |ui| {
+                        for choice in ThemeChoice::ALL {
+                            if ui
+                                .selectable_label(
+                                    app.settings.custom_theme.is_none()
+                                        && app.settings.theme == choice,
+                                    choice.label(locale).as_ref(),
+                                )
+                                .clicked()
+                            {
+                                app.actions.push(Action::SetTheme(choice));
                             }
-                            if app.custom_themes.picker_themes().next().is_some() {
-                                ui.separator();
+                        }
+                        if app.custom_themes.picker_themes().next().is_some() {
+                            ui.separator();
+                        }
+                        for theme in app.custom_themes.picker_themes() {
+                            if ui
+                                .selectable_label(
+                                    app.settings.custom_theme.as_deref()
+                                        == Some(theme.filename.as_str()),
+                                    fastframe_theme::display_name(&theme.filename),
+                                )
+                                .clicked()
+                            {
+                                app.actions
+                                    .push(Action::SetCustomTheme(theme.filename.clone()));
                             }
-                            for theme in app.custom_themes.picker_themes() {
-                                if ui
-                                    .selectable_label(
-                                        app.settings.custom_theme.as_deref()
-                                            == Some(theme.filename.as_str()),
-                                        fastframe_theme::display_name(&theme.filename),
-                                    )
-                                    .clicked()
-                                {
-                                    app.actions
-                                        .push(Action::SetCustomTheme(theme.filename.clone()));
-                                }
-                            }
-                        });
-                    response.response.widget_info(|| {
-                        let mut info = egui::WidgetInfo::labeled(
-                            egui::Role::ComboBox,
-                            ui.is_enabled(),
-                            theme_title.as_ref(),
-                        );
-                        info.current_text_value = Some(selected.to_string());
-                        info
+                        }
                     });
                 },
             );
@@ -3557,38 +3544,29 @@ fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, na
         fastframe_theme::Base::Light => "appearance_light_theme",
         fastframe_theme::Base::Dark => "appearance_dark_theme",
     };
-    let response = egui::ComboBox::from_id_salt(salt)
-        .popup_style(theme::edge_bar_menu())
-        .selected_text(selected.as_ref())
-        .width(200.0_f32.min(ui.available_width()))
-        .show_ui(ui, |ui| {
+    widgets::picker(ui, salt, name, &selected, None, |ui| {
+        if ui
+            .selectable_label(current.is_none(), own.as_ref())
+            .clicked()
+            && current.is_some()
+        {
+            app.actions.push(Action::SetPairTheme(base, None));
+        }
+        let mut themes = app.custom_themes.pair_themes(base).peekable();
+        if themes.peek().is_some() {
+            ui.separator();
+        }
+        for theme in themes {
+            let chosen = current.as_deref() == Some(theme.filename.as_str());
             if ui
-                .selectable_label(current.is_none(), own.as_ref())
+                .selectable_label(chosen, fastframe_theme::display_name(&theme.filename))
                 .clicked()
-                && current.is_some()
+                && !chosen
             {
-                app.actions.push(Action::SetPairTheme(base, None));
+                app.actions
+                    .push(Action::SetPairTheme(base, Some(theme.filename.clone())));
             }
-            let mut themes = app.custom_themes.pair_themes(base).peekable();
-            if themes.peek().is_some() {
-                ui.separator();
-            }
-            for theme in themes {
-                let chosen = current.as_deref() == Some(theme.filename.as_str());
-                if ui
-                    .selectable_label(chosen, fastframe_theme::display_name(&theme.filename))
-                    .clicked()
-                    && !chosen
-                {
-                    app.actions
-                        .push(Action::SetPairTheme(base, Some(theme.filename.clone())));
-                }
-            }
-        });
-    response.response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name);
-        info.current_text_value = Some(selected.to_string());
-        info
+        }
     });
 }
 
@@ -3602,34 +3580,24 @@ fn language_picker(app: &mut App, ui: &mut egui::Ui) {
         LanguageChoice::System => system.clone(),
         LanguageChoice::Locale(chosen) => chosen.native_name().into(),
     };
-    let response = egui::ComboBox::from_id_salt("interface_language")
-        .popup_style(theme::edge_bar_menu())
-        .selected_text(selected.as_ref())
-        .width(200.0_f32.min(ui.available_width()))
-        // As many languages as a menu holds before it scrolls, not five.
-        .height(1000.0)
-        .show_ui(ui, |ui| {
-            let choices = std::iter::once((LanguageChoice::System, system.clone())).chain(
-                crate::i18n::LOCALES
-                    .iter()
-                    .map(|&each| (LanguageChoice::Locale(each), each.native_name().into())),
-            );
-            for (choice, label) in choices {
-                if ui
-                    .selectable_label(current == choice, label.as_ref())
-                    .clicked()
-                    && current != choice
-                {
-                    app.actions.push(Action::SetLanguage(choice));
-                }
-            }
-        });
     let name = gettext(locale, "Language");
-    response.response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name.as_ref());
-        info.current_text_value = Some(selected.to_string());
-        info
+    // As many languages as a menu holds before it scrolls, not five.
+    let height = Some(1000.0);
+    widgets::picker(ui, "interface_language", &name, &selected, height, |ui| {
+        let choices = std::iter::once((LanguageChoice::System, system.clone())).chain(
+            crate::i18n::LOCALES
+                .iter()
+                .map(|&each| (LanguageChoice::Locale(each), each.native_name().into())),
+        );
+        for (choice, label) in choices {
+            if ui
+                .selectable_label(current == choice, label.as_ref())
+                .clicked()
+                && current != choice
+            {
+                app.actions.push(Action::SetLanguage(choice));
+            }
+        }
     });
 }
 

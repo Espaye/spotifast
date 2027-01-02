@@ -249,25 +249,16 @@ fn source_picker(
     };
     let selected = label(current);
     let mut chosen = None;
-    let response = egui::ComboBox::from_id_salt("theme_maker_source")
-        .popup_style(theme::edge_bar_menu())
-        .selected_text(&selected)
-        .width(200.0_f32.min(ui.available_width()))
-        .show_ui(ui, |ui| {
-            let own = [Base::Light, Base::Dark].map(ThemeSource::Own);
-            let files = app.custom_themes.picker_themes();
-            let files = files.map(|theme| ThemeSource::File(theme.filename.clone()));
-            for source in own.into_iter().chain(files) {
-                let on = source == *current;
-                if ui.selectable_label(on, label(&source)).clicked() {
-                    chosen = Some(source);
-                }
+    widgets::picker(ui, "theme_maker_source", title, &selected, None, |ui| {
+        let own = [Base::Light, Base::Dark].map(ThemeSource::Own);
+        let files = app.custom_themes.picker_themes();
+        let files = files.map(|theme| ThemeSource::File(theme.filename.clone()));
+        for source in own.into_iter().chain(files) {
+            let on = source == *current;
+            if ui.selectable_label(on, label(&source)).clicked() {
+                chosen = Some(source);
             }
-        });
-    response.response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), title);
-        info.current_text_value = Some(selected.clone());
-        info
+        }
     });
     chosen
 }
@@ -595,12 +586,14 @@ fn rounded_outline(rect: Rect, radius: f32) -> Vec<egui::Pos2> {
 
 /// The bar over every other page while a draft is open: what the window is
 /// wearing, and the way back.
-pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) {
+///
+/// Returns the height it takes above the player bar, 0 when it is not there.
+pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) -> f32 {
     let Some(draft) = &app.theme_draft else {
-        return;
+        return 0.0;
     };
     if *app.page() == Page::Settings {
-        return;
+        return 0.0;
     }
     let palette = app.palette;
     let locale = app.locale;
@@ -614,7 +607,7 @@ pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) {
     let text = gettext(locale, "Trying out “{name}”").replace("{name}", &name);
     let back = gettext(locale, "Back to the theme maker");
     let mut clicked = false;
-    egui::Area::new(egui::Id::unique("trying-theme"))
+    let bar = egui::Area::new(egui::Id::unique("trying-theme"))
         .anchor(
             Align2::CENTER_BOTTOM,
             vec2(0.0, -(theme::PLAYER_BAR_HEIGHT + 16.0)),
@@ -660,6 +653,7 @@ pub(super) fn trying_bar(app: &mut App, ctx: &egui::Context) {
         settings::open_section(ctx, settings::Section::Appearance);
         app.actions.push(Action::Open(Page::Settings));
     }
+    bar.response.rect.height()
 }
 
 #[cfg(test)]

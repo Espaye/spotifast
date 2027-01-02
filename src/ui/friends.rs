@@ -37,7 +37,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             bottom: 0,
             ..Margin::same(theme::SIDE_PANEL_PADDING)
         }));
-    let response = panel.show(ui, |ui| {
+    let response = super::resizable_panel(ui, panel, |ui| {
         // The panel sits where the Queue would, under the same controls.
         let window_controls =
             super::window_controls_reservation(ui.ctx(), true, false, ui.available_width());

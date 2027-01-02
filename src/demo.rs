@@ -10271,6 +10271,60 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// What each shortcut does stays inside the dialog in a language whose
+    /// descriptions are long.
+    #[test]
+    fn long_shortcut_descriptions_wrap_inside_the_dialog() {
+        let (ctx, mut app) = accessible_app("long-shortcuts");
+        app.backend.shutdown();
+        app.apply(
+            Action::SetLanguage(LanguageChoice::Locale(Locale::German)),
+            &ctx,
+        );
+        app.dialog = Some(Dialog::Shortcuts);
+        for _ in 0..3 {
+            view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        }
+        let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        let dialog = app.dialog_rect.expect("the dialog is open");
+        let mut seen = 0;
+        for (_, description) in crate::ui::keys::shortcuts(Locale::German) {
+            for (text, rect) in &painted {
+                if *text == description && dialog.contains(rect.left_center()) {
+                    seen += 1;
+                    assert!(
+                        rect.right() <= dialog.right(),
+                        "{text:?} ends at {} in {dialog:?}",
+                        rect.right()
+                    );
+                }
+            }
+        }
+        assert!(seen > 10, "only {seen} descriptions were drawn");
+    }
+
+    /// Messages show in the middle of the window, above the player bar, each
+    /// centred over the next however long it is.
+    #[test]
+    fn toasts_sit_centred_above_the_player_bar() {
+        let (ctx, mut app) = accessible_app("toast-place");
+        app.backend.shutdown();
+        app.toast("Saved");
+        app.toast_error("This message is a good deal longer than the other one");
+        let size = egui::vec2(1280.0, 800.0);
+        let frame = |app: &mut App| view_frame_sized(&ctx, app, vec![], App::frame_ui, size);
+        frame(&mut app);
+        let painted = frame(&mut app);
+        for toast in &app.toasts {
+            let line = sidebar_text(&painted, &toast.message);
+            // The icon before the words moves them right of the middle.
+            let off = line.center().x - size.x / 2.0;
+            assert!((5.0..20.0).contains(&off), "{:?} at {line:?}", toast.message);
+            assert!(line.bottom() < size.y - crate::theme::PLAYER_BAR_HEIGHT - 16.0);
+            assert!(line.bottom() > size.y - crate::theme::PLAYER_BAR_HEIGHT - 120.0);
+        }
+    }
+
     /// Beside the themes folder, a button opens the guide to writing a
     /// theme.
     #[test]

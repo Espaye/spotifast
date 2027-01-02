@@ -9,7 +9,7 @@ mod dialogs;
 pub(crate) mod friends;
 pub mod home;
 mod info;
-mod keys;
+pub(crate) mod keys;
 pub mod library;
 mod line;
 pub mod login;
@@ -164,8 +164,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     modals(app, ctx);
     update::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette, app.locale);
-    theme_maker::trying_bar(app, ctx);
-    toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
+    let mut bottom = theme::PLAYER_BAR_HEIGHT + 16.0;
+    let trying = theme_maker::trying_bar(app, ctx);
+    if trying > 0.0 {
+        bottom += trying + 8.0;
+    }
+    toasts(app, ctx, bottom);
     caption_buttons(ui, &app.palette, app.locale);
     fastframe_titlebar::resize(ui);
     if hide_cursor {
@@ -351,6 +355,27 @@ pub(crate) fn yielding_panel(
         range: min..=max,
         yielding: max < chosen - 0.5,
     }
+}
+
+/// Shows a side panel people resize. egui draws a line along the panel's edge
+/// while the pointer is on the handle there, and the panel's round corners cut
+/// its ends off. The pointer's shape says enough, so the line is left out.
+pub(crate) fn resizable_panel<R>(
+    ui: &mut egui::Ui,
+    panel: egui::Panel,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let style = ui.style().clone();
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.hovered.fg_stroke = Stroke::NONE;
+    widgets.active.fg_stroke = Stroke::NONE;
+    let inside = style.clone();
+    let response = panel.show(ui, |ui| {
+        ui.set_style(inside);
+        add_contents(ui)
+    });
+    ui.set_style(style);
+    response
 }
 
 /// Whether the person is dragging the resize handle of the panel `id`
@@ -1035,6 +1060,8 @@ pub fn blend(base: Color32, tint: Color32, amount: f32) -> Color32 {
 
 /// How long a toast takes to fade in, and to fade out at the end of its
 /// life.
+/// The widest a toast's line runs before it wraps.
+const TOAST_TEXT_WIDTH: f32 = 400.0;
 const TOAST_FADE_IN: f32 = 0.15;
 const TOAST_FADE_OUT: f32 = 0.4;
 
@@ -1077,7 +1104,7 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
     }
     let palette = app.palette;
     egui::Area::new(egui::Id::unique("toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -bottom_offset))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -bottom_offset))
         .order(egui::Order::Tooltip)
         .interactable(false)
         // Each toast fades itself in; the area's own fade would ask for
@@ -1085,40 +1112,56 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
         .fade_in(false)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            for toast in &app.toasts {
+            // Laid out at their own widths. The area remembers its size, so
+            // after a short toast a label left to wrap at the area's width
+            // broke long messages on every word.
+            let lines: Vec<_> = app
+                .toasts
+                .iter()
+                .map(|toast| {
+                    ui.painter().layout(
+                        toast.message.clone(),
+                        theme::medium(13.5),
+                        palette.text,
+                        TOAST_TEXT_WIDTH,
+                    )
+                })
+                .collect();
+            let widest = lines
+                .iter()
+                .map(|line| line.size().x)
+                .fold(0.0_f32, f32::max);
+            for (toast, line) in app.toasts.iter().zip(lines) {
                 let age = toast.created.elapsed().as_secs_f32();
                 ui.set_opacity(toast_opacity(age));
-                Frame::new()
-                    .fill(palette.overlay)
-                    .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(theme::RADIUS))
-                    .inner_margin(Margin::symmetric(14, 10))
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 4],
-                        blur: 16,
-                        spread: 0,
-                        color: palette.shadow,
-                    })
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let (icon, color) = match toast.kind {
-                                ToastKind::Info => (Icon::CircleCheck, palette.accent),
-                                ToastKind::Error => (Icon::CircleAlert, palette.danger),
-                            };
-                            theme::icon(ui, icon, 16.0, color);
-                            // Laid out at its own width. The area
-                            // remembers its size, so after a short toast a
-                            // label left to wrap at the area's width broke
-                            // long messages on every word.
-                            let galley = ui.painter().layout(
-                                toast.message.clone(),
-                                theme::medium(13.5),
-                                palette.text,
-                                280.0,
-                            );
-                            ui.add(egui::Label::new(galley));
+                let gap = ui.spacing().item_spacing.x;
+                ui.horizontal(|ui| {
+                    // A narrower toast is centred over the widest one.
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space((widest - line.size().x) / 2.0);
+                    Frame::new()
+                        .fill(palette.overlay)
+                        .stroke(Stroke::new(1.0, palette.outline))
+                        .corner_radius(CornerRadius::same(theme::RADIUS))
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .shadow(egui::epaint::Shadow {
+                            offset: [0, 4],
+                            blur: 16,
+                            spread: 0,
+                            color: palette.shadow,
+                        })
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.horizontal(|ui| {
+                                let (icon, color) = match toast.kind {
+                                    ToastKind::Info => (Icon::CircleCheck, palette.accent),
+                                    ToastKind::Error => (Icon::CircleAlert, palette.danger),
+                                };
+                                theme::icon(ui, icon, 16.0, color);
+                                ui.add(egui::Label::new(line));
+                            });
                         });
-                    });
+                });
             }
         });
 }
@@ -1209,6 +1252,69 @@ mod window_chrome_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Resting on a panel's edge, or dragging it, changes the pointer and
+    /// draws no line down the edge. What is in the panel keeps its colours.
+    #[test]
+    fn a_panels_edge_shows_no_line_under_the_pointer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::apply(&ctx, &theme::Palette::dark());
+        let time = std::cell::Cell::new(0.0);
+        let frame = |bare: bool, events: Vec<egui::Event>| {
+            time.set(time.get() + 0.25);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))),
+                time: Some(time.get()),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let before = ui.visuals().widgets.hovered.fg_stroke;
+                let panel = egui::Panel::left("no-line")
+                    .resizable(true)
+                    .default_size(200.0)
+                    .show_separator_line(false);
+                let contents = |ui: &mut egui::Ui| {
+                    assert_eq!(ui.visuals().widgets.hovered.fg_stroke, before);
+                    ui.allocate_space(ui.available_size());
+                };
+                if bare {
+                    panel.show(ui, contents);
+                } else {
+                    resizable_panel(ui, panel, contents);
+                }
+                assert_eq!(ui.visuals().widgets.hovered.fg_stroke, before);
+            });
+            output.textures_delta.clear();
+            let lines = output
+                .shapes
+                .iter()
+                .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
+                .count();
+            (lines, output.platform_output.cursor_icon)
+        };
+        frame(false, vec![]);
+        let edge = egui::pos2(200.0, 150.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: edge,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(false, vec![egui::Event::PointerMoved(edge)]);
+        for _ in 0..4 {
+            frame(false, vec![]);
+        }
+        let (lines, cursor) = frame(false, vec![]);
+        assert_eq!(lines, 0);
+        assert_ne!(cursor, egui::CursorIcon::Default, "the pointer says it");
+        assert_eq!(frame(true, vec![]).0, 1, "the line egui draws by itself");
+        frame(false, vec![button(true)]);
+        let (lines, cursor) = frame(false, vec![]);
+        assert_eq!(lines, 0, "while dragging");
+        assert_ne!(cursor, egui::CursorIcon::Default);
+    }
 
     #[test]
     fn the_sidebar_snaps_to_its_strip_with_room_to_spare_on_the_way_back() {

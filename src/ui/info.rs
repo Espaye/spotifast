@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use egui::accesskit::Role;
-use egui::{Align, Color32, Layout, Margin, Rect, Sense, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
+use egui::{Align, Color32, Layout, Margin, Rect, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::{App, NowPlaying};
@@ -11,7 +11,7 @@ use crate::lyrics::Lyrics;
 use crate::model::{Action, Loadable, Page, PanelTab};
 use crate::theme::{self, Icon};
 
-use super::artist::{PHOTO_FOCUS, cropped, follow_label, short_listeners_label};
+use super::artist::{follow_label, short_listeners_label};
 use super::widgets;
 
 /// How many lines of a biography show before "See more".
@@ -687,19 +687,10 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     // song's picture or words can never show under this one.
     let uri = format!("spotify:artist:{id}");
     let pixels = (ui.available_width() * ui.ctx().pixels_per_point()).ceil() as u32;
-    // One of the artist's own photos, and not the one their page opens its
-    // About card with when there is another.
-    let gallery = app.artist_looks.get(&uri).map(|look| &look.gallery);
-    let chosen = gallery
-        .and_then(|gallery| gallery.get(1).or(gallery.first()))
-        .cloned();
-    let profile = app
+    let picture = app
         .info_artist(&id)
         .and_then(|artist| pick_image(&artist.images, pixels))
         .map(str::to_string);
-    let pictured = chosen.is_some() || profile.is_some();
-    // Their profile photo would only flash while the answer is on its way.
-    let profile = profile.filter(|_| chosen.is_none() && !app.awaits_artist_look(&uri));
     let listeners = app.play_counts.get(&uri).copied();
     let biography = app.artist_biographies.get(&uri).cloned();
     let following = app.is_saved(&uri).unwrap_or(false);
@@ -707,7 +698,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     card(ui, palette.surface, |ui| {
         let heading = gettext(locale, "About the artist");
         let mut open = false;
-        if pictured {
+        if let Some(url) = &picture {
             let pad = f32::from(CARD_PAD);
             let width = ui.available_width();
             let height = ((width + 2.0 * pad) * 0.58).clamp(128.0, 212.0);
@@ -717,39 +708,19 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             hit.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
             // Dark under the caption, which is then readable even over a very
             // light photograph.
-            const SHADE: f32 = 94.0;
-            let radius = f32::from(RADIUS);
-            // Half as large again, as a tall photo loses that to the frame.
-            let size = Vec2::splat(photo.width() * 1.5);
-            let own = chosen
-                .as_deref()
-                .filter(|_| ui.is_rect_visible(photo))
-                .and_then(|url| widgets::ready_copy(ui, url, size, app.backend.art()));
-            if let Some(texture) = own {
-                ui.painter().add(widgets::shaded_cover(
-                    texture.id,
-                    cropped(texture.size, photo.size(), PHOTO_FOCUS),
-                    Color32::WHITE,
-                    photo,
-                    radius,
-                    SHADE,
-                    ui.pixels_per_point(),
-                ));
-            } else {
-                widgets::paint_cover_with_thumbnail(
-                    ui,
-                    &palette,
-                    widgets::CoverSources {
-                        requested: profile.as_deref(),
-                        shade: SHADE,
-                        ..Default::default()
-                    },
-                    photo,
-                    radius,
-                    Icon::User,
-                    Some(app.backend.art()),
-                );
-            }
+            widgets::paint_cover_with_thumbnail(
+                ui,
+                &palette,
+                widgets::CoverSources {
+                    requested: Some(url),
+                    shade: 94.0,
+                    ..Default::default()
+                },
+                photo,
+                f32::from(RADIUS),
+                Icon::User,
+                Some(app.backend.art()),
+            );
             let mut caption = ui.new_child(UiBuilder::new().max_rect(space));
             theme::text(&mut caption, heading, theme::bold(16.0), Color32::WHITE);
             theme::focus_ring(ui, &hit);

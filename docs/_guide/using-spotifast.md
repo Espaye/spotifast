@@ -1000,10 +1000,9 @@ count sort last.
 
 The same answer gives an artist's monthly listeners, which the top of the
 artist page then shows first. When Spotify has them, the page also shows the
-artist's banner and place in the world at the top, or their whole profile photo
-when they have no banner, and an **About the artist** card at the bottom with
-their photos and biography. Point at the photo for the buttons that browse
-them, and click the card to read the whole biography.
+artist's banner and place in the world at the top, and an **About the artist**
+card at the bottom with their photo and biography. Click the card to read the
+whole biography.
 
 When your Liked Songs include at least one song crediting an artist (as
 primary or featured artist), their artist page shows a **Liked Songs** row
@@ -1176,9 +1175,8 @@ The panel shows the following when available.
   their page. Names are underlined while you point at them. The Like button sits beside the song title.
 - Timed lyrics follow the song. Use the small chevron at the bottom to expand
   or collapse the preview. Click the words to open full-screen lyrics.
-- **About the artist** shows one of the first artist's photos, their name, a
-  short count of their monthly listeners (the artist page has the full number),
-  a **Follow** button and their biography. Choose **See more** for the full biography.
+- **About the artist** shows the first artist's picture, name, monthly listeners,
+  **Follow** button and biography. Choose **See more** for the full biography.
 - **[Behind the song](#behind-the-song)** shows contributors and related songs from
   Spotify SongDNA. It loads automatically on unmetered connections. Choose
   **Show all** for the full list.

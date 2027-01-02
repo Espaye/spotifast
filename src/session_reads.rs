@@ -404,8 +404,8 @@ pub struct PageMetadata {
 pub struct ArtistLook {
     /// The wide picture across the top of the page.
     pub banner: Option<String>,
-    /// The pictures the artist chose to show, in their order.
-    pub gallery: Vec<String>,
+    /// The picture the artist chose to go with their biography.
+    pub about: Option<String>,
     /// The artist's place among all artists by monthly listeners, from 1.
     pub rank: Option<u64>,
 }
@@ -509,13 +509,7 @@ fn artist_look(body: &serde_json::Value) -> ArtistLook {
         // Spotify's web player sends now has it beside them.
         banner: largest_source(artist.pointer("/visuals/headerImage/sources"))
             .or_else(|| largest_source(artist.pointer("/headerImage/data/sources"))),
-        gallery: artist
-            .pointer("/visuals/gallery/items")
-            .and_then(|items| items.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|item| largest_source(item.get("sources")))
-            .collect(),
+        about: largest_source(artist.pointer("/visuals/gallery/items/0/sources")),
         rank: artist
             .pointer("/stats/worldRank")
             .and_then(pathfinder_count)
@@ -3106,7 +3100,6 @@ mod tests {
                 {"sources": [
                     {"url": "https://i.scdn.co/image/about", "width": 690, "height": 500}
                 ]},
-                {"sources": []},
                 {"sources": [{"url": "https://i.scdn.co/image/second", "width": 690}]}
             ]}}
         }}});
@@ -3114,10 +3107,7 @@ mod tests {
             super::artist_look(&body),
             super::ArtistLook {
                 banner: Some("https://i.scdn.co/image/wide".into()),
-                gallery: vec![
-                    "https://i.scdn.co/image/about".into(),
-                    "https://i.scdn.co/image/second".into(),
-                ],
+                about: Some("https://i.scdn.co/image/about".into()),
                 rank: Some(357),
             }
         );

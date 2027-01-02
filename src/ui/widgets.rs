@@ -790,17 +790,6 @@ pub(crate) fn cover_copy(
     Some(texture)
 }
 
-/// The copy of `url`'s artwork for `size`, or while that is made, the
-/// nearest one already on the GPU, so a resized window does not blink.
-pub(super) fn ready_copy(
-    ui: &Ui,
-    url: &str,
-    size: Vec2,
-    art: &crate::images::ArtLoader,
-) -> Option<egui::load::SizedTexture> {
-    cover_copy(ui, url, size, Some(art)).or_else(|| nearest_copy(ui, url, size, art))
-}
-
 fn paint_cover_texture(
     ui: &Ui,
     texture: egui::load::SizedTexture,
@@ -863,7 +852,7 @@ fn fitted_uv(size: Vec2, rect: Rect, shift_thumbnail: bool) -> Rect {
 /// colours instead of a shape over it: that one's edges fall between other
 /// pixels than the picture's at most zooms, and leave a light line on one
 /// side of it and a dark one beyond the other.
-pub(super) fn shaded_cover(
+fn shaded_cover(
     texture: egui::TextureId,
     uv: Rect,
     tint: Color32,
@@ -5059,12 +5048,12 @@ pub fn linked_shelf(
 }
 
 /// The diameter of the round arrows over a shelf's edges.
-pub(super) const SHELF_ARROW: f32 = 32.0;
+const SHELF_ARROW: f32 = 32.0;
 /// How far inside the shelf's edge an arrow sits.
-pub(super) const SHELF_ARROW_INSET: f32 = 8.0;
+const SHELF_ARROW_INSET: f32 = 8.0;
 
 /// Whether the widget with the keyboard's focus shows inside `area` of `ui`.
-pub(super) fn keyboard_within(ui: &Ui, area: Rect) -> bool {
+fn keyboard_within(ui: &Ui, area: Rect) -> bool {
     // Reading a widget's response while the pointer presses elsewhere takes
     // the focus from it, even when it was given in this same frame.
     if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_click()) {

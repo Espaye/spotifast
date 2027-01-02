@@ -10261,6 +10261,7 @@ mod tests {
         let (ctx, mut app) = accessible_app("artist-look");
         let uri = artist_uri();
         app.play_counts.insert(uri.clone(), 94_095_035);
+        app.artist_looks.insert(uri.clone(), pictured_look());
         for banner in [true, false] {
             if !banner {
                 app.artist_looks.get_mut(&uri).unwrap().banner = None;
@@ -10292,6 +10293,7 @@ mod tests {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("artist-look");
         let uri = artist_uri();
+        app.artist_looks.insert(uri.clone(), pictured_look());
         app.artist_biographies
             .insert(uri, "A long story. ".repeat(200));
         app.open(Page::Artist("art0".into()));
@@ -10341,6 +10343,16 @@ mod tests {
         let open = card(&tree, "Show less").expect("the photo opens the biography");
         assert!(open.y1 - open.y0 > closed.y1 - closed.y0);
         app.backend.shutdown();
+    }
+
+    fn pictured_look() -> crate::session_reads::ArtistLook {
+        crate::session_reads::ArtistLook {
+            banner: Some("https://example.test/banner".into()),
+            gallery: ["a", "b", "c"]
+                .map(|name| format!("https://example.test/{name}"))
+                .into(),
+            rank: Some(357),
+        }
     }
 
     fn artist_uri() -> String {

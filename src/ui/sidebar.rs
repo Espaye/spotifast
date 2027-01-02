@@ -1600,7 +1600,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         .iter()
         .take_while(|entry| pins.iter().any(|key| key == entry.ordering_key()))
         .count();
-    let playing_context = app.playing_context_uri();
+    let playing_context = app.current_context_uri();
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
@@ -1953,7 +1953,7 @@ fn library_grid(
     }
     let palette = app.palette;
     let pins = app.settings.library_pins();
-    let playing_context = app.playing_context_uri();
+    let playing_context = app.current_context_uri();
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
     let layout = grid_layout(ui.available_width());

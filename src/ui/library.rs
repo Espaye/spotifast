@@ -50,7 +50,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 let id = album.id.clone();
                 let uri = album.uri.clone();
                 let subtitle = join_names(album.artists.iter().map(|artist| artist.name.as_str()));
-                let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
+                let context_here = app.current_context_uri().as_deref() == Some(uri.as_str());
                 let playing_here = context_here && app.believed_playing();
                 let card = widgets::card(
                     ui,
@@ -122,7 +122,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 let artist = app.library.artists.items[index].clone();
                 let id = artist.id.clone();
                 let uri = artist.uri.clone();
-                let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
+                let context_here = app.current_context_uri().as_deref() == Some(uri.as_str());
                 let playing_here = context_here && app.believed_playing();
                 let card = widgets::card(
                     ui,

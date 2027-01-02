@@ -1164,6 +1164,9 @@ pub struct App {
     previous_step: Option<usize>,
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
+    /// The version last ready here and when that build stops working. Its row
+    /// in Settings stays while the player restarts.
+    pub(crate) soloist_build: Option<(String, u64)>,
     pub soloist_audio: bool,
     /// The system can't capture this Soloist's sound (`Update::CaptureLost`).
     soloist_capture_lost: bool,
@@ -2364,6 +2367,7 @@ impl App {
             previous_step: None,
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
+            soloist_build: None,
             soloist_audio: false,
             soloist_capture_lost: false,
             soloist_streams: Vec::new(),
@@ -5924,11 +5928,14 @@ impl App {
         }
     }
 
-    fn on_soloist(&mut self, update: crate::soloist::Update) {
+    pub(crate) fn on_soloist(&mut self, update: crate::soloist::Update) {
         use crate::soloist::{Status, Update};
         match update {
             Update::Status(status) => {
                 let ready = matches!(status, Status::Ready { .. });
+                if let Status::Ready { version, expires, .. } = &status {
+                    self.soloist_build = Some((version.clone(), *expires));
+                }
                 if matches!(status, Status::Ready { .. } | Status::Pairing { .. }) { self.soloist_key.clear(); }
                 if std::mem::discriminant(&status) != std::mem::discriminant(&self.soloist_status) {
                     self.soloist_status_at = Instant::now();

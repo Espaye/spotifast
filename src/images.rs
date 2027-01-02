@@ -2149,7 +2149,7 @@ mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
         let backdrop = page_backdrop(bytes.get_ref()).unwrap();
-        assert_eq!(backdrop.size(), [128, 64]);
+        assert_eq!(backdrop.resolution(), [128, 64]);
         let left = backdrop[(0, 32)];
         assert!(left.r() > 150 && left.g() > 10, "muted red: {left:?}");
         for x in 1..128 {

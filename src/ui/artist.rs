@@ -1007,7 +1007,11 @@ impl Backdrop {
     /// picture shows there.
     fn paint_rows(&self, ui: &egui::Ui, rows: &[(f32, f32)]) {
         for (texture, shown) in &self.layers {
-            let uv = cropped(texture.resolution_vec2(), self.area.size(), Vec2::splat(0.5));
+            let uv = cropped(
+                texture.resolution_vec2(),
+                self.area.size(),
+                Vec2::splat(0.5),
+            );
             let rows: Vec<_> = rows
                 .iter()
                 .map(|(y, strength)| (*y, self.tint.gamma_multiply(strength * shown)))

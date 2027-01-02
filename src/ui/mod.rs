@@ -1135,7 +1135,9 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                 let age = toast.created.elapsed().as_secs_f32();
                 ui.set_opacity(toast_opacity(age));
                 let gap = ui.spacing().item_spacing.x;
-                ui.horizontal(|ui| {
+                // From the top: centred in a row lower than itself, a toast
+                // would reach past the area's own top and bottom.
+                ui.horizontal_top(|ui| {
                     // A narrower toast is centred over the widest one.
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space((widest - line.size().x) / 2.0);

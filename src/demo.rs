@@ -10326,8 +10326,8 @@ mod tests {
                 "{:?} at {line:?}",
                 toast.message
             );
-            assert!(line.bottom() < size.y - crate::theme::PLAYER_BAR_HEIGHT - 16.0);
-            assert!(line.bottom() > size.y - crate::theme::PLAYER_BAR_HEIGHT - 120.0);
+            let above = size.y - crate::theme::PLAYER_BAR_HEIGHT - line.bottom();
+            assert!((16.0..120.0).contains(&above), "{above} at {line:?}");
         }
     }
 

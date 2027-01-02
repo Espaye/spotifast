@@ -1,131 +1,164 @@
-name: next-build check (Linux compile, format and library tests)
-
-# Fork-only check of a next-build tree: compiles, checks formatting and runs
-# the library tests on Linux, with no exe for the owner. Same cache as the
-# Linux job of next-build.yml.
+name: Check maximized Windows fullscreen entry
 on:
   push:
     branches: ["ci/try"]
-  workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: next-build-check-${{ github.sha }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  linux-check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  winit:
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: GUI build dependencies
+      - name: Apply the focus and fullscreen fixes to the pinned winit checkout
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-generation: try-dj-linux-v11
-          save-on-protected-branch: true
-      - name: Apply the DJ patch to the pinned librespot checkout
+          $target = 'x86_64-pc-windows-msvc'
+          cargo fetch --target $target
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo fetch failed' }
+          $metadataJson = cargo metadata --format-version 1 --offline --filter-platform $target
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed' }
+          $metadata = $metadataJson | ConvertFrom-Json
+          $winit = @($metadata.packages | Where-Object {
+            $_.name -eq 'winit' -and $_.source -eq 'git+https://github.com/crmne/winit?rev=cfa4c46bcdfa807b3ef82365ba1523ba3d6fa396#cfa4c46bcdfa807b3ef82365ba1523ba3d6fa396'
+          })
+          if ($winit.Count -ne 1) { throw 'Could not identify the winit pin' }
+          $winitRoot = Split-Path -Parent $winit[0].manifest_path
+          $actual = git -C $winitRoot rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne 'cfa4c46bcdfa807b3ef82365ba1523ba3d6fa396') { throw 'Wrong winit revision' }
+          $patchFile = Join-Path $env:RUNNER_TEMP 'fullscreen-focus-flash.patch'
+          $patchBody = @'
+          diff --git a/src/platform_impl/windows/event_loop.rs b/src/platform_impl/windows/event_loop.rs
+          index a44c0dcd..c6c77e8a 100644
+          --- a/src/platform_impl/windows/event_loop.rs
+          +++ b/src/platform_impl/windows/event_loop.rs
+          @@ -1022,6 +1022,11 @@ fn update_modifiers(window: HWND, userdata: &WindowData) {
+               }
+           }
+          ~
+          +fn skips_fullscreen_frame_repaint(flags: WindowFlags) -> bool {
+          +    flags.contains(WindowFlags::MARKER_BORDERLESS_FULLSCREEN)
+          +        && !flags.contains(WindowFlags::MARKER_DECORATIONS)
+          +}
+          +
+           unsafe fn gain_active_focus(window: HWND, userdata: &WindowData) {
+               use crate::event::WindowEvent::Focused;
+          ~
+          @@ -2135,7 +2140,11 @@ unsafe fn public_window_callback_inner(
+          ~
+                   WM_NCACTIVATE => {
+                       let is_active = wparam != false.into();
+          -            let active_focus_changed = userdata.window_state_lock().set_active(is_active);
+          +            let (active_focus_changed, skip_frame_repaint) = {
+          +                let mut state = userdata.window_state_lock();
+          +                let skip_frame_repaint = skips_fullscreen_frame_repaint(state.window_flags);
+          +                (state.set_active(is_active), skip_frame_repaint)
+          +            };
+                       if active_focus_changed {
+                           if is_active {
+                               unsafe { gain_active_focus(window, userdata) };
+          @@ -2143,7 +2152,12 @@ unsafe fn public_window_callback_inner(
+                               unsafe { lose_active_focus(window, userdata) };
+                           }
+                       }
+          -            result = ProcResult::DefWindowProc(wparam);
+          +            result = if skip_frame_repaint {
+          +                // -1 lets Windows handle activation without painting the native frame.
+          +                ProcResult::Value(unsafe { DefWindowProcW(window, msg, wparam, -1) })
+          +            } else {
+          +                ProcResult::DefWindowProc(wparam)
+          +            };
+                   },
+          ~
+                   WM_SETFOCUS => {
+          @@ -2660,3 +2674,19 @@ fn get_pointer_move_kind(
+                   PointerMoveKind::None
+               }
+           }
+          +
+          +#[cfg(test)]
+          +mod tests {
+          +    use super::{skips_fullscreen_frame_repaint, WindowFlags};
+          +
+          +    #[test]
+          +    fn only_undecorated_borderless_fullscreen_skips_frame_repaint() {
+          +        let borderless = WindowFlags::MARKER_BORDERLESS_FULLSCREEN;
+          +        let decorations = WindowFlags::MARKER_DECORATIONS;
+          +        assert!(skips_fullscreen_frame_repaint(borderless));
+          +        assert!(!skips_fullscreen_frame_repaint(borderless | decorations));
+          +        assert!(!skips_fullscreen_frame_repaint(WindowFlags::empty()));
+          +        assert!(!skips_fullscreen_frame_repaint(decorations));
+          +        assert!(!skips_fullscreen_frame_repaint(WindowFlags::MARKER_EXCLUSIVE_FULLSCREEN));
+          +    }
+          +}
+          '@
+          [IO.File]::WriteAllText($patchFile, ($patchBody -replace '\r?\n', "`n" -replace '(?m)^~$', ' ') + "`n", [Text.UTF8Encoding]::new($false))
+          $eventLoop = 'src/platform_impl/windows/event_loop.rs'
+          $originalBlob = 'a44c0dcddb6d4afbeaa8b8b5312d47cffc5c7dde'
+          $patchedBlob = 'c6c77e8a947caa2d9b88c8a50ef5eb8e45037484'
+          $before = git -C $winitRoot hash-object -- $eventLoop
+          if ($LASTEXITCODE -ne 0) { throw 'Could not hash the pinned winit source' }
+          if ($before -eq $originalBlob) {
+            git -C $winitRoot apply --check --whitespace=nowarn $patchFile
+            if ($LASTEXITCODE -ne 0) { throw 'winit patch did not apply to the pinned source' }
+            git -C $winitRoot apply --whitespace=nowarn $patchFile
+            if ($LASTEXITCODE -ne 0) { throw 'Applying the winit patch failed' }
+          } elseif ($before -eq $patchedBlob) {
+            Write-Host 'The build cache already contains the verified focus repaint guard.'
+          } else {
+            throw "Unexpected winit event loop source $before"
+          }
+          $after = git -C $winitRoot hash-object -- $eventLoop
+          if ($LASTEXITCODE -ne 0 -or $after -ne $patchedBlob) { throw 'Wrong winit patch result' }
+          $fullscreenPatch = Join-Path $env:RUNNER_TEMP 'winit-fullscreen.patch'
+          $body = [IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE '.github/try/winit-fullscreen.patch'))
+          [IO.File]::WriteAllText($fullscreenPatch, ($body -replace "\r\n", "`n"), [Text.UTF8Encoding]::new($false))
+          $sources = @('src/platform_impl/windows/window_state.rs', 'src/platform_impl/windows/window.rs')
+          $expected = @('596a395731bad768aa36c4392e4de229c7c2b9a7', '9b4f435f586ec32da36fe7be35edce402518b256')
+          $hashes = @(git -C $winitRoot hash-object -- $sources)
+          if ($LASTEXITCODE -ne 0) { throw 'Could not hash the winit window sources' }
+          if (($hashes -join ',') -ne ($expected -join ',')) {
+            git -C $winitRoot diff --quiet HEAD -- $sources
+            if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes before the winit fullscreen patch' }
+            git -C $winitRoot apply --check $fullscreenPatch
+            if ($LASTEXITCODE -ne 0) { throw 'The fullscreen patch does not apply to the pinned winit' }
+            git -C $winitRoot apply $fullscreenPatch
+            if ($LASTEXITCODE -ne 0) { throw 'Applying the winit fullscreen patch failed' }
+            $hashes = @(git -C $winitRoot hash-object -- $sources)
+            if ($LASTEXITCODE -ne 0 -or ($hashes -join ',') -ne ($expected -join ',')) { throw 'Wrong winit fullscreen patch result' }
+          }
+          $changed = @(git -C $winitRoot diff HEAD --name-only)
+          if ($LASTEXITCODE -ne 0 -or (Compare-Object (@($eventLoop) + $sources) $changed)) {
+            throw 'Unexpected changes in the pinned winit checkout'
+          }
+          git -C $winitRoot diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid winit diff' }
+          git -C $winitRoot diff --stat
+          "WINIT_ROOT=$winitRoot" >> $env:GITHUB_ENV
+      - name: Exercise the real Win32 frame change and neighboring modes
+        shell: pwsh
         run: |
-          set -euo pipefail
-          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
-          cargo fetch
-          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
-          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
-          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
-          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
-          # A restored cache may carry an older DJ patch: start from the clean pin.
-          git -C "$root" checkout -- .
-          git -C "$root" clean -fdq -e .cargo-ok
-          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
-            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-          else
-            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-            echo "The pinned librespot checkout already carries the DJ patch."
-          fi
-          git -C "$root" status --short
-      - name: Check formatting
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          cargo fmt --all -- --check > check/fmt.diff 2>&1 && echo "rustfmt agrees" || { cat check/fmt.diff; exit 1; }
-      - name: Check the app
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cargo check --features demo --message-format short 2>&1 | tee check/app.log
-      - name: Check the tests
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          cargo check --all-features --all-targets --message-format short 2>&1 | tee check/tests.log
-      - name: Test the app's library
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: check-logs
-          path: |
-            check/
-            Cargo.lock
-
-  # The patch's own tests, and librespot's around them, beside the app's.
-  librespot-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Apply the DJ patch to the pinned librespot checkout
-        run: |
-          set -euo pipefail
-          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
-          cargo fetch
-          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
-          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
-          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
-          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
-          # A restored cache may carry an older DJ patch: start from the clean pin.
-          git -C "$root" checkout -- .
-          git -C "$root" clean -fdq -e .cargo-ok
-          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
-            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-          else
-            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
-            echo "The pinned librespot checkout already carries the DJ patch."
-          fi
-          git -C "$root" status --short
-          echo "root=$root" >> "$GITHUB_ENV"
-      - name: Check the patch's formatting
-        continue-on-error: true
-        run: |
-          mkdir -p check
-          cd "$root" && cargo fmt --all -- --check > "$GITHUB_WORKSPACE/check/librespot-fmt.diff" 2>&1
-      - name: Test librespot's core, player and Connect code
-        run: |
-          mkdir -p check
-          set -o pipefail
-          cd "$root"
-          CARGO_TARGET_DIR="$RUNNER_TEMP/librespot-target" cargo test --lib --no-fail-fast --no-default-features \
-            --features rustls-tls-native-roots -p librespot-core -p librespot-playback -p librespot-connect \
-            2>&1 | tee "$GITHUB_WORKSPACE/check/librespot-tests.log"
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: librespot-logs
-          path: check/
+          Set-Location -LiteralPath $env:WINIT_ROOT
+          $state = 'src/platform_impl/windows/window_state.rs'
+          $window = 'src/platform_impl/windows/window.rs'
+          $fixed = [IO.File]::ReadAllText((Resolve-Path $state))
+          $fixedWindow = [IO.File]::ReadAllText((Resolve-Path $window))
+          $start = $fixed.IndexOf('mod fullscreen_tests {')
+          if ($start -lt 0) { throw 'Regression test missing' }
+          $original = (git show "HEAD:$state") -join "`n"
+          $originalWindow = (git show "HEAD:$window") -join "`n"
+          if (!$original -or !$originalWindow) { throw 'Pinned files missing' }
+          $withoutFix = $original + "`n#[cfg(test)]`n" + $fixed.Substring($start).Substring(0, $fixed.IndexOf('    fn only_maximized_borderless_entry') - $start)
+          $withoutFix = $withoutFix.Substring(0,$withoutFix.LastIndexOf('#[test]')) + "}`n"
+          $statePath = (Resolve-Path $state).Path
+          $windowPath = (Resolve-Path $window).Path
+          [IO.File]::WriteAllText($statePath, $withoutFix)
+          [IO.File]::WriteAllText($windowPath, $originalWindow)
+          $test = 'maximized_entry_refreshes_the_frame_only_at_the_monitor_size'
+          cargo test --lib $test -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/old.log"
+          if ($LASTEXITCODE -eq 0 -or !(Select-String -Quiet -SimpleMatch "$test ... FAILED" "$env:RUNNER_TEMP/old.log")) { throw 'The old window path must fail the native regression' }
+          [IO.File]::WriteAllText($statePath, $fixed)
+          [IO.File]::WriteAllText($windowPath, $fixedWindow)
+          cargo test --lib fullscreen_tests -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/fixed.log"
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -Quiet -SimpleMatch '2 passed; 0 failed' "$env:RUNNER_TEMP/fixed.log")) { throw 'Windows fullscreen regression tests failed' }

@@ -1,0 +1,157 @@
+diff --git a/src/platform_impl/windows/window_state.rs b/src/platform_impl/windows/window_state.rs
+--- a/src/platform_impl/windows/window_state.rs
++++ b/src/platform_impl/windows/window_state.rs
+@@ -186,3 +186,4 @@
+
+-    pub fn set_window_flags<F>(mut this: MutexGuard<'_, Self>, window: HWND, f: F)
++    /// Returns true if set_fullscreen must refresh the frame with the monitor bounds.
++    pub fn set_window_flags<F>(mut this: MutexGuard<'_, Self>, window: HWND, f: F) -> bool
+     where
+@@ -195,3 +196,3 @@
+         drop(this);
+-        old_flags.apply_diff(window, new_flags);
++        old_flags.apply_diff(window, new_flags)
+     }
+@@ -315,4 +316,16 @@
+
+-    /// Adjust the window client rectangle to the return value, if present.
+-    fn apply_diff(mut self, window: HWND, mut new: WindowFlags) {
++    // A maximized window extends past the work area by its hidden resize borders.
++    // Refreshing the frame at that old size after removing the caption lets DWM
++    // show the old surface offset by those borders for one refresh. Let the
++    // SetWindowPos in set_fullscreen apply the new frame and bounds together.
++    fn defer_fullscreen_frame(self, new: WindowFlags) -> bool {
++        self.contains(Self::MAXIMIZED)
++            && !self.intersects(
++                Self::MARKER_BORDERLESS_FULLSCREEN | Self::MARKER_EXCLUSIVE_FULLSCREEN,
++            )
++            && new.contains(Self::MAXIMIZED | Self::MARKER_BORDERLESS_FULLSCREEN)
++            && !new.intersects(Self::MARKER_DECORATIONS | Self::MINIMIZED)
++    }
++
++    fn apply_diff(mut self, window: HWND, mut new: WindowFlags) -> bool {
+         self = self.mask();
+@@ -323,4 +336,5 @@
+         if diff == WindowFlags::empty() {
+-            return;
+-        }
++            return false;
++        }
++        let defer_frame = self.defer_fullscreen_frame(new);
+
+@@ -420,4 +434,5 @@
+
+-                // Refresh the window frame
+-                SetWindowPos(window, 0, 0, 0, 0, 0, flags);
++                if !defer_frame {
++                    SetWindowPos(window, 0, 0, 0, 0, 0, flags);
++                }
+                 SendMessageW(window, event_loop::SET_RETAIN_STATE_ON_SIZE_MSG_ID.get(), 0, 0);
+@@ -425,2 +440,3 @@
+         }
++        defer_frame
+     }
+@@ -545 +561,75 @@
+ }
++
++#[cfg(test)]
++mod fullscreen_tests {
++    use super::*;
++    use super::WindowFlags as Flags;
++
++    #[test]
++    fn maximized_entry_refreshes_the_frame_only_at_the_monitor_size() {
++        use crate::event_loop::EventLoop;
++        use crate::platform::windows::EventLoopBuilderExtWindows;
++        use crate::window::{Fullscreen, WindowAttributes};
++        use std::sync::atomic::{AtomicUsize, Ordering};
++        use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
++        use windows_sys::Win32::UI::WindowsAndMessaging::{WINDOWPOS, WM_WINDOWPOSCHANGING};
++
++        static FRAME_ONLY: AtomicUsize = AtomicUsize::new(0);
++        static WITH_BOUNDS: AtomicUsize = AtomicUsize::new(0);
++
++        unsafe extern "system" fn observe(
++            hwnd: HWND,
++            msg: u32,
++            wparam: usize,
++            lparam: isize,
++            _: usize,
++            _: usize,
++        ) -> isize {
++            if msg == WM_WINDOWPOSCHANGING && lparam != 0 {
++                // SAFETY: this message supplies a WINDOWPOS for the duration of the call.
++                let flags = unsafe { (*(lparam as *const WINDOWPOS)).flags };
++                let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
++                if style & WS_CAPTION == 0 && flags & SWP_FRAMECHANGED != 0 {
++                    if flags & (SWP_NOMOVE | SWP_NOSIZE) != 0 {
++                        FRAME_ONLY.fetch_add(1, Ordering::Relaxed);
++                    } else {
++                        WITH_BOUNDS.fetch_add(1, Ordering::Relaxed);
++                    }
++                }
++            }
++            unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
++        }
++
++        let events = EventLoop::builder().with_any_thread(true).build().unwrap();
++        let attrs = WindowAttributes::default().with_decorations(false).with_maximized(true);
++        let window = events.event_loop.window_target().create_window(attrs).unwrap();
++        let hwnd = window.window.hwnd();
++        assert!(window.is_maximized());
++        // SAFETY: this test owns the window on the current thread. The observer
++        // forwards all messages and retains no references to the window.
++        assert_ne!(unsafe { SetWindowSubclass(hwnd, Some(observe), 1, 0) }, 0);
++        window.set_fullscreen(Some(Fullscreen::Borderless(None)));
++        unsafe { RemoveWindowSubclass(hwnd, Some(observe), 1) };
++        window.set_fullscreen(None);
++        assert!(window.is_maximized());
++        assert_eq!(FRAME_ONLY.load(Ordering::Relaxed), 0);
++        assert_eq!(WITH_BOUNDS.load(Ordering::Relaxed), 1);
++    }
++
++    #[test]
++    fn only_maximized_borderless_entry_waits_for_the_monitor_bounds() {
++        let maximized = Flags::MAXIMIZED | Flags::VISIBLE;
++        let borderless = Flags::MARKER_BORDERLESS_FULLSCREEN;
++        let full = maximized | borderless;
++        assert!(maximized.defer_fullscreen_frame(full));
++        assert!(!full.defer_fullscreen_frame(maximized));
++        assert!(!full.defer_fullscreen_frame(full | Flags::MARKER_UNDECORATED_SHADOW));
++        assert!(!Flags::VISIBLE.defer_fullscreen_frame(Flags::VISIBLE | borderless));
++        assert!(!maximized.defer_fullscreen_frame(full | Flags::MINIMIZED));
++        let decorations = Flags::MARKER_DECORATIONS;
++        assert!(!(maximized | decorations).defer_fullscreen_frame(full | decorations));
++        let exclusive = maximized | Flags::MARKER_EXCLUSIVE_FULLSCREEN;
++        assert!(!maximized.defer_fullscreen_frame(exclusive));
++        assert!(!exclusive.defer_fullscreen_frame(full));
++    }
++}
+diff --git a/src/platform_impl/windows/window.rs b/src/platform_impl/windows/window.rs
+--- a/src/platform_impl/windows/window.rs
++++ b/src/platform_impl/windows/window.rs
+@@ -43,4 +43,4 @@
+     PM_NOREMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SM_DIGITIZER,
+-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, TPM_LEFTALIGN, TPM_RETURNCMD,
+-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCLBUTTONDOWN, WM_SYSCOMMAND, WNDCLASSEXW,
++    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, TPM_LEFTALIGN,
++    TPM_RETURNCMD, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCLBUTTONDOWN, WM_SYSCOMMAND, WNDCLASSEXW,
+ };
+@@ -780,3 +780,4 @@
+             // Update window style
+-            WindowState::set_window_flags(window_state.lock().unwrap(), window, |f| {
++            let state = window_state.lock().unwrap();
++            let defer_frame = WindowState::set_window_flags(state, window, |f| {
+                 f.set(
+@@ -820,2 +821,6 @@
+                     let size: (u32, u32) = monitor.size().into();
++                    let mut flags = SWP_ASYNCWINDOWPOS | SWP_NOZORDER;
++                    if defer_frame {
++                        flags |= SWP_FRAMECHANGED;
++                    }
+
+@@ -829,3 +834,3 @@
+                             size.1 as i32,
+-                            SWP_ASYNCWINDOWPOS | SWP_NOZORDER,
++                            flags,
+                         );

@@ -949,6 +949,10 @@ change later rows independently, as Sonos does early in a listening session.
 A device publishes at most 80 next tracks, so after an insert that runs past
 them it lists the songs queued before and the first of those added, and no row
 after them: that start, under a new revision, confirms the insert.
+When a Sonos moves an Autoplay song into Next in queue, the new revision
+can omit the hidden page and delimiter. Spotifast checks the affected
+order and row identities again without them and rejects an extra copy
+of the moved song even if that copy has a new UID.
 A built-in move that only changes which section owns a row can confirm at
 the same revision, since librespot calculates it from the upcoming URIs.
 Spotifast compares each published queue once while it waits for confirmation.

@@ -1033,7 +1033,7 @@ impl QueueEdit {
         if current.queue_revision.is_empty() {
             return QueueConfirmation::No;
         }
-        let Some(wanted) = self.tracks(before, target) else {
+        let Some(mut wanted) = self.tracks(before, target) else {
             return QueueConfirmation::No;
         };
         let renames = self.state_renames(&wanted, before, current);
@@ -1069,11 +1069,40 @@ impl QueueEdit {
             .collect();
         let provable =
             shown > 0 || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
-        if rows_match(&wanted, before, current, Uids::New, None, &renames) {
+        let matches = |rows: &[ProvidedTrack], limit| {
+            rows_match(rows, before, current, Uids::New, limit, &renames)
+        };
+        if matches(&wanted, None) {
             QueueConfirmation::Exact
-        } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown), &renames)
-        {
+        } else if provable && matches(&wanted, Some(shown)) {
             QueueConfirmation::ShownRows
+        } else if target == QueueEditTarget::Sonos
+            && let QueueEditOperation::Move {
+                from,
+                into_manual: true,
+                ..
+            } = self.operation
+            && from >= self.manual
+        {
+            // The Move can drop Autoplay's hidden page and delimiter when
+            // publishing the new queue. Keep them in the command, but count
+            // the affected songs without those markers for this comparison.
+            wanted.retain(|row| !autoplay_marker(row));
+            let without_markers = self.shown_rows(&wanted);
+            // A new UID can hide a copy of the source just past those rows.
+            let copies = |rows: &[ProvidedTrack]| {
+                rows.iter()
+                    .filter(|row| row.uri == self.before[from])
+                    .count()
+            };
+            if without_markers < shown
+                && copies(&current.next_tracks) <= copies(&wanted)
+                && matches(&wanted, Some(without_markers))
+            {
+                QueueConfirmation::ShownRows
+            } else {
+                QueueConfirmation::No
+            }
         } else if matches!(
             self.operation,
             QueueEditOperation::Insert {
@@ -1294,6 +1323,13 @@ impl QueueEdit {
     }
 }
 
+fn autoplay_marker(row: &ProvidedTrack) -> bool {
+    row.provider == AUTOPLAY_PROVIDER
+        && (row.uri == DELIMITER
+            || (row.uid.starts_with("page")
+                && row.metadata.get("hidden").is_some_and(|v| v == "true")))
+}
+
 /// The songs a queue edit adds that a device lists under another URI. A
 /// device plays a song as the release of its recording that the account's
 /// country carries (Spotify's track relinking), and lists it so: a song
@@ -1354,9 +1390,8 @@ pub(crate) enum QueueConfirmation {
     No,
     /// Every row as sent.
     Exact,
-    /// Under a new revision, the rows on show as sent, with more or fewer
-    /// rows after them: the device loaded or dropped later songs of the
-    /// context meanwhile, as one does while a listening session starts.
+    /// Under a new revision, the rows on show as sent. Later songs may
+    /// change, and Sonos can drop Autoplay's hidden page and delimiter.
     ShownRows,
     /// Under a new revision, only the first rows sent, every one queued by
     /// hand: a device lists so many next tracks at most (Spotify's own
@@ -5003,6 +5038,49 @@ mod tests {
         }
         state.next_tracks[5].provider = "context".into();
         assert_eq!(edit.tracks(&state, sonos).unwrap()[0].uid, "original");
+    }
+
+    #[test]
+    fn dropping_autoplay_markers_still_requires_the_chosen_copy_and_order() {
+        let mut before = player_state(
+            provided("now", "n", "context"),
+            vec![
+                provided("spotify:delimiter", "delimiter1", "autoplay"),
+                provided("a", "first", "autoplay"),
+                provided("b", "second", "autoplay"),
+                provided("a", "moved", "autoplay"),
+                provided("c", "tail", "autoplay"),
+            ],
+        );
+        before.queue_revision = "r0".into();
+        let edit = QueueEdit {
+            playing: "now".into(),
+            before: ["a", "b", "a"].map(String::from).to_vec(),
+            manual: 0,
+            operation: QueueEditOperation::Move {
+                from: 2,
+                to: 0,
+                into_manual: true,
+            },
+        };
+        let mut after = before.clone();
+        after.next_tracks[0] = provided("a", "q0", "queue");
+        let source = after.next_tracks.remove(3);
+        let sonos = QueueEditTarget::Sonos;
+        let confirm = |state: &PlayerState| edit.confirmation(&before, state, sonos);
+        assert_eq!(confirm(&after), QueueConfirmation::No);
+        after.queue_revision = "r1".into();
+        assert_eq!(confirm(&after), QueueConfirmation::ShownRows);
+        after.next_tracks.swap(1, 2);
+        assert_eq!(confirm(&after), QueueConfirmation::No);
+        after.next_tracks.swap(1, 2);
+        after.next_tracks.push(source);
+        assert_eq!(confirm(&after), QueueConfirmation::No);
+        after.next_tracks.last_mut().unwrap().uid = "new".into();
+        assert_eq!(confirm(&after), QueueConfirmation::No);
+        after.next_tracks.pop();
+        after.next_tracks[1].uid = "moved".into();
+        assert_eq!(confirm(&after), QueueConfirmation::No);
     }
 
     #[test]

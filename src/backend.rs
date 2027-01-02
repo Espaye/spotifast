@@ -8809,7 +8809,7 @@ where
                 if let Some(confirmation) = confirm(state, &current, &view) {
                     if confirmation == crate::player::QueueConfirmation::ShownRows {
                         log::info!(
-                            "Queue edit on {device} confirmed by the rows on show {after} ms after asking; the device changed the rows after them: {}",
+                            "Queue edit on {device} confirmed by the rows on show {after} ms after asking: {}",
                             crate::player::queue_brief(&current)
                         );
                     } else if confirmation == crate::player::QueueConfirmation::FirstRows {
@@ -13531,6 +13531,82 @@ mod tests {
             4,
             "a late push cannot validate old positions"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sonos_move_confirms_on_the_first_push_without_autoplay_markers() {
+        use crate::player::{QueueEdit, QueueEditOperation, QueueEditTarget};
+        use librespot_protocol::player::{PlayerState, ProvidedTrack};
+
+        let autoplay = |uri: &str, uid: &str| ProvidedTrack {
+            uri: uri.into(),
+            uid: uid.into(),
+            provider: "autoplay".into(),
+            ..Default::default()
+        };
+        let mut page = autoplay("spotify:page:1", "page1_start");
+        page.metadata.insert("hidden".into(), "true".into());
+        let mut before = PlayerState {
+            track: protobuf::MessageField::some(autoplay("now", "playing")),
+            queue_revision: "before".into(),
+            next_tracks: vec![page, autoplay("spotify:delimiter", "delimiter1")],
+            ..Default::default()
+        };
+        let songs: Vec<_> = (0..52).map(|i| format!("song-{i}")).collect();
+        before
+            .next_tracks
+            .extend(songs.iter().map(|uri| autoplay(uri, uri)));
+        let edit = QueueEdit {
+            playing: "now".into(),
+            before: songs[..9].to_vec(),
+            manual: 0,
+            operation: QueueEditOperation::Move {
+                from: 8,
+                to: 0,
+                into_manual: true,
+            },
+        };
+        let mut expected = edit.before.clone();
+        expected.rotate_right(1);
+        let mut after = before.clone();
+        after.queue_revision = "after".into();
+        after.next_tracks.drain(..2);
+        after.next_tracks[..9].rotate_right(1);
+        after.next_tracks[0].provider = "queue".into();
+        after.next_tracks[0].uid = "q0".into();
+
+        let start = Instant::now();
+        let pushed = start + Duration::from_millis(315);
+        let mut snapshots = [(before, start), (after, pushed)].into_iter();
+        let mut sends = 0;
+        let view = edit_published_queue(
+            "sonos",
+            &edit,
+            &expected,
+            1,
+            QueueEditTarget::Sonos,
+            |since| {
+                let snapshot = snapshots.next().expect("no timeout or retry");
+                assert_eq!(since, (snapshot.1 == pushed).then_some(start));
+                Some(snapshot)
+            },
+            |body| {
+                sends += 1;
+                let rows = body["command"]["next_tracks"].as_array().unwrap();
+                assert_eq!(rows.len(), 54);
+                assert_eq!(rows[0]["uri"], "song-8");
+                assert_eq!(rows[1]["uid"], "page1_start");
+                assert_eq!(rows[2]["uri"], "spotify:delimiter");
+                std::future::ready(Ok(()))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(sends, 1);
+        assert_eq!(view.published_at, Some(pushed));
+        assert_eq!(view.queued, ["song-8"]);
+        assert_eq!(view.rows.len(), 52);
+        assert_eq!(view.rows[9].0, "song-9");
     }
 
     #[tokio::test(start_paused = true)]

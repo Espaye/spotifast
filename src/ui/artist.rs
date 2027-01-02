@@ -16,6 +16,7 @@ use super::collection::{
 };
 use super::widgets::{self, PAGE_PADDING, TrackRow};
 
+use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, Rect, Sense, Vec2, pos2, vec2};
 
 /// How far the hero reaches down from the top of the page: a banner's grows
@@ -1006,13 +1007,12 @@ impl Backdrop {
     /// picture shows there.
     fn paint_rows(&self, ui: &egui::Ui, rows: &[(f32, f32)]) {
         for (texture, shown) in &self.layers {
-            let uv = cropped(texture.size_vec2(), self.area.size(), Vec2::splat(0.5));
+            let uv = cropped(texture.resolution_vec2(), self.area.size(), Vec2::splat(0.5));
             let rows: Vec<_> = rows
                 .iter()
                 .map(|(y, strength)| (*y, self.tint.gamma_multiply(strength * shown)))
                 .collect();
-            ui.painter()
-                .add(banded(texture.id(), self.area, uv, &rows));
+            ui.painter().add(banded(texture.id(), self.area, uv, &rows));
         }
     }
 
@@ -1092,9 +1092,8 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         .cloned()
         .unwrap_or_default();
     let pane = ui.available_width() + 2.0 * PAGE_PADDING;
-    let framed = look.banner.is_none()
-        && !artist.images.is_empty()
-        && !app.awaits_artist_look(&artist.uri);
+    let framed =
+        look.banner.is_none() && !artist.images.is_empty() && !app.awaits_artist_look(&artist.uri);
     let (content, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), hero_height(pane, framed) - PAGE_TOP),
         Sense::hover(),
@@ -1102,7 +1101,9 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     let area = Rect::from_min_max(
         content.min - vec2(PAGE_PADDING, PAGE_TOP),
         content.max + vec2(PAGE_PADDING, 0.0),
-    );
+    )
+    // A banner whose edge falls inside a pixel leaves a line there.
+    .round_to_pixels(ui.pixels_per_point());
     if !ui.is_rect_visible(area) {
         // The text's Ui keeps its place among the page's automatic ids.
         ui.skip_ahead_auto_ids(1);
@@ -1196,11 +1197,7 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     }
     // Clicking the picture shows it enlarged (#586).
     if let Some((url, shown, area)) = picture {
-        let response = ui.interact(
-            area,
-            ui.unique_id().with("artist-picture"),
-            Sense::click(),
-        );
+        let response = ui.interact(area, ui.unique_id().with("artist-picture"), Sense::click());
         let label = gettext(locale, "Enlarge cover");
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
@@ -1224,7 +1221,9 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     );
     let ui = &mut text;
     ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
-    let label = |ui: &mut egui::Ui, galley: Arc<egui::Galley>| ui.add(egui::Label::new(galley).selectable(false));
+    let label = |ui: &mut egui::Ui, galley: Arc<egui::Galley>| {
+        ui.add(egui::Label::new(galley).selectable(false))
+    };
     label(ui, title);
     if counted {
         ui.add_space(10.0);
@@ -1316,12 +1315,7 @@ pub(super) fn cropped(image: Vec2, size: Vec2, focus: Vec2) -> Rect {
 /// The part `uv` of a picture over `rect`, in the colours given for the
 /// heights of `rows`, which run from one to the next. The shade and the fade
 /// are in the picture itself: shapes over it would end between other pixels.
-fn banded(
-    texture: egui::TextureId,
-    rect: Rect,
-    uv: Rect,
-    rows: &[(f32, Color32)],
-) -> egui::Shape {
+fn banded(texture: egui::TextureId, rect: Rect, uv: Rect, rows: &[(f32, Color32)]) -> egui::Shape {
     let mut mesh = egui::Mesh::with_texture(texture);
     for &(y, color) in rows {
         let down = (y - rect.top()) / rect.height().max(1.0);
@@ -1442,7 +1436,8 @@ fn about_photo(
     let locale = app.locale;
     let count = gallery.len();
     let radius = f32::from(theme::RADIUS);
-    ui.painter().rect_filled(frame, radius, palette.surface_hover);
+    ui.painter()
+        .rect_filled(frame, radius, palette.surface_hover);
     let art = app.backend.art();
     // A copy is measured by its longer side, and a tall photo loses more than
     // a third of that to the frame.
@@ -1465,7 +1460,9 @@ fn about_photo(
         return;
     }
     let id = egui::Id::unique(("artist-gallery", &artist.uri));
-    let mut shown = ui.data(|data| data.get_temp::<Shown>(id)).unwrap_or_default();
+    let mut shown = ui
+        .data(|data| data.get_temp::<Shown>(id))
+        .unwrap_or_default();
     shown.chosen = shown.chosen.min(count - 1);
     shown.ready = shown.ready.min(count - 1);
     let texture = copy(&gallery[shown.chosen]);
@@ -1545,10 +1542,7 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         .unwrap_or_default();
     let listeners = app.play_counts.get(&artist.uri).copied();
     let biography = app.artist_biographies.get(&artist.uri).cloned();
-    if look.rank.is_none()
-        && look.gallery.is_empty()
-        && listeners.is_none()
-        && biography.is_none()
+    if look.rank.is_none() && look.gallery.is_empty() && listeners.is_none() && biography.is_none()
     {
         return;
     }
@@ -1645,8 +1639,7 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
                 0.0
             };
             let below = galley.size().y + gap;
-            ui.painter()
-                .galley(at + vec2(x, 0.0), galley, palette.text);
+            ui.painter().galley(at + vec2(x, 0.0), galley, palette.text);
             at.y += below;
         }
         theme::focus_ring(ui, &response);

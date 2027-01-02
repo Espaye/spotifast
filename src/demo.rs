@@ -1315,7 +1315,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         banner: Some("https://picsum.photos/seed/spotifastbanner/1660/712".into()),
                         gallery: [(1000, 720), (720, 1080), (900, 900)]
                             .map(|(width, height)| {
-                                format!("https://picsum.photos/seed/spotifast{height}/{width}/{height}")
+                                format!(
+                                    "https://picsum.photos/seed/spotifast{height}/{width}/{height}"
+                                )
                             })
                             .into(),
                         rank: Some(357),
@@ -2691,9 +2693,11 @@ mod tests {
                         output.textures_delta.clear();
                         // The modal is the surface under test. Background text can
                         // extend past a narrow window and be clipped by its panel.
-                        let modal_start = output.shapes.iter().rposition(|shape| matches!(&shape.shape,
-                            egui::Shape::Text(text) if text.galley.job.text == "Behind the song"
-                        ));
+                        let modal_start = output.shapes.iter().rposition(|shape| {
+                            matches!(&shape.shape,
+                                egui::Shape::Text(text) if text.galley.job.text == "Behind the song"
+                            )
+                        });
                         if pass == 2 {
                             let modal_start = modal_start.expect("the sample view is drawn");
                             let outside: Vec<_> = output.shapes[modal_start..]

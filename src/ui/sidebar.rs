@@ -627,7 +627,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             top,
             bottom: 0,
         }));
-    let response = panel.show(ui, |ui| {
+    let response = super::resizable_panel(ui, panel, |ui| {
         if strip {
             super::sidebar_strip::contents(app, ui);
             return;

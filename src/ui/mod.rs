@@ -353,6 +353,27 @@ pub(crate) fn yielding_panel(
     }
 }
 
+/// Shows a side panel people resize. egui draws a line along the panel's edge
+/// while the pointer is on the handle there, and the panel's round corners cut
+/// its ends off. The pointer's shape says enough, so the line is left out.
+pub(crate) fn resizable_panel<R>(
+    ui: &mut egui::Ui,
+    panel: egui::Panel,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let style = ui.style().clone();
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.hovered.fg_stroke = Stroke::NONE;
+    widgets.active.fg_stroke = Stroke::NONE;
+    let inside = style.clone();
+    let response = panel.show(ui, |ui| {
+        ui.set_style(inside);
+        add_contents(ui)
+    });
+    ui.set_style(style);
+    response
+}
+
 /// Whether the person is dragging the resize handle of the panel `id`
 /// shown in `ui` right now.
 pub(crate) fn panel_dragged(ui: &egui::Ui, id: &str) -> bool {
@@ -1209,6 +1230,69 @@ mod window_chrome_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Resting on a panel's edge, or dragging it, changes the pointer and
+    /// draws no line down the edge. What is in the panel keeps its colours.
+    #[test]
+    fn a_panels_edge_shows_no_line_under_the_pointer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::apply(&ctx, &theme::Palette::dark());
+        let time = std::cell::Cell::new(0.0);
+        let frame = |bare: bool, events: Vec<egui::Event>| {
+            time.set(time.get() + 0.25);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))),
+                time: Some(time.get()),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let before = ui.visuals().widgets.hovered.fg_stroke;
+                let panel = egui::Panel::left("no-line")
+                    .resizable(true)
+                    .default_size(200.0)
+                    .show_separator_line(false);
+                let contents = |ui: &mut egui::Ui| {
+                    assert_eq!(ui.visuals().widgets.hovered.fg_stroke, before);
+                    ui.allocate_space(ui.available_size());
+                };
+                if bare {
+                    panel.show(ui, contents);
+                } else {
+                    resizable_panel(ui, panel, contents);
+                }
+                assert_eq!(ui.visuals().widgets.hovered.fg_stroke, before);
+            });
+            output.textures_delta.clear();
+            let lines = output
+                .shapes
+                .iter()
+                .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
+                .count();
+            (lines, output.platform_output.cursor_icon)
+        };
+        frame(false, vec![]);
+        let edge = egui::pos2(200.0, 150.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: edge,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(false, vec![egui::Event::PointerMoved(edge)]);
+        for _ in 0..4 {
+            frame(false, vec![]);
+        }
+        let (lines, cursor) = frame(false, vec![]);
+        assert_eq!(lines, 0);
+        assert_ne!(cursor, egui::CursorIcon::Default, "the pointer says it");
+        assert_eq!(frame(true, vec![]).0, 1, "the line egui draws by itself");
+        frame(false, vec![button(true)]);
+        let (lines, cursor) = frame(false, vec![]);
+        assert_eq!(lines, 0, "while dragging");
+        assert_ne!(cursor, egui::CursorIcon::Default);
+    }
 
     #[test]
     fn the_sidebar_snaps_to_its_strip_with_room_to_spare_on_the_way_back() {

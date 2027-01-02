@@ -1,16 +1,62 @@
-name: Check maximized Windows fullscreen entry
+name: DJ test build on Round 54 (Windows x64 and Linux check)
+
+# Fork-only Windows test build for the owner. Never part of an upstream pull
+# request. Every round force-pushes ci/try as: upstream main, the product
+# change, then this file. A fork ruleset protects ci/try, so a successful run
+# saves its compiled target and the next run recompiles only what changed.
 on:
   push:
     branches: ["ci/try"]
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: try
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  winit:
+  windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
+    env:
+      CMAKE_GENERATOR: Ninja
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      # The owner's PC has no Rust: rustfmt's changes come back as a patch.
+      - name: Format
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          New-Item -ItemType Directory -Force fmt | Out-Null
+          git diff --output=fmt/fmt.patch
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fmt-patch
+          path: fmt/
+          if-no-files-found: ignore
+      - run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Identify the MSVC toolset for the native build cache
+        id: toolset
+        shell: pwsh
+        run: |
+          if (-not $env:VCToolsVersion) { throw "MSVC toolset version is missing" }
+          "version=$($env:VCToolsVersion.Trim())" >> $env:GITHUB_OUTPUT
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: try-dj-v12-msvc-${{ steps.toolset.outputs.version }}
+          save-on-protected-branch: true
       - name: Apply the focus and fullscreen fixes to the pinned winit checkout
         shell: pwsh
         run: |
@@ -135,30 +181,107 @@ jobs:
           git -C $winitRoot diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Invalid winit diff' }
           git -C $winitRoot diff --stat
-          "WINIT_ROOT=$winitRoot" >> $env:GITHUB_ENV
-      - name: Exercise the real Win32 frame change and neighboring modes
+      - name: Apply the DJ patch to the pinned librespot checkout
         shell: pwsh
         run: |
-          Set-Location -LiteralPath $env:WINIT_ROOT
-          $state = 'src/platform_impl/windows/window_state.rs'
-          $window = 'src/platform_impl/windows/window.rs'
-          $fixed = [IO.File]::ReadAllText((Resolve-Path $state))
-          $fixedWindow = [IO.File]::ReadAllText((Resolve-Path $window))
-          $start = $fixed.IndexOf('mod fullscreen_tests {')
-          if ($start -lt 0) { throw 'Regression test missing' }
-          $original = (git show "HEAD:$state") -join "`n"
-          $originalWindow = (git show "HEAD:$window") -join "`n"
-          if (!$original -or !$originalWindow) { throw 'Pinned files missing' }
-          $withoutFix = $original + "`n#[cfg(test)]`n" + $fixed.Substring($start).Substring(0, $fixed.IndexOf('    fn only_maximized_borderless_entry') - $start)
-          $withoutFix = $withoutFix.Substring(0,$withoutFix.LastIndexOf('#[test]')) + "}`n"
-          $statePath = (Resolve-Path $state).Path
-          $windowPath = (Resolve-Path $window).Path
-          [IO.File]::WriteAllText($statePath, $withoutFix)
-          [IO.File]::WriteAllText($windowPath, $originalWindow)
-          $test = 'maximized_entry_refreshes_the_frame_only_at_the_monitor_size'
-          cargo test --target-dir target/before --lib $test -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/old.log"
-          if ($LASTEXITCODE -eq 0 -or !(Select-String -Quiet -SimpleMatch "$test ... FAILED" "$env:RUNNER_TEMP/old.log")) { throw 'The old window path must fail the native regression' }
-          [IO.File]::WriteAllText($statePath, $fixed)
-          [IO.File]::WriteAllText($windowPath, $fixedWindow)
-          cargo test --target-dir target/after --lib fullscreen_tests -- --nocapture 2>&1 | Tee-Object "$env:RUNNER_TEMP/fixed.log"
-          if ($LASTEXITCODE -ne 0 -or !(Select-String -Quiet -SimpleMatch '2 passed; 0 failed' "$env:RUNNER_TEMP/fixed.log")) { throw 'Windows fullscreen regression tests failed' }
+          $target = 'x86_64-pc-windows-msvc'
+          $rev = '87687cb663a940ed6ae2974a2d8a4466ff7cdf6b'
+          $metadataJson = cargo metadata --format-version 1 --offline --filter-platform $target
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed' }
+          $source = "git+https://github.com/crmne/librespot?rev=$rev#$rev"
+          $core = @(($metadataJson | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'librespot-core' -and $_.source -eq $source })
+          if ($core.Count -ne 1) { throw 'Could not identify the librespot pin' }
+          $root = git -C (Split-Path -Parent $core[0].manifest_path) rev-parse --show-toplevel
+          if ($LASTEXITCODE -ne 0) { throw 'The librespot checkout is not a git work tree' }
+          if ((git -C $root rev-parse HEAD) -ne $rev) { throw 'Wrong librespot revision' }
+          $patchFile = Join-Path $env:RUNNER_TEMP 'librespot-dj.patch'
+          $body = [IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE '.github/try/librespot-dj.patch'))
+          [IO.File]::WriteAllText($patchFile, ($body -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+          # A restored cache may carry an older DJ patch: start from the clean pin.
+          git -C $root checkout -- .
+          git -C $root clean -fdq -e .cargo-ok
+          git -C $root apply --check --whitespace=nowarn $patchFile
+          if ($LASTEXITCODE -eq 0) {
+            git -C $root apply --whitespace=nowarn $patchFile
+            if ($LASTEXITCODE -ne 0) { throw 'Applying the librespot DJ patch failed' }
+          } else {
+            git -C $root apply --reverse --check --whitespace=nowarn $patchFile
+            if ($LASTEXITCODE -ne 0) { throw 'The librespot DJ patch neither applies nor is already applied' }
+            Write-Host 'The pinned librespot checkout already carries the DJ patch.'
+          }
+          git -C $root status --short
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cargo-lock-windows
+          path: Cargo.lock
+      - name: Portable test build
+        run: mbx build --release --features demo
+      - name: Portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/spotifast.exe, packaging/spotifast-portable.txt dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spotifast-try-windows-x64
+          path: dist/
+          if-no-files-found: error
+
+  linux-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev cmake libclang-dev
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: try-dj-linux-v11
+          save-on-protected-branch: true
+      - name: Apply the DJ patch to the pinned librespot checkout
+        run: |
+          set -euo pipefail
+          rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b
+          cargo fetch
+          manifest=$(cargo metadata --format-version 1 --offline | jq -r --arg src "git+https://github.com/crmne/librespot?rev=$rev#$rev" '[.packages[] | select(.name == "librespot-core" and .source == $src)] | if length == 1 then .[0].manifest_path else error("librespot pin not found") end')
+          root=$(git -C "$(dirname "$manifest")" rev-parse --show-toplevel)
+          test "$(git -C "$root" rev-parse HEAD)" = "$rev"
+          tr -d '\r' < .github/try/librespot-dj.patch > "$RUNNER_TEMP/librespot-dj.patch"
+          # A restored cache may carry an older DJ patch: start from the clean pin.
+          git -C "$root" checkout -- .
+          git -C "$root" clean -fdq -e .cargo-ok
+          if git -C "$root" apply --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"; then
+            git -C "$root" apply --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+          else
+            git -C "$root" apply --reverse --check --whitespace=nowarn "$RUNNER_TEMP/librespot-dj.patch"
+            echo "The pinned librespot checkout already carries the DJ patch."
+          fi
+          git -C "$root" status --short
+      - name: Check the app
+        run: |
+          mkdir -p check
+          set -o pipefail
+          cargo check --features demo --message-format short 2>&1 | tee check/app.log
+      - name: Check the tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo check --all-features --all-targets --message-format short 2>&1 | tee check/tests.log
+      - name: Test the app's library
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p check
+          set -o pipefail
+          cargo test --all-features --lib --no-fail-fast 2>&1 | tee check/lib-tests.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: check-logs
+          path: |
+            check/
+            Cargo.lock

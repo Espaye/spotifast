@@ -1340,9 +1340,18 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     }
 }
 
-/// "1,234 monthly listeners".
-/// "1,234 monthly listeners".
-pub(super) fn monthly_listeners_label(locale: Locale, listeners: u64) -> String {
+/// "1,234,567 monthly listeners".
+fn monthly_listeners_label(locale: Locale, listeners: u64) -> String {
+    listeners_label(locale, listeners, &util::format_count(listeners))
+}
+
+/// "1.2M monthly listeners", for a narrow card whose artist page says the
+/// whole number.
+pub(super) fn short_listeners_label(locale: Locale, listeners: u64) -> String {
+    listeners_label(locale, listeners, &util::short_count(listeners))
+}
+
+fn listeners_label(locale: Locale, listeners: u64, shown: &str) -> String {
     ngettext(
         locale,
         // Translators: {count} is the number of people who listened
@@ -1351,7 +1360,7 @@ pub(super) fn monthly_listeners_label(locale: Locale, listeners: u64) -> String 
         "{count} monthly listeners",
         u32::try_from(listeners).unwrap_or(u32::MAX),
     )
-    .replace("{count}", &util::format_count(listeners))
+    .replace("{count}", shown)
 }
 
 /// What the follow button says.
@@ -1532,6 +1541,10 @@ mod tests {
             ["8,123,456 monthly listeners", "1,200 followers", "indie"]
         );
         assert_eq!(texts(None), ["1,200 followers", "indie"]);
+        assert_eq!(
+            short_listeners_label(Locale::English, 8_123_456),
+            "8.1M monthly listeners"
+        );
     }
 
     #[test]

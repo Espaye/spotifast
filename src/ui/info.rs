@@ -11,7 +11,7 @@ use crate::lyrics::Lyrics;
 use crate::model::{Action, Loadable, Page, PanelTab};
 use crate::theme::{self, Icon};
 
-use super::artist::{follow_label, monthly_listeners_label};
+use super::artist::{follow_label, short_listeners_label};
 use super::widgets;
 
 /// How many lines of a biography show before "See more".
@@ -762,7 +762,7 @@ fn about_artist(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             app.actions.push(Action::Open(Page::Artist(id.clone())));
         }
         if let Some(listeners) = listeners {
-            let text = monthly_listeners_label(locale, listeners);
+            let text = short_listeners_label(locale, listeners);
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(text)

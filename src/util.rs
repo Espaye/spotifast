@@ -63,6 +63,23 @@ pub fn format_count(count: u64) -> String {
     out
 }
 
+/// `12.3M`, `940K` or `812`: a large count in a few characters. It is cut
+/// off rather than rounded, so it never says more than there are.
+pub fn short_count(count: u64) -> String {
+    let (unit, suffix) = match count {
+        0..1_000 => return count.to_string(),
+        1_000..1_000_000 => (1_000, "K"),
+        1_000_000..1_000_000_000 => (1_000_000, "M"),
+        _ => (1_000_000_000, "B"),
+    };
+    let (whole, tenth) = (count / unit, count % unit / (unit / 10));
+    if tenth == 0 {
+        format!("{whole}{suffix}")
+    } else {
+        format!("{whole}.{tenth}{suffix}")
+    }
+}
+
 /// `Jan 5, 2024` from an ISO-8601 timestamp or a bare date.
 pub fn format_date(locale: Locale, iso: &str) -> String {
     let date = iso.get(..10).unwrap_or(iso);
@@ -476,6 +493,24 @@ mod tests {
 
     /// The icon wears the polished disc at every size, and the tray
     /// template keeps its punched-out triangle.
+    #[test]
+    fn a_short_count_is_cut_off_at_one_decimal() {
+        for (count, short) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1K"),
+            (1_250, "1.2K"),
+            (999_999, "999.9K"),
+            (1_000_000, "1M"),
+            (12_345_678, "12.3M"),
+            (94_095_035, "94M"),
+            (999_999_999, "999.9M"),
+            (1_250_000_000, "1.2B"),
+        ] {
+            assert_eq!(short_count(count), short);
+        }
+    }
+
     #[test]
     fn the_icon_is_polished_at_every_size() {
         // #given the icon at a dock size and at a tray size

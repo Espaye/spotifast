@@ -1313,7 +1313,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     uri,
                     crate::session_reads::ArtistLook {
                         banner: Some("https://picsum.photos/seed/spotifastbanner/1660/712".into()),
-                        about: Some("https://picsum.photos/seed/spotifastabout/1000/720".into()),
+                        gallery: [(1000, 720), (720, 1080), (900, 900)]
+                            .map(|(width, height)| {
+                                format!(
+                                    "https://picsum.photos/seed/spotifast{height}/{width}/{height}"
+                                )
+                            })
+                            .into(),
                         rank: Some(357),
                     },
                 );
@@ -10243,6 +10249,110 @@ mod tests {
             assert_eq!(now.height() > closed.height() + 1.0, taller);
         }
         app.backend.shutdown();
+    }
+
+    /// On every page width the hero's text stays inside the page and clear of
+    /// a framed photo, with a banner or without one.
+    #[test]
+    fn an_artists_name_and_numbers_fit_every_page_width() {
+        fn artist(app: &mut App, ui: &mut egui::Ui) {
+            crate::ui::artist::show(app, ui, "art0");
+        }
+        let (ctx, mut app) = accessible_app("artist-look");
+        let uri = artist_uri();
+        app.play_counts.insert(uri.clone(), 94_095_035);
+        app.artist_looks.insert(uri.clone(), pictured_look());
+        for banner in [true, false] {
+            if !banner {
+                app.artist_looks.get_mut(&uri).unwrap().banner = None;
+            }
+            for width in [380.0, 560.0, 700.0, 1_000.0, 1_900.0] {
+                let size = egui::vec2(width, 1_200.0);
+                view_frame_sized(&ctx, &mut app, vec![], artist, size);
+                let painted = view_frame_sized(&ctx, &mut app, vec![], artist, size);
+                let left = if banner { 0.0 } else { 168.0 };
+                for said in ["#357 in the world", "94,095,035 monthly listeners"] {
+                    let (_, rect) = painted
+                        .iter()
+                        .find(|(text, _)| text == said)
+                        .unwrap_or_else(|| panic!("{said} at {width}"));
+                    assert!(
+                        rect.left() >= left && rect.right() <= width,
+                        "{said} at {width}: {rect:?}"
+                    );
+                }
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    /// The buttons over the About card's photo show under the pointer, and
+    /// browse the photos without opening the biography behind them.
+    #[test]
+    fn browsing_an_artists_photos_leaves_the_biography_closed() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("artist-look");
+        let uri = artist_uri();
+        app.artist_looks.insert(uri.clone(), pictured_look());
+        app.artist_biographies
+            .insert(uri, "A long story. ".repeat(200));
+        app.open(Page::Artist("art0".into()));
+        let height = 5_000.0;
+        let mut tree = accessible_frame_height(&ctx, &mut app, vec![], height);
+        for _ in 0..3 {
+            tree = accessible_frame_height(&ctx, &mut app, vec![], height);
+        }
+        let card = |tree: &egui::accesskit::TreeUpdate, toggle: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == Role::Button
+                        && node
+                            .label()
+                            .is_some_and(|label| label.starts_with(&format!("{toggle}: #357")))
+                })
+                .and_then(|(_, node)| node.bounds())
+        };
+        // The player bar has a Next of its own, at the foot of the window.
+        let next = |tree: &egui::accesskit::TreeUpdate, card: egui::accesskit::Rect| {
+            tree.nodes
+                .iter()
+                .filter(|(_, node)| node.label() == Some("Next"))
+                .filter_map(|(_, node)| node.bounds())
+                .find(|at| at.y0 > card.y0 && at.y1 < card.y1)
+        };
+        let closed = card(&tree, "See more").expect("the card is closed");
+        assert!(next(&tree, closed).is_none(), "nothing over the photo yet");
+        let photo = egui::pos2(closed.x0 as f32 + 186.0, closed.y0 as f32 + 60.0);
+        let hover = vec![egui::Event::PointerMoved(photo)];
+        accessible_frame_height(&ctx, &mut app, hover, height);
+        let tree = accessible_frame_height(&ctx, &mut app, vec![], height);
+        let arrow = next(&tree, closed).expect("a button over the photo");
+        let at = egui::pos2(
+            ((arrow.x0 + arrow.x1) / 2.0) as f32,
+            ((arrow.y0 + arrow.y1) / 2.0) as f32,
+        );
+        let click = pointer_click(at, egui::PointerButton::Primary);
+        accessible_frame_height(&ctx, &mut app, click, height);
+        let tree = accessible_frame_height(&ctx, &mut app, vec![], height);
+        assert!(card(&tree, "See more").is_some(), "still closed");
+
+        let click = pointer_click(photo, egui::PointerButton::Primary);
+        accessible_frame_height(&ctx, &mut app, click, height);
+        let tree = accessible_frame_height(&ctx, &mut app, vec![], height);
+        let open = card(&tree, "Show less").expect("the photo opens the biography");
+        assert!(open.y1 - open.y0 > closed.y1 - closed.y0);
+        app.backend.shutdown();
+    }
+
+    fn pictured_look() -> crate::session_reads::ArtistLook {
+        crate::session_reads::ArtistLook {
+            banner: Some("https://example.test/banner".into()),
+            gallery: ["a", "b", "c"]
+                .map(|name| format!("https://example.test/{name}"))
+                .into(),
+            rank: Some(357),
+        }
     }
 
     fn artist_uri() -> String {

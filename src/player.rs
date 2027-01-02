@@ -7281,8 +7281,12 @@ mod tests {
                 }
             })
         };
+        // Connect can keep is_playing set on a paused device.
+        let mut tv = cluster("tv", "spotify:track:a", true, 30_000);
+        tv.player_state.mut_or_insert_default().is_paused = true;
         let updates = [
             cluster("phone", "spotify:track:a", true, 30_000),
+            tv,
             cluster("sonos", "spotify:track:a", false, 30_000),
             cluster("sonos", "spotify:track:a", true, 30_000),
         ]

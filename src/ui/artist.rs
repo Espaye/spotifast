@@ -32,6 +32,17 @@ const NARROW: f32 = 720.0;
 /// where it starts to fade into the page.
 const BACKDROP_HEIGHT: f32 = 620.0;
 const BACKDROP_WHOLE: f32 = 0.35;
+/// The About card: the room around its photo, between the photo and the words
+/// beside it, and the photo's size there and over the words.
+const ABOUT_PAD: f32 = 16.0;
+const ABOUT_GAP: f32 = 28.0;
+const ABOUT_PHOTO: Vec2 = vec2(340.0, 300.0);
+const ABOUT_PHOTO_STACKED: f32 = 260.0;
+/// The widest a biography's lines get.
+const BIOGRAPHY_WIDTH: f32 = 620.0;
+/// Which part of an artist's photo stays when it is cut to a wide frame:
+/// near its top, as tall photos have the face there.
+pub(super) const PHOTO_FOCUS: Vec2 = vec2(0.5, 0.08);
 /// How long a picture takes to come in, in seconds.
 const PICTURE_FADE: f32 = 0.25;
 /// What the page's frame leaves above its content once it has arrived.
@@ -39,7 +50,7 @@ const PAGE_TOP: f32 = 4.0;
 /// A page this narrow puts the liked songs under the popular ones.
 const ONE_COLUMN: f32 = 820.0;
 /// How many lines of the biography show before a click opens the rest.
-const BIOGRAPHY_ROWS: usize = 3;
+const BIOGRAPHY_ROWS: usize = 5;
 
 /// Draws the artist page and keeps discography loading placeholders in place.
 pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
@@ -1296,7 +1307,7 @@ fn rank_chip(ui: &mut egui::Ui, label: Arc<egui::Galley>, color: Color32, fill: 
 /// The part of a picture `image` in size that covers an area of `size`, with
 /// `focus` saying which part stays when it must be cut: 0 its left or top,
 /// 1 its right or bottom.
-fn cropped(image: Vec2, size: Vec2, focus: Vec2) -> Rect {
+pub(super) fn cropped(image: Vec2, size: Vec2, focus: Vec2) -> Rect {
     let scale = (size.x / image.x.max(1.0)).max(size.y / image.y.max(1.0));
     let shown = vec2(
         (size.x / (image.x.max(1.0) * scale)).min(1.0),
@@ -1328,43 +1339,20 @@ fn banded(texture: egui::TextureId, rect: Rect, uv: Rect, rows: &[(f32, Color32)
     egui::Shape::mesh(mesh)
 }
 
-/// A gradient that darkens to the foot of a card and keeps within its round
-/// lower corners, out to the softened pixels of the photo's own edge there,
-/// which would otherwise shine through as light specks.
-fn foot_shade(rect: Rect, radius: f32, bottom: Color32) -> egui::Shape {
-    const STEPS: u32 = 6;
-    const SOFT_EDGE: f32 = 0.6;
-    let mut mesh = egui::Mesh::default();
-    let mut row = |inset: f32, y: f32| {
-        let t = ((y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-        let color = bottom.gamma_multiply(t);
-        mesh.colored_vertex(pos2(rect.left() + inset, y), color);
-        mesh.colored_vertex(pos2(rect.right() - inset, y), color);
-    };
-    row(0.0, rect.top());
-    for step in 0..=STEPS {
-        let angle = std::f32::consts::FRAC_PI_2 * step as f32 / STEPS as f32;
-        let reach = radius + SOFT_EDGE;
-        row(
-            (radius - reach * angle.cos()).max(0.0),
-            rect.bottom() - (radius - reach * angle.sin()).max(0.0),
-        );
-    }
-    for left in (0..=STEPS).map(|row| row * 2) {
-        mesh.add_triangle(left, left + 1, left + 2);
-        mesh.add_triangle(left + 1, left + 3, left + 2);
-    }
-    egui::Shape::mesh(mesh)
-}
-
 /// The place in the world as the About card says it: the number large, the
 /// words around it small, whichever side a language puts them on.
-fn large_rank(ui: &egui::Ui, locale: Locale, rank: u64, width: f32) -> Arc<egui::Galley> {
+fn large_rank(
+    ui: &egui::Ui,
+    locale: Locale,
+    rank: u64,
+    color: Color32,
+    width: f32,
+) -> Arc<egui::Galley> {
     let template = gettext(locale, "#{rank} in the world");
     let (before, after) = template.split_once("{rank}").unwrap_or(("#", ""));
     let format = |font_id| egui::TextFormat {
         font_id,
-        color: Color32::WHITE,
+        color,
         valign: Align::BOTTOM,
         ..Default::default()
     };
@@ -1379,9 +1367,177 @@ fn large_rank(ui: &egui::Ui, locale: Locale, rank: u64, width: f32) -> Arc<egui:
     ui.painter().layout_job(job)
 }
 
-/// The artist's photo with their place in the world, their listeners and the
-/// start of their biography over it, which a click opens in full. Left out
-/// for an artist Spotify says nothing about.
+/// Where the About card's photo and words go.
+struct AboutLayout {
+    size: Vec2,
+    /// From the card's own corner.
+    photo: Rect,
+    words: egui::Pos2,
+}
+
+/// The widest the words of an About card on a page `width` points wide get.
+fn about_room(width: f32) -> f32 {
+    let beside = if about_stacked(width) {
+        0.0
+    } else {
+        ABOUT_PHOTO.x + ABOUT_GAP
+    };
+    (width - 2.0 * ABOUT_PAD - beside - 16.0).max(1.0)
+}
+
+/// Whether the page is too narrow for words beside the photo.
+fn about_stacked(width: f32) -> bool {
+    width + 2.0 * PAGE_PADDING < NARROW
+}
+
+/// The photo keeps one size, so only the words' height makes the card taller.
+fn about_layout(width: f32, words: f32) -> AboutLayout {
+    let corner = pos2(ABOUT_PAD, ABOUT_PAD);
+    if about_stacked(width) {
+        let size = vec2((width - 2.0 * ABOUT_PAD).max(1.0), ABOUT_PHOTO_STACKED);
+        let photo = Rect::from_min_size(corner, size);
+        let under = if words > 0.0 { words + 24.0 } else { 0.0 };
+        AboutLayout {
+            size: vec2(width, photo.bottom() + ABOUT_PAD + under),
+            photo,
+            words: pos2(ABOUT_PAD + 8.0, photo.bottom() + 16.0),
+        }
+    } else {
+        let photo = Rect::from_min_size(corner, ABOUT_PHOTO);
+        let height = photo.height().max(words + 16.0);
+        AboutLayout {
+            size: vec2(width, height + 2.0 * ABOUT_PAD),
+            photo,
+            words: pos2(
+                photo.right() + ABOUT_GAP,
+                ABOUT_PAD + (height - words) / 2.0,
+            ),
+        }
+    }
+}
+
+/// The photos the artist chose in one frame, or else their profile photo. With
+/// more than one, buttons at the sides and dots show that there are others.
+fn about_photo(
+    app: &App,
+    ui: &egui::Ui,
+    artist: &Artist,
+    gallery: &[String],
+    frame: Rect,
+    focused: bool,
+) {
+    /// Which photo is chosen, and which was last there to show: that one
+    /// stays until the chosen one has loaded.
+    #[derive(Clone, Copy, Default)]
+    struct Shown {
+        chosen: usize,
+        ready: usize,
+    }
+    const DOT: f32 = 3.0;
+    const DOTS_APART: f32 = 12.0;
+
+    let palette = app.palette;
+    let locale = app.locale;
+    let count = gallery.len();
+    let radius = f32::from(theme::RADIUS);
+    ui.painter()
+        .rect_filled(frame, radius, palette.surface_hover);
+    let art = app.backend.art();
+    // A copy is measured by its longer side, and a tall photo loses more than
+    // a third of that to the frame.
+    let size = Vec2::splat(frame.width().max(frame.height()) * 1.5);
+    let copy = |url: &str| widgets::ready_copy(ui, url, size, art);
+    let paint = |texture: egui::load::SizedTexture| {
+        egui::Image::new(texture)
+            .uv(cropped(texture.size, frame.size(), PHOTO_FOCUS))
+            .corner_radius(theme::RADIUS)
+            .paint_at(ui, frame);
+    };
+    if count == 0 {
+        // Until the artist's own photos are known, this one would only flash.
+        let photo = pick_image(&artist.images, app.art_px(size.x))
+            .filter(|_| !app.awaits_artist_look(&artist.uri));
+        match photo.and_then(copy) {
+            Some(texture) => paint(texture),
+            None => theme::paint_icon(ui, Icon::User, frame, 64.0, palette.dim),
+        }
+        return;
+    }
+    let id = egui::Id::unique(("artist-gallery", &artist.uri));
+    let mut shown = ui
+        .data(|data| data.get_temp::<Shown>(id))
+        .unwrap_or_default();
+    shown.chosen = shown.chosen.min(count - 1);
+    shown.ready = shown.ready.min(count - 1);
+    let texture = copy(&gallery[shown.chosen]);
+    if texture.is_some() {
+        shown.ready = shown.chosen;
+    }
+    if let Some(texture) = texture.or_else(|| copy(&gallery[shown.ready])) {
+        paint(texture);
+    }
+    if count > 1 {
+        let next = (shown.chosen + 1) % count;
+        let previous = (shown.chosen + count - 1) % count;
+        if ui.rect_contains_pointer(frame) || focused || widgets::keyboard_within(ui, frame) {
+            // The neighbours are fetched ahead, so a click shows them at once.
+            for near in [next, previous] {
+                copy(&gallery[near]);
+            }
+            let reach = widgets::SHELF_ARROW_INSET + widgets::SHELF_ARROW / 2.0;
+            for (icon, x, to, label) in [
+                (
+                    Icon::ChevronLeft,
+                    frame.left() + reach,
+                    previous,
+                    gettext(locale, "Previous"),
+                ),
+                (
+                    Icon::ChevronRight,
+                    frame.right() - reach,
+                    next,
+                    gettext(locale, "Next"),
+                ),
+            ] {
+                let side = Vec2::splat(widgets::SHELF_ARROW);
+                let clicked = theme::circle_button_in_cell(
+                    ui,
+                    id.with(x < frame.center().x),
+                    Rect::from_center_size(pos2(x, frame.center().y), side),
+                    icon,
+                    widgets::SHELF_ARROW,
+                    Color32::from_black_alpha(0x99),
+                    Color32::from_black_alpha(0xcc),
+                    Color32::WHITE,
+                    &label,
+                )
+                .clicked();
+                if clicked {
+                    shown.chosen = to;
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+        let width = (count - 1) as f32 * DOTS_APART;
+        if width + 2.0 * radius < frame.width() {
+            let first = pos2(frame.center().x - width / 2.0, frame.bottom() - 13.0);
+            for index in 0..count {
+                let at = first + vec2(index as f32 * DOTS_APART, 0.0);
+                let light = if index == shown.chosen { 255 } else { 0x88 };
+                // Dark around it, for a dot over a light photo.
+                ui.painter()
+                    .circle_filled(at, DOT + 1.0, Color32::from_black_alpha(0x40));
+                ui.painter()
+                    .circle_filled(at, DOT, Color32::from_white_alpha(light));
+            }
+        }
+    }
+    ui.data_mut(|data| data.insert_temp(id, shown));
+}
+
+/// The artist's photos with their place in the world, their listeners and the
+/// start of their biography beside them, which a click opens in full. Left
+/// out for an artist Spotify says nothing about.
 fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     let look = app
         .artist_looks
@@ -1390,7 +1546,8 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         .unwrap_or_default();
     let listeners = app.play_counts.get(&artist.uri).copied();
     let biography = app.artist_biographies.get(&artist.uri).cloned();
-    if look.rank.is_none() && look.about.is_none() && listeners.is_none() && biography.is_none() {
+    if look.rank.is_none() && look.gallery.is_empty() && listeners.is_none() && biography.is_none()
+    {
         return;
     }
     let palette = app.palette;
@@ -1401,8 +1558,7 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     ui.add_space(2.0);
 
     let width = ui.available_width();
-    let inner = (width - 48.0).max(1.0);
-    let base: f32 = if look.about.is_some() { 420.0 } else { 320.0 };
+    let room = about_room(width);
     let key = egui::Id::unique(("artist-biography", &artist.uri));
     let expanded = ui.data(|data| data.get_temp::<bool>(key).unwrap_or(false));
     let words = biography.as_deref().map(|text| {
@@ -1410,8 +1566,8 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
             ui,
             text,
             theme::regular(14.0),
-            Color32::from_white_alpha(0xc8),
-            inner.min(560.0),
+            palette.secondary,
+            room.min(BIOGRAPHY_WIDTH),
             if expanded { usize::MAX } else { BIOGRAPHY_ROWS },
         )
     });
@@ -1427,10 +1583,10 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     .collect();
     let lines: Vec<(Arc<egui::Galley>, f32)> = [
         look.rank
-            .map(|rank| (large_rank(ui, locale, rank, inner), 4.0)),
+            .map(|rank| (large_rank(ui, locale, rank, palette.text, room), 4.0)),
         listeners.map(|text| {
             let font = theme::bold(15.0);
-            let galley = widgets::ellipsized(ui, &text, font, Color32::WHITE, inner, 1);
+            let galley = widgets::ellipsized(ui, &text, font, palette.text, room, 1);
             (galley, 8.0)
         }),
         words.map(|words| (words, 0.0)),
@@ -1446,14 +1602,13 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
             galley.size().y + if last { 0.0 } else { *gap }
         })
         .sum();
-    // A long biography makes the card taller and leaves some photo over it.
-    let height = base.max(text_height + 96.0);
+    let layout = about_layout(width, text_height);
     let sense = if longer {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
+    let (rect, response) = ui.allocate_exact_size(layout.size, sense);
     let toggle = if expanded {
         gettext(locale, "Show less")
     } else {
@@ -1472,44 +1627,24 @@ fn about(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         response.scroll_to_me(None);
     }
     if ui.is_rect_visible(rect) {
-        let radius = f32::from(theme::RADIUS);
-        // White text needs a dark card in the light theme too.
-        ui.painter()
-            .rect_filled(rect, radius, Color32::from_gray(0x28));
-        let photo = look
-            .about
-            .as_deref()
-            .or_else(|| pick_image(&artist.images, app.art_px(width)));
-        // Asked for at the closed card's size, so opening it does not make
-        // another copy.
-        let size = vec2(width, base);
-        let art = Some(app.backend.art());
-        if let Some(texture) = photo.and_then(|url| widgets::cover_copy(ui, url, size, art)) {
-            let uv = cropped(texture.size, rect.size(), vec2(0.5, 0.25));
-            egui::Image::new(texture)
-                .uv(uv)
-                .corner_radius(theme::RADIUS)
-                .paint_at(ui, rect);
-        }
-        let shaded = if expanded {
-            ui.painter()
-                .rect_filled(rect, radius, Color32::from_black_alpha(130));
-            rect
-        } else {
-            rect.with_min_y(rect.top() + rect.height() * 0.3)
-        };
-        ui.painter()
-            .add(foot_shade(shaded, radius, Color32::from_black_alpha(0xdd)));
-        let mut y = rect.bottom() - 24.0 - text_height;
+        ui.painter().rect_filled(
+            rect,
+            f32::from(theme::RADIUS),
+            palette.text.gamma_multiply(0.06),
+        );
+        let photo = layout.photo.translate(rect.min.to_vec2());
+        about_photo(app, ui, artist, &look.gallery, photo, response.has_focus());
+        let mut at = rect.min + layout.words.to_vec2();
         for (galley, gap) in lines {
+            // Right-to-left text hangs from its right edge.
             let x = if galley.job.halign == Align::RIGHT {
-                rect.left() + 24.0 + galley.job.wrap.max_width.min(inner)
+                galley.job.wrap.max_width.min(room)
             } else {
-                rect.left() + 24.0
+                0.0
             };
             let below = galley.size().y + gap;
-            ui.painter().galley(pos2(x, y), galley, Color32::WHITE);
-            y += below;
+            ui.painter().galley(at + vec2(x, 0.0), galley, palette.text);
+            at.y += below;
         }
         theme::focus_ring(ui, &response);
     }
@@ -1737,6 +1872,25 @@ mod tests {
         // A square photo in a wide one keeps what is near its top.
         let uv = cropped(vec2(640.0, 640.0), vec2(800.0, 400.0), vec2(0.5, 0.25));
         assert_eq!(uv, Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.625)));
+    }
+
+    /// However long the biography is, the photo stays as it was, and the words
+    /// stay inside the card at every width.
+    #[test]
+    fn opening_the_biography_only_grows_the_words() {
+        for width in [300.0, 671.0, 672.0, 1_000.0, 2_400.0] {
+            let closed = about_layout(width, 120.0);
+            let open = about_layout(width, 900.0);
+            assert_eq!(closed.photo, open.photo);
+            assert!(open.size.y > closed.size.y);
+            for (layout, words) in [(closed, 120.0), (open, 900.0)] {
+                let card = Rect::from_min_size(pos2(0.0, 0.0), layout.size);
+                let text = Rect::from_min_size(layout.words, vec2(about_room(width), words));
+                assert!(card.contains_rect(layout.photo), "{width}");
+                assert!(card.contains_rect(text), "{width}");
+                assert!(!layout.photo.intersects(text), "{width}");
+            }
+        }
     }
 
     /// The hero grows with the page only for a banner, and within limits.

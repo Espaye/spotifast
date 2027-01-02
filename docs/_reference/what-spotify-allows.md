@@ -172,8 +172,7 @@ clients. Spotifast uses its session for:
   Spotify's February 2026 changes removed it for apps in Development Mode.
 - **Monthly listeners** on an artist page and in Now Playing, and the
   artist's **biography** in both, from the same artist query, which also
-  gives some artists a banner, a photo and a place in the world for their
-  page. The Web API has none of these. A biography the answer leaves out is left out.
+  gives some artists a banner, photos and a place in the world. The Web API has none of these. A biography the answer leaves out is left out.
 - **Listening activity**: what the people the account follows are playing,
   from the private feed behind Spotify's own panel. The Web API has no such
   request. Spotify may change this response without notice; when the feed

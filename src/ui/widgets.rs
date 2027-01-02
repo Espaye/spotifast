@@ -790,6 +790,17 @@ pub(crate) fn cover_copy(
     Some(texture)
 }
 
+/// The copy of `url`'s artwork for `size`, or while that is made, the
+/// nearest one already on the GPU, so a resized window does not blink.
+pub(super) fn ready_copy(
+    ui: &Ui,
+    url: &str,
+    size: Vec2,
+    art: &crate::images::ArtLoader,
+) -> Option<egui::load::SizedTexture> {
+    cover_copy(ui, url, size, Some(art)).or_else(|| nearest_copy(ui, url, size, art))
+}
+
 fn paint_cover_texture(
     ui: &Ui,
     texture: egui::load::SizedTexture,

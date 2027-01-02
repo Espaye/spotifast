@@ -263,9 +263,9 @@ default order, where the rows on screen match the order saved on Spotify.
 Right-clicking the playing song in the player bar offers the same removal
 while it plays from a playlist you can edit.
 
-## Sample connections
+## Behind the song
 
-Right-click a Spotify song and choose **Sample connections**, or choose
+Right-click a Spotify song and choose **Behind the song**, or choose
 **Show all** in Now Playing. Spotify SongDNA lists samples, interpolations,
 songs that sample this one, covers and contributors when available.
 The time on the left marks the sample in the newer song. An arrow points
@@ -1000,9 +1000,10 @@ count sort last.
 
 The same answer gives an artist's monthly listeners, which the top of the
 artist page then shows first. When Spotify has them, the page also shows the
-artist's banner and place in the world at the top, and an **About the artist**
-card at the bottom with their photo and biography. Click the card to read the
-whole biography.
+artist's banner and place in the world at the top, or their whole profile photo
+when they have no banner, and an **About the artist** card at the bottom with
+their photos and biography. Point at the photo for the buttons that browse
+them, and click the card to read the whole biography.
 
 When your Liked Songs include at least one song crediting an artist (as
 primary or featured artist), their artist page shows a **Liked Songs** row
@@ -1175,11 +1176,12 @@ The panel shows the following when available.
   their page. Names are underlined while you point at them. The Like button sits beside the song title.
 - Timed lyrics follow the song. Use the small chevron at the bottom to expand
   or collapse the preview. Click the words to open full-screen lyrics.
-- **About the artist** shows the first artist's picture, name, monthly listeners,
-  **Follow** button and biography. Choose **See more** for the full biography.
-- **[Credits](#sample-connections)** shows contributors and related songs from
+- **About the artist** shows one of the first artist's photos, their name, a
+  short count of their monthly listeners (the artist page has the full number),
+  a **Follow** button and their biography. Choose **See more** for the full biography.
+- **[Behind the song](#behind-the-song)** shows contributors and related songs from
   Spotify SongDNA. It loads automatically on unmetered connections. Choose
-  **Show all** for the full list in Sample connections.
+  **Show all** for the full list.
 - **Next in queue** shows the next song and a link to **Open queue**.
 
 Anything Spotify does not give is left out. Monthly listeners and the biography

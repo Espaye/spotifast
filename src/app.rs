@@ -1484,7 +1484,7 @@ pub struct App {
     /// the heart's Done can raise one for each playlist it adds to.
     duplicate_prompts: std::collections::VecDeque<Dialog>,
     sample_request: u64,
-    /// Sample connections answers kept so a view opens filled in.
+    /// Answers for Behind the song, kept so a view opens filled in.
     pub(crate) sample_cache: crate::sample_connections::Cache,
     pub(crate) sample_preview: Option<(
         crate::sample_connections::Query,
@@ -1530,6 +1530,8 @@ pub struct App {
     lyrics_restore_maximized: bool,
     pub lyrics_backdrop: crate::images::LyricsBackdrop,
     pub softened_covers: crate::images::SoftenedCovers,
+    /// Artists' pictures blurred for behind the top of their pages.
+    pub artist_backdrops: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
     /// Lyrics on either side of the playing song, including an outstanding read.
@@ -2587,6 +2589,7 @@ impl App {
             lyrics_restore_maximized: false,
             lyrics_backdrop: Default::default(),
             softened_covers: Default::default(),
+            artist_backdrops: crate::images::SoftenedCovers::backdrops(),
             lyrics_uri: None,
             adjacent_lyrics: Vec::new(),
             adjacent_unready: Vec::new(),
@@ -14344,6 +14347,20 @@ impl App {
                 generation: self.play_count_generation,
             });
         }
+    }
+
+    /// Whether the artist's overview, which says if they have a banner and
+    /// photos of their own, is still on its way. A view that waits for it
+    /// does not show one picture and then another.
+    pub fn awaits_artist_look(&self, uri: &str) -> bool {
+        !self.artist_looks.contains_key(uri)
+            && !self.offline
+            && self.local_ready
+            && self.network_reachable
+            && matches!(
+                self.play_count_reads.get(uri),
+                None | Some(PlayCountRead::Asked)
+            )
     }
 
     /// Whether Spotify's play counts for the album or artist `uri` arrived,
@@ -49701,12 +49718,19 @@ mod tests {
         let data = |rank: Option<u64>| crate::session_reads::PageMetadata {
             look: crate::session_reads::ArtistLook {
                 banner: Some("https://i.scdn.co/image/wide".into()),
-                about: None,
+                gallery: Vec::new(),
                 rank,
             },
             ..Default::default()
         };
+        app.local_ready = true;
+        app.offline = false;
+        app.network_reachable = true;
+        assert!(app.awaits_artist_look(uri));
+        app.receive_play_counts(uri.into(), 0, Err("offline".into()));
+        assert!(!app.awaits_artist_look(uri), "a failed read ends the wait");
         app.receive_play_counts(uri.into(), 0, Ok(data(Some(357))));
+        assert!(!app.awaits_artist_look(uri));
         assert_eq!(app.artist_looks[uri].rank, Some(357));
         app.receive_play_counts(uri.into(), 0, Err("offline".into()));
         assert_eq!(app.artist_looks[uri].rank, Some(357));

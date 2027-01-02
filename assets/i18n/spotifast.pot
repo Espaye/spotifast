@@ -4578,7 +4578,7 @@ msgid "Every song is in it once."
 msgstr ""
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
+msgid "Behind the song"
 msgstr ""
 
 #: src/ui/sample_connections.rs:180

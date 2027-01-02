@@ -89,8 +89,8 @@ Spotifast uses separate credentials for Web API access and local playback:
    failed first read leaves the column out; an artist refresh keeps previously
    received counts visible. The artist query also carries the monthly listeners
    shown on the artist page and in Now Playing, the biography both show as
-   plain text, without its links, and, for some artists, a banner, a photo and
-   their place in the world for the artist page. The album query also says which of its songs this
+   plain text, without its links, and, for some artists, a banner, photos and
+   their place in the world. The album query also says which of its songs this
    account cannot play, and the album page greys them out: the Web API's album
    songs, asked for without a market, never say.
 
@@ -383,7 +383,7 @@ song whose audio does not arrive is skipped as before.
   macOS security assessment. Apps running from a disk image or an App Translocation
   directory must be moved to a writable installation directory first.
 
-## Sample connections
+## Behind the song
 
 The backend uses the existing playback session to request SongDNA lists
 from Spotify's playlist service. The three list names are `track-samples`,

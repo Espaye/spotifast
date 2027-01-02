@@ -4636,8 +4636,8 @@ msgid "Every song is in it once."
 msgstr "每首歌曲只出現一次。"
 
 #: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:353
-msgid "Sample connections"
-msgstr "取樣關聯"
+msgid "Behind the song"
+msgstr "歌曲幕後"
 
 #: src/ui/sample_connections.rs:180
 msgid "View recording on MusicBrainz"

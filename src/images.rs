@@ -916,6 +916,15 @@ const LYRICS_BLUR: f32 = 9.0;
 /// detail, and a heavier blur smears it into flat colour.
 const COVER_BLUR: f32 = 1.5;
 
+/// The side and blur of an artist's picture behind the top of their page.
+/// Only its colours are left at that blur, so a small copy is enough.
+const BACKDROP_SIDE: u32 = 128;
+const BACKDROP_BLUR: f32 = 16.0;
+
+/// How much of the picture's colour stays in that backdrop, so a bright
+/// photo does not set the tone of the whole page.
+const BACKDROP_COLOUR: f32 = 0.6;
+
 /// Softened covers held at once, for library artwork seen recently.
 const HELD_COVERS: usize = 64;
 
@@ -1095,6 +1104,8 @@ struct SoftenedCover {
 type SoftenedResult = (String, Result<Option<egui::ColorImage>, String>);
 
 pub struct SoftenedCovers {
+    /// Makes the softened picture from the artwork's bytes.
+    soften: fn(&[u8]) -> Option<egui::ColorImage>,
     textures: HashMap<String, SoftenedCover>,
     pending: HashSet<String>,
     failed: HashSet<String>,
@@ -1108,6 +1119,7 @@ impl Default for SoftenedCovers {
     fn default() -> Self {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         Self {
+            soften: |bytes| blurred_background(bytes, COVER_BLUR),
             textures: HashMap::new(),
             pending: HashSet::new(),
             failed: HashSet::new(),
@@ -1119,6 +1131,15 @@ impl Default for SoftenedCovers {
 }
 
 impl SoftenedCovers {
+    /// Pictures blurred to soft patches of muted colour instead, for behind
+    /// the top of an artist's page.
+    pub fn backdrops() -> Self {
+        Self {
+            soften: page_backdrop,
+            ..Self::default()
+        }
+    }
+
     fn receive_ready(&mut self, ctx: &egui::Context) {
         while let Ok((ready_uri, result)) = self.ready_rx.try_recv() {
             self.pending.remove(&ready_uri);
@@ -1190,13 +1211,14 @@ impl SoftenedCovers {
         self.pending.insert(uri.to_string());
         let ready_tx = self.ready_tx.clone();
         let ready_uri = uri.to_string();
+        let soften = self.soften;
         let ctx = ctx.clone();
         let inner = Arc::clone(&loader.inner);
         loader.inner.runtime.spawn(async move {
             let result = match inner.fetch(&ready_uri).await {
                 Ok(bytes) => inner
                     .runtime
-                    .spawn_blocking(move || blurred_background(&bytes, COVER_BLUR))
+                    .spawn_blocking(move || soften(&bytes))
                     .await
                     .map_err(|error| error.to_string()),
                 Err(error) => Err(error),
@@ -1210,6 +1232,23 @@ impl SoftenedCovers {
 
 fn blurred_background(bytes: &[u8], sigma: f32) -> Option<egui::ColorImage> {
     Some(blurred_image(decode(bytes).ok()?, sigma))
+}
+
+fn page_backdrop(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let image = decode(bytes).ok()?;
+    let mut image = image
+        .thumbnail(BACKDROP_SIDE, BACKDROP_SIDE)
+        .blur(BACKDROP_BLUR)
+        .to_rgb8();
+    for pixel in image.pixels_mut() {
+        let [r, g, b] = pixel.0.map(f32::from);
+        let grey = 0.213 * r + 0.715 * g + 0.072 * b;
+        pixel.0 = [r, g, b].map(|channel| egui::lerp(grey..=channel, BACKDROP_COLOUR) as u8);
+    }
+    Some(egui::ColorImage::from_rgb(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
 }
 
 fn blurred_image(image: image::DynamicImage, sigma: f32) -> egui::ColorImage {
@@ -2098,6 +2137,26 @@ mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
         assert!(blurred_background(bytes.get_ref(), LYRICS_BLUR).is_none());
+    }
+
+    /// An artist's backdrop is small, muted, and without the edge its
+    /// picture had.
+    #[test]
+    fn a_page_backdrop_is_a_soft_muted_copy() {
+        let image = image::RgbImage::from_fn(400, 200, |x, _| {
+            image::Rgb(if x < 200 { [255, 0, 0] } else { [0, 0, 0] })
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let backdrop = page_backdrop(bytes.get_ref()).unwrap();
+        assert_eq!(backdrop.size, [128, 64]);
+        let left = backdrop[(0, 32)];
+        assert!(left.r() > 150 && left.g() > 10, "muted red: {left:?}");
+        for x in 1..128 {
+            let step = backdrop[(x - 1, 32)].r().abs_diff(backdrop[(x, 32)].r());
+            assert!(step < 12, "no edge at {x}");
+        }
+        assert!(page_backdrop(b"no picture").is_none());
     }
 
     fn softened_test_image() -> egui::ColorImage {
